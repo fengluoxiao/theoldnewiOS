@@ -1,0 +1,4 @@
+[submodule "engine"]
+	path = engine
+	url = https://github.com/0xjohnnydev/Applesauce.git
+	branch = ios-host

@@ -1,0 +1,84 @@
+name: iOS 27 interpreter build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md']
+  pull_request:
+    paths-ignore: ['**/*.md']
+  workflow_dispatch:
+    inputs:
+      build_simulator:
+        description: Also package an arm64 simulator build
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  interpreter-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Test the production ARM32 interpreter and HLE adapter
+        run: cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked
+      - name: Check interpreter-only source configuration
+        run: python3 scripts/check_nojit.py
+
+  build-ipa:
+    needs: interpreter-tests
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Check out pinned runtime and native dependencies
+        run: |
+          git submodule update --init --depth 1 engine
+          git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
+      - name: Confirm Xcode 27
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodebuild -version | head -n 1 | grep -E '^Xcode 27\.'
+      - name: Install build tools
+        run: |
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios
+      - name: Build and validate unsigned IPA
+        run: bash scripts/build-ios.sh iphoneos 2>&1 | tee build-iphoneos.log
+      - name: Build optional simulator package
+        if: github.event_name == 'workflow_dispatch' && inputs.build_simulator
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
+      - name: Upload IPA and build manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldNewiOS-iOS27-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldNewiOS-build-logs-${{ github.run_number }}
+          path: |
+            build-*.log
+            build/runtime/Cargo.lock
+          if-no-files-found: ignore
+          retention-days: 14

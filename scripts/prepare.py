@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Prepare an isolated engine tree from a pinned upstream and local overlays."""
+from pathlib import Path
+import argparse
+import json
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM_REV = "e8e9d674a84903b14da0d9deb1dbe4f1dc735624"
+
+
+def replace_once(path, before, after):
+    text = path.read_text(encoding="utf-8")
+    if text.count(before) != 1:
+        raise RuntimeError(f"Upstream layout changed: {path}: {before!r}")
+    path.write_text(text.replace(before, after), encoding="utf-8", newline="\n")
+
+
+def prepare():
+    upstream = ROOT / "engine"
+    rev = subprocess.check_output(
+        ["git", "-C", str(upstream), "rev-parse", "HEAD"], text=True
+    ).strip()
+    if rev != UPSTREAM_REV:
+        raise RuntimeError(f"Expected engine {UPSTREAM_REV}, got {rev}")
+    destination = ROOT / "build/runtime"
+    # Never delete or modify the user's checkout or the dependency submodule.
+    if destination.exists():
+        raise RuntimeError("build/runtime already exists; use the existing prepared tree or --clean")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(
+        upstream, destination,
+        ignore=shutil.ignore_patterns(".git", "target", "build", "Screenshots", "appdb"),
+        symlinks=True,
+    )
+    shutil.copytree(ROOT / "runtime", destination, dirs_exist_ok=True)
+    shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
+    replace_once(
+        destination / "Cargo.toml",
+        'touchHLE_dynarmic_wrapper = { path = "src/cpu/dynarmic_wrapper" }',
+        '# CPU backend: pure ARM32 interpreter (runtime/src/cpu.rs).',
+    )
+    replace_once(
+        destination / "platform/ios/rust-entry/Cargo.toml",
+        'name = "hyperhle_core"', 'name = "oldnewios_core"',
+    )
+    # The old license generator unconditionally opened Dynarmic files, even
+    # without linking it. Keep its generated file for the credits UI, accurately
+    # stating that this build does not include that backend.
+    build_script = destination / "build.rs"
+    text = build_script.read_text(encoding="utf-8")
+    a = text.index("    // Summarise the licensing of Dynarmic")
+    b = text.index("    // libc++_shared.so", a)
+    text = text[:a] + '''    std::fs::write(
+        out_dir.join("dynarmic_license.txt"),
+        "Dynarmic is not included. OldNewiOS uses a pure ARM32 interpreter.\\n",
+    ).unwrap();
+
+''' + text[b:]
+    build_script.write_text(text, encoding="utf-8", newline="\n")
+    # No alternate JIT packaging modes or JIT source tree in the prepared build.
+    for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
+        path = destination / relative
+        if path.exists():
+            shutil.rmtree(path)
+    for path in (destination / "platform/ios/Config").glob("*TrollStore*"):
+        path.unlink()
+    (destination / "OLDNEWIOS_BUILD.json").write_text(json.dumps({
+        "engine_commit": rev,
+        "interpreter_commit": "c3df30cc84f64c618f0fef234b1792c8d2bafa8a",
+        "cpu_backend": "interpreter", "guest_jit": False, "guest_aot": False,
+    }, indent=2) + "\n", encoding="utf-8")
+    print(f"Prepared interpreter-only engine: {destination}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--clean", action="store_true", help="Replace only build/runtime")
+    args = parser.parse_args()
+    if args.clean:
+        target = (ROOT / "build/runtime").resolve()
+        if target.parent != (ROOT / "build").resolve():
+            raise RuntimeError("Unexpected preparation directory")
+        if target.exists():
+            shutil.rmtree(target)
+    prepare()

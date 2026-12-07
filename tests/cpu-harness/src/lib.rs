@@ -1,0 +1,266 @@
+//! Runs the production interpreter and adapter with bounded test memory.
+//! No SDK, SDL, guest firmware, executable mappings, or JIT oracle is used.
+#![allow(dead_code)]
+
+macro_rules! echo {
+    ($($arg:tt)*) => { eprintln!($($arg)*) };
+}
+
+pub mod abi {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct GuestFunction(u32);
+    impl GuestFunction {
+        pub fn from_addr_and_thumb_flag(address: u32, thumb: bool) -> Self {
+            Self((address & !1) | u32::from(thumb))
+        }
+        pub fn from_addr_with_thumb_bit(address: u32) -> Self {
+            Self(address)
+        }
+        pub fn addr_without_thumb_bit(self) -> u32 {
+            self.0 & !1
+        }
+        pub fn addr_with_thumb_bit(self) -> u32 {
+            self.0
+        }
+        pub fn is_thumb(self) -> bool {
+            self.0 & 1 != 0
+        }
+    }
+}
+
+pub mod mem {
+    use std::marker::PhantomData;
+    pub type GuestUSize = u32;
+    pub struct Ptr<T> {
+        bits: u32,
+        marker: PhantomData<T>,
+    }
+    pub type ConstVoidPtr = Ptr<()>;
+    impl<T> Ptr<T> {
+        pub fn from_bits(bits: u32) -> Self {
+            Self {
+                bits,
+                marker: PhantomData,
+            }
+        }
+    }
+    pub struct Mem {
+        pub bytes: Vec<u8>,
+    }
+    impl Mem {
+        pub fn new() -> Self {
+            Self {
+                bytes: vec![0; 65536],
+            }
+        }
+        pub fn null_segment_size(&self) -> u32 {
+            4096
+        }
+        pub fn get_bytes_fallible(&self, addr: ConstVoidPtr, count: u32) -> Option<&[u8]> {
+            let start = addr.bits as usize;
+            self.bytes.get(start..start.checked_add(count as usize)?)
+        }
+        pub fn get_bytes_fallible_mut(
+            &mut self,
+            addr: ConstVoidPtr,
+            count: u32,
+        ) -> Option<&mut [u8]> {
+            let start = addr.bits as usize;
+            self.bytes
+                .get_mut(start..start.checked_add(count as usize)?)
+        }
+        pub fn load(&mut self, address: usize, bytes: &[u8]) {
+            self.bytes[address..address + bytes.len()].copy_from_slice(bytes);
+        }
+    }
+}
+
+#[path = "../../../runtime/src/cpu.rs"]
+pub mod cpu;
+
+#[cfg(test)]
+mod tests {
+    use super::abi::GuestFunction;
+    use super::cpu::{Cpu, CpuContext, CpuError, CpuState};
+    use super::mem::Mem;
+
+    fn arm(words: &[u32]) -> (Mem, Cpu) {
+        let mut mem = Mem::new();
+        let bytes: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        mem.load(0x1000, &bytes);
+        let mut cpu = Cpu::new(Some(&mut mem));
+        cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x1000));
+        (mem, cpu)
+    }
+
+    #[test]
+    fn arm_conditional_loop_and_svc() {
+        // sum(1..=10), using SUBS + BNE; then stop at the HLE trap.
+        let (mut mem, mut cpu) = arm(&[
+            0xe3a00000, 0xe3a0100a, 0xe0800001, 0xe2511001, 0x1afffffc, 0xef000007,
+        ]);
+        let mut budget = 100;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(7)
+        ));
+        assert_eq!(cpu.regs()[0], 55);
+        assert_eq!(cpu.regs()[15], 0x1018);
+        assert!(budget < 100 && budget > 0);
+    }
+
+    #[test]
+    fn hle_return_value_resumes_guest_after_svc() {
+        let (mut mem, mut cpu) = arm(&[0xef000001, 0xe2800002, 0xef000002]);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Svc(1)));
+        cpu.regs_mut()[0] = 40;
+        let mut budget = 10;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(2)
+        ));
+        assert_eq!(cpu.regs()[0], 42);
+    }
+
+    #[test]
+    fn thumb_arithmetic_and_svc() {
+        let (mut mem, mut cpu) = arm(&[]);
+        mem.load(0x2000, &[0x05, 0x20, 0x03, 0x30, 0x09, 0xdf]);
+        cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x2001));
+        let mut budget = 10;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(9)
+        ));
+        assert_eq!(cpu.regs()[0], 8);
+        assert_eq!(cpu.pc_with_thumb_bit().addr_with_thumb_bit(), 0x2007);
+    }
+
+    #[test]
+    fn thumb2_movw_has_correct_halfword_order() {
+        let (mut mem, mut cpu) = arm(&[]);
+        // MOVW r0,#0x1234 (F241 2034), then SVC #3.
+        mem.load(0x2000, &[0x41, 0xf2, 0x34, 0x20, 0x03, 0xdf]);
+        cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x2001));
+        let mut budget = 10;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(3)
+        ));
+        assert_eq!(cpu.regs()[0], 0x1234);
+    }
+
+    #[test]
+    fn arm_thumb_interworking_and_return() {
+        let (mut mem, mut cpu) = arm(&[0xe12fff11, 0xef000004]); // BX r1; SVC #4
+        mem.load(0x2000, &[0x2a, 0x20, 0x70, 0x47]); // MOVS r0,#42; BX lr
+        cpu.regs_mut()[1] = 0x2001;
+        cpu.regs_mut()[14] = 0x1004;
+        let mut budget = 10;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(4)
+        ));
+        assert_eq!(cpu.regs()[0], 42);
+        assert_eq!(cpu.cpsr() & Cpu::CPSR_THUMB, 0);
+    }
+
+    #[test]
+    fn zero_budget_does_not_execute_guest_code() {
+        let (mut mem, mut cpu) = arm(&[0xe3a0002a]);
+        let mut budget = 0;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Normal
+        ));
+        assert_eq!(cpu.regs()[0], 0);
+        assert_eq!(cpu.regs()[15], 0x1000);
+    }
+
+    #[test]
+    fn null_data_and_invalid_fetch_report_memory_errors() {
+        let (mut mem, mut cpu) = arm(&[0xe5910000]); // LDR r0,[r1], with r1=0.
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, None),
+            CpuState::Error(CpuError::MemoryError)
+        ));
+        cpu.regs_mut()[15] = 0xfffffff0;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, None),
+            CpuState::Error(CpuError::MemoryError)
+        ));
+    }
+
+    #[test]
+    fn guest_store_is_visible_to_host() {
+        let (mut mem, mut cpu) = arm(&[0xe5810000, 0xe5912000, 0xef000005]);
+        cpu.regs_mut()[0] = 0x12345678;
+        cpu.regs_mut()[1] = 0x3000;
+        let mut budget = 10;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(5)
+        ));
+        assert_eq!(cpu.regs()[2], 0x12345678);
+        assert_eq!(&mem.bytes[0x3000..0x3004], &[0x78, 0x56, 0x34, 0x12]);
+    }
+
+    #[test]
+    fn vfp_execution_and_thread_context_roundtrip() {
+        let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
+        let mut context = CpuContext::new();
+        context.regs[15] = 0x1000;
+        context.cpsr = Cpu::CPSR_USER_MODE;
+        context.extregs[0] = 1.5_f32.to_bits();
+        context.extregs[1] = 2.25_f32.to_bits();
+        context.fpscr = 0x01000000;
+        cpu.swap_context(&mut context);
+        let mut budget = 10;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(6)
+        ));
+        cpu.swap_context(&mut context);
+        assert_eq!(f32::from_bits(context.extregs[0]), 3.75);
+        assert_eq!(context.fpscr & 0x01000000, 0x01000000);
+        assert_eq!(context.regs[15], 0x1008);
+        assert_eq!(cpu.regs()[15], 0x1000);
+    }
+
+    #[test]
+    fn linker_stub_rewrite_is_observed_without_translation() {
+        let (mut mem, mut cpu) = arm(&[0xef000001]);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Svc(1)));
+        mem.load(0x1000, &0xef000002_u32.to_le_bytes());
+        cpu.invalidate_cache_range(0x1000, 4);
+        cpu.regs_mut()[15] = 0x1000;
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Svc(2)));
+    }
+
+    #[test]
+    fn unknown_thumb_system_instruction_is_not_silently_ignored() {
+        let (mut mem, mut cpu) = arm(&[]);
+        // MRS r0,APSR (not implemented), followed by a trap that must not run.
+        mem.load(0x2000, &[0xef, 0xf3, 0x00, 0x80, 0x01, 0xdf]);
+        cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x2001));
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, None),
+            CpuState::Error(CpuError::UndefinedInstruction)
+        ));
+    }
+
+    #[test]
+    fn exclusive_reservation_does_not_leak_between_guest_threads() {
+        // LDREX r0,[r1]; STREX r2,r0,[r1].
+        let (mut mem, mut cpu) = arm(&[0xe1910f9f, 0xe1812f90]);
+        cpu.regs_mut()[1] = 0x3000;
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        let mut other = CpuContext::new();
+        other.regs[15] = 0x1004;
+        other.regs[1] = 0x3000;
+        other.regs[0] = 42;
+        cpu.swap_context(&mut other);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        assert_eq!(cpu.regs()[2], 1, "STREX must fail after switching threads");
+    }
+}

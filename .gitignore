@@ -1,0 +1,8 @@
+/build/
+/dist/
+/target/
+**/target/
+**/__pycache__/
+.DS_Store
+*.xcuserstate
+xcuserdata/
