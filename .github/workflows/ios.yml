@@ -33,7 +33,7 @@ jobs:
         run: python3 scripts/check_nojit.py
 
   build-ipa:
-    needs: interpreter-tests
+    needs: [interpreter-tests, runtime-check]
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -84,10 +84,14 @@ jobs:
           retention-days: 14
 
   runtime-check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       RUSTFLAGS: -C link-arg=-latomic
+      CC: clang
+      CXX: clang++
+      CFLAGS: -std=gnu17
+      CXXFLAGS: -include cstdint
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned runtime dependencies
