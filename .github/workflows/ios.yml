@@ -102,4 +102,6 @@ jobs:
       - name: Check complete framework runtime with the interpreter adapter
         run: |
           python3 scripts/prepare.py
+          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
+          chmod +x "$CMAKE"
           cargo +stable check --locked --manifest-path build/runtime/Cargo.toml
