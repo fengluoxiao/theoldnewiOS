@@ -19,8 +19,11 @@ the official touchHLE tree contains this interpreter. Changes in this repository
   JIT-oracle tests. No guest binary is recompiled ahead of time.
 - Handle zero instruction budgets without executing a guest instruction.
 - Clear exclusive reservations when switching guest threads.
+- Implement A32 word LDREX/STREX used by guest atomic primitives.
 - Report unknown Thumb system operations instead of treating the whole region
   as a no-op.
+- Stop on unsupported instructions instead of inheriting the JIT port's
+  guessed returns to LR; record the exact last instruction address.
 - Replace the Dynarmic adapter and omit its native dependency entirely.
 - Derive the native host files under `ios/` from Applesauce's pinned iOS sources;
   remove JIT gating, debugger integration and alternate-core/JIT packaging.

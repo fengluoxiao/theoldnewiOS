@@ -22,9 +22,8 @@ if [ ! -f build/runtime/OLDNEWIOS_BUILD.json ]; then
     python3 scripts/prepare.py
 fi
 RUNTIME="$ROOT/build/runtime"
-# Resolve after removing the JIT dependency. Save the resulting lockfile and
-# build with --locked so build.rs/license metadata sees the same graph.
-cargo generate-lockfile --manifest-path "$RUNTIME/Cargo.toml"
+# The checked-in overlay lockfile pins the interpreter-only dependency graph.
+cargo metadata --locked --no-deps --format-version 1 --manifest-path "$RUNTIME/Cargo.toml" >/dev/null
 if cargo tree --manifest-path "$RUNTIME/Cargo.toml" --target aarch64-apple-ios | grep -iE 'dynarmic|oaknut'; then
     echo "Unexpected dynamic recompiler dependency" >&2
     exit 1

@@ -70,6 +70,7 @@ pub struct InterpreterCpu {
     /// (a derail can run sequentially through garbage before faulting).
     trace: [(u32, u32); 64],
     trace_pos: usize,
+    last_pc: u32,
     // P1: ITSTATE cache + PC->decoded-instruction cache.
 }
 
@@ -84,6 +85,7 @@ impl InterpreterCpu {
             excl_addr: None,
             trace: [(0, 0); 64],
             trace_pos: 0,
+            last_pc: 0,
         })
     }
 
@@ -104,6 +106,9 @@ impl InterpreterCpu {
 
     pub fn regs(&self) -> &[u32; 16] {
         &self.regs
+    }
+    pub fn last_instruction_address(&self) -> u32 {
+        self.last_pc
     }
     pub fn regs_mut(&mut self) -> &mut [u32; 16] {
         &mut self.regs
@@ -489,6 +494,7 @@ impl InterpreterCpu {
 
     fn step_one(&mut self, mem: &mut Mem) -> CpuState {
         let pc = self.regs[PC];
+        self.last_pc = pc;
         let thumb = self.is_thumb();
 
         // ---- instruction fetch (variable length) ----

@@ -59,6 +59,35 @@ def prepare():
 
 ''' + text[b:]
     build_script.write_text(text, encoding="utf-8", newline="\n")
+    # The inherited JIT port guesses returns after undefined instructions.
+    # That would hide gaps in a new interpreter and corrupt guest state.
+    environment = destination / "src/environment.rs"
+    text = environment.read_text(encoding="utf-8")
+    a = text.index("    fn debug_cpu_error(&mut self, error: cpu::CpuError) {")
+    b = text.index("    /// Used to check whether a debugger", a)
+    text = text[:a] + '''    fn debug_cpu_error(&mut self, error: cpu::CpuError) {
+        let pc = self.cpu.last_instruction_address();
+        self.cpu.regs_mut()[cpu::Cpu::PC] = pc;
+        self.cpu.dump_regs();
+        if self.gdb_server.is_none() {
+            panic!("Guest execution stopped at {pc:#010x}: {error:?}");
+        }
+        echo!("Debuggable error at {pc:#010x}: {error:?}");
+        self.enter_debugger(Some(error));
+    }
+
+''' + text[b:]
+    environment.write_text(text, encoding="utf-8", newline="\n")
+    licenses = destination / "src/licenses.rs"
+    text = licenses.read_text(encoding="utf-8")
+    text = text.replace(
+        'touchHLE, and therefore this executable, incorporates the library Dynarmic:',
+        'OldNewiOS uses an ARM32 interpreter derived from moleworld-dev/touchhle-arm-interpreter (MPL-2.0).',
+    )
+    for line in ['    writeln!(out, "{DYNARMIC_BOOST_DESCRIPTION}")?;\n',
+                 '    writeln!(out, "{DYNARMIC_BOOST_LICENSE}")?;\n']:
+        text = text.replace(line, '')
+    licenses.write_text(text, encoding="utf-8", newline="\n")
     # No alternate JIT packaging modes or JIT source tree in the prepared build.
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
         path = destination / relative

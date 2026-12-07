@@ -61,6 +61,10 @@ impl Cpu {
         self.inner.cpsr()
     }
 
+    pub fn last_instruction_address(&self) -> u32 {
+        self.inner.last_instruction_address()
+    }
+
     pub fn set_cpsr(&mut self, value: u32) {
         self.inner.set_cpsr(value);
     }
