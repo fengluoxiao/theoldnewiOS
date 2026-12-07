@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "A10000000000000000000001"
-               BuildableName = "touchHLE.app"
+               BuildableName = "OldNewiOS.app"
                BlueprintName = "TouchHLEHost"
                ReferencedContainer = "container:TouchHLEHost.xcodeproj">
             </BuildableReference>
@@ -45,7 +45,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000001"
-            BuildableName = "touchHLE.app"
+            BuildableName = "OldNewiOS.app"
             BlueprintName = "TouchHLEHost"
             ReferencedContainer = "container:TouchHLEHost.xcodeproj">
          </BuildableReference>
@@ -62,7 +62,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "A10000000000000000000001"
-            BuildableName = "touchHLE.app"
+            BuildableName = "OldNewiOS.app"
             BlueprintName = "TouchHLEHost"
             ReferencedContainer = "container:TouchHLEHost.xcodeproj">
          </BuildableReference>

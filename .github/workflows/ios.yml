@@ -82,3 +82,24 @@ jobs:
             build/runtime/Cargo.lock
           if-no-files-found: ignore
           retention-days: 14
+
+  runtime-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C link-arg=-latomic
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned runtime dependencies
+        run: |
+          git submodule update --init --depth 1 engine
+          git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build libasound2-dev libpulse-dev libsndio-dev libx11-dev libxext-dev libxcursor-dev libxrandr-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
+          rustup toolchain install stable --profile minimal
+      - name: Check complete framework runtime with the interpreter adapter
+        run: |
+          python3 scripts/prepare.py
+          cargo +stable check --locked --manifest-path build/runtime/Cargo.toml
