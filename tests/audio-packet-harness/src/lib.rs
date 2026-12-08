@@ -136,6 +136,9 @@ fn audiofile_soft_eof_enabled() -> bool {
 #[path = "../../../runtime/src/frameworks/audio_toolbox/audio_file/oldnewios_packets.rs"]
 mod oldnewios_packets;
 
+#[cfg(all(test, target_vendor = "apple"))]
+mod native_oracle;
+
 #[cfg(test)]
 mod tests {
     use super::*;
