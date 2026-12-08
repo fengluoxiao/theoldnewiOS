@@ -1020,7 +1020,7 @@ impl InterpreterCpu {
                 self.regs[15] = next;
                 return Some(CpuState::Normal);
             }
-            if opcode == 0 || (opcode == 5 && u == 0) {
+            if opcode <= 3 || opcode == 5 || (opcode == 4 && u == 1) {
                 if q == 1 && (rd | rm) & 1 != 0 {
                     return None;
                 }
@@ -1030,18 +1030,45 @@ impl InterpreterCpu {
                     if q == 1 { self.get_dreg(rm + 1) } else { 0 },
                 ];
                 let mut output = [0; 2];
+                let previous = [
+                    self.get_dreg(rd),
+                    if q == 1 { self.get_dreg(rd + 1) } else { 0 },
+                ];
                 for lane in 0..64 * count / width {
                     let value = vector_lane(&source, lane, width);
+                    let old = vector_lane(&previous, lane, width);
                     let value = if opcode == 5 {
-                        value << (imm - width)
+                        let shift = imm - width;
+                        let shifted = value << shift;
+                        if u == 1 {
+                            shifted | (old & ((1u64 << shift) - 1))
+                        } else {
+                            shifted
+                        }
+                    } else if opcode == 4 {
+                        let shift = 2 * width - imm;
+                        if shift == width {
+                            old
+                        } else {
+                            (value >> shift) | (old & (lane_mask(width) << (width - shift)))
+                        }
                     } else {
                         let shift = 2 * width - imm;
-                        if u == 0 {
-                            (sign_extend_lane(value, width) >> shift.min(63)) as u64
-                        } else if shift == 64 {
-                            0
+                        let rounding = if opcode & 2 != 0 {
+                            1i128 << (shift - 1)
                         } else {
-                            value >> shift
+                            0
+                        };
+                        let shifted = if u == 0 {
+                            ((i128::from(sign_extend_lane(value, width)) + rounding) >> shift)
+                                as u64
+                        } else {
+                            ((i128::from(value) + rounding) >> shift) as u64
+                        };
+                        if opcode & 1 != 0 {
+                            old.wrapping_add(shifted)
+                        } else {
+                            shifted
                         }
                     };
                     set_vector_lane(&mut output, lane, width, value);

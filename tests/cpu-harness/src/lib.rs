@@ -532,6 +532,54 @@ mod tests {
     }
 
     #[test]
+    fn neon_immediate_shift_accumulate_round_and_insert_match_independent_arm() {
+        let cases: &[(u32, [u64; 2])] = include!("shift_oracle.inc");
+        for &(instruction, expected) in cases {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                context.fpscr = 0x08000000;
+                if thumb {
+                    let encoded =
+                        0xef000000 | ((instruction & 0x01000000) << 4) | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((encoded >> 16) as u16).to_le_bytes(),
+                            (encoded as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                context.extregs[..4]
+                    .copy_from_slice(&[0x9abcdef0, 0x12345678, 0x76543210, 0xfedcba98]);
+                let rn = ((instruction & 15) | ((instruction >> 1) & 16)) as usize;
+                context.extregs[2 * rn..2 * rn + 4]
+                    .copy_from_slice(&[0xfedcba98, 0x80ff7f01, 0xffffffff, 0x80000000]);
+                cpu.swap_context(&mut context);
+                assert!(
+                    matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                    "{instruction:08x}"
+                );
+                cpu.swap_context(&mut context);
+                for (index, value) in expected.into_iter().enumerate() {
+                    let actual = u64::from(context.extregs[2 * index])
+                        | (u64::from(context.extregs[2 * index + 1]) << 32);
+                    assert_eq!(actual, value, "{instruction:08x}, thumb={thumb}, d{index}");
+                }
+                assert_eq!(context.fpscr, 0x08000000);
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn neon_lane_transfers_preserve_unselected_bits_and_write_back() {
         let cases = [
             (0xf4a000ed, 1, 0xaa22334455667788_u64),
