@@ -174,6 +174,9 @@ fn append(
     for (index, value) in output.iter().copied().enumerate() {
         env.mem.write(buffer + index as u32, value);
     }
+    if remaining > 0 {
+        env.mem.write(buffer + output.len() as u32, 0u16);
+    }
     env.mem.write(destination, buffer + output.len() as u32);
     env.mem.write(capacity, remaining);
     length
@@ -232,3 +235,93 @@ pub const DYLIB: HostDylib = HostDylib {
     constant_exports: &[],
     function_exports: &[FUNCTIONS],
 };
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn string(env: &mut Environment, text: &str) -> (MutPtr<u16>, i32) {
+        let units: Vec<_> = text.encode_utf16().collect();
+        let pointer = env.mem.alloc((units.len() as u32 + 1) * 2).cast::<u16>();
+        for (index, unit) in units.iter().copied().chain([0]).enumerate() {
+            env.mem.write(pointer + index as u32, unit);
+        }
+        (pointer, units.len() as i32)
+    }
+    #[test]
+    fn oldnewios_icu_guest_abi_replacement_pointer_capacity_and_status() {
+        let mut env = Environment::new_without_app(
+            Default::default(),
+            crate::image::Image::from_pixel_vec(vec![255; 4], (1, 1)),
+        )
+        .unwrap();
+        let env = &mut env;
+        let status = env.mem.alloc(4).cast::<i32>();
+        env.mem.write(status, 0);
+        let (pattern, length) = string(env, "(a)");
+        let handle = uregex_open(env, pattern.cast(), length, 0, MutPtr::null(), status);
+        assert_ne!(handle, 0);
+        let (text, length) = string(env, "1a2a3");
+        uregex_setText(env, handle, text.cast(), length, status);
+        let (replacement, length) = string(env, "<$1>");
+        let output = env.mem.alloc(128).cast::<u16>();
+        let cursor = env.mem.alloc(4).cast::<MutPtr<u16>>();
+        let capacity = env.mem.alloc(4).cast::<i32>();
+        env.mem.write(cursor, output);
+        env.mem.write(capacity, 64);
+        assert_eq!(uregex_find(env, handle, 0, status), 1);
+        assert_eq!(
+            uregex_appendReplacement(
+                env,
+                handle,
+                replacement.cast(),
+                length,
+                cursor,
+                capacity,
+                status
+            ),
+            4
+        );
+        assert_eq!(env.mem.read(cursor), output + 4);
+        assert_eq!(env.mem.read(capacity), 60);
+        assert_eq!(env.mem.read(output + 4), 0);
+        assert_eq!(uregex_findNext(env, handle, status), 1);
+        uregex_appendReplacement(
+            env,
+            handle,
+            replacement.cast(),
+            length,
+            cursor,
+            capacity,
+            status,
+        );
+        uregex_appendTail(env, handle, cursor, capacity, status);
+        let actual: Vec<u16> = (0..9).map(|index| env.mem.read(output + index)).collect();
+        assert_eq!(String::from_utf16(&actual).unwrap(), "1<a>2<a>3");
+        assert_eq!(env.mem.read(cursor), output + 9);
+        assert_eq!(env.mem.read(capacity), 55);
+        assert_eq!(env.mem.read(output + 9), 0);
+        env.mem.write(status, 5);
+        assert_eq!(uregex_find(env, handle, 0, status), 0);
+        assert_eq!(
+            env.mem.read(status),
+            5,
+            "preexisting ICU failure is preserved"
+        );
+        env.mem.write(status, 0);
+        uregex_close(env, handle);
+        assert_eq!(uregex_groupCount(env, handle, status), 0);
+        assert!(env.mem.read(status) > 0);
+        assert!(env.framework_state.libicucore.expressions.is_empty());
+        for pointer in [
+            pattern.cast(),
+            text.cast(),
+            replacement.cast(),
+            output.cast(),
+            cursor.cast(),
+            capacity.cast(),
+            status.cast(),
+        ] {
+            env.mem.free(pointer);
+        }
+    }
+}
