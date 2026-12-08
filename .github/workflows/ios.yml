@@ -277,6 +277,12 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py glkit-selftest
+      - name: Check filesystem and bundle APIs independently of GLKit
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        id: filesystem
+        continue-on-error: true
+        working-directory: build/native-probes
+        run: python3 -u simulator_probe.py filesystem-selftest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -297,7 +303,7 @@ jobs:
             build/runtime/build/sdl-shared-iphonesimulator
           key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Fail if any native API or app probe failed
-        if: ${{ always() && (steps.glkit.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
+        if: ${{ always() && (steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
         run: exit 1
 
   replayed-native-apps:

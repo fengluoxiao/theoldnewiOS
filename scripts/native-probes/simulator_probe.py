@@ -270,7 +270,8 @@ fn record(tag: &'static str, elapsed: u128) {
 
     if (RUNTIME/'src/fs/oldnewios_io.rs').exists():
         shutil.copy2(ROOT/'fs_error_probe.rs',RUNTIME/'src/oldnewios_ci_fs.rs')
-        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\n')
+        shutil.copy2(ROOT/'bundle_resource_probe.rs',RUNTIME/'src/oldnewios_ci_bundle.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\nmod oldnewios_ci_bundle;\n')
         path=RUNTIME/'src/fs.rs';path.write_text(path.read_text()+'''
 pub(crate) fn ci_remove_backing_file(fs: &Fs, path: &GuestPath) {
     let Some(FsNode::File { location: FileLocation::Path(path), .. }) = fs.lookup_node(path) else { panic!("CI fixture backing file missing") };
@@ -283,7 +284,14 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
 ''')
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_AUDIO_SELFTEST").is_some() { crate::oldnewios_ci_fs::run(env); }'))
+        path.write_text(source.replace(before,before+'''
+                    if std::env::var_os("OLDNEWIOS_AUDIO_SELFTEST").is_some() { crate::oldnewios_ci_fs::run(env); }
+                    if std::env::var_os("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").is_some() {
+                        crate::oldnewios_ci_fs::run(env);
+                        crate::oldnewios_ci_bundle::run(env);
+                        loop { env.sleep(std::time::Duration::from_millis(50)); }
+                    }
+'''))
 
     if (RUNTIME/'src/frameworks/core_media/oldnewios_time.rs').exists():
         shutil.copy2(ROOT/'shared_abi_probe.rs',RUNTIME/'src/oldnewios_ci_shared.rs')
@@ -317,7 +325,6 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'''
                     if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() {
                         crate::oldnewios_ci_glkit::run(env);
-                        crate::oldnewios_ci_fs::run(env);
                         // A synthetic check must not return and free the primary
                         // stack or start guest code. simctl terminates this process.
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
@@ -447,46 +454,57 @@ pub(super) fn ci_observe_operation(env:&mut crate::Environment,queue:id,op:id,ph
 '''
     path.write_text(source)
 
-def glkit_selftest():
-    if not (RUNTIME/'src/oldnewios_ci_glkit.rs').exists():
-        print('GLKit selftest not applicable to this source revision; no test pass claimed.',flush=True)
+def synthetic_selftest(suite):
+    settings={
+        'glkit': ('oldnewios_ci_glkit.rs','OLDNEWIOS_GLKIT_SELFTEST_ONLY',[
+            '[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed']),
+        'filesystem': ('oldnewios_ci_bundle.rs','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY',[
+            '[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed',
+            '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed']),
+    }
+    module,variable,markers=settings[suite]
+    if not (RUNTIME/'src'/module).exists():
+        print(suite,'selftest not applicable to this source revision; no test pass claimed.',flush=True)
         return
-    device=json.loads((REPORTS/'device.json').read_text())['udid']
-    call('xcrun','simctl','boot',device,check=False)
-    call('xcrun','simctl','bootstatus',device,'-b',timeout=300)
-    app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
-    sign_host()
-    call('xcrun','simctl','install',device,str(app))
+    device=prepare_device()
     stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
     documents=data/'Documents';documents.mkdir(exist_ok=True)
-    apps=documents/'touchHLE_apps';apps.mkdir(exist_ok=True)
+    # Each synthetic suite starts with its own clean CI-only resources; a
+    # prior game/suite must not provide files that make a lookup test pass.
+    for relative in ['touchHLE_apps','touchHLE_sandbox']:
+        target=(documents/relative).resolve()
+        assert target.is_relative_to(data)
+        if target.exists():shutil.rmtree(target)
+    apps=documents/'touchHLE_apps';apps.mkdir()
     # Metadata supplies a normal Environment/linked framework catalogue only.
     # The CI-only branch returns before any guest static initializer or entry.
     from materialize_fixture import install
     launch_name=install(ROOT,'FruitNinjaFree2.3.2.ipa',apps)
-    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
-             SIMCTL_CHILD_OLDNEWIOS_GLKIT_SELFTEST_ONLY='1')
-    folder=REPORTS/'synthetic-glkit';folder.mkdir(exist_ok=True)
+    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name)
+    env['SIMCTL_CHILD_'+variable]='1'
+    folder=REPORTS/('synthetic-'+suite);folder.mkdir(exist_ok=True)
+    for name in ['touchhle-host.log','touchHLE_log.txt']:
+        (documents/name).unlink(missing_ok=True)
     remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
-    marker='[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed'
-    directory_marker='[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed'
     log=''
+    started=time.monotonic()
     try:
-        for _ in range(20):
+        for _ in range(120):
             time.sleep(1)
             path=documents/'touchhle-host.log'
             if path.exists():log=path.read_text(errors='replace')
-            if marker in log and directory_marker in log or native_receipt(log,True)['fatal_diagnostic']:break
+            if all(marker in log for marker in markers) or native_receipt(log,True)['fatal_diagnostic']:break
         for name in ['touchhle-host.log','touchHLE_log.txt']:
             path=documents/name
             if path.exists():shutil.copy2(path,folder/name)
         print(log[-16000:],flush=True)
-        assert marker in log,'Synthetic GLKit API test failed; game success was not tested'
-        assert directory_marker in log,'Synthetic directory API test failed; game success was not tested'
-        assert not native_receipt(log,True)['fatal_diagnostic'],'Synthetic GLKit API host failed'
-        (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'passed':True,
+        checks={marker:marker in log for marker in markers}
+        passed=all(checks.values()) and not native_receipt(log,True)['fatal_diagnostic']
+        (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'suite':suite,'passed':passed,
+            'checks':checks,'seconds':time.monotonic()-started,
             'game_execution':False,'core_commit':compiled_commit()},indent=2)+'\n')
+        assert passed,'Synthetic '+suite+' API test failed; game success was not tested'
     finally:
         stop_host()
 
@@ -678,4 +696,5 @@ def run():
         raise SystemExit('Native iOS27 execution regression: inspect each app result, logs and screenshots')
 
 if __name__=='__main__':
-    {'select':select,'instrument':instrument,'glkit-selftest':glkit_selftest,'run':run}[sys.argv[1]]()
+    {'select':select,'instrument':instrument,'glkit-selftest':lambda:synthetic_selftest('glkit'),
+     'filesystem-selftest':lambda:synthetic_selftest('filesystem'),'run':run}[sys.argv[1]]()
