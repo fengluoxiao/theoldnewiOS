@@ -168,6 +168,15 @@ jobs:
           args=(--app "$PROBE_APP")
           if [ "$PROBE_PLAY" = true ]; then args+=(--input-plan tests/fixtures/angry-birds-input.json); fi
           xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py "${args[@]}"
+      - name: Verify UIKit multiple-finger lifecycle
+        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
+        env:
+          SDL_AUDIODRIVER: dummy
+          ALSOFT_DRIVERS: "null"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+        run: |
+          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
+          xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_multitouch_lifecycle -- --nocapture --test-threads=1
       - name: Save native build cache
         if: always() && steps.native-probe.outcome == 'success'
         uses: actions/cache/save@v4

@@ -36,6 +36,8 @@ def prepare():
     )
     shutil.copytree(ROOT / "runtime", destination, dirs_exist_ok=True)
     shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
+    from patch_touch import apply as patch_touch
+    patch_touch(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"
     with view_source.open("a", encoding="utf-8", newline="\n") as f:
         f.write('\nmod oldnewios_trace;\n')
