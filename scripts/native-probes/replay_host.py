@@ -91,10 +91,14 @@ def recover():
     (reports/'device.json').write_text(json.dumps(original,indent=2)+'\n')
     developer=Path(command('xcode-select','-p'))
     simulator=developer/'Applications/Simulator.app'
-    assert simulator.is_dir(),f'Active Xcode has no Simulator.app: {simulator}'
     # CI Xcode installations need not be registered with LaunchServices;
-    # `open -a Simulator` failed even though Xcode's bundled app is present.
-    command('open','-a',str(simulator),'--args','-CurrentDeviceUDID',device)
+    # a stripped image can omit the GUI entirely. The native simctl path is
+    # still usable (the GLKit API test already executed on this image).
+    tools=dict(developer=str(developer),simulator_gui_present=simulator.is_dir(),
+               simctl=command('xcrun','--find','simctl'))
+    (health/'xcode-tools.json').write_text(json.dumps(tools,indent=2)+'\n')
+    if simulator.is_dir():command('open','-a',str(simulator),'--args','-CurrentDeviceUDID',device)
+    else:print('Simulator GUI absent; continue through native CoreSimulator APIs.',flush=True)
     try:command('xcrun','simctl','boot',device,timeout=60,check=False)
     except subprocess.TimeoutExpired as error:
         print('Boot request timed out; retain bootstatus progress:',error,flush=True)
