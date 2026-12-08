@@ -898,10 +898,12 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
-        // Integer VCEQ #0.
-        if u == 1 && insn & 0x00b3_0f90 == 0x00b1_0100 {
+        // VCGT/VCGE/VCEQ/VCLE/VCLT #0, signed integer and F32 forms.
+        let zero_op = (insn >> 7) & 31;
+        if u == 1 && insn & 0x00b3_0810 == 0x00b1_0000 && matches!(zero_op, 0..=4 | 8..=12) {
             let size = (insn >> 18) & 3;
-            if size == 3 || (q == 1 && (rd | rm) & 1 != 0) {
+            let floating = zero_op >= 8;
+            if size == 3 || (floating && size != 2) || (q == 1 && (rd | rm) & 1 != 0) {
                 return None;
             }
             let width = 8 << size;
@@ -912,15 +914,44 @@ impl InterpreterCpu {
             ];
             let mut output = [0; 2];
             for lane in 0..64 * count / width {
+                let raw = vector_lane(&source, lane, width);
+                let operation = zero_op & 7;
+                let matches = if floating {
+                    let bits = raw as u32;
+                    let magnitude = bits & 0x7fffffff;
+                    if magnitude > 0x7f800000 && (operation != 2 || bits & 0x00400000 == 0) {
+                        self.fpscr |= 1; // Invalid comparison (including sNaN).
+                    }
+                    // NEON uses standard FP control: subnormal inputs flush to
+                    // signed zero and accumulate the input-denormal flag.
+                    let value = if magnitude != 0 && magnitude < 0x00800000 {
+                        self.fpscr |= 1 << 7;
+                        f32::from_bits(bits & 0x80000000)
+                    } else {
+                        f32::from_bits(bits)
+                    };
+                    match operation {
+                        0 => value > 0.0,
+                        1 => value >= 0.0,
+                        2 => value == 0.0,
+                        3 => value <= 0.0,
+                        _ => value < 0.0,
+                    }
+                } else {
+                    let value = sign_extend_lane(raw, width);
+                    match operation {
+                        0 => value > 0,
+                        1 => value >= 0,
+                        2 => value == 0,
+                        3 => value <= 0,
+                        _ => value < 0,
+                    }
+                };
                 set_vector_lane(
                     &mut output,
                     lane,
                     width,
-                    if vector_lane(&source, lane, width) == 0 {
-                        lane_mask(width)
-                    } else {
-                        0
-                    },
+                    if matches { lane_mask(width) } else { 0 },
                 );
             }
             self.set_dreg(rd, output[0]);

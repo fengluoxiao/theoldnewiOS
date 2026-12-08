@@ -904,6 +904,137 @@ mod tests {
         }
     }
 
+    fn compare_zero_case(instruction: u32, input: &[u32], expected: &[u32], fpscr_flags: u32) {
+        for thumb in [false, true] {
+            let (mut mem, mut cpu) = arm(&[instruction]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.cpsr = 0xa80f0010;
+            context.fpscr = 0x08000000;
+            context.extregs[..input.len()].copy_from_slice(input);
+            context.extregs[8] = 0xdeadbeef;
+            if thumb {
+                let encoded =
+                    0xef000000 | ((instruction & 0x01000000) << 4) | (instruction & 0x00ffffff);
+                mem.load(
+                    0x1000,
+                    &[
+                        (encoded >> 16) as u8,
+                        (encoded >> 24) as u8,
+                        encoded as u8,
+                        (encoded >> 8) as u8,
+                    ],
+                );
+                context.cpsr |= Cpu::CPSR_THUMB;
+            }
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(
+                &context.extregs[..expected.len()],
+                expected,
+                "{instruction:08x}"
+            );
+            assert_eq!(context.extregs[8], 0xdeadbeef);
+            assert_eq!(context.fpscr, 0x08000000 | fpscr_flags, "{instruction:08x}");
+            assert_eq!(context.regs[15], 0x1004);
+            assert_eq!(
+                context.cpsr,
+                0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn neon_signed_zero_comparisons_cover_widths_predicates_and_aliases() {
+        let all = u32::MAX;
+        for (size, input, masks) in [
+            (
+                0_u32,
+                [0x0100ff80; 4],
+                [
+                    [0xff000000; 4],
+                    [0xffff0000; 4],
+                    [0x00ff0000; 4],
+                    [0x00ffffff; 4],
+                    [0x0000ffff; 4],
+                ],
+            ),
+            (
+                1,
+                [0xffff8000, 0x00010000, 0xffff8000, 0x00010000],
+                [
+                    [0, 0xffff0000, 0, 0xffff0000],
+                    [0, all, 0, all],
+                    [0, 0x0000ffff, 0, 0x0000ffff],
+                    [all, 0x0000ffff, all, 0x0000ffff],
+                    [all, 0, all, 0],
+                ],
+            ),
+            (
+                2,
+                [0x80000000, all, 0, 1],
+                [
+                    [0, 0, 0, all],
+                    [0, 0, all, all],
+                    [0, 0, all, 0],
+                    [all, all, all, 0],
+                    [all, all, 0, 0],
+                ],
+            ),
+        ] {
+            for (operation, expected) in masks.iter().enumerate() {
+                for quad in [false, true] {
+                    let count = if quad { 4 } else { 2 };
+                    let instruction = 0xf3b10000
+                        | (size << 18)
+                        | ((operation as u32) << 7)
+                        | ((quad as u32) << 6);
+                    compare_zero_case(instruction, &input[..count], &expected[..count], 0);
+                }
+            }
+        }
+        // The observed high-register VCLT.S32 q9,q12,#0 encoding.
+        let (mut mem, mut cpu) = arm(&[0xf3f92268]);
+        let mut context = CpuContext::new();
+        context.regs[15] = 0x1000;
+        context.extregs[48..52].copy_from_slice(&[0x80000000, u32::MAX, 0, 1]);
+        cpu.swap_context(&mut context);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        cpu.swap_context(&mut context);
+        assert_eq!(&context.extregs[36..40], &[u32::MAX, u32::MAX, 0, 0]);
+    }
+
+    #[test]
+    fn neon_float_zero_comparisons_match_arm_nan_denormal_and_signed_zero_rules() {
+        // Special-value results and FPSCR flags checked against Unicorn ARM.
+        let all = u32::MAX;
+        for operation in 0..5 {
+            let instruction = 0xf3b90400 | (operation << 7);
+            let masks = [[all, 0], [all, 0], [0, 0], [0, all], [0, all]];
+            compare_zero_case(
+                instruction,
+                &[1.0f32.to_bits(), (-1.0f32).to_bits()],
+                &masks[operation as usize],
+                0,
+            );
+            let zero_masks = if matches!(operation, 1..=3) {
+                [all; 2]
+            } else {
+                [0; 2]
+            };
+            compare_zero_case(instruction, &[0, 0x80000000], &zero_masks, 0);
+            compare_zero_case(instruction, &[1, 0x80000001], &zero_masks, 0x80);
+            compare_zero_case(
+                instruction,
+                &[0x7fc00000; 2],
+                &[0; 2],
+                if operation == 2 { 0 } else { 1 },
+            );
+            compare_zero_case(instruction, &[0x7f800001; 2], &[0; 2], 1);
+        }
+    }
+
     #[test]
     fn arm_multiply_subtract_wraps_and_preserves_flags_and_aliased_inputs() {
         for rd in [0, 1, 2, 6] {
