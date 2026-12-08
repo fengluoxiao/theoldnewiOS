@@ -16,6 +16,7 @@ use crate::mem::{ConstVoidPtr, Mem, Ptr};
 mod arm;
 mod neon_integer;
 mod neon_float;
+mod scalar_saturate;
 mod neon_saturating;
 mod neon_memory;
 mod thumb16;

@@ -95,6 +95,10 @@ impl super::InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        if let Some(state) = self.scalar_saturate(insn, pc, false) {
+            return Some(state);
+        }
+
         // ----- SVC (host-call) fallback: svc #imm (0xefxxxxxx after cond strip) -----
         if (insn & 0x0f00_0000) == 0x0f00_0000 {
             self.regs[15] = pc.wrapping_add(4);
