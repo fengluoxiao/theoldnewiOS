@@ -54,6 +54,10 @@ fn finger_id_for_touch(env: &Environment, touch: id) -> FingerId {
 
 - (id)nextResponder {''')
     recognizers = destination / 'src/frameworks/uikit/ui_gesture_recognizer.rs'
+    replace_once(recognizers,
+        'pub const UIGestureRecognizerStateFailed: UIGestureRecognizerState = 5;',
+        'pub const UIGestureRecognizerStateFailed: UIGestureRecognizerState = 5;\n'
+        'pub const UIGestureRecognizerStateCancelled: UIGestureRecognizerState = 4;')
     with recognizers.open('a', encoding='utf-8', newline='\n') as stream:
         stream.write('''
 pub(super) fn touches_cancelled(env: &mut Environment, view: id) {
