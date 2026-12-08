@@ -112,6 +112,7 @@ mod tests {
         let view: id = msg_class![env; UIView alloc];
         let view: id = msg![env; view initWithFrame:rect];
         () = msg![env; window addSubview:view];
+        let view_refs = env.objc.get_refcount(view);
         () = msg![env; view setMultipleTouchEnabled:true];
         let a = FingerId::Touch(101);
         let b = FingerId::Touch(202);
@@ -169,6 +170,11 @@ mod tests {
         );
         handle_event(env, Event::TouchesUp(HashMap::from([(a, (60.0, 100.0))])));
         release(env, ids[&a]);
+        assert_eq!(
+            env.objc.get_refcount(view),
+            view_refs,
+            "finished touches must release their views"
+        );
         release(env, view);
         release(env, window);
         release(env, pool);

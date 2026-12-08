@@ -2,6 +2,7 @@
 
 
 def apply(destination, replace_once):
+    import re
     touch = destination / 'src/frameworks/uikit/ui_touch.rs'
     with touch.open('a', encoding='utf-8', newline='\n') as stream:
         stream.write('\nmod oldnewios_input;\n')
@@ -21,6 +22,15 @@ def apply(destination, replace_once):
         '            return handle_touches_move(env, HashMap::from([(finger_id, coords)]));',
         '            // A duplicate must not abandon other fingers in the batch.\n'
         '            continue;')
+    # Temporary event sets own their touches and indirectly retain views. They
+    # must be released with the callback pool, rather than surviving every move.
+    source = touch.read_text(encoding='utf-8')
+    pattern = r'    let (touches|all_touches_set): id = msg_class!\[env;\s*NSMutableSet\s*allocWithZone:\(MutVoidPtr::null\(\)\)\];'
+    source, count = re.subn(pattern, lambda match: match.group(0) + '\n    autorelease(env, ' + match.group(1) + ');', source)
+    if count != 5 or source.count('            e.insert(s);') != 3:
+        raise RuntimeError('Unexpected temporary touch set layout')
+    source = source.replace('            e.insert(s);', '            autorelease(env, s);\n            e.insert(s);')
+    touch.write_text(source, encoding='utf-8', newline='\n')
     source = touch.read_text(encoding='utf-8')
     start = source.index('            let stuck: Vec<FingerId> = env')
     end = source.index('\n        if let Entry::Vacant(e) = view_touches.entry(view)', start)
