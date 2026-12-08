@@ -112,7 +112,7 @@ fn delegate(env: &mut Environment, this: id) -> id {
     msg![env; this delegate]
 }
 
-fn notify(env: &mut Environment, this: id, name: &str) {
+fn notify(env: &mut Environment, this: id, name: &'static str) {
     let center: id = msg_class![env; NSNotificationCenter defaultCenter];
     let name = ns_string::get_static_str(env, name);
     () = msg![env; center postNotificationName:name object:this userInfo:nil];
@@ -483,11 +483,13 @@ pub(crate) fn unmark(env: &mut Environment, this: id) {
         .marked = None;
 }
 
+#[derive(Default)]
 struct Position {
     owner: id,
     offset: u32,
 }
 impl HostObject for Position {}
+#[derive(Default)]
 struct TextRange {
     owner: id,
     range: Range<u32>,
