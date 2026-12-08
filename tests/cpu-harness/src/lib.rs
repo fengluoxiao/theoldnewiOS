@@ -905,6 +905,118 @@ mod tests {
     }
 
     #[test]
+    fn legacy_cp15_barriers_preserve_registers_and_reject_other_operations() {
+        for instruction in [0xee074fba_u32, 0xee07af9a, 0xee072f95] {
+            let (mut mem, mut cpu) = arm(&[instruction]);
+            let mut context = CpuContext::new();
+            for i in 0..15 {
+                context.regs[i] = 0xabc00000 + i as u32;
+            }
+            context.regs[15] = 0x1000;
+            context.cpsr = 0xa80f0010;
+            let expected = context.regs[..15].to_vec();
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(&context.regs[..15], expected.as_slice());
+            assert_eq!(context.regs[15], 0x1004);
+            assert_eq!(context.cpsr, 0xa80f0010);
+        }
+        // A CP15 read and a cache-maintenance operation are not barriers.
+        for instruction in [0xee174fba, 0xee074f15] {
+            let (mut mem, mut cpu) = arm(&[instruction]);
+            assert!(matches!(
+                cpu.run_or_step(&mut mem, None),
+                CpuState::Error(CpuError::UndefinedInstruction)
+            ));
+        }
+    }
+
+    #[test]
+    fn packed_halfwords_cover_arm_thumb_shifts_and_source_aliases() {
+        for (top_bottom, shift, expected) in [
+            (false, 0, 0x89ab5678_u32),
+            (false, 16, 0xcdef5678),
+            (false, 31, 0x80005678),
+            (true, 0, 0x1234ffff),
+            (true, 1, 0x1234e6f7),
+            (true, 16, 0x123489ab),
+            (true, 31, 0x1234ffff),
+        ] {
+            for thumb in [false, true] {
+                for rd in 0..3 {
+                    let instruction = if thumb {
+                        0xeac00001
+                            | ((shift >> 2) << 12)
+                            | ((shift & 3) << 6)
+                            | ((top_bottom as u32) << 5)
+                            | (rd << 8)
+                    } else {
+                        0xe6800011 | (shift << 7) | ((top_bottom as u32) << 6) | (rd << 12)
+                    };
+                    let (mut mem, mut cpu) = arm(&[instruction]);
+                    let mut context = CpuContext::new();
+                    context.regs[..3].copy_from_slice(&[0x12345678, 0x89abcdef, 0xdeadbeef]);
+                    context.regs[15] = 0x1000;
+                    context.cpsr = 0xa80f0010;
+                    if thumb {
+                        mem.load(
+                            0x1000,
+                            &[
+                                (instruction >> 16) as u8,
+                                (instruction >> 24) as u8,
+                                instruction as u8,
+                                (instruction >> 8) as u8,
+                            ],
+                        );
+                        context.cpsr |= Cpu::CPSR_THUMB;
+                    }
+                    cpu.swap_context(&mut context);
+                    assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                    cpu.swap_context(&mut context);
+                    assert_eq!(context.regs[rd as usize], expected);
+                    assert_eq!(context.regs[15], 0x1004);
+                    assert_eq!(
+                        context.cpsr,
+                        0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vector_conversion_is_not_intercepted_by_high_narrow_decoder() {
+        for thumb in [false, true] {
+            // VCVT.F32.S32 d8,d16, with the same low opcode as VSUBHN.
+            let instruction = if thumb { 0xffbb8620_u32 } else { 0xf3bb8620 };
+            let (mut mem, mut cpu) = arm(&[instruction]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.extregs[32..34].copy_from_slice(&[42, (-17i32) as u32]);
+            if thumb {
+                mem.load(
+                    0x1000,
+                    &[
+                        (instruction >> 16) as u8,
+                        (instruction >> 24) as u8,
+                        instruction as u8,
+                        (instruction >> 8) as u8,
+                    ],
+                );
+                context.cpsr |= Cpu::CPSR_THUMB;
+            }
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(
+                &context.extregs[16..18],
+                &[42.0f32.to_bits(), (-17.0f32).to_bits()]
+            );
+        }
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();

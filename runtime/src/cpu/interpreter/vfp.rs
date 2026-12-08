@@ -934,9 +934,11 @@ impl InterpreterCpu {
         // VADDHN/VSUBHN and their rounding variants narrow Q sources into D.
         // U selects rounding here. Arithmetic wraps at the source width before
         // extracting the high half; capture both sources before an aliased write.
-        if matches!(insn & 0x0080_0f50, 0x0080_0400 | 0x0080_0600) {
+        // size=3 belongs to the two-register miscellaneous space (e.g. VCVT),
+        // rather than being an invalid high-narrow instruction to reject here.
+        if matches!(insn & 0x0080_0f50, 0x0080_0400 | 0x0080_0600) && (insn >> 20) & 3 != 3 {
             let size = (insn >> 20) & 3;
-            if size == 3 || (rn | rm) & 1 != 0 {
+            if (rn | rm) & 1 != 0 {
                 return None;
             }
             let width = 8 << size;

@@ -687,6 +687,28 @@ impl InterpreterCpu {
     //  Also reached for the shifted-reg DP encodings (A6.3.11).
     // ===================================================================
     fn t32_dp_shifted_reg(&mut self, insn: u32, pc: u32) -> Option<CpuState> {
+        // PKHBT/PKHTB share this encoding group but do not update flags.
+        // Recognize their fixed bits before the general shifted ALU decoder.
+        if insn & 0xfff0_8010 == 0xeac0_0000 {
+            let rn = ((insn >> 16) & 15) as usize;
+            let rd = ((insn >> 8) & 15) as usize;
+            let rm = (insn & 15) as usize;
+            if matches!(rn, 13 | 15) || matches!(rd, 13 | 15) || matches!(rm, 13 | 15) {
+                return None;
+            }
+            let shift = ((insn >> 10) & 28) | ((insn >> 6) & 3);
+            let top_bottom = insn & 0x20 != 0;
+            let shifted = if top_bottom {
+                Self::asr_c(self.regs[rm], if shift == 0 { 32 } else { shift }).0
+            } else {
+                self.regs[rm] << shift
+            };
+            let mask = if top_bottom { 0xffff0000 } else { 0x0000ffff };
+            self.regs[rd] = (self.regs[rn] & mask) | (shifted & !mask);
+            self.regs[15] = pc.wrapping_add(4);
+            return Some(CpuState::Normal);
+        }
+
         let op4 = (insn >> 21) & 0xf;
         let s = (insn >> 20) & 1 != 0;
         let rn = ((insn >> 16) & 0xf) as usize;

@@ -246,6 +246,16 @@ impl super::InterpreterCpu {
             return Some(self.exec_ldm_stm(insn, pc, mem));
         }
 
+        // ARMv6 CP15 encodings of DMB, DSB and ISB used by user-space atomic
+        // libraries. Guest execution is serial, with no translated code cache;
+        // preserve ordering of host accesses without pretending other CP15
+        // register operations are supported. Rt's value is ignored by barriers.
+        if matches!(insn & 0x0fff_0fff, 0x0e07_0fba | 0x0e07_0f9a | 0x0e07_0f95) {
+            std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+            self.regs[15] = pc.wrapping_add(4);
+            return Some(CpuState::Normal);
+        }
+
         // ----- Coprocessor / VFP (cond 11xx): VLDM/VSTM/VLDR/VSTR/VFP -----
         if (insn & 0x0c00_0000) == 0x0c00_0000 {
             return self.exec_vfp(insn, pc, mem);
@@ -799,6 +809,27 @@ impl super::InterpreterCpu {
 
     /// Media instructions: signed/unsigned extends, extend-and-add, bitfields, REV.
     fn exec_media(&mut self, insn: u32, pc: u32) -> Option<CpuState> {
+        // PKHBT/PKHTB: pack one halfword from Rn and one from shifted Rm.
+        if insn & 0x0ff0_0030 == 0x0680_0010 {
+            let rn = ((insn >> 16) & 15) as usize;
+            let rd = ((insn >> 12) & 15) as usize;
+            let rm = (insn & 15) as usize;
+            if rn == 15 || rd == 15 || rm == 15 {
+                return None;
+            }
+            let shift = (insn >> 7) & 31;
+            let top_bottom = insn & 0x40 != 0;
+            let shifted = if top_bottom {
+                Self::asr_c(self.regs[rm], if shift == 0 { 32 } else { shift }).0
+            } else {
+                self.regs[rm] << shift
+            };
+            let mask = if top_bottom { 0xffff0000 } else { 0x0000ffff };
+            self.regs[rd] = (self.regs[rn] & mask) | (shifted & !mask);
+            self.regs[15] = pc.wrapping_add(4);
+            return Some(CpuState::Normal);
+        }
+
         // ARMv6 extends: rotate Rm by a byte multiple, extend byte/halfword,
         // then add Rn. Rn == 15 selects the alias without addition.
         // The *B16 forms operate on two independent halfword lanes.
