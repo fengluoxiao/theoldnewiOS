@@ -321,8 +321,11 @@ impl super::InterpreterCpu {
         // PLD / PLI / barriers (DMB/DSB/ISB) / CLREX / NOP-ish: treat as no-op.
         // DMB: 1111 0101 0111 1111 1111 0000 0101 xxxx
         // DSB: ... 0100 xxxx ; ISB: ... 0110 xxxx ; CLREX: ... 0001 1111
-        if (insn & 0xfff0_0000) == 0xf550_0000 {
-            // PLD (immediate/literal) — hint, no-op.
+        if (insn & 0xff70_f000) == 0xf550_f000
+            || (insn & 0xff70_f010) == 0xf750_f000
+        {
+            // PLD immediate/literal/register, both offset signs. This hint
+            // must not dereference the address or change architectural state.
             self.regs[15] = pc.wrapping_add(4);
             return Some(CpuState::Normal);
         }
@@ -919,20 +922,19 @@ impl super::InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
-        // REV: cond 0110 1011 1111 Rd 1111 0011 Rm  (op 0x6B, bits 11..4 == 0xF3)
-        if (insn & 0x0fff_0ff0) == 0x06bf_0f30 {
+        // Complete A32 REV/REV16/RBIT/REVSH family, including source aliases.
+        let reverse = insn & 0x0fff_0ff0;
+        if matches!(reverse, 0x06bf_0f30 | 0x06bf_0fb0 | 0x06ff_0f30 | 0x06ff_0fb0) {
             let rd = ((insn >> 12) & 0xf) as usize;
             let rm = (insn & 0xf) as usize;
-            self.regs[rd] = self.get_reg(rm).swap_bytes();
-            self.regs[15] = pc.wrapping_add(4);
-            return Some(CpuState::Normal);
-        }
-        // REV16: 0110 1011 1111 Rd 1111 1011 Rm
-        if (insn & 0x0fff_0ff0) == 0x06bf_0fb0 {
-            let rd = ((insn >> 12) & 0xf) as usize;
-            let rm = (insn & 0xf) as usize;
+            if rd == 15 || rm == 15 { return None; }
             let v = self.get_reg(rm);
-            self.regs[rd] = ((v & 0x00ff_00ff) << 8) | ((v >> 8) & 0x00ff_00ff);
+            self.regs[rd] = match reverse {
+                0x06bf_0f30 => v.swap_bytes(),
+                0x06bf_0fb0 => ((v & 0x00ff_00ff) << 8) | ((v >> 8) & 0x00ff_00ff),
+                0x06ff_0f30 => v.reverse_bits(),
+                _ => (v as u16).swap_bytes() as i16 as i32 as u32,
+            };
             self.regs[15] = pc.wrapping_add(4);
             return Some(CpuState::Normal);
         }

@@ -272,6 +272,8 @@ pub fn rust_type(name: &str) -> Option<String> {
         "UIEdgeInsets" => "ffff",
         "NSRange" => "II",
         "CFRange" => "ii",
+        "CMTime" => "qiIq",
+        "CMTimeRange" => "{CMTime=qiIq}{CMTime=qiIq}",
         _ => return None,
     };
     Some(format!("{{{}={shape}}}", name.rsplit("::").next()?))

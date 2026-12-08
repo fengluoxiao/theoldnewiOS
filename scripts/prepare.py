@@ -54,6 +54,10 @@ def prepare():
     patch_invocation(destination, replace_once)
     from patch_audio_timeline import apply as patch_audio_timeline
     patch_audio_timeline(destination, replace_once)
+    from patch_encoding import apply as patch_encoding
+    patch_encoding(destination, replace_once)
+    from patch_media_time import apply as patch_media_time
+    patch_media_time(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"
     with view_source.open("a", encoding="utf-8", newline="\n") as f:
         f.write('\nmod oldnewios_trace;\n')

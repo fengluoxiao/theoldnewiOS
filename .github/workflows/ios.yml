@@ -85,6 +85,10 @@ jobs:
         run: cargo +stable test --manifest-path tests/apple-image-harness/Cargo.toml --locked
       - name: Test the modern Apple ICU engine
         run: cargo +stable test --manifest-path tests/native-icu-harness/Cargo.toml --locked
+      - name: Test native CoreFoundation charset tables and ARM32 bounds
+        run: cargo +stable test --manifest-path tests/apple-encoding-harness/Cargo.toml --locked
+      - name: Test native CoreMedia rational time and range operations
+        run: cargo +stable test --manifest-path tests/apple-time-harness/Cargo.toml --locked
       - name: Build and validate unsigned IPA
         run: |
           set -euo pipefail

@@ -54,6 +54,36 @@ impl InterpreterCpu {
             }
             output_registers = 2;
         } else if insn & 0x0080_0050 == 0x0080_0040
+            && matches!(op, 2 | 6 | 10)
+            && matches!(size, 1 | 2)
+        {
+            // Widening VMULL/VMLAL/VMLSL by a scalar lane. U is signedness;
+            // unlike same-width scalar multiply, bit6 does not select D/Q.
+            if rd & 1 != 0 { return None; }
+            let width = 8 << size;
+            let (scalar_reg, scalar_lane) = if size == 1 {
+                ((insn & 7) as usize, (((insn >> 5) & 1) << 1) | ((insn >> 3) & 1))
+            } else {
+                ((insn & 15) as usize, (insn >> 5) & 1)
+            };
+            let scalar = vector_lane(&[self.get_dreg(scalar_reg), 0], scalar_lane, width);
+            let scalar = if u == 0 { i128::from(sign_extend_lane(scalar, width)) } else { i128::from(scalar) };
+            // Snapshot all operands before writing any destination lane.
+            let source = [self.get_dreg(rn), 0];
+            let old = [self.get_dreg(rd), self.get_dreg(rd + 1)];
+            for lane in 0..64 / width {
+                let value = vector_lane(&source, lane, width);
+                let value = if u == 0 { i128::from(sign_extend_lane(value, width)) } else { i128::from(value) };
+                let product = (value * scalar) as u64;
+                let value = match op {
+                    2 => vector_lane(&old, lane, width * 2).wrapping_add(product),
+                    6 => vector_lane(&old, lane, width * 2).wrapping_sub(product),
+                    _ => product,
+                };
+                set_vector_lane(&mut output, lane, width * 2, value);
+            }
+            output_registers = 2;
+        } else if insn & 0x0080_0050 == 0x0080_0040
             && matches!(op, 0 | 4 | 8)
             && matches!(size, 1 | 2)
         {
