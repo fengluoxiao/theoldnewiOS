@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-//! Adapt the bundled pre-AAPCS libstdc++ constructors to the ARM C++ ABI.
+//! Adapt the return convention of the pinned Apple libstdc++ constructors.
 //! Modern callers chain operations using the constructor's returned `this`.
 //! Preserve real construction and ownership; only adapt its return convention.
 #![allow(non_snake_case)]
