@@ -318,7 +318,7 @@ jobs:
       contents: read
       actions: read
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
       OLDNEWIOS_PROBE_SELECTION: compatibility-batch

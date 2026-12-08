@@ -35,7 +35,7 @@
       ]
     },
     {
-      "seconds": 128,
+      "seconds": 150,
       "kind": "click",
       "start": [
         0.86,
@@ -43,7 +43,7 @@
       ]
     },
     {
-      "seconds": 138,
+      "seconds": 180,
       "kind": "click",
       "start": [
         0.05,
@@ -51,7 +51,7 @@
       ]
     },
     {
-      "seconds": 150,
+      "seconds": 210,
       "kind": "click",
       "start": [
         0.978,
@@ -59,7 +59,7 @@
       ]
     },
     {
-      "seconds": 158,
+      "seconds": 240,
       "kind": "click",
       "start": [
         0.86,
@@ -67,7 +67,7 @@
       ]
     },
     {
-      "seconds": 168,
+      "seconds": 270,
       "kind": "click",
       "start": [
         0.05,
