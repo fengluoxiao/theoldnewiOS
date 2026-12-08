@@ -78,6 +78,25 @@ def prepare():
 
 ''' + text[b:]
     environment.write_text(text, encoding="utf-8", newline="\n")
+    # Assertions are noreturn guest failures. The inherited port logs and
+    # returns, continuing with invalid state (and even falling into literals).
+    # Unwind to the existing iOS FFI catcher instead of looping or killing it.
+    stdlib = destination / "src/libc/stdlib.rs"
+    text = stdlib.read_text(encoding="utf-8")
+    for name in ("__assert_rtn", "__assert", "__assert_fail"):
+        start = text.index(f"fn {name}(")
+        end = text.index("\n}", start) + 2
+        block = text[start:end]
+        if block.count("    log!(") != 1:
+            raise RuntimeError(f"Unexpected assertion implementation: {name}")
+        text = text[:start] + block.replace("    log!(", "    panic!(", 1) + text[end:]
+    start = text.index("fn abort(")
+    end = text.index("\n}", start) + 2
+    block = text[start:end]
+    if block.count("std::process::exit(1);") != 1:
+        raise RuntimeError("Unexpected abort implementation")
+    text = text[:start] + block.replace("std::process::exit(1);", 'panic!("Guest called abort()");') + text[end:]
+    stdlib.write_text(text, encoding="utf-8", newline="\n")
     licenses = destination / "src/licenses.rs"
     text = licenses.read_text(encoding="utf-8")
     text = text.replace(

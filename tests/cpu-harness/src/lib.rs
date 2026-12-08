@@ -207,26 +207,49 @@ mod tests {
 
     #[test]
     fn vmov_core_single_covers_odd_registers_without_aliasing_high_doubles() {
-        for sn in 0..32 {
-            // VMOV Sn,r0; VMOV r1,Sn. Bit 7 is the low register-number bit.
-            let fields = ((sn / 2) << 16) | ((sn % 2) << 7);
-            let (mut mem, mut cpu) = arm(&[
-                0xee000a10 | fields,
-                0xee101a10 | fields,
-                0xef000006,
-            ]);
-            let mut context = CpuContext::new();
-            context.regs[15] = 0x1000;
-            context.regs[0] = 0x41234567;
-            context.cpsr = Cpu::CPSR_USER_MODE;
-            context.extregs.fill(0xdeadbeef);
-            cpu.swap_context(&mut context);
-            let mut budget = 10;
-            assert!(matches!(cpu.run_or_step(&mut mem, Some(&mut budget)), CpuState::Svc(6)));
-            assert_eq!(cpu.regs()[1], 0x41234567, "s{sn} readback");
-            cpu.swap_context(&mut context);
-            for (index, &value) in context.extregs.iter().enumerate() {
-                assert_eq!(value, if index == sn as usize { 0x41234567 } else { 0xdeadbeef }, "s{sn}, word {index}");
+        for thumb in [false, true] {
+            for sn in 0..32 {
+                // VMOV Sn,r0; VMOV r1,Sn. Bit 7 is the low register-number bit.
+                let fields = ((sn / 2) << 16) | ((sn % 2) << 7);
+                let (mut mem, mut cpu) =
+                    arm(&[0xee000a10 | fields, 0xee101a10 | fields, 0xef000006]);
+                if thumb {
+                    let bytes: Vec<u8> = [0xee000a10_u32 | fields, 0xee101a10 | fields]
+                        .iter()
+                        .flat_map(|word| {
+                            ((word >> 16) as u16)
+                                .to_le_bytes()
+                                .into_iter()
+                                .chain((*word as u16).to_le_bytes())
+                        })
+                        .chain([0x06, 0xdf])
+                        .collect();
+                    mem.load(0x1000, &bytes);
+                }
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.regs[0] = 0x41234567;
+                context.cpsr = Cpu::CPSR_USER_MODE | if thumb { Cpu::CPSR_THUMB } else { 0 };
+                context.extregs.fill(0xdeadbeef);
+                cpu.swap_context(&mut context);
+                let mut budget = 10;
+                assert!(matches!(
+                    cpu.run_or_step(&mut mem, Some(&mut budget)),
+                    CpuState::Svc(6)
+                ));
+                assert_eq!(cpu.regs()[1], 0x41234567, "s{sn} readback");
+                cpu.swap_context(&mut context);
+                for (index, &value) in context.extregs.iter().enumerate() {
+                    assert_eq!(
+                        value,
+                        if index == sn as usize {
+                            0x41234567
+                        } else {
+                            0xdeadbeef
+                        },
+                        "s{sn}, word {index}"
+                    );
+                }
             }
         }
     }

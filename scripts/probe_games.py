@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture actual ARM32 guest execution under Xvfb; not a compatibility claim."""
+"""Check startup of two pinned guests under Xvfb, retaining logs and frames."""
 from pathlib import Path
 import hashlib
 import json
@@ -62,16 +62,26 @@ def probe(filename, digest):
     core_log = RUNTIME / "touchHLE_log.txt"
     if core_log.exists():
         (folder / "runtime.log").write_bytes(core_log.read_bytes())
+    console = (folder / "console.log").read_text(errors="replace")
+    first_frame = "[EAGLContext presentRenderbuffer:] first call" in console
+    render_loop = "frame 60 reached" in console
+    fatal = any(marker in console for marker in (
+        "Assertion failed:", "Guest execution stopped", "panicked at", "[INTERP-UNIMPL]"))
+    passed = first_frame and render_loop and not fatal and exited is None
     result = {"app": filename, "sha256": digest, "natural_exit": exited,
+              "first_guest_frame": first_frame, "render_loop_reached_60": render_loop,
+              "fatal_diagnostic": fatal, "startup_passed": passed,
               "snapshots": snapshots, "capture_seconds": time.monotonic() - started}
     (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     # The original apps remain downloadable from their source, not in CI logs.
     ipa.unlink()
     print(json.dumps(result), flush=True)
-    print((folder / "console.log").read_text(errors="replace")[-18000:], flush=True)
+    print(console[-18000:], flush=True)
+    return passed
 
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    for case in CASES:
-        probe(*case)
+    results = [probe(*case) for case in CASES]
+    if not all(results):
+        raise SystemExit("Guest startup regression: inspect the captured logs and screenshots")
