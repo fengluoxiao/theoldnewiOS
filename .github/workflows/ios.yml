@@ -16,6 +16,10 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
@@ -31,6 +35,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked
       - name: Check interpreter-only source configuration
         run: python3 scripts/check_nojit.py
+      - name: Test toolchain detection and error propagation
+        run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
     needs: [interpreter-tests, runtime-check]
@@ -48,9 +54,8 @@ jobs:
           git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
       - name: Confirm Xcode 27
         run: |
-          xcodebuild -version
+          bash scripts/xcode-version.sh
           xcrun --sdk iphoneos --show-sdk-version
-          xcodebuild -version | head -n 1 | grep -E '^Xcode 27\.'
       - name: Install build tools
         run: |
           brew list cmake >/dev/null 2>&1 || brew install cmake
@@ -59,7 +64,11 @@ jobs:
           rustup default stable
           rustup target add aarch64-apple-ios
       - name: Build and validate unsigned IPA
-        run: bash scripts/build-ios.sh iphoneos 2>&1 | tee build-iphoneos.log
+        run: |
+          set -euo pipefail
+          bash scripts/build-ios.sh iphoneos 2>&1 | tee build-iphoneos.log
+          test -s dist/OldNewiOS-unsigned.ipa
+          test -s dist/OldNewiOS-unsigned.ipa.sha256
       - name: Build optional simulator package
         if: github.event_name == 'workflow_dispatch' && inputs.build_simulator
         run: |

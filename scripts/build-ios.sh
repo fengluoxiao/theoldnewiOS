@@ -7,11 +7,7 @@ case "$SDK" in
     iphoneos|iphonesimulator) ;;
     *) echo "Usage: $0 [iphoneos|iphonesimulator]" >&2; exit 2 ;;
 esac
-XCODE_VERSION=$(xcodebuild -version | head -n 1)
-if [[ ! "$XCODE_VERSION" =~ ^Xcode\ 27\. ]]; then
-    echo "Xcode 27 is required; selected toolchain is: $XCODE_VERSION" >&2
-    exit 1
-fi
+XCODE_VERSION=$(bash "$ROOT/scripts/xcode-version.sh")
 SDK_VERSION=$(xcrun --sdk "$SDK" --show-sdk-version)
 if [[ ! "$SDK_VERSION" =~ ^27\. ]]; then
     echo "Expected iOS 27 SDK, found $SDK_VERSION" >&2
