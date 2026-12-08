@@ -487,7 +487,7 @@ impl InterpreterCpu {
         }
 
         // VMSR/VMRS: bits[27:21]==1110_111, L selects R/W, special reg in bits[19:16].
-        if (insn >> 21) & 0b111 == 0b111 {
+        if insn & 0x0fe0_0fff == 0x0ee0_0a10 {
             let sysreg = (insn >> 16) & 0xf;
             if sysreg == 0b0001 {
                 // FPSCR
@@ -529,36 +529,40 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
-        // VMOV.32 core ↔ scalar lane: VMOV Dn[x], Rt / VMOV Rt, Dn[x]. The 32-bit
-        // form has bits[22,5]==0 and selects lane = bit21.
-        // Encoding: 1110 0 opc1 L Vn Rt 1011 N opc2 1 0000, opc1=0xx with bit23..
-        {
+        // VMOV between an ARM register and one 8/16/32-bit vector element.
+        // U selects sign/zero extension for byte and halfword reads. These
+        // encodings overlap the opc1 of system transfers, but use cp11.
+        if insn & 0x0f00_0f1f == 0x0e00_0b10 {
             let dn = (((insn >> 7) & 1) << 4 | ((insn >> 16) & 0xf)) as usize; // (N:Vn)
-            let lane = ((insn >> 21) & 1) as usize; // 32-bit form lane index
-                                                    // 32-bit variant: bits[23]==0, bits[6:5]==00, bits[22]==0.
-            if (insn >> 23) & 1 == 0 && (insn >> 5) & 0b11 == 0 && (insn >> 22) & 1 == 0 {
-                if l == 1 {
-                    // VMOV Rt, Dn[lane]
-                    let d = self.get_dreg(dn);
-                    self.regs[rt] = if lane == 0 {
-                        d as u32
-                    } else {
-                        (d >> 32) as u32
-                    };
-                } else {
-                    // VMOV Dn[lane], Rt
-                    let d = self.get_dreg(dn);
-                    let v = self.get_reg(rt) as u64;
-                    let nd = if lane == 0 {
-                        (d & 0xffff_ffff_0000_0000) | v
-                    } else {
-                        (d & 0x0000_0000_ffff_ffff) | (v << 32)
-                    };
-                    self.set_dreg(dn, nd);
-                }
-                self.regs[15] = next;
-                return Some(CpuState::Normal);
+            let unsigned = (insn >> 23) & 1 != 0;
+            let (width, lane) = if insn & (1 << 22) != 0 {
+                (8, (((insn >> 21) & 1) << 2) | ((insn >> 5) & 3))
+            } else if insn & (1 << 5) != 0 {
+                (16, (((insn >> 21) & 1) << 1) | ((insn >> 6) & 1))
+            } else if insn & (1 << 6) == 0 && !unsigned {
+                (32, (insn >> 21) & 1)
+            } else {
+                return None;
+            };
+            if rt == 15 || (l == 0 && unsigned) {
+                return None;
             }
+            let shift = width * lane;
+            let mask = (1u64 << width) - 1;
+            let d = self.get_dreg(dn);
+            if l == 1 {
+                let value = ((d >> shift) & mask) as u32;
+                self.regs[rt] = if unsigned || width == 32 {
+                    value
+                } else {
+                    ((value << (32 - width)) as i32 >> (32 - width)) as u32
+                };
+            } else {
+                let value = u64::from(self.get_reg(rt)) & mask;
+                self.set_dreg(dn, (d & !(mask << shift)) | (value << shift));
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
         }
         None
     }

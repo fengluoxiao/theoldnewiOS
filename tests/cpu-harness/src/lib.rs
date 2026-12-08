@@ -255,6 +255,93 @@ mod tests {
     }
 
     #[test]
+    fn vmov_vector_elements_cover_signed_reads_and_preserving_lane_writes() {
+        for thumb in [false, true] {
+            for dn in [0u32, 15, 16, 24, 31] {
+                for width in [8u32, 16, 32] {
+                    for lane in 0..64 / width {
+                        for unsigned in [false, true] {
+                            if unsigned && width == 32 {
+                                continue;
+                            }
+                            for read in [false, true] {
+                                if !read && unsigned {
+                                    continue;
+                                }
+                                let fields = ((dn & 15) << 16) | ((dn >> 4) << 7);
+                                let element = match width {
+                                    8 => (1 << 22) | ((lane >> 2) << 21) | ((lane & 3) << 5),
+                                    16 => ((lane >> 1) << 21) | ((lane & 1) << 6) | (1 << 5),
+                                    _ => lane << 21,
+                                };
+                                let instruction = 0xee00_0b10
+                                    | fields
+                                    | element
+                                    | (u32::from(unsigned) << 23)
+                                    | (u32::from(read) << 20);
+                                let (mut mem, mut cpu) = arm(&[instruction, 0xef00_0006]);
+                                if thumb {
+                                    let mut bytes =
+                                        ((instruction >> 16) as u16).to_le_bytes().to_vec();
+                                    bytes.extend_from_slice(&(instruction as u16).to_le_bytes());
+                                    bytes.extend_from_slice(&[6, 0xdf]);
+                                    mem.load(0x1000, &bytes);
+                                }
+                                let seed = 0x80ff_7f01_fedc_ba98u64;
+                                let core = 0xcdef_9182u32;
+                                let mut context = CpuContext::new();
+                                context.regs[15] = 0x1000;
+                                context.regs[0] = core;
+                                context.cpsr =
+                                    Cpu::CPSR_USER_MODE | if thumb { Cpu::CPSR_THUMB } else { 0 };
+                                context.extregs.fill(0x1234_5678);
+                                context.extregs[2 * dn as usize] = seed as u32;
+                                context.extregs[2 * dn as usize + 1] = (seed >> 32) as u32;
+                                cpu.swap_context(&mut context);
+                                let mut budget = 10;
+                                assert!(
+                                    matches!(
+                                        cpu.run_or_step(&mut mem, Some(&mut budget)),
+                                        CpuState::Svc(6)
+                                    ),
+                                    "instruction {instruction:08x}, thumb={thumb}"
+                                );
+                                cpu.swap_context(&mut context);
+                                let mask = (1u64 << width) - 1;
+                                let extracted = ((seed >> (lane * width)) & mask) as u32;
+                                let expected_core = if !read {
+                                    core
+                                } else if unsigned || width == 32 {
+                                    extracted
+                                } else {
+                                    ((extracted << (32 - width)) as i32 >> (32 - width)) as u32
+                                };
+                                assert_eq!(context.regs[0], expected_core, "{instruction:08x}");
+                                let expected_d = if read {
+                                    seed
+                                } else {
+                                    (seed & !(mask << (width * lane)))
+                                        | ((u64::from(core) & mask) << (width * lane))
+                                };
+                                for (i, actual) in context.extregs.iter().copied().enumerate() {
+                                    let expected = if i == 2 * dn as usize {
+                                        expected_d as u32
+                                    } else if i == 2 * dn as usize + 1 {
+                                        (expected_d >> 32) as u32
+                                    } else {
+                                        0x1234_5678
+                                    };
+                                    assert_eq!(actual, expected, "{instruction:08x}, word {i}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn arm_extend_add_handles_rotation_sign_and_independent_lanes() {
         // SXTAB, SXTAH, UXTAB, UXTAH, SXTAB16, UXTAB16 and no-add aliases.
         let cases = [
