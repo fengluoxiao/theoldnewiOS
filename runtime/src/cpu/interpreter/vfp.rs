@@ -665,6 +665,39 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        // Integer VABS/VNEG. These wrap (including the signed minimum), unlike
+        // their saturating VQABS/VQNEG counterparts. Read the complete source
+        // before writing so in-place and overlapping D/Q operands are safe.
+        if u == 1 && insn & 0x00b3_0f10 == 0x00b1_0300 {
+            let size = (insn >> 18) & 3;
+            if size == 3 || (q == 1 && (rd | rm) & 1 != 0) {
+                return None;
+            }
+            let width = 8 << size;
+            let count = if q == 1 { 2 } else { 1 };
+            let source = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            let negate = insn & 0x80 != 0;
+            for lane in 0..64 * count / width {
+                let value = sign_extend_lane(vector_lane(&source, lane, width), width);
+                let result = if negate || value < 0 {
+                    value.wrapping_neg()
+                } else {
+                    value
+                };
+                set_vector_lane(&mut output, lane, width, result as u64);
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // Integer VCEQ #0.
         if u == 1 && insn & 0x00b3_0f90 == 0x00b1_0100 {
             let size = (insn >> 18) & 3;

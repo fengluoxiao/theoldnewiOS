@@ -559,6 +559,56 @@ mod tests {
     }
 
     #[test]
+    fn neon_integer_abs_neg_wrap_at_signed_minimum() {
+        for (instruction, input, expected) in [
+            (0xf3b10380_u32, 0x807fff01_u32, 0x808101ff_u32),
+            (0xf3b10300, 0x807fff01, 0x807f0101),
+            (0xf3b50380, 0x8000ffff, 0x80000001),
+            (0xf3b50300, 0x8000ffff, 0x80000001),
+            (0xf3b90380, 0x80000000, 0x80000000),
+            (0xf3b90300, 0xffffffff, 1),
+            // Actual high-Q in-place encoding from the CRC table initializer.
+            (0xf3f983e8, 1, 0xffffffff),
+        ] {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                if thumb {
+                    let encoded =
+                        0xef000000 | ((instruction & 0x01000000) << 4) | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            (encoded >> 16) as u8,
+                            (encoded >> 24) as u8,
+                            encoded as u8,
+                            (encoded >> 8) as u8,
+                        ],
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                let start = if instruction == 0xf3f983e8 { 48 } else { 0 };
+                let count = if start == 48 { 4 } else { 2 };
+                context.extregs[start..start + count].fill(input);
+                context.extregs[60] = 0xdeadbeef;
+                cpu.swap_context(&mut context);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.swap_context(&mut context);
+                assert!(context.extregs[start..start + count]
+                    .iter()
+                    .all(|&value| value == expected));
+                assert_eq!(context.extregs[60], 0xdeadbeef);
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();
