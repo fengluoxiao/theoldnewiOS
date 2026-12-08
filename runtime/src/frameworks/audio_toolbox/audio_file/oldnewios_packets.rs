@@ -117,7 +117,9 @@ pub(super) fn read(
     if !num_bytes.is_null() {
         env.mem.write(num_bytes, result.data.len() as u32);
     }
-    if result.eof && (bounded || !audiofile_soft_eof_enabled()) {
+    // iOS 27 AudioToolbox returns success when the final read still delivers
+    // complete packets. Signal EOF only after no whole packet can be read.
+    if result.eof && result.packets == 0 && (bounded || !audiofile_soft_eof_enabled()) {
         eofErr
     } else {
         kAudioFileSuccess

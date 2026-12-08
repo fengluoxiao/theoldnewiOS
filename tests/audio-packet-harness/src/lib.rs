@@ -240,9 +240,13 @@ mod tests {
         assert_eq!(env.mem.bytes[OUTPUT as usize], 2);
         env.mem.write(Ptr::new(BYTES), 320u32);
         env.mem.write(Ptr::new(PACKETS), 10u32);
-        assert_eq!(call(&mut env, 2, true), eofErr);
+        assert_eq!(call(&mut env, 2, true), 0);
         assert_eq!(counts(&env), (8, 1));
         assert_eq!(env.mem.bytes[OUTPUT as usize], 3);
+        env.mem.write(Ptr::new(BYTES), 320u32);
+        env.mem.write(Ptr::new(PACKETS), 10u32);
+        assert_eq!(call(&mut env, 3, true), eofErr);
+        assert_eq!(counts(&env), (0, 0));
     }
 
     #[test]
@@ -332,9 +336,13 @@ mod tests {
             },
         ] {
             let mut env = env(source, 3, 12);
-            assert_eq!(call(&mut env, 0, true), eofErr);
+            assert_eq!(call(&mut env, 0, true), 0);
             assert_eq!(counts(&env), (8, 2));
             untouched(&env, OUTPUT + 8, OUTPUT + 32);
+            env.mem.write(Ptr::new(BYTES), 12u32);
+            env.mem.write(Ptr::new(PACKETS), 1u32);
+            assert_eq!(call(&mut env, 2, true), eofErr);
+            assert_eq!(counts(&env), (0, 0));
         }
     }
 
