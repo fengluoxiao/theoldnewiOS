@@ -140,7 +140,7 @@ mod tests {
             8,
             640,
             space,
-            cg_image::kCGBitmapByteOrder32Big | cg_image::kCGImageAlphaPremultipliedLast,
+            cg_image::kCGImageByteOrder32Big | cg_image::kCGImageAlphaPremultipliedLast,
         );
         cg_color_space::CGColorSpaceRelease(env, space);
         let layer: id = msg![env; label layer];
