@@ -271,7 +271,8 @@ fn record(tag: &'static str, elapsed: u128) {
     if (RUNTIME/'src/fs/oldnewios_io.rs').exists():
         shutil.copy2(ROOT/'fs_error_probe.rs',RUNTIME/'src/oldnewios_ci_fs.rs')
         shutil.copy2(ROOT/'bundle_resource_probe.rs',RUNTIME/'src/oldnewios_ci_bundle.rs')
-        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\nmod oldnewios_ci_bundle;\n')
+        shutil.copy2(ROOT/'sqlite_capability_probe.rs',RUNTIME/'src/oldnewios_ci_sqlite.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\nmod oldnewios_ci_bundle;\nmod oldnewios_ci_sqlite;\n')
         path=RUNTIME/'src/fs.rs';path.write_text(path.read_text()+'''
 pub(crate) fn ci_remove_backing_file(fs: &Fs, path: &GuestPath) {
     let Some(FsNode::File { location: FileLocation::Path(path), .. }) = fs.lookup_node(path) else { panic!("CI fixture backing file missing") };
@@ -289,6 +290,7 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
                     if std::env::var_os("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").is_some() {
                         crate::oldnewios_ci_fs::run(env);
                         crate::oldnewios_ci_bundle::run(env);
+                        crate::oldnewios_ci_sqlite::run(env);
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
                     }
 '''))
@@ -460,7 +462,8 @@ def synthetic_selftest(suite):
             '[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed']),
         'filesystem': ('oldnewios_ci_bundle.rs','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY',[
             '[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed',
-            '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed']),
+            '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed',
+            '[CI-SQLITE-CAPABILITY-TEST] native iOS27 initialization, compile options and thread mode agree with actual SQL engine queries']),
     }
     module,variable,markers=settings[suite]
     if not (RUNTIME/'src'/module).exists():

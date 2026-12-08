@@ -244,14 +244,19 @@ jobs:
       - name: Build the native iOS27 probe host once
         id: build
         run: bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
-      - name: Capture Fruit Ninja Free and Jetpack on two independent simulators
+      - name: Recover one iOS27 device before application observations
+        id: health
+        continue-on-error: true
+        run: python3 -u scripts/native-probes/replay_host.py recover
+      - name: Capture Fruit Ninja Free first on the recovered iOS27 device
+        if: steps.health.outcome == 'success'
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_BATCH_PHASE: initial
-        run: python3 -u parallel_probe.py
+          OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa"]'
+        run: python3 -u simulator_probe.py run
       - name: Publish the first app captures immediately
         if: ${{ always() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -260,14 +265,15 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Continue the remaining public fixtures using the same host build
+      - name: Continue six public fixtures on the same prepared native device
+        if: steps.health.outcome == 'success'
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_BATCH_PHASE: remaining
-        run: python3 -u parallel_probe.py
+          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
+        run: python3 -u simulator_probe.py run
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
         run: python3 scripts/native-probes/bootstrap.py aggregate
@@ -303,7 +309,7 @@ jobs:
             build/runtime/build/sdl-shared-iphonesimulator
           key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Fail if any native API or app probe failed
-        if: ${{ always() && (steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
+        if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
         run: exit 1
 
   replayed-native-apps:

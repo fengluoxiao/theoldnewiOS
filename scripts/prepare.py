@@ -66,6 +66,8 @@ def prepare():
     patch_fs_errors(destination, replace_once)
     from patch_bundle_resources import apply as patch_bundle_resources
     patch_bundle_resources(destination, replace_once)
+    from patch_sqlite_capabilities import apply as patch_sqlite_capabilities
+    patch_sqlite_capabilities(destination, replace_once)
     from patch_thread_storage import apply as patch_thread_storage
     patch_thread_storage(destination, replace_once)
     from patch_native_services import apply as patch_native_services

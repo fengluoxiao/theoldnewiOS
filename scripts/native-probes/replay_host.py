@@ -73,6 +73,20 @@ def fetch(run_id):
 def recover():
     reports=WORK/'simulator-reports';reports.mkdir(exist_ok=True)
     health=reports/'simulator-health';health.mkdir(exist_ok=True)
+    provenance=WORK/'host-provenance.json'
+    if not provenance.exists():
+        # A newly compiled host has the same manifest contract as a reused
+        # artifact. Keep its compilation identity before preparing the device.
+        manifest=json.loads((REPO/'dist/build-manifest.json').read_text())
+        source=command('git','rev-parse','HEAD')
+        assert manifest['commit']==source
+        assert manifest['sdk']=='iphonesimulator' and str(manifest['sdk_version']).startswith('27.')
+        assert manifest['cpu_backend']=='interpreter' and not manifest['guest_jit'] and not manifest['guest_aot']
+        host=REPO/'dist/OldNewiOS-simulator.zip'
+        provenance.write_text(json.dumps(dict(source_commit=source,harness_commit=source,
+            source_mode='compiled in this job',run_id=os.environ['GITHUB_RUN_ID'],
+            compiled_host_sha256=hashlib.sha256(host.read_bytes()).hexdigest(),
+            production_sources_unchanged=True,manifest=manifest),indent=2)+'\n')
     (reports/'host-provenance.json').write_bytes((WORK/'host-provenance.json').read_bytes())
     # These are ephemeral CI devices. Clear the stuck service, then boot one
     # fresh iOS27 device with the Simulator app managing its GUI lifecycle.
