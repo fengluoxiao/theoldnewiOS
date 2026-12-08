@@ -36,6 +36,22 @@ def prepare():
     )
     shutil.copytree(ROOT / "runtime", destination, dirs_exist_ok=True)
     shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
+    # Old libstdc++ constructors do not preserve r0; AAPCS callers use the
+    # returned `this` to chain operations. Route only declared ABI adapters
+    # through the host while leaving the original library bodies callable.
+    replace_once(destination / "src/libc.rs", 'pub mod cxxabi;',
+                 'pub mod cxxabi;\npub mod cxx_constructors;')
+    replace_once(destination / "src/libc.rs", '        cxxabi::FUNCTIONS,',
+                 '        cxxabi::FUNCTIONS,\n        cxx_constructors::FUNCTIONS,')
+    linker = destination / "src/dyld.rs"
+    replace_once(linker,
+        '                .flat_map(|other_bin| other_bin.exported_symbols.get(name))',
+        '                .filter(|_| !crate::libc::cxx_constructors::is_adapter(name))\n'
+        '                .flat_map(|other_bin| other_bin.exported_symbols.get(name))')
+    replace_once(linker, '            for other_bin in bins {',
+        '            for other_bin in bins.iter().filter(|_| !crate::libc::cxx_constructors::is_adapter(symbol)) {')
+    replace_once(linker, '        for dylib in bins.iter() {',
+        '        for dylib in bins.iter().filter(|_| !crate::libc::cxx_constructors::is_adapter(symbol)) {')
     # Reuse modern iOS ImageIO for bulk decoding. Only owned RGBA data crosses
     # back into the guest-facing Image abstraction; keep legacy format fallback.
     replace_once(destination / "src/image.rs",
