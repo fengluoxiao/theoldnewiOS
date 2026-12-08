@@ -491,6 +491,74 @@ mod tests {
     }
 
     #[test]
+    fn neon_modified_immediate_preserves_logical_operation_semantics() {
+        let cases = [
+            (0, 0, 0x000000aa),
+            (0, 1, 0xffffff55),
+            (1, 0, 0x123456fa),
+            (1, 1, 0x12345650),
+            (8, 0, 0x00aa00aa),
+            (10, 0, 0xaa00aa00),
+            (12, 0, 0x0000aaff),
+            (13, 0, 0x00aaffff),
+            (12, 1, 0xffff5500),
+            (14, 1, 0xff00ff00),
+            (15, 0, 0xc1500000),
+        ];
+        for (cmode, op, expected) in cases {
+            let (mut mem, mut cpu) = arm(&[0xf382001a | cmode << 8 | op << 5]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.extregs[..2].fill(0x12345678);
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(
+                &context.extregs[..2],
+                &[expected, expected],
+                "cmode={cmode} op={op}"
+            );
+        }
+    }
+
+    #[test]
+    fn neon_integer_masks_and_wrapping_arithmetic_do_not_change_flags() {
+        for (insn, expected) in [
+            (0xf2010802_u32, 0x01000080),
+            (0xf3010802, 0xfffe007e),
+            (0xf3010812, 0x0000ff00),
+        ] {
+            let (mut mem, mut cpu) = arm(&[insn]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.cpsr = 0xa80f0010;
+            context.extregs[2..6]
+                .copy_from_slice(&[0x00ff807f, 0x00ff807f, 0x01018001, 0x01018001]);
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(&context.extregs[..2], &[expected, expected]);
+            assert_eq!(context.cpsr, 0xa80f0010);
+        }
+        // Actual initialization patterns: VTST.32 q8,q5,q8 and VCEQ.I16 d23,d23,#0.
+        let (mut mem, mut cpu) = arm(&[0xf26a0870, 0xf3f57127]);
+        let mut context = CpuContext::new();
+        context.regs[15] = 0x1000;
+        context.extregs[20..24].copy_from_slice(&[0, 0x80, 0x8000, 0x123480]);
+        context.extregs[32..36].fill(0x80);
+        context.extregs[46..48].copy_from_slice(&[0xffff0000, 0x80000000]);
+        cpu.swap_context(&mut context);
+        let mut budget = 2;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Normal
+        ));
+        cpu.swap_context(&mut context);
+        assert_eq!(&context.extregs[32..36], &[0, u32::MAX, 0, u32::MAX]);
+        assert_eq!(&context.extregs[46..48], &[0x0000ffff, 0x0000ffff]);
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();

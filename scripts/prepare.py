@@ -42,6 +42,17 @@ def prepare():
     replace_once(view_source,
         '- (id)hitTest:(CGPoint)point withEvent:(id)event {',
         '- (id)hitTest:(CGPoint)point withEvent:(id)event {\n    oldnewios_trace::on_touch(env);')
+    replace_once(view_source,
+        '    env.framework_state.uikit.ui_view.views.push(this);',
+        '    env.framework_state.uikit.ui_view.views.push(this);\n'
+        '    // Newly exposed custom views need their first deferred draw.\n'
+        '    let ui_view_class = env.objc.get_known_class("UIView", &mut env.mem);\n'
+        '    let draw_rect = env.objc.lookup_selector("drawRect:").unwrap();\n'
+        '    let draw_layer = env.objc.lookup_selector("drawLayer:inContext:").unwrap();\n'
+        '    if env.objc.class_overrides_method_of_superclass(view_class, draw_rect, ui_view_class)\n'
+        '        || env.objc.class_overrides_method_of_superclass(view_class, draw_layer, ui_view_class) {\n'
+        '        () = msg![env; layer setNeedsDisplay];\n'
+        '    }')
     # Old libstdc++ constructors do not preserve r0; AAPCS callers use the
     # returned `this` to chain operations. Route only declared ABI adapters
     # through the host while leaving the original library bodies callable.

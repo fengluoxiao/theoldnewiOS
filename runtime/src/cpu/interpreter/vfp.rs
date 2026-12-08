@@ -623,6 +623,81 @@ impl InterpreterCpu {
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
 
+        // Integer VADD/VSUB, VTST and register VCEQ (same-length operands).
+        if insn & 0x0080_0f00 == 0x0000_0800 {
+            let size = (insn >> 20) & 3;
+            let compare = insn & 0x10 != 0;
+            if (compare && size == 3) || (q == 1 && (rd | rn | rm) & 1 != 0) {
+                return None;
+            }
+            let width = 8 << size;
+            let count = if q == 1 { 2 } else { 1 };
+            let a = [
+                self.get_dreg(rn),
+                if q == 1 { self.get_dreg(rn + 1) } else { 0 },
+            ];
+            let b = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            for lane in 0..64 * count / width {
+                let (a, b) = (vector_lane(&a, lane, width), vector_lane(&b, lane, width));
+                let value = if compare {
+                    let matches = if u == 0 { a & b != 0 } else { a == b };
+                    if matches {
+                        lane_mask(width)
+                    } else {
+                        0
+                    }
+                } else if u == 0 {
+                    a.wrapping_add(b)
+                } else {
+                    a.wrapping_sub(b)
+                };
+                set_vector_lane(&mut output, lane, width, value);
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
+        // Integer VCEQ #0.
+        if u == 1 && insn & 0x00b3_0f90 == 0x00b1_0100 {
+            let size = (insn >> 18) & 3;
+            if size == 3 || (q == 1 && (rd | rm) & 1 != 0) {
+                return None;
+            }
+            let width = 8 << size;
+            let count = if q == 1 { 2 } else { 1 };
+            let source = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            for lane in 0..64 * count / width {
+                set_vector_lane(
+                    &mut output,
+                    lane,
+                    width,
+                    if vector_lane(&source, lane, width) == 0 {
+                        lane_mask(width)
+                    } else {
+                        0
+                    },
+                );
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // Integer shifts by immediate, including widening VMOVL/VSHLL.
         let imm = ((insn >> 16) & 0x3f) | (((insn >> 7) & 1) << 6);
         if (insn >> 23) & 1 == 1 && insn & 0x10 != 0 && imm >= 8 {
@@ -837,13 +912,22 @@ impl InterpreterCpu {
                 return None;
             }
             let reg = ((d << 4) | vd) as usize; // d register number
-            if q == 1 {
-                // Quad: write both halves (dreg index = reg, but Q form uses Vd<3:1>).
-                let qbase = (reg & !1) as usize;
-                self.set_dreg(qbase, imm64);
-                self.set_dreg(qbase + 1, imm64);
-            } else {
-                self.set_dreg(reg, imm64);
+            if q == 1 && reg & 1 != 0 {
+                return None;
+            }
+            for index in reg..reg + if q == 1 { 2 } else { 1 } {
+                let value = if cmode < 12 && cmode & 1 != 0 {
+                    if op == 0 {
+                        self.get_dreg(index) | imm64
+                    } else {
+                        self.get_dreg(index) & !imm64
+                    }
+                } else if op == 1 && cmode != 14 {
+                    !imm64
+                } else {
+                    imm64
+                };
+                self.set_dreg(index, value);
             }
             self.regs[15] = next;
             return Some(CpuState::Normal);
@@ -1065,23 +1149,25 @@ fn neon_modimm(cmode: u32, op: u32, imm8: u32) -> (u64, bool) {
     let rep32 = |x: u64| x | (x << 32);
     match (cmode >> 1, cmode & 1, op) {
         // cmode 000x: I32, imm8 in byte 0 of each 32-bit lane.
-        (0b000, _, 0) => (rep32(b), true),
+        (0b000, _, _) => (rep32(b), true),
         // cmode 001x: I32, imm8 in byte 1.
-        (0b001, _, 0) => (rep32(b << 8), true),
+        (0b001, _, _) => (rep32(b << 8), true),
         // cmode 010x: I32, imm8 in byte 2.
-        (0b010, _, 0) => (rep32(b << 16), true),
+        (0b010, _, _) => (rep32(b << 16), true),
         // cmode 011x: I32, imm8 in byte 3.
-        (0b011, _, 0) => (rep32(b << 24), true),
+        (0b011, _, _) => (rep32(b << 24), true),
         // cmode 100x: I16, imm8 in byte 0 of each 16-bit lane.
-        (0b100, _, 0) => {
+        (0b100, _, _) => {
             let h = b | (b << 16);
             (h | (h << 32), true)
         }
         // cmode 101x: I16, imm8 in byte 1.
-        (0b101, _, 0) => {
+        (0b101, _, _) => {
             let h = (b << 8) | (b << 24);
             (h | (h << 32), true)
         }
+        (0b110, 0, _) => (rep32((b << 8) | 0xff), true),
+        (0b110, 1, _) => (rep32((b << 16) | 0xffff), true),
         // cmode 1110, op 0: I8, imm8 in every byte.
         (0b111, 0, 0) => {
             let mut v = 0u64;
