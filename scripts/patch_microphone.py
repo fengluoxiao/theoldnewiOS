@@ -69,9 +69,12 @@ def apply(root, replace_once):
     replace_once(path,'    if let Some(device) = host_object.capture_device.take() {',
                  '    drop(host_object.native_capture.take());\n    if let Some(device) = host_object.capture_device.take() {')
     replace_once(path,'    format.format_id == kAudioFormatLinearPCM\n', '''    if cfg!(target_os="ios") {
+        let rate=format.sample_rate;
+        let channels=format.channels_per_frame;
+        let frame_bytes=format.bytes_per_frame;
         return format.format_id==kAudioFormatLinearPCM && format.frames_per_packet==1
-            && format.sample_rate.is_finite() && (1000.0..=192000.0).contains(&format.sample_rate)
-            && (1..=2).contains(&format.channels_per_frame) && (1..=32).contains(&format.bytes_per_frame);
+            && rate.is_finite() && (1000.0..=192000.0).contains(&rate)
+            && (1..=2).contains(&channels) && (1..=32).contains(&frame_bytes);
     }
     format.format_id == kAudioFormatLinearPCM
 ''')
