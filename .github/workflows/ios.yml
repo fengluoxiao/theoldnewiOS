@@ -21,6 +21,10 @@ on:
         type: choice
         options: [touch-and-go, angry-birds, angry-birds-matrix, angry-birds-ios6]
         default: touch-and-go
+      probe_play:
+        description: Replay fixture clicks and drags for manual screenshot review
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -142,14 +146,18 @@ jobs:
         id: native-probe
         if: github.event_name == 'workflow_dispatch' && inputs.probe_games
         run: |
-          sudo apt-get install -y -qq xvfb imagemagick
+          sudo apt-get install -y -qq xvfb imagemagick xdotool
           export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
           cargo +stable build --release --locked --manifest-path build/runtime/Cargo.toml --bin touchHLE
       - name: Capture guest execution logs and frames
         if: github.event_name == 'workflow_dispatch' && inputs.probe_games
         env:
           PROBE_APP: ${{ inputs.probe_app || 'touch-and-go' }}
-        run: xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py --app "$PROBE_APP"
+          PROBE_PLAY: ${{ inputs.probe_play }}
+        run: |
+          args=(--app "$PROBE_APP")
+          if [ "$PROBE_PLAY" = true ]; then args+=(--input-plan tests/fixtures/angry-birds-input.json); fi
+          xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py "${args[@]}"
       - name: Save native build cache
         if: always() && steps.native-probe.outcome == 'success'
         uses: actions/cache/save@v4

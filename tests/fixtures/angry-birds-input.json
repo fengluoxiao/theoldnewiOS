@@ -1,0 +1,11 @@
+{
+  "AngryBirds1.0.ipa": [
+    {"seconds": 20, "kind": "click", "name": "play", "start": [0.5, 0.56]}
+  ],
+  "AngryBirds1.2.0.ipa": [
+    {"seconds": 20, "kind": "click", "name": "play", "start": [0.5, 0.56]}
+  ],
+  "AngryBirds1.4.0.ipa": [
+    {"seconds": 20, "kind": "click", "name": "play", "start": [0.5, 0.56]}
+  ]
+}
