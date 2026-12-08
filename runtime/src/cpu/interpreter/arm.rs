@@ -184,6 +184,34 @@ impl super::InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        // Signed high-word multiply, optionally accumulate/subtract and round.
+        // A32 uses different fields from Thumb-2; Ra=15 aliases SMMUL(R).
+        if matches!(insn & 0x0ff0_00d0, 0x0750_0010 | 0x0750_00d0) {
+            let rd = ((insn >> 16) & 15) as usize;
+            let ra = ((insn >> 12) & 15) as usize;
+            let rm = ((insn >> 8) & 15) as usize;
+            let rn = (insn & 15) as usize;
+            let subtract = insn & 0xc0 == 0xc0;
+            if [rd, rn, rm].contains(&15) || (subtract && ra == 15) {
+                return None;
+            }
+            let product = (self.regs[rn] as i32 as i64) * (self.regs[rm] as i32 as i64);
+            let accumulator = if ra == 15 {
+                0
+            } else {
+                (self.regs[ra] as i32 as i64) << 32
+            };
+            let result = if subtract {
+                accumulator.wrapping_sub(product)
+            } else {
+                accumulator.wrapping_add(product)
+            };
+            let rounding = if insn & 0x20 != 0 { 0x8000_0000 } else { 0 };
+            self.regs[rd] = (result.wrapping_add(rounding) >> 32) as u32;
+            self.regs[15] = pc.wrapping_add(4);
+            return Some(CpuState::Normal);
+        }
+
         // MLS has its own ARM encoding, outside the MUL/MLA mask below.
         if insn & 0x0ff0_00f0 == 0x0060_0090 {
             let rd = ((insn >> 16) & 15) as usize;

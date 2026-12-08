@@ -94,6 +94,53 @@ mod tests {
     }
 
     #[test]
+    fn signed_high_multiply_accumulate_subtract_and_round_match_independent_arm() {
+        let cases: &[(u32, u32, [u32; 3], u32)] = include!("signed_high_multiply_oracle.inc");
+        for &(arm_instruction, thumb_instruction, values, result) in cases {
+            let rd = ((arm_instruction >> 16) & 15) as usize;
+            let ra = ((arm_instruction >> 12) & 15) as usize;
+            let rm = ((arm_instruction >> 8) & 15) as usize;
+            let rn = (arm_instruction & 15) as usize;
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[arm_instruction]);
+                let mut context = CpuContext::new();
+                context.regs.fill(0x5a5a5a5a);
+                context.regs[15] = 0x1000;
+                context.regs[rn] = values[0];
+                context.regs[rm] = values[1];
+                if ra != 15 {
+                    context.regs[ra] = values[2];
+                }
+                context.cpsr = 0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 };
+                let mut expected = context.regs;
+                expected[rd] = result;
+                expected[15] = 0x1004;
+                if thumb {
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((thumb_instruction >> 16) as u16).to_le_bytes(),
+                            (thumb_instruction as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                }
+                cpu.swap_context(&mut context);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.swap_context(&mut context);
+                assert_eq!(
+                    context.regs, expected,
+                    "{arm_instruction:08x}, thumb={thumb}, {values:08x?}"
+                );
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn arm_conditional_loop_and_svc() {
         // sum(1..=10), using SUBS + BNE; then stop at the HLE trap.
         let (mut mem, mut cpu) = arm(&[
