@@ -733,8 +733,7 @@ impl InterpreterCpu {
 
         // Three-registers-same-length, the bitwise ops VAND/VORR/VEOR (used as
         // moves / masks). 111 0 1111 0 D oo Vn Vd 0001 N Q M 1 Vm, oo selects op.
-        if (insn >> 23) & 0b11111 == 0b11110 && (insn >> 8) & 0xf == 0b0001 && (insn >> 4) & 1 == 1
-        {
+        if (insn >> 23) & 1 == 0 && (insn >> 8) & 0xf == 0b0001 && (insn >> 4) & 1 == 1 {
             let d = (insn >> 22) & 1;
             let vd = (insn >> 12) & 0xf;
             let n = (insn >> 7) & 1;
@@ -746,15 +745,24 @@ impl InterpreterCpu {
             let rd = ((d << 4) | vd) as usize;
             let rn = ((n << 4) | vn) as usize;
             let rm = ((m << 4) | vm) as usize;
+            if q == 1 && (rd | rn | rm) & 1 != 0 {
+                return None;
+            }
             let lanes = if q == 1 { 2 } else { 1 };
             for k in 0..lanes {
                 let a = self.get_dreg(rn + k);
                 let b = self.get_dreg(rm + k);
-                let r = match oo {
-                    0b00 => a & b,
-                    0b01 => a & !b,
-                    0b10 => a | b,
-                    _ => a | !b,
+                let d = self.get_dreg(rd + k);
+                let r = match (u, oo) {
+                    (0, 0) => a & b,              // VAND
+                    (0, 1) => a & !b,             // VBIC
+                    (0, 2) => a | b,              // VORR / VMOV alias
+                    (0, 3) => a | !b,             // VORN
+                    (1, 0) => a ^ b,              // VEOR, including zero idiom
+                    (1, 1) => (d & a) | (!d & b), // VBSL
+                    (1, 2) => (d & !b) | (a & b), // VBIT
+                    (1, 3) => (d & b) | (a & !b), // VBIF
+                    _ => unreachable!(),
                 };
                 self.set_dreg(rd + k, r);
             }

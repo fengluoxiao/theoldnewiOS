@@ -36,6 +36,12 @@ def prepare():
     )
     shutil.copytree(ROOT / "runtime", destination, dirs_exist_ok=True)
     shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
+    view_source = destination / "src/frameworks/uikit/ui_view.rs"
+    with view_source.open("a", encoding="utf-8", newline="\n") as f:
+        f.write('\nmod oldnewios_trace;\n')
+    replace_once(view_source,
+        '- (id)hitTest:(CGPoint)point withEvent:(id)event {',
+        '- (id)hitTest:(CGPoint)point withEvent:(id)event {\n    oldnewios_trace::on_touch(env);')
     # Old libstdc++ constructors do not preserve r0; AAPCS callers use the
     # returned `this` to chain operations. Route only declared ABI adapters
     # through the host while leaving the original library bodies callable.

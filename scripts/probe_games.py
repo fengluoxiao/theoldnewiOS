@@ -91,6 +91,8 @@ def probe(filename, digest, url=None, *, input_plans=None):
     ipa.write_bytes(raw)
     env = dict(os.environ, OLDNEWIOS_TRACE_CPU="1", LIBGL_ALWAYS_SOFTWARE="1",
                SDL_AUDIODRIVER="dummy", ALSOFT_DRIVERS="null")
+    if input_plans:
+        env["OLDNEWIOS_TRACE_VIEWS"] = "1"
     started = time.monotonic()
     with (folder / "console.log").open("wb") as log:
         process = subprocess.Popen(
@@ -142,7 +144,9 @@ def probe(filename, digest, url=None, *, input_plans=None):
     # with its diagnostics instead of deleting it.
     sandbox = RUNTIME / "touchHLE_sandbox"
     if sandbox.exists():
-        sandbox.rename(folder / "sandbox")
+        state_root = ROOT / "build/probe-state"
+        state_root.mkdir(parents=True, exist_ok=True)
+        sandbox.rename(state_root / filename.removesuffix(".ipa"))
     console = (folder / "console.log").read_text(errors="replace")
     first_frame = "[EAGLContext presentRenderbuffer:] first call" in console
     render_loop = "frame 60 reached" in console

@@ -1,0 +1,48 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//! Opt-in, bounded view-tree diagnostics at the first real input event.
+use super::UIViewHostObject;
+use crate::frameworks::core_graphics::{CGFloat, CGRect};
+use crate::objc::{id, msg, nil, ObjC};
+use crate::Environment;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    LazyLock,
+};
+
+pub(super) fn on_touch(env: &mut Environment) {
+    static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("OLDNEWIOS_TRACE_VIEWS").is_some());
+    static DUMPED: AtomicBool = AtomicBool::new(false);
+    if !*ENABLED || DUMPED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let windows = env.framework_state.uikit.ui_view.ui_window.windows.clone();
+    let mut remaining = 128;
+    for window in windows {
+        walk(env, window, 0, &mut remaining);
+    }
+}
+
+fn walk(env: &mut Environment, view: id, depth: usize, remaining: &mut usize) {
+    if view == nil || depth > 20 || *remaining == 0 {
+        return;
+    }
+    *remaining -= 1;
+    let name = env
+        .objc
+        .get_class_name(ObjC::read_isa(view, &env.mem))
+        .to_owned();
+    let (subviews, interactive) = {
+        let host = env.objc.borrow::<UIViewHostObject>(view);
+        (host.subviews.clone(), host.user_interaction_enabled)
+    };
+    let frame: CGRect = msg![env; view frame];
+    let hidden: bool = msg![env; view isHidden];
+    let alpha: CGFloat = msg![env; view alpha];
+    log!("[VIEW-TREE] depth={depth} view={view:?} class={name} frame={frame:?} hidden={hidden} alpha={alpha} interactive={interactive}");
+    for child in subviews {
+        walk(env, child, depth + 1, remaining);
+    }
+}

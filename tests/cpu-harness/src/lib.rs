@@ -350,6 +350,47 @@ mod tests {
     }
 
     #[test]
+    fn neon_bitwise_distinguishes_xor_and_select_in_arm_and_thumb() {
+        let expected = [
+            0x00f02288, 0xf0008822, 0xfff0bbee, 0xf0ffeebb, 0xff009966, 0x5af033aa, 0x50fa22bb,
+            0xf5a088ee,
+        ];
+        for thumb in [false, true] {
+            for (operation, &result) in expected.iter().enumerate() {
+                let u = (operation / 4) as u32;
+                let op = (operation % 4) as u32;
+                let mut insn = 0xf2010112 | (u << 24) | (op << 20);
+                let (mut mem, mut cpu) = arm(&[insn]);
+                if thumb {
+                    insn = (insn & 0x00ffffff) | if u == 1 { 0xff000000 } else { 0xef000000 };
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((insn >> 16) as u16).to_le_bytes(),
+                            (insn as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                }
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = Cpu::CPSR_USER_MODE | if thumb { Cpu::CPSR_THUMB } else { 0 };
+                context.extregs[..6].copy_from_slice(&[
+                    0x55aa00ff, 0x55aa00ff, 0xf0f0aaaa, 0xf0f0aaaa, 0x0ff033cc, 0x0ff033cc,
+                ]);
+                cpu.swap_context(&mut context);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.swap_context(&mut context);
+                assert_eq!(&context.extregs[..2], &[result, result], "{insn:#x}");
+                assert_eq!(
+                    &context.extregs[2..6],
+                    &[0xf0f0aaaa, 0xf0f0aaaa, 0x0ff033cc, 0x0ff033cc]
+                );
+            }
+        }
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();
