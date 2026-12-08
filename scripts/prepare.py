@@ -44,6 +44,8 @@ def prepare():
     patch_layout(destination, replace_once)
     from patch_table import apply as patch_table
     patch_table(destination, replace_once)
+    from patch_modal import apply as patch_modal
+    patch_modal(destination, replace_once)
     from patch_text_input import apply as patch_text_input
     patch_text_input(destination, replace_once)
     from patch_printf import apply as patch_printf
