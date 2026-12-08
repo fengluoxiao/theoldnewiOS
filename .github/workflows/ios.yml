@@ -20,6 +20,10 @@ on:
         description: Test UIKit finger lifecycle without game replay or packaging
         type: boolean
         default: false
+      probe_public_apps:
+        description: Run public SHA-pinned app fixtures on native iOS27 simulators without packaging
+        type: boolean
+        default: false
       probe_audio_packets:
         description: Test packet bounds against AudioToolbox on iOS 27 without packaging
         type: boolean
@@ -38,7 +42,7 @@ concurrency:
 
 jobs:
   interpreter-tests:
-    if: ${{ !inputs.probe_native_image && !inputs.probe_audio_packets }}
+    if: ${{ !inputs.probe_native_image && !inputs.probe_audio_packets && !inputs.probe_public_apps }}
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -54,6 +58,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
       - name: Test guest inline and pthread thread-specific storage
         run: cargo +stable test --manifest-path tests/thread-storage-harness/Cargo.toml --locked
+      - name: Test ARM32 Blocks stack promotion, captures and byref lifetime
+        run: cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
       - name: Test Mach exception port registration and bounded output groups
         run: cargo +stable test --manifest-path tests/mach-exception-harness/Cargo.toml --locked
       - name: Test guest filesystem errors and stale cache entries
@@ -72,7 +78,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
-    if: ${{ !inputs.probe_native_image && !inputs.probe_multitouch && !inputs.probe_audio_packets }}
+    if: ${{ !inputs.probe_native_image && !inputs.probe_multitouch && !inputs.probe_audio_packets && !inputs.probe_public_apps }}
     needs: [interpreter-tests]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -136,7 +142,7 @@ jobs:
 
   runtime-check:
     name: Build the iOS 27 simulator host
-    if: ${{ !inputs.probe_native_image && !inputs.probe_audio_packets }}
+    if: ${{ github.event_name != 'workflow_dispatch' && !inputs.probe_native_image && !inputs.probe_audio_packets && !inputs.probe_public_apps }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -201,3 +207,78 @@ jobs:
           rustup +stable target add aarch64-apple-ios-sim
       - name: Exercise production packet bounds and compare system AudioToolbox
         run: python3 scripts/test_ios27_packets.py
+
+  public-native-apps:
+    if: ${{ inputs.probe_public_apps }}
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare native iOS27 tools and pinned runtime
+        run: |
+          bash scripts/xcode-version.sh
+          git submodule update --init --depth 1 engine
+          git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim
+          cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
+          python3 scripts/prepare.py
+      - name: Fetch only public SHA-pinned fixtures and add CI observers
+        run: python3 scripts/native-probes/bootstrap.py prepare
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime/build/rust-ios-native
+            build/runtime/build/sdl-shared-iphonesimulator
+          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-
+      - name: Build the native iOS27 probe host once
+        id: build
+        run: bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
+      - name: Check GLKit in a separate native process before guest entry
+        id: glkit
+        continue-on-error: true
+        working-directory: build/native-probes
+        run: python3 -u simulator_probe.py glkit-selftest
+      - name: Capture Fruit Ninja Free and Jetpack on two independent simulators
+        id: initial
+        continue-on-error: true
+        working-directory: build/native-probes
+        env:
+          OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+          OLDNEWIOS_BATCH_PHASE: initial
+        run: python3 -u parallel_probe.py
+      - name: Publish the first app captures immediately
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-first-captures-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/native-probes/simulator-reports/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Continue the remaining public fixtures using the same host build
+        id: remaining
+        continue-on-error: true
+        working-directory: build/native-probes
+        env:
+          OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+          OLDNEWIOS_BATCH_PHASE: remaining
+        run: python3 -u parallel_probe.py
+      - name: Aggregate every app result and retain failed cases
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        run: python3 scripts/native-probes/bootstrap.py aggregate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-public-apps-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            build-simulator.log
+            build/native-probes/simulator-reports/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Fail if any native API or app probe failed
+        if: ${{ always() && (steps.glkit.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
+        run: exit 1

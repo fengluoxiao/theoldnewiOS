@@ -1,0 +1,78 @@
+{
+  "AngryBirds5.1.0.ipa": [
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 82,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.43
+      ]
+    },
+    {
+      "seconds": 104,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.38
+      ]
+    }
+  ],
+  "Jetpack Joyride.ipa": [
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.978,
+        0.08
+      ]
+    },
+    {
+      "seconds": 68,
+      "kind": "click",
+      "start": [
+        0.86,
+        0.08
+      ]
+    },
+    {
+      "seconds": 78,
+      "kind": "click",
+      "start": [
+        0.05,
+        0.08
+      ]
+    },
+    {
+      "seconds": 90,
+      "kind": "click",
+      "start": [
+        0.978,
+        0.08
+      ]
+    },
+    {
+      "seconds": 98,
+      "kind": "click",
+      "start": [
+        0.86,
+        0.08
+      ]
+    },
+    {
+      "seconds": 108,
+      "kind": "click",
+      "start": [
+        0.05,
+        0.08
+      ]
+    }
+  ]
+}

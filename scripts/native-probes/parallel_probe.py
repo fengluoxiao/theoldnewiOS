@@ -1,0 +1,88 @@
+"""Build once, exercise disjoint application sets on two native iOS27 devices.
+
+Each lane owns its simulator, sandbox, process and reports. Concurrent frame
+rates are observations under contention, not isolated performance benchmarks.
+"""
+from pathlib import Path
+import json, os, subprocess, sys, time
+from simulator_probe import ROOT, RUNTIME, REPORTS, call, selected_cases, ensure_fixtures
+
+
+def partition(cases):
+    groups=[[],[]]
+    loads=[0,0]
+    for case in sorted(cases,key=lambda case:-case[2]):
+        lane=min(range(2),key=lambda index:loads[index])
+        groups[lane].append(case)
+        loads[lane]+=case[2]
+    return groups
+
+
+def run():
+    selection=os.environ.get('OLDNEWIOS_PROBE_SELECTION','compatibility-batch')
+    cases=selected_cases(selection)
+    ensure_fixtures(cases)
+    groups=partition(cases)
+    assert sorted(case[0] for group in groups for case in group)==sorted(case[0] for case in cases)
+    app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
+    call('codesign','--force','--deep','--sign','-',str(app))
+    original=json.loads((REPORTS/'device.json').read_text())
+    assert '.iOS-27-' in original['runtime']
+    devices=[original]
+    processes=[]
+    handles=[]
+    outcomes=[]
+    codes=[]
+    try:
+        type_id=original.get('deviceTypeIdentifier')
+        if not type_id:
+            # The name is observed in simctl's selected-device inventory.
+            types=json.loads(call('xcrun','simctl','list','devicetypes','--json'))['devicetypes']
+            matches=[item['identifier'] for item in types if item['name']==original['name']]
+            assert len(matches)==1,'Cannot determine the selected iPhone simulator device type'
+            type_id=matches[0]
+        udid=call('xcrun','simctl','create','OldNewiOS parallel lane 2',type_id,original['runtime'])
+        devices.append(dict(original,udid=udid,name='OldNewiOS parallel lane 2',state='Shutdown'))
+        plan=dict(selection=selection,concurrent_devices=2,builds=1,
+                  core_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
+                  performance_scope='shared host contention; not an isolated FPS benchmark',
+                  lanes=[dict(device=device,apps=[case[0] for case in group])
+                         for device,group in zip(devices,groups)])
+        (REPORTS/'parallel-plan.json').write_text(json.dumps(plan,indent=2)+'\n')
+        print(json.dumps(plan,indent=2),flush=True)
+        for index,(device,group) in enumerate(zip(devices,groups),1):
+            lane=f'lane-{index}'
+            folder=REPORTS/lane;folder.mkdir(exist_ok=True)
+            (folder/'device.json').write_text(json.dumps(device,indent=2)+'\n')
+            env=dict(os.environ,OLDNEWIOS_REPORT_LANE=lane,OLDNEWIOS_PARALLEL_WORKER='1',
+                     OLDNEWIOS_PROBE_CASES=json.dumps([case[0] for case in group]))
+            handle=(folder/'worker.log').open('w',encoding='utf-8');handles.append(handle)
+            process=subprocess.Popen([sys.executable,'-u',str(ROOT/'simulator_probe.py'),'run'],
+                                     env=env,stdout=handle,stderr=subprocess.STDOUT,cwd=ROOT)
+            processes.append(process)
+        while any(process.poll() is None for process in processes):
+            time.sleep(5)
+        for index,process in enumerate(processes,1):
+            codes.append(process.returncode)
+            folder=REPORTS/f'lane-{index}'
+            results=folder/'results.json'
+            if results.exists():outcomes.extend(json.loads(results.read_text()))
+            print(f'Lane {index} exited with {process.returncode}',flush=True)
+            print((folder/'worker.log').read_text(errors='replace')[-16000:],flush=True)
+        (REPORTS/'results.json').write_text(json.dumps(outcomes,indent=2)+'\n')
+        observed=[item['app'] for item in outcomes]
+        assert sorted(observed)==sorted(case[0] for case in cases),'Missing or duplicate application results'
+        if any(codes) or not all(item['execution_receipt_passed'] for item in outcomes):
+            raise SystemExit('Native iOS27 batch recorded failures; inspect per-app reports')
+    finally:
+        for process in processes:
+            if process.poll() is None:process.terminate()
+        for process in processes:
+            try:process.wait(timeout=15)
+            except subprocess.TimeoutExpired:process.kill();process.wait()
+        for handle in handles:handle.close()
+        for device in devices:call('xcrun','simctl','shutdown',device['udid'],check=False)
+        if len(devices)>1:call('xcrun','simctl','delete',devices[1]['udid'],check=False)
+
+
+if __name__=='__main__':run()

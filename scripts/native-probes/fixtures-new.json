@@ -1,0 +1,27 @@
+[
+  {
+    "fixture": "FruitNinjaFree2.3.2.ipa",
+    "sha256": "c664093b82c82491497040938a8164034063299e569f1de6e0beabf81fd45ca3",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "SubwaySurf1.59.1.ipa",
+    "sha256": "788625e10ed620416070c76fa379d801cf4c851b9082ea34fd66a710fa02cb9d",
+    "aspect": 0.6666666666666666
+  },
+  {
+    "fixture": "TempleRun2.1.15.1.ipa",
+    "sha256": "6e7fa2bead5cb0265970db2dcef0244b6201774e6b8681d6bd7bf1f70e5d3abd",
+    "aspect": 0.6666666666666666
+  },
+  {
+    "fixture": "BadPiggies1.6.0.ipa",
+    "sha256": "f440251eab8380d35819424b35fcfdc39c7e629a142131d03ea2764d0caa1658",
+    "aspect": 0.6666666666666666
+  },
+  {
+    "fixture": "TalkingTom2.7.ipa",
+    "sha256": "314d2ee23fda8a98f9ec5a6439c7f67ce832277350d7c418c972defaaf871ea8",
+    "aspect": 0.6666666666666666
+  }
+]

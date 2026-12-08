@@ -1,0 +1,54 @@
+"""Native iOS27 app regression using public download sources only.
+
+Downloads must match the pinned original SHA256. No game IPA, extracted
+payload or authentication token is published as a repository file/artifact.
+"""
+from pathlib import Path
+import concurrent.futures,hashlib,json,os,shutil,subprocess,sys,urllib.request
+REPO=Path(__file__).resolve().parents[2]
+TEMPLATES=Path(__file__).resolve().parent
+WORK=REPO/'build/native-probes'
+
+def download(record):
+    name=record['fixture']
+    folder=WORK/('fixtures' if name in ['Jetpack Joyride.ipa','AngryBirds5.1.0.ipa'] else 'fixtures-new')
+    folder.mkdir(exist_ok=True)
+    target=folder/name
+    if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest()==record['sha256']:return
+    assert record['url'].startswith('https://archive.org/download/')
+    partial=target.with_suffix('.partial');digest=hashlib.sha256()
+    with urllib.request.urlopen(record['url'],timeout=120) as response,partial.open('wb') as output:
+        while data:=response.read(1024*1024):output.write(data);digest.update(data)
+    assert digest.hexdigest()==record['sha256'],f'Public fixture differs from pinned original: {name}'
+    partial.replace(target)
+    print(name,'public original SHA256 verified',record['sha256'],flush=True)
+
+def prepare():
+    WORK.mkdir(parents=True,exist_ok=True)
+    for path in TEMPLATES.iterdir():
+        if path.is_file() and path.name!='bootstrap.py':shutil.copy2(path,WORK/path.name)
+    source=WORK/'source'
+    if not source.exists():source.symlink_to(REPO,target_is_directory=True)
+    records=json.loads((WORK/'public-manifest.json').read_text())
+    assert len({item['fixture'] for item in records})==len(records)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(download,records))
+    devices=subprocess.check_output(['xcrun','simctl','list','devices','available','--json'],text=True)
+    (WORK/'devices.json').write_text(devices)
+    subprocess.run([sys.executable,'simulator_probe.py','select'],cwd=WORK,check=True)
+    subprocess.run([sys.executable,'simulator_probe.py','instrument'],cwd=WORK,check=True)
+
+def aggregate():
+    results=[]
+    for path in (WORK/'simulator-reports').rglob('result.json'):
+        record=json.loads(path.read_text())
+        if 'app' in record:results.append(record)
+    wanted={item['fixture'] for item in json.loads((WORK/'public-manifest.json').read_text())}
+    observed=[item['app'] for item in results]
+    receipt=dict(results=results,expected=sorted(wanted),missing=sorted(wanted-set(observed)),
+                 duplicate_count=len(observed)-len(set(observed)),
+                 visual_review='Screenshots must be reviewed; a running compositor is not proof of game rendering.')
+    (WORK/'simulator-reports/all-results.json').write_text(json.dumps(receipt,indent=2)+'\n')
+    print(json.dumps(receipt,indent=2),flush=True)
+    assert set(observed)==wanted and len(observed)==len(wanted),'Missing or duplicate app results'
+
+if __name__=='__main__':{'prepare':prepare,'aggregate':aggregate}[sys.argv[1]]()

@@ -1,0 +1,594 @@
+"""Exercise the normal native host entry, with CI-only launch/input triggers.
+
+No changes to guest code or compatibility behavior. These prepared-tree edits
+are never committed to the runtime or included in the user-facing device IPA.
+"""
+from pathlib import Path
+import hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
+
+ROOT = Path(__file__).resolve().parent
+RUNTIME = ROOT / 'source/build/runtime'
+REPORTS = ROOT / 'simulator-reports' / os.environ.get('OLDNEWIOS_REPORT_LANE', '')
+IDENTIFIER = 'io.github.fengluoxiao.theoldnewios'
+
+def call(*args, check=True, env=None):
+    result = subprocess.run(args, capture_output=True, text=True, check=check, env=env, timeout=180)
+    return result.stdout.strip()
+
+def native_receipt(log, process_alive, expected_checks=()):
+    fatal=any(marker in log for marker in ['Guest execution stopped','panicked at','emulator returned 2'])
+    first_frame=any(marker in log for marker in ['[EAGLContext presentRenderbuffer:] first call','[UIKIT-PRESENT] first guest UI frame'])
+    render_loop=any(marker in log for marker in ['frame 60 reached','frame 120 reached'])
+    checks={marker:marker in log for marker in expected_checks}
+    return dict(process_alive=process_alive,fatal_diagnostic=fatal,first_guest_frame=first_frame,
+                render_loop=render_loop,checks=checks,
+                execution_receipt_passed=process_alive and first_frame and render_loop and not fatal and all(checks.values()),
+                visual_review='required; execution receipt does not establish correct game content or completed navigation')
+
+def select():
+    inventory = json.loads((ROOT/'devices.json').read_text())
+    candidates = [(r, d) for r, devices in inventory['devices'].items()
+                  if '.iOS-27-' in r for d in devices
+                  if d.get('isAvailable') and d['name'].startswith('iPhone')]
+    if not candidates:
+        raise RuntimeError('No available iOS 27 iPhone simulator; do not substitute Linux or an older iOS result')
+    runtime, device = candidates[0]
+    REPORTS.mkdir(exist_ok=True)
+    (REPORTS/'device.json').write_text(json.dumps({'runtime':runtime, **device}, indent=2))
+    print('Native test target:', runtime, device['name'], device['udid'], flush=True)
+
+def instrument():
+    path=RUNTIME/'platform/ios/Sources/NativeHost.swift'
+    source=path.read_text()
+    before='        migrateLegacyNetworkSetting(in: documents)\n        reload()'
+    assert source.count(before)==1
+    after=before+'''
+        // CI-only trigger: same library metadata and native launch path as a tap.
+        if let name = ProcessInfo.processInfo.environment["OLDNEWIOS_PROBE_APP"] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, let game = self.games.first(where: { $0.url.lastPathComponent == name }) else {
+                    print("[CI-PROBE] fixture missing from native library")
+                    return
+                }
+                self.launch(game, scaleHack: 1, orientation: 0, networkAccess: false, analogTilt: true)
+            }
+        }
+'''
+    path.write_text(source.replace(before,after))
+    path=RUNTIME/'platform/ios/Sources/main.m'
+    source=path.read_text()
+    assert source.count('#import <Foundation/Foundation.h>')==1
+    source=source.replace('#import <Foundation/Foundation.h>', '''#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+static UITextField *ci_text_field(UIView *view) {
+    if ([view isKindOfClass:[UITextField class]] && view.isFirstResponder) { return (UITextField *)view; }
+    for (UIView *child in view.subviews) {
+        UITextField *found = ci_text_field(child);
+        if (found != nil) { return found; }
+    }
+    return nil;
+}
+''')
+    before='    SDL_iPhoneSetEventPump(SDL_TRUE);'
+    assert source.count(before)==1
+    after='''    // CI-only ordinary SDL touch input into the centered game viewport.
+    const char *probe_aspect = getenv("OLDNEWIOS_PROBE_ASPECT");
+    if (probe_aspect != NULL) {
+        double aspect = atof(probe_aspect);
+        void (^probe_touch)(double, double) = ^(double relative_x, double relative_y) {
+            SDL_Window *window = SDL_GetWindowFromID(1);
+            if (window == NULL) { fprintf(stderr, "[CI-INPUT] no SDL window\\n"); return; }
+            int width, height;
+            SDL_GetWindowSize(window, &width, &height);
+            double viewport_width = width, viewport_height = width / aspect;
+            if (viewport_height > height) { viewport_height = height; viewport_width = height * aspect; }
+            SDL_Event click;
+            SDL_zero(click);
+            click.type = SDL_FINGERDOWN;
+            click.tfinger.timestamp = SDL_GetTicks();
+            click.tfinger.windowID = SDL_GetWindowID(window);
+            click.tfinger.touchId = 1;
+            click.tfinger.fingerId = 0x1357;
+            click.tfinger.pressure = 1.0;
+            click.tfinger.x = ((width - viewport_width) / 2 + relative_x * viewport_width) / width;
+            click.tfinger.y = ((height - viewport_height) / 2 + relative_y * viewport_height) / height;
+            SDL_PushEvent(&click);
+            fprintf(stderr, "[CI-INPUT] down at %.3f,%.3f in %dx%d\\n", click.tfinger.x, click.tfinger.y, width, height);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+                SDL_Event up = click;
+                up.type = SDL_FINGERUP;
+                up.tfinger.timestamp = SDL_GetTicks();
+                up.tfinger.pressure = 0.0;
+                SDL_PushEvent(&up);
+                fprintf(stderr, "[CI-INPUT] up\\n");
+            });
+        };
+        const char *input_json = getenv("OLDNEWIOS_PROBE_INPUT");
+        if (input_json != NULL) {
+            NSData *input_data = [[NSString stringWithUTF8String:input_json] dataUsingEncoding:NSUTF8StringEncoding];
+            NSArray *actions = [NSJSONSerialization JSONObjectWithData:input_data options:0 error:nil];
+            for (NSDictionary *action in actions) {
+                double seconds = [action[@"seconds"] doubleValue];
+                NSArray *point = action[@"start"];
+                double x = [point[0] doubleValue], y = [point[1] doubleValue];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ probe_touch(x, y); });
+            }
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            fprintf(stderr, "[CI-MAIN-QUEUE] deferred native work executed during guest session\\n");
+        });
+        dispatch_block_t probe_ime = ^{
+            UITextField *field = nil;
+            for (UIWindow *native_window in UIApplication.sharedApplication.windows) {
+                field = ci_text_field(native_window);
+                if (field != nil) { break; }
+            }
+            if (field == nil) { fprintf(stderr, "[CI-IME] no active native text field\\n"); return; }
+            [field setMarkedText:@"play" selectedRange:NSMakeRange(4, 0)];
+            [NSNotificationCenter.defaultCenter postNotificationName:UITextFieldTextDidChangeNotification object:field];
+            fprintf(stderr, "[CI-IME] marked composition active=%d\\n", field.markedTextRange != nil);
+            [field setMarkedText:@"Player" selectedRange:NSMakeRange(6, 0)];
+            [field unmarkText];
+            [NSNotificationCenter.defaultCenter postNotificationName:UITextFieldTextDidChangeNotification object:field];
+            fprintf(stderr, "[CI-IME] composition committed; type=%ld secure=%d\\n", (long)field.keyboardType, field.secureTextEntry);
+            if ([field.delegate respondsToSelector:@selector(textFieldShouldReturn:)]) {
+                [field.delegate textFieldShouldReturn:field];
+            }
+        };
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 90 * NSEC_PER_SEC), dispatch_get_main_queue(), probe_ime);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_SEC), dispatch_get_main_queue(), probe_ime);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 560 * NSEC_PER_SEC), dispatch_get_main_queue(), probe_ime);
+    }
+'''+before
+    path.write_text(source.replace(before,after))
+    path=RUNTIME/'platform/ios/rust-entry/src/lib.rs'
+    source=path.read_text()
+    before='    args.push("--no-error-popup".to_owned());'
+    assert source.count(before)==1
+    path.write_text(source.replace(before,before+'\n    args.push("--print-fps".to_owned());'))
+    # Diagnostic timing is CI-only and never enters the distributable source.
+    (RUNTIME/'src/oldnewios_ci_perf.rs').write_text('''
+use std::collections::BTreeMap;
+use std::sync::{atomic::{AtomicU64, Ordering}, Mutex, OnceLock};
+use std::time::Instant;
+struct State { start: Instant, last: Instant, totals: BTreeMap<&'static str, (u64, u128)> }
+static STATE: OnceLock<Mutex<State>> = OnceLock::new();
+static CALLS: AtomicU64 = AtomicU64::new(0);
+pub struct Guard { tag: &'static str, start: Option<Instant>, weight: u64 }
+pub fn measure(tag: &'static str, weight: u64) -> Guard {
+    let sampled = weight == 1 || CALLS.fetch_add(1, Ordering::Relaxed) % weight == 0;
+    Guard { tag, start: sampled.then(Instant::now), weight }
+}
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let Some(start) = self.start else { return; };
+        let elapsed = start.elapsed().as_nanos() * self.weight as u128;
+        record(self.tag, elapsed);
+    }
+}
+pub fn record_wait(duration: std::time::Duration) { record("requested_frame_wait", duration.as_nanos()); }
+fn record(tag: &'static str, elapsed: u128) {
+        let now = Instant::now();
+        let state = STATE.get_or_init(|| Mutex::new(State { start: now, last: now, totals: BTreeMap::new() }));
+        let mut state = state.lock().unwrap();
+        let total = state.totals.entry(tag).or_default();
+        total.0 += 1; total.1 += elapsed;
+        if now.duration_since(state.last).as_secs() >= 5 {
+            state.last = now;
+            for (tag, (samples, nanos)) in &state.totals {
+                eprintln!("[CI-PERF] tag={} wall_ms={} estimated_inclusive_ms={} samples={}", tag, now.duration_since(state.start).as_millis(), nanos / 1_000_000, samples);
+            }
+        }
+}
+''')
+    path=RUNTIME/'src/lib.rs'
+    path.write_text(path.read_text()+'\nmod oldnewios_ci_perf;\n')
+    for relative, before, tag, weight in [
+        ('src/cpu.rs','    pub fn run_or_step(&mut self, mem: &mut Mem, mut ticks: Option<&mut u64>) -> CpuState {','cpu',256),
+        ('src/frameworks/opengles/eagl.rs','- (bool)presentRenderbuffer:(NSUInteger)target {','eagl_present',1),
+        ('src/frameworks/opengles/eagl.rs','unsafe fn present_renderbuffer(env: &mut Environment, context: id) {','gpu_direct_present',1),
+        ('src/frameworks/opengles/eagl.rs','unsafe fn read_renderbuffer(gles: &mut dyn GLES, mut pixel_buffer: Vec<u8>) -> (Vec<u8>, u32, u32) {','gpu_readback',1),
+        ('src/frameworks/core_animation/composition.rs','pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<Instant> {','uikit_composite',1),
+        ('src/window.rs','    pub fn poll_for_events(&mut self, options: &Options) {','native_event_pump',256),
+    ]:
+        path=RUNTIME/relative;source=path.read_text();assert source.count(before)==1
+        path.write_text(source.replace(before,before+f'\n    let _ci_perf = crate::oldnewios_ci_perf::measure("{tag}", {weight});'))
+    path=RUNTIME/'src/frameworks/opengles/eagl.rs';source=path.read_text()
+    assert source.count('env.sleep(sleep_for);')==4
+    path.write_text(source.replace('env.sleep(sleep_for);','crate::oldnewios_ci_perf::record_wait(sleep_for); env.sleep(sleep_for);'))
+    # Compile the CI-only ABI checks into this host, never into a device IPA.
+    if (RUNTIME/'src/objc/oldnewios_signature.rs').exists():
+        shutil.copy2(ROOT/'invocation_probe.rs',RUNTIME/'src/oldnewios_ci_invocation.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_invocation;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_INVOCATION_SELFTEST").is_some() { crate::oldnewios_ci_invocation::run(env); }'))
+    if (RUNTIME/'src/frameworks/audio_toolbox/audio_queue/oldnewios_timeline.rs').exists():
+        shutil.copy2(ROOT/'audio_timeline_probe.rs',RUNTIME/'src/oldnewios_ci_audio.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_audio;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_AUDIO_SELFTEST").is_some() { crate::oldnewios_ci_audio::run(env); }'))
+
+    if (RUNTIME/'src/frameworks/uikit/ui_view/ui_web_view/oldnewios_web_load.rs').exists():
+        shutil.copy2(ROOT/'web_load_probe.rs',RUNTIME/'src/oldnewios_ci_web.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_web;\n')
+        path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
+        before='    class_exports: &[';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_web::CLASSES,'))
+        path=RUNTIME/'src/frameworks/uikit/ui_view/ui_web_view.rs'
+        path.write_text(path.read_text()+'''\npub(crate) fn ci_pending_timer(env: &Environment, view: id) -> id {
+    env.objc.borrow::<UIWebViewHostObject>(view).pending_load_timer
+}\n''')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_WEB_SELFTEST").is_some() { crate::oldnewios_ci_web::run(env); }'))
+
+    if (RUNTIME/'src/fs/oldnewios_io.rs').exists():
+        shutil.copy2(ROOT/'fs_error_probe.rs',RUNTIME/'src/oldnewios_ci_fs.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\n')
+        path=RUNTIME/'src/fs.rs';path.write_text(path.read_text()+'''
+pub(crate) fn ci_remove_backing_file(fs: &Fs, path: &GuestPath) {
+    let Some(FsNode::File { location: FileLocation::Path(path), .. }) = fs.lookup_node(path) else { panic!("CI fixture backing file missing") };
+    std::fs::remove_file(path).unwrap();
+}
+''')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_AUDIO_SELFTEST").is_some() { crate::oldnewios_ci_fs::run(env); }'))
+
+    if (RUNTIME/'src/frameworks/core_media/oldnewios_time.rs').exists():
+        shutil.copy2(ROOT/'shared_abi_probe.rs',RUNTIME/'src/oldnewios_ci_shared.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_shared;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_SHARED_SELFTEST").is_some() { crate::oldnewios_ci_shared::run(env); }'))
+
+    if (RUNTIME/'src/libc/pthread/key.rs').exists() and 'pub fn thread_pointer' in (RUNTIME/'src/libc/pthread/key.rs').read_text():
+        shutil.copy2(ROOT/'thread_storage_probe.rs',RUNTIME/'src/oldnewios_ci_tsd.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_tsd;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_SHARED_SELFTEST").is_some() { crate::oldnewios_ci_tsd::run(env); }'))
+
+    if (RUNTIME/'src/frameworks/gl_kit/drawable.rs').exists():
+        shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_glkit;\n')
+        path=RUNTIME/'src/frameworks/gl_kit.rs';source=path.read_text()
+        before='@end\n\n};';assert source.count(before)==1
+        source=source.replace(before,'''@end
+@implementation OldNewiOSGLKitProbeController: GLKViewController
+- (())update { crate::oldnewios_ci_glkit::update(); }
+- (())glkView:(id)_view drawInRect:(CGRect)_rect { crate::oldnewios_ci_glkit::draw(env); }
+@end
+
+};''')
+        path.write_text(source)
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'''
+                    if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() {
+                        crate::oldnewios_ci_glkit::run(env);
+                        env.threads[env.current_thread].active=false;
+                        return;
+                    }
+'''))
+
+        path=RUNTIME/'src/frameworks/gl_kit.rs'
+        path.write_text(path.read_text()+'''
+static CI_RESOLVED_PIXEL:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+pub(crate) fn ci_clear(env:&mut Environment) {
+    let mut gl=crate::frameworks::opengles::sync_context(&mut env.framework_state.opengles,
+        &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
+    unsafe {gl.ClearColor(0.2,0.6,0.9,1.0);gl.Clear(0x4000|0x100|0x400);}
+}
+pub(crate) fn ci_pixel(env:&mut Environment)->[u8;4] {
+    let _=env;
+    CI_RESOLVED_PIXEL.load(std::sync::atomic::Ordering::Relaxed).to_le_bytes()
+}
+pub(crate) fn ci_capture_resolved_pixel(env:&mut Environment) {
+    let mut pixel=[0u8;4];
+    let mut gl=crate::frameworks::opengles::sync_context(&mut env.framework_state.opengles,
+        &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
+    unsafe {
+        assert_eq!(gl.GetError(),0,"GLKit allocation/draw/resolve GL error");
+        gl.ReadPixels(1,1,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
+        assert_eq!(gl.GetError(),0,"GLKit resolved framebuffer readback error");
+    }
+    CI_RESOLVED_PIXEL.store(u32::from_le_bytes(pixel),std::sync::atomic::Ordering::Relaxed);
+}
+''')
+        # Read resolved pixels before presentation: non-retained drawable contents
+        # are undefined after presentRenderbuffer, and MSAA buffers cannot be read.
+        path=RUNTIME/'src/frameworks/gl_kit/drawable.rs';source=path.read_text()
+        before='        msg![env;context presentRenderbuffer:RB]';assert source.count(before)==1
+        path.write_text(source.replace(before,'        if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() { super::ci_capture_resolved_pixel(env); }\n'+before))
+
+    # Capture the first corrupt cleanup arguments before the final return
+    # address/stack is damaged. This only observes the normal guest execution.
+    path=RUNTIME/'src/libc/stdlib.rs';source=path.read_text()
+    before='fn free(env: &mut Environment, ptr: MutVoidPtr) {';assert source.count(before)==1
+    source=source.replace(before,before+'''
+    if std::env::var_os("OLDNEWIOS_CLEANUP_TRACE").is_some() && !ptr.is_null()
+        && !env.mem.is_known_allocation(ptr.to_bits()) {
+        use std::sync::atomic::{AtomicU32,Ordering};
+        static BAD_FREE: AtomicU32=AtomicU32::new(0);
+        if BAD_FREE.fetch_add(1,Ordering::Relaxed)<6 {
+            eprintln!("[CI-BAD-FREE] first invalid cleanup argument {:?}",ptr);
+            env.cpu.dump_regs();
+            let mut frame=env.cpu.regs()[7];
+            for _ in 0..12 {
+                let Some(bytes)=env.mem.get_bytes_fallible(crate::mem::Ptr::from_bits(frame),8) else {break};
+                let next=u32::from_le_bytes(bytes[0..4].try_into().unwrap());
+                let lr=u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+                eprintln!("[CI-BAD-FREE] frame={:#x} saved_fp={:#x} lr={:#x}",frame,next,lr);
+                if next<=frame {break} frame=next;
+            }
+            for reg in 4..12 {
+                let address=env.cpu.regs()[reg];
+                if let Some(bytes)=env.mem.get_bytes_fallible(crate::mem::Ptr::from_bits(address),32) {
+                    eprintln!("[CI-BAD-FREE] r{}={:#x} memory={:02x?}",reg,address,bytes);
+                }
+            }
+        }
+    }
+''')
+    path.write_text(source)
+    shutil.copy2(ROOT/'tree_probe.rs',RUNTIME/'src/oldnewios_ci_tree.rs')
+    path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_tree;\n')
+    path=RUNTIME/'src/dyld.rs';source=path.read_text()
+    before='        objc.register_bin_classes(bundle, &bins[0], mem);';assert source.count(before)==1
+    path.write_text(source.replace(before,'        crate::oldnewios_ci_tree::register(bins);\n'+before))
+    path=RUNTIME/'src/cpu/interpreter/mod.rs';source=path.read_text()
+    before='        self.last_pc = pc;';assert source.count(before)==1
+    source=source.replace(before,before+'\n        crate::oldnewios_ci_tree::observe(pc, &self.regs, mem);')
+    before='        #[cfg(debug_assertions)]\n        {\n            self.trace[self.trace_pos] = (pc, insn);';assert source.count(before)==1
+    source=source.replace(before,before.replace('        #[cfg(debug_assertions)]\n',''))
+    path.write_text(source)
+    path=RUNTIME/'src/cpu.rs';source=path.read_text()
+    before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
+    path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
+
+    # Observe generic view and operation lifetimes while the loading frame is
+    # visible. These diagnostics do not change scheduling or guest execution.
+    path=RUNTIME/'src/frameworks/uikit/ui_view.rs';source=path.read_text()
+    before='- (())removeFromSuperview {';assert source.count(before)==1
+    source=source.replace(before,before+'''
+    let isa=crate::objc::ObjC::read_isa(this,&env.mem);
+    eprintln!("[CI-VIEW-REMOVE] view={:?} class={} parent={:?}",this,
+        env.objc.get_class_name(isa),env.objc.borrow::<UIViewHostObject>(this).superview);
+''')
+    source+='\npub(crate) fn ci_dump_views(env: &mut Environment) { oldnewios_trace::on_touch(env); }\n'
+    path.write_text(source)
+    path=RUNTIME/'src/frameworks/opengles/eagl.rs';source=path.read_text()
+    before='        let n = FRAME_COUNTER.fetch_add(1, Ordering::Relaxed) + 1;';assert source.count(before)==1
+    path.write_text(source.replace(before,before+'\n        if n==600 { crate::frameworks::uikit::ui_view::ci_dump_views(env); }'))
+    path=RUNTIME/'src/frameworks/foundation/ns_operation.rs';source=path.read_text()
+    before='- (())addOperation:(id)op {';assert source.count(before)==1
+    source=source.replace(before,before+'\n    ci_observe_operation(env,this,op,"enqueue");')
+    scheduler=RUNTIME/'src/frameworks/foundation/ns_operation/scheduling.rs'
+    if scheduler.exists():
+        code=scheduler.read_text()
+        before='        () = msg![env;op start];';assert code.count(before)==1
+        code=code.replace(before,before+'\n        super::ci_observe_operation(env,queue,op,"start-returned");')
+        before='    () = msg![env;array removeObject:operation];';assert code.count(before)==1
+        code=code.replace(before,before+'\n    super::ci_observe_operation(env,queue,operation,"queue-detached");')
+        scheduler.write_text(code)
+    else:
+        before='            () = msg![env; op start];';assert source.count(before)==2
+        source=source.replace(before,before+'\n            ci_observe_operation(env,this,op,"start-returned");')
+        before='    () = msg![env; operations removeObject:op];\n    release(env, op);';assert source.count(before)==1
+        source=source.replace(before,before+'\n    ci_observe_operation(env,this,op,"queue-released");')
+    source+='''
+pub(super) fn ci_observe_operation(env:&mut crate::Environment,queue:id,op:id,phase:&str) {
+    use std::sync::atomic::{AtomicU32,Ordering};
+    static EVENTS:AtomicU32=AtomicU32::new(0);
+    if op==nil || EVENTS.fetch_add(1,Ordering::Relaxed)>=256 {return;}
+    let isa=crate::objc::ObjC::read_isa(op,&env.mem);
+    if isa==nil {
+        eprintln!("[CI-OPERATION] {} queue={:?} operation={:?} released=true",phase,queue,op);
+        return;
+    }
+    let class=env.objc.get_class_name(isa).to_owned();
+    let finished:bool=msg![env;op isFinished];
+    let executing:bool=msg![env;op isExecuting];
+    eprintln!("[CI-OPERATION] {} queue={:?} operation={:?} class={} finished={} executing={}",phase,queue,op,class,finished,executing);
+}
+'''
+    path.write_text(source)
+
+def glkit_selftest():
+    if not (RUNTIME/'src/oldnewios_ci_glkit.rs').exists():
+        print('GLKit selftest not applicable to this source revision; no test pass claimed.',flush=True)
+        return
+    device=json.loads((REPORTS/'device.json').read_text())['udid']
+    call('xcrun','simctl','boot',device,check=False)
+    call('xcrun','simctl','bootstatus',device,'-b')
+    app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
+    call('codesign','--force','--deep','--sign','-',str(app))
+    call('xcrun','simctl','install',device,str(app))
+    call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+    data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
+    documents=data/'Documents';documents.mkdir(exist_ok=True)
+    apps=documents/'touchHLE_apps';apps.mkdir(exist_ok=True)
+    # Metadata supplies a normal Environment/linked framework catalogue only.
+    # The CI-only branch returns before any guest static initializer or entry.
+    from materialize_fixture import install
+    launch_name=install(ROOT,'FruitNinjaFree2.3.2.ipa',apps)
+    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
+             SIMCTL_CHILD_OLDNEWIOS_GLKIT_SELFTEST_ONLY='1')
+    folder=REPORTS/'synthetic-glkit';folder.mkdir(exist_ok=True)
+    call('xcrun','simctl','launch',device,IDENTIFIER,env=env)
+    marker='[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed'
+    log=''
+    try:
+        for _ in range(20):
+            time.sleep(1)
+            path=documents/'touchhle-host.log'
+            if path.exists():log=path.read_text(errors='replace')
+            if marker in log or native_receipt(log,True)['fatal_diagnostic']:break
+        for name in ['touchhle-host.log','touchHLE_log.txt']:
+            path=documents/name
+            if path.exists():shutil.copy2(path,folder/name)
+        print(log[-16000:],flush=True)
+        assert marker in log,'Synthetic GLKit API test failed; game success was not tested'
+        assert not native_receipt(log,True)['fatal_diagnostic'],'Synthetic GLKit API host failed'
+        (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'passed':True,
+            'game_execution':False,'core_commit':call('git','-C',str(ROOT/'source'),'rev-parse','HEAD')},indent=2)+'\n')
+    finally:
+        call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+
+
+def prepare_device():
+    device=json.loads((REPORTS/'device.json').read_text())['udid']
+    call('xcrun','simctl','boot',device,check=False)
+    call('xcrun','simctl','bootstatus',device,'-b')
+    app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
+    if os.environ.get('OLDNEWIOS_PARALLEL_WORKER')!='1':
+        call('codesign','--force','--deep','--sign','-',str(app))
+    call('xcrun','simctl','install',device,str(app))
+    return device
+
+def selected_cases(selection):
+    cases=json.loads((ROOT/'public-manifest.json').read_text())
+    phase=os.environ.get('OLDNEWIOS_BATCH_PHASE','all')
+    initial={'Jetpack Joyride.ipa','FruitNinjaFree2.3.2.ipa'}
+    if phase=='initial':cases=[case for case in cases if case['fixture'] in initial]
+    elif phase=='remaining':cases=[case for case in cases if case['fixture'] not in initial]
+    elif phase!='all':raise ValueError(phase)
+    return [(case['fixture'],case['aspect'],case['observation']) for case in cases]
+
+def ensure_fixtures(cases):
+    records=json.loads((ROOT/'public-manifest.json').read_text())
+    for filename,_,_ in cases:
+        record=next(record for record in records if record['fixture']==filename)
+        original=ROOT/('fixtures' if filename in ['Jetpack Joyride.ipa','AngryBirds5.1.0.ipa'] else 'fixtures-new')/filename
+        assert hashlib.sha256(original.read_bytes()).hexdigest()==record['sha256']
+
+
+def run_case(device, filename, aspect, observation, selection, core_commit):
+    call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+    data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
+    documents=data/'Documents'
+    documents.mkdir(exist_ok=True)
+    for relative in ['touchHLE_apps','touchHLE_sandbox']:
+        target=(documents/relative).resolve()
+        assert target.is_relative_to(data)
+        if target.exists(): shutil.rmtree(target)
+    apps=documents/'touchHLE_apps';apps.mkdir()
+    launch_name=filename
+    if selection in ['new-batch','fruit-and-new-batch','compatibility-batch'] and filename not in ['Fruit Ninja.ipa','AngryBirds5.1.0.ipa','Jetpack Joyride.ipa']:
+        from materialize_fixture import install
+        launch_name=install(ROOT,filename,apps)
+    else:
+        shutil.copy2(ROOT/'fixtures'/filename,apps/filename)
+    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
+             SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
+             SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    if (RUNTIME/'src/oldnewios_ci_shared.rs').exists():
+        env['SIMCTL_CHILD_OLDNEWIOS_SHARED_SELFTEST']='1'
+    if filename=='Fruit Ninja.ipa':
+        env['SIMCTL_CHILD_OLDNEWIOS_INVOCATION_SELFTEST']='1'
+        env['SIMCTL_CHILD_OLDNEWIOS_WEB_SELFTEST']='1'
+    if selection=='audio-timeline': env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_SELFTEST']='1'
+    if selection in ['audio-timeline','jetpack-navigation'] or filename=='Jetpack Joyride.ipa':
+        env['SIMCTL_CHILD_OLDNEWIOS_CLEANUP_TRACE']='1'
+    plans=json.loads((ROOT/'input-plan.json').read_text())
+    actions=plans.get(filename, [])
+    if filename=='PvZ.ipa':
+        actions=[{'seconds':t,'start':[0.5,y]} for t,y in [(60,0.94),(420,0.94),(440,0.42),(540,0.94),(550,0.42)]]
+    env['SIMCTL_CHILD_OLDNEWIOS_PROBE_INPUT']=json.dumps(actions)
+    folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
+    launch=call('xcrun','simctl','launch',device,IDENTIFIER,env=env)
+    (folder/'launch.txt').write_text(launch+'\n')
+    print(filename,launch,flush=True)
+    started=time.monotonic()
+    pid=re.search(r':\s*(\d+)\s*$',launch)
+    captures={t for t in [5,30,65,95,120,180,300,425,455,565,600,observation] if t <= observation}
+    captures.update(action['seconds']+delay for action in actions for delay in [2,6] if action['seconds']+delay<=observation)
+    for seconds in sorted(captures):
+        delay=seconds-(time.monotonic()-started)
+        if delay>0:time.sleep(delay)
+        call('xcrun','simctl','io',device,'screenshot',str(folder/f'frame-{seconds}s.png'),check=False)
+        for name in ['touchhle-host.log','touchHLE_log.txt']:
+            path=documents/name
+            if path.exists(): shutil.copy2(path,folder/name)
+        print(filename,'captured',seconds,'seconds',flush=True)
+        captured=(folder/'touchhle-host.log').read_text(errors='replace') if (folder/'touchhle-host.log').exists() else ''
+        if native_receipt(captured,True)['fatal_diagnostic']:
+            print(filename,'fatal guest error captured; continuing other selected fixtures',flush=True)
+            break
+        if seconds in [30,120] and pid and os.environ.get('OLDNEWIOS_EXTERNAL_SAMPLE')=='1':
+            try:
+                result=subprocess.run(['sample',pid.group(1),'5','10','-file',str(folder/f'sample-{seconds}s.txt')],
+                                      capture_output=True,text=True,timeout=15)
+                status=result.stdout+'\n'+result.stderr
+            except (OSError,subprocess.SubprocessError) as error:
+                status='Optional profiler failed: '+str(error)
+            (folder/f'sample-{seconds}s-status.txt').write_text(status)
+    alive=False
+    if pid:
+        try: os.kill(int(pid.group(1)),0);alive=True
+        except ProcessLookupError: pass
+    log=(folder/'touchhle-host.log').read_text(errors='replace') if (folder/'touchhle-host.log').exists() else ''
+    # Preserve bounded diagnosis in the job log even if artifact upload fails.
+    if selection in ['audio-timeline','jetpack-navigation'] or filename in ['Fruit Ninja.ipa','Jetpack Joyride.ipa','AngryBirds5.1.0.ipa']:
+        print('Native cleanup/tree observations:',flush=True)
+        for line in log.splitlines():
+            if any(marker in line for marker in ['[CI-TREE]','[CI-BAD-FREE]','[CI-OPERATION]','[CI-VIEW-REMOVE]','[VIEW-TREE]']):
+                print(line,flush=True)
+        print('Native final execution trace:\n'+log[-16000:],flush=True)
+    expected=[]
+    if filename=='Fruit Ninja.ipa':
+        expected=['[CI-INVOCATION-TEST] all native iOS27 invocation checks passed']
+        if (RUNTIME/'src/oldnewios_ci_web.rs').exists():
+            expected.append('[CI-WEB-TEST] cancellation, reentrant delegate and retained-navigation lifetime passed')
+    if selection=='audio-timeline':
+        expected=['[CI-AUDIO-TEST] reset discontinuity and disposed-handle validation passed']
+        if (RUNTIME/'src/oldnewios_ci_fs.rs').exists():
+            expected.append('[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed')
+    if (RUNTIME/'src/oldnewios_ci_shared.rs').exists():
+        expected.append('[CI-SHARED-ABI] native charset tables, ARM32 overflow and guest string ownership passed')
+    if (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
+        expected.append('[CI-TSD-TEST] native iOS27 MRC/pthread bidirectional storage, pthread_self, deletion and key reuse passed')
+    receipt=native_receipt(log,alive,expected)
+    receipt.update(app=filename,core_commit=core_commit,device=json.loads((REPORTS/'device.json').read_text()),
+                   inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
+    (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
+    call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+    return receipt
+
+
+def run():
+    device=prepare_device()
+    selection=os.environ.get('OLDNEWIOS_PROBE_SELECTION','all')
+    cases=selected_cases(selection)
+    if 'OLDNEWIOS_PROBE_CASES' in os.environ:
+        requested=json.loads(os.environ['OLDNEWIOS_PROBE_CASES'])
+        assert len(requested)==len(set(requested))
+        assert set(requested)<=set(case[0] for case in cases)
+        cases=[case for case in cases if case[0] in requested]
+    ensure_fixtures(cases)
+    outcomes=[]
+    core_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD')
+    for filename, aspect, observation in cases:
+        try:
+            receipt=run_case(device,filename,aspect,observation,selection,core_commit)
+        except Exception as error:
+            folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
+            receipt=dict(app=filename,core_commit=core_commit,execution_receipt_passed=False,
+                         harness_error=str(error),stderr=getattr(error,'stderr',None))
+            (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
+            print(filename,'probe failed; continuing the rest of the batch:',receipt,flush=True)
+        finally:
+            call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+        outcomes.append(receipt)
+        (REPORTS/'results.json').write_text(json.dumps(outcomes,indent=2)+'\n')
+    print('Native iOS27 captures complete; screenshots require visual review.',flush=True)
+    if not all(item['execution_receipt_passed'] for item in outcomes):
+        raise SystemExit('Native iOS27 execution regression: inspect each app result, logs and screenshots')
+
+if __name__=='__main__':
+    {'select':select,'instrument':instrument,'glkit-selftest':glkit_selftest,'run':run}[sys.argv[1]]()
