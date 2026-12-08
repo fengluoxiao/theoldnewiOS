@@ -77,7 +77,7 @@ jobs:
       - name: Upload IPA and build manifest
         uses: actions/upload-artifact@v4
         with:
-          name: OldNewiOS-iOS27-${{ github.run_number }}
+          name: OldNewiOS-iOS27-${{ github.run_number }}-${{ github.run_attempt }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -85,7 +85,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: OldNewiOS-build-logs-${{ github.run_number }}
+          name: OldNewiOS-build-logs-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             build-*.log
             build/runtime/Cargo.lock
