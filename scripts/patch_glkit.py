@@ -4,7 +4,7 @@
 def apply(root, replace_once):
     path=root/'src/frameworks/gl_kit.rs'
     replace_once(path,'use crate::Environment;', '''use crate::Environment;
-use crate::objc::{Class, msg_class};
+use crate::objc::{Class, msg_class, msg_super};
 use crate::frameworks::core_graphics::cg_context::CGContextRef;
 mod drawable;
 mod controller_loop;
@@ -50,6 +50,9 @@ pub(crate) fn pump(env: &mut Environment) -> Option<std::time::Instant> { contro
 - (())dealloc {
     drawable::delete(env,this);
     let context = env.objc.borrow::<GLKViewHostObject>(this).context;''')
+    replace_once(path,'''    // delegate is unowned: nothing to release.
+    env.objc.dealloc_object(this, &mut env.mem);''', '''    // delegate is unowned: nothing to release.
+    ()=msg_super![env;this dealloc];''')
     replace_once(path,'''    let host_object = Box::<GLKViewControllerHostObject>::default();
     env.objc.alloc_object(this, host_object, &mut env.mem)''', '''    let host_object = Box::<GLKViewControllerHostObject>::default();
     let controller=env.objc.alloc_object(this, host_object, &mut env.mem);
@@ -72,7 +75,7 @@ pub(crate) fn pump(env: &mut Environment) -> Option<std::time::Instant> { contro
     replace_once(path,before,before+'''
 - (())dealloc {
     env.framework_state.gl_kit.controllers.retain(|&controller|controller!=this);
-    env.objc.dealloc_object(this,&mut env.mem)
+    msg_super![env;this dealloc]
 }
 - (())loadView {
     let screen:id=msg_class![env;UIScreen mainScreen];

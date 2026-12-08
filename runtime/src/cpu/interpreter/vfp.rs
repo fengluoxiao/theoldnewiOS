@@ -631,6 +631,9 @@ impl InterpreterCpu {
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
 
+        if let Some(state) = self.neon_float(insn, pc, u) {
+            return Some(state);
+        }
         if let Some(state) = self.neon_saturating(insn, pc, u) {
             return Some(state);
         }
@@ -1348,23 +1351,7 @@ impl InterpreterCpu {
                 self.regs[15] = next;
                 return Some(CpuState::Normal);
             }
-            let fp_op: Option<fn(f32, f32) -> f32> = match (b, bit4, u, bit21) {
-                (0b1101, 0, 0, 0) => Some(|a, b| a + b), // VADD.F32
-                (0b1101, 0, 0, 1) => Some(|a, b| a - b), // VSUB.F32
-                (0b1101, 1, 1, 0) => Some(|a, b| a * b), // VMUL.F32
-                (0b1111, 0, 0, 0) => Some(f32::max),     // VMAX.F32
-                (0b1111, 0, 0, 1) => Some(f32::min),     // VMIN.F32
-                _ => None,
-            };
-            if let Some(op) = fp_op {
-                for k in 0..lanes {
-                    let a = f32::from_bits(self.get_sreg(2 * rn + k));
-                    let bb = f32::from_bits(self.get_sreg(2 * rm + k));
-                    self.set_sreg(2 * rd + k, op(a, bb).to_bits());
-                }
-                self.regs[15] = next;
-                return Some(CpuState::Normal);
-            }
+
         }
 
         // ---- 2-register miscellaneous, F32: VABS/VNEG/VCVT (bit23==1,

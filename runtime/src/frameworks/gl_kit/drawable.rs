@@ -70,9 +70,10 @@ pub(super) fn bind(env:&mut Environment,view:id)->bool {
             g.BindRenderbufferOES(RB,objects.color);
         }).is_none() {return false;}
         let layer:id=msg![env;view layer];
-        let key=crate::frameworks::foundation::ns_string::get_static_str(env,"kEAGLDrawablePropertyColorFormat");
+        // These are the exported NSString values, not the C symbol names.
+        let key=crate::frameworks::foundation::ns_string::get_static_str(env,"ColorFormat");
         let format=crate::frameworks::foundation::ns_string::get_static_str(env,
-            if color_format==1 {"kEAGLColorFormatRGB565"}else{"kEAGLColorFormatRGBA8"});
+            if color_format==1 {"RGB565"}else{"RGBA8"});
         let properties:id=msg_class![env;NSDictionary dictionaryWithObject:format forKey:key];
         ()=msg![env;layer setDrawableProperties:properties];
         let stored:bool=msg![env;context renderbufferStorage:RB fromDrawable:layer];
