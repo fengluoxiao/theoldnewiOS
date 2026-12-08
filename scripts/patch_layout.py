@@ -1,0 +1,56 @@
+"""Give every UIView deferred layout, including dynamically-created controls."""
+
+
+def apply(destination, replace_once):
+    path = destination / 'src/frameworks/uikit/ui_view.rs'
+    replace_once(path, '    pub(super) views: Vec<id>,',
+                 '    pub(super) views: Vec<id>,\n    layout_pending: bool,')
+    replace_once(path, '    subviews: Vec<id>,',
+                 '    subviews: Vec<id>,\n    needs_layout: bool,\n    layout_active: bool,')
+    replace_once(path, '            subviews: Vec::new(),',
+                 '            subviews: Vec::new(),\n            needs_layout: false,\n            layout_active: false,')
+    replace_once(path, '    env.framework_state.uikit.ui_view.views.push(this);',
+                 '    env.framework_state.uikit.ui_view.views.push(this);\n    oldnewios_layout::invalidate(env, this);')
+    replace_once(path, '- (())setNeedsLayout { }\n- (())layoutIfNeeded { }\n', '')
+    replace_once(path, '''- (())layoutIfNeeded {
+    () = msg![env; this layoutSubviews];
+}''', '''- (())layoutIfNeeded {
+    oldnewios_layout::layout_subtree(env, this);
+}''')
+    replace_once(path, '''- (())setNeedsLayout {
+    // In a real implementation this would mark the view as needing layout
+    // on the next run loop iteration. Since we don't track dirty flags,
+    // this is a no-op — layoutSubviews will be called when appropriate.
+}''', '''- (())setNeedsLayout {
+    oldnewios_layout::invalidate(env, this);
+}''')
+    for property in ['Bounds', 'Frame']:
+        value=property.lower()
+        before=f'''    let layer = env.objc.borrow::<UIViewHostObject>(this).layer;
+    msg![env; layer set{property}:{value}]
+}}'''
+        after=f'''    let layer = env.objc.borrow::<UIViewHostObject>(this).layer;
+    let old_bounds: CGRect = msg![env; layer bounds];
+    () = msg![env; layer set{property}:{value}];
+    let new_bounds: CGRect = msg![env; layer bounds];
+    if old_bounds != new_bounds {{ oldnewios_layout::geometry_changed(env, this); }}
+}}'''
+        replace_once(path, before, after)
+    replace_once(path, '        let this_layer = this_obj.layer;\n        () = msg![env; this_layer addSublayer:subview_layer];',
+                 '        let this_layer = this_obj.layer;\n        () = msg![env; this_layer addSublayer:subview_layer];\n        oldnewios_layout::invalidate(env, this);')
+    for selector in ['atIndex:(NSInteger)index', 'belowSubview:(id)sibling', 'aboveSubview:(id)sibling']:
+        before=f'- (())insertSubview:(id)view {selector} {{'
+        replace_once(path, before, before+'\n    oldnewios_layout::invalidate(env, this);')
+    replace_once(path, '    msg![env; layer setHidden:hidden]\n}',
+                 '    () = msg![env; layer setHidden:hidden];\n    if !hidden { oldnewios_layout::invalidate(env, this); }\n}')
+    with path.open('a', encoding='utf-8', newline='\n') as stream:
+        stream.write('\npub(crate) mod oldnewios_layout;\n')
+    composition=destination/'src/frameworks/core_animation/composition.rs'
+    replace_once(composition,
+        'pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<Instant> {',
+        'pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<Instant> {\n'
+        '    crate::frameworks::uikit::ui_view::oldnewios_layout::flush(env);')
+    eagl=destination/'src/frameworks/opengles/eagl.rs'
+    replace_once(eagl, '    let fullscreen_layer = find_fullscreen_eagl_layer(env);',
+                 '    crate::frameworks::uikit::ui_view::oldnewios_layout::flush(env);\n'
+                 '    let fullscreen_layer = find_fullscreen_eagl_layer(env);')

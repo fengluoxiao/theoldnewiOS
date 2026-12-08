@@ -193,6 +193,7 @@ jobs:
           export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
           xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_multitouch_lifecycle -- --nocapture --test-threads=1
           xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_text_input_unicode_roundtrip -- --nocapture --test-threads=1
+          xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_deferred_text_layout -- --nocapture --test-threads=1
       - name: Save native build cache
         if: always() && (steps.native-probe.outcome == 'success' || steps.multitouch-test.outcome == 'success')
         uses: actions/cache/save@v4
