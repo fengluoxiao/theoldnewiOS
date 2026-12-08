@@ -74,6 +74,10 @@ def prepare():
     patch_microphone(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
     patch_mach_exceptions(destination, replace_once)
+    from patch_glkit import apply as patch_glkit
+    patch_glkit(destination, replace_once)
+    from patch_layer_scale import apply as patch_layer_scale
+    patch_layer_scale(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"
     with view_source.open("a", encoding="utf-8", newline="\n") as f:
         f.write('\nmod oldnewios_trace;\n')
