@@ -108,8 +108,11 @@ def recover():
             if time.monotonic()-started>300:
                 process.kill();process.wait();break
     (health/'boot-result.json').write_text(json.dumps(dict(returncode=process.returncode,seconds=time.monotonic()-started))+'\n')
-    command('xcrun','simctl','io',device,'screenshot',str(health/'springboard.png'),timeout=30,check=False)
-    command('ps','-axo','pid,pcpu,pmem,command',check=False)
+    try:command('xcrun','simctl','io',device,'screenshot',str(health/'springboard.png'),timeout=30,check=False)
+    except subprocess.TimeoutExpired as error:
+        (health/'screenshot-error.txt').write_text(str(error)+'\n')
+        print('Diagnostic screenshot unavailable; actual app execution is still untested.',flush=True)
+    command('ps','-axo','pid,pcpu,pmem,comm',check=False)
     if process.returncode:raise SystemExit('iOS27 simulator did not boot; no application execution claimed')
 
 

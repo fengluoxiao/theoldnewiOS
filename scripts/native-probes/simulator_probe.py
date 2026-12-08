@@ -56,6 +56,9 @@ def select():
                   if d.get('isAvailable') and d['name'].startswith('iPhone')]
     if not candidates:
         raise RuntimeError('No available iOS 27 iPhone simulator; do not substitute Linux or an older iOS result')
+    # Prefer the newest installed iOS27 runtime instead of inventory order.
+    # The current Xcode27.1 image also carries an older iOS27.0 runtime.
+    candidates.sort(key=lambda item:tuple(int(part) for part in item[0].rsplit('iOS-',1)[1].split('-')),reverse=True)
     runtime, device = candidates[0]
     REPORTS.mkdir(exist_ok=True)
     (REPORTS/'device.json').write_text(json.dumps({'runtime':runtime, **device}, indent=2))
@@ -430,7 +433,7 @@ def glkit_selftest():
         return
     device=json.loads((REPORTS/'device.json').read_text())['udid']
     call('xcrun','simctl','boot',device,check=False)
-    call('xcrun','simctl','bootstatus',device,'-b')
+    call('xcrun','simctl','bootstatus',device,'-b',timeout=300)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     call('codesign','--force','--deep','--sign','-',str(app))
     call('xcrun','simctl','install',device,str(app))
@@ -470,7 +473,7 @@ def prepare_device(folder=REPORTS):
     device=json.loads((folder/'device.json').read_text())['udid']
     if os.environ.get('OLDNEWIOS_DEVICE_PREPARED')=='1':return device
     call('xcrun','simctl','boot',device,check=False)
-    call('xcrun','simctl','bootstatus',device,'-b')
+    call('xcrun','simctl','bootstatus',device,'-b',timeout=300)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     if os.environ.get('OLDNEWIOS_PARALLEL_WORKER')!='1':
         call('codesign','--force','--deep','--sign','-',str(app))
