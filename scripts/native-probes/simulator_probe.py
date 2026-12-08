@@ -97,6 +97,21 @@ def instrument():
         }
 '''
     path.write_text(source.replace(before,after))
+    # Compare Foundation's answer with the VFS directly. Record observations
+    # only: do not bypass an API result or alter resource lookup behavior.
+    path=RUNTIME/'src/frameworks/foundation/ns_bundle.rs';source=path.read_text()
+    before='    let file_exists: bool = msg![env; file_manager fileExistsAtPath:path];'
+    assert source.count(before)==1
+    path.write_text(source.replace(before,before+'''
+    if !file_exists {
+        let requested = crate::frameworks::foundation::ns_string::to_rust_string(env, path);
+        let guest = crate::fs::GuestPath::new(requested.as_ref());
+        let direct = env.fs.exists(guest);
+        let parent = guest.parent();
+        let entries = parent.and_then(|parent| env.fs.enumerate(parent).ok().map(|entries| entries.count()));
+        eprintln!("[CI-BUNDLE-EXISTS] path={:?} foundation={} vfs={} parent_entries={:?}", requested, file_exists, direct, entries);
+    }
+'''))
     path=RUNTIME/'platform/ios/Sources/main.m'
     source=path.read_text()
     assert source.count('#import <Foundation/Foundation.h>')==1
@@ -463,7 +478,8 @@ def synthetic_selftest(suite):
         'filesystem': ('oldnewios_ci_bundle.rs','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY',[
             '[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed',
             '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed',
-            '[CI-SQLITE-CAPABILITY-TEST] native iOS27 initialization, compile options and thread mode agree with actual SQL engine queries']),
+            '[CI-SQLITE-CAPABILITY-TEST] native iOS27 initialization, compile options and thread mode agree with actual SQL engine queries',
+            '[CI-SQLITE-PARAMETER-TEST] native iOS27 sparse, repeated, named and anonymous parameters; stable guest names; SQL bindings verified']),
     }
     module,variable,markers=settings[suite]
     if not (RUNTIME/'src'/module).exists():
@@ -614,6 +630,18 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         launch_name=install(ROOT,filename,apps)
     else:
         shutil.copy2(ROOT/'fixtures'/filename,apps/filename)
+    record=next(item for item in json.loads((ROOT/'public-manifest.json').read_text()) if item['fixture']==filename)
+    trace_gl=record.get('trace_gl_errors',False)
+    options=documents/'touchHLE_options.txt'
+    if trace_gl:
+        # This is an explicit diagnostic run: preserve its mode in result.json.
+        # The existing tracer attributes errors to calls and preserves guest errors.
+        bundle=apps/launch_name
+        assert bundle.is_dir()
+        identifier=plistlib.loads((bundle/'Info.plist').read_bytes())['CFBundleIdentifier']
+        options.write_text(identifier+': --trace-gl-errors\n')
+    else:
+        options.unlink(missing_ok=True)
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
@@ -702,6 +730,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     receipt['visual_evidence_available']=any(attempt['captured'] for attempt in capture_attempts)
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
     receipt.update(app=filename,core_commit=core_commit,
+                   diagnostic_gl_errors=trace_gl,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))

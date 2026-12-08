@@ -13,7 +13,8 @@
     "sha256": "6e7fa2bead5cb0265970db2dcef0244b6201774e6b8681d6bd7bf1f70e5d3abd",
     "md5": "aa5da90497456475060840e75816ab03",
     "aspect": 0.6666666666666666,
-    "observation": 90
+    "observation": 90,
+    "trace_gl_errors": true
   },
   {
     "fixture": "BadPiggies1.6.0.ipa",
@@ -31,7 +32,8 @@
     "sha256": "c664093b82c82491497040938a8164034063299e569f1de6e0beabf81fd45ca3",
     "md5": "036f211e2758e436980cc634eeec1b3d",
     "aspect": 1.5,
-    "observation": 180
+    "observation": 180,
+    "trace_gl_errors": true
   },
   {
     "fixture": "TalkingTom2.7.ipa",
