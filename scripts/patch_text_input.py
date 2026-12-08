@@ -33,10 +33,11 @@ def apply(destination, replace_once):
     msg_super![env; this dealloc]
 }''')
     control = base / 'ui_view/ui_control.rs'
-    replace_once(control, '@implementation UIControl: UIView', '''@implementation UIControl: UIView
+    replace_once(control, '\n@end', '''
 - (())sendActionsForControlEvents:(UIControlEvents)events {
     send_actions(env, this, nil, events);
-}''')
+}
+@end''')
     field = base / 'ui_view/ui_control/ui_text_field.rs'
     replace_method(field, '- (bool)becomeFirstResponder {', '    crate::frameworks::uikit::ui_text_input::begin(env, this, crate::frameworks::uikit::ui_text_input::Kind::Field)')
     replace_method(field, '- (bool)resignFirstResponder {', '    crate::frameworks::uikit::ui_text_input::end(env, this, crate::frameworks::uikit::ui_text_input::Kind::Field)')
