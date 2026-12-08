@@ -2,6 +2,9 @@
 def apply(destination, replace_once):
     path = destination/'src/frameworks/core_media.rs'
     source = path.read_text(encoding='utf-8')
+    source = source.replace('constant — `{value:0, timescale:0, flags:0, epoch:0}`.',
+                            'constant — `{value:0, timescale:1, flags:1, epoch:0}`.')
+    source = source.replace('kCMTimeFlags_Indefinite (=0x3)', 'kCMTimeFlags_Indefinite (=0x11 with Valid)')
     start = source.index('/// `CMTimeMake(int64_t value, int32_t timescale)')
     source = source[:start]
     source += '#[cfg(target_vendor = "apple")]\nmod oldnewios_time;\n'
