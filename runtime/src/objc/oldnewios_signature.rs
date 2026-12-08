@@ -52,7 +52,8 @@ pub(crate) fn for_class(env: &mut Environment, class: Class, selector: SEL) -> i
         return nil;
     };
     let pointer = env.mem.alloc_and_write_cstr(types.as_bytes());
-    let signature: id = super::msg_class![env; NSMethodSignature signatureWithObjCTypes:pointer.cast::<std::ffi::c_void>()];
+    let types: MutVoidPtr = pointer.cast();
+    let signature: id = super::msg_class![env; NSMethodSignature signatureWithObjCTypes:types];
     env.mem.free(pointer.cast());
     signature
 }
