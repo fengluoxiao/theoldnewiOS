@@ -4,7 +4,7 @@
     {"seconds": 30, "kind": "click", "name": "level-one", "start": [0.07, 0.36]},
     {"seconds": 40, "kind": "click", "name": "continue", "start": [0.5, 0.5]},
     {"seconds": 50, "kind": "click", "name": "dismiss-tutorial", "start": [0.77, 0.78]},
-    {"seconds": 65, "kind": "drag", "name": "slingshot", "start": [0.215, 0.62], "end": [0.08, 0.75]}
+    {"seconds": 65, "kind": "drag", "name": "slingshot", "start": [0.323, 0.531], "end": [0.13, 0.7]}
   ],
   "AngryBirds1.2.0.ipa": [
     {"seconds": 20, "kind": "click", "name": "play", "start": [0.5, 0.56]}
