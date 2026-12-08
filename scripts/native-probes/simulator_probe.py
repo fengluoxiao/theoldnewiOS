@@ -494,17 +494,24 @@ def glkit_selftest():
 def prepare_device(folder=REPORTS):
     device=json.loads((folder/'device.json').read_text())['udid']
     if os.environ.get('OLDNEWIOS_DEVICE_PREPARED')=='1':return device
+    receipt=folder/'device-prepared.json'
+    expected=dict(device=device,compiled_commit=compiled_commit())
+    if receipt.exists() and json.loads(receipt.read_text())==expected:return device
     call('xcrun','simctl','boot',device,check=False)
     call('xcrun','simctl','bootstatus',device,'-b',timeout=300)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     if os.environ.get('OLDNEWIOS_PARALLEL_WORKER')!='1':
         sign_host()
     call('xcrun','simctl','install',device,str(app))
-    permission=subprocess.run(['xcrun','simctl','privacy',device,'grant','microphone',IDENTIFIER],
-                              capture_output=True,text=True,timeout=30)
-    (folder/'microphone-authorization.json').write_text(json.dumps(dict(returncode=permission.returncode,
-        stdout=permission.stdout,stderr=permission.stderr,
-        scope='Simulator authorization only; physical microphone capture and sound still need device validation.'),indent=2)+'\n')
+    permission_record=dict(scope='Simulator authorization only; physical microphone capture and sound still need device validation.')
+    try:
+        permission=subprocess.run(['xcrun','simctl','privacy',device,'grant','microphone',IDENTIFIER],
+                                  capture_output=True,text=True,timeout=30)
+        permission_record.update(returncode=permission.returncode,stdout=permission.stdout,stderr=permission.stderr)
+    except subprocess.SubprocessError as error:
+        permission_record.update(error=str(error),stdout=error_text(error,'stdout'),stderr=error_text(error,'stderr'))
+    (folder/'microphone-authorization.json').write_text(json.dumps(permission_record,indent=2)+'\n')
+    receipt.write_text(json.dumps(expected)+'\n')
     return device
 
 def selected_cases(selection):

@@ -340,14 +340,14 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Continue six other fixtures on two native iOS27 devices
+      - name: Continue six fixtures on the same native device to isolate capture-service stalls
         if: steps.health.outcome == 'success'
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
-        run: python3 -u parallel_probe.py
+        run: python3 -u simulator_probe.py run
       - name: Aggregate actual application receipts
         if: always() && steps.health.outcome == 'success'
         run: python3 scripts/native-probes/bootstrap.py aggregate
