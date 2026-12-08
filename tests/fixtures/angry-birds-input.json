@@ -18,7 +18,7 @@
     {"seconds": 20, "kind": "click", "name": "decline-crystal", "start": [0.29, 0.82]},
     {"seconds": 30, "kind": "click", "name": "play", "start": [0.5, 0.56]},
     {"seconds": 40, "kind": "click", "name": "episode-one", "start": [0.5, 0.48]},
-    {"seconds": 50, "kind": "click", "name": "level-one", "start": [0.07, 0.36]},
+    {"seconds": 50, "kind": "click", "name": "level-one", "start": [0.083, 0.134]},
     {"seconds": 60, "kind": "click", "name": "continue", "start": [0.5, 0.5]},
     {"seconds": 70, "kind": "click", "name": "dismiss-tutorial", "start": [0.77, 0.78]}
   ]

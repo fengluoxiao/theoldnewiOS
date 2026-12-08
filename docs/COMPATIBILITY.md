@@ -5,9 +5,9 @@
 | 原版 Angry Birds | 客体最低系统 / ARM32 架构 | 当前证据 |
 | --- | --- | --- |
 | 1.0 | iPhone OS 3.0 / ARMv6 | `f904c2e` 的 Xcode 27.1 真机包获用户反馈：弹弓发射、双指缩放正常。型号、系统版本和完整关卡流程未记录。Linux 回放进入首关并关闭教程；发射回放待完善。 |
-| 1.2.0 | iPhone OS 3.0 / ARMv6 | Linux 实际启动、渲染菜单；修复自定义 UIView 首次绘制和 UIKit 绘图坐标后，Crystal 弹窗正常显示。继续验证交互。 |
-| 1.4.0 | iPhone OS 3.0 / ARMv6 | Linux 实际启动、渲染菜单；Crystal 弹窗绘制修复与 1.2 相同，继续验证交互。 |
-| 5.1.0 | iOS 6.0 / ARMv7 | 未通过首帧验证。C++ 构造函数 ABI 修复已越过原崩溃；继续补齐资源解析路径实际执行的 NEON 指令。 |
+| 1.2.0 | iPhone OS 3.0 / ARMv6 | Linux 回放已关闭 Crystal 弹窗、选择章节和关卡，进入首关并关闭教程。尚未验证发射或完整通关。[记录 #39](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/47984924000)。 |
+| 1.4.0 | iPhone OS 3.0 / ARMv6 | Linux 回放已关闭 Crystal 弹窗、选择章节，进入关卡选择界面；继续验证关卡内运行。 |
+| 5.1.0 | iOS 6.0 / ARMv7 | 未通过首帧验证。已越过 C++ ABI/RTTI 和 glob 资源扫描故障，进入主循环和绘图代码；继续补齐实际执行的 NEON 指令。 |
 
 5.1.0 包同时包含 ARM64；当前运行时选择其 ARM32 切片，未实现 ARM64 客体执行。四个测试包均检查了 bundle ID 为原版系列和 ARM32 切片的 `cryptid=0`；不能只按存档文件名判断 Free、Rio 等产品。
 
