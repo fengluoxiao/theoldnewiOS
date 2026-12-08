@@ -57,6 +57,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked
       - name: Test guest filesystem glob semantics
         run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
+      - name: Test system ICU regex semantics
+        run: cargo +stable test --manifest-path tests/native-icu-harness/Cargo.toml --locked
       - name: Check interpreter-only source configuration
         run: python3 scripts/check_nojit.py
       - name: Test toolchain detection and error propagation
@@ -90,6 +92,8 @@ jobs:
           rustup target add aarch64-apple-ios
       - name: Test the native ImageIO bridge
         run: cargo +stable test --manifest-path tests/apple-image-harness/Cargo.toml --locked
+      - name: Test the modern Apple ICU engine
+        run: cargo +stable test --manifest-path tests/native-icu-harness/Cargo.toml --locked
       - name: Build and validate unsigned IPA
         run: |
           set -euo pipefail

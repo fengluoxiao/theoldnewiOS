@@ -1,0 +1,13 @@
+[package]
+name = "oldnewios-native-icu-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "../../runtime/src/frameworks/libicucore/native.rs"
+
+[dependencies]
+libloading = "=0.8.9"
+
+[workspace]

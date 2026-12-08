@@ -2418,6 +2418,7 @@ dependencies = [
  "hound",
  "lazy_static",
  "libc",
+ "libloading 0.8.9",
  "mach_object",
  "md-5",
  "nibarchive",

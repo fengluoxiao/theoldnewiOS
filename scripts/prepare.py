@@ -141,7 +141,9 @@ def prepare():
         '# CPU backend: pure ARM32 interpreter (runtime/src/cpu.rs).',
     )
     replace_once(destination / "Cargo.toml", 'regex = "1.10.0"',
-                 'regex = "1.10.0"\nglob = "=0.3.4"')
+                 'regex = "1.10.0"\nglob = "=0.3.4"\nlibloading = "=0.8.9"')
+    replace_once(destination / "src/frameworks.rs", '    foundation: foundation::State,',
+                 '    foundation: foundation::State,\n    libicucore: libicucore::State,')
     replace_once(
         destination / "platform/ios/rust-entry/Cargo.toml",
         'name = "hyperhle_core"', 'name = "oldnewios_core"',
