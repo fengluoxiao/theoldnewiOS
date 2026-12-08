@@ -1167,10 +1167,15 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
-        // VUZP: unzip even and odd elements from the concatenated operands.
-        if u == 1 && insn & 0x00b3_0f90 == 0x00b2_0100 {
+        // VTRN/VUZP/VZIP: transpose, deinterleave or interleave both operands.
+        let permutation = (insn >> 7) & 3;
+        if u == 1 && insn & 0x00b3_0e10 == 0x00b2_0000 && permutation != 0 {
             let size = (insn >> 18) & 3;
-            if size == 3 || rd == rm || (q == 1 && (rd | rm) & 1 != 0) {
+            if size == 3
+                || rd == rm
+                || (q == 1 && (rd | rm) & 1 != 0)
+                || (q == 0 && size == 2 && permutation != 1)
+            {
                 return None;
             }
             let count = if q == 1 { 2 } else { 1 };
@@ -1187,14 +1192,33 @@ impl InterpreterCpu {
             let mut odd = [0; 2];
             let count_lanes = 64 * count / width;
             for lane in 0..count_lanes {
-                let index = lane * 2;
-                let (source, index) = if index < count_lanes {
-                    (&a, index)
+                let (first, second) = if permutation == 1 {
+                    let source = if lane & 1 == 0 { &a } else { &b };
+                    let index = lane & !1;
+                    (
+                        vector_lane(source, index, width),
+                        vector_lane(source, index + 1, width),
+                    )
+                } else if permutation == 2 {
+                    let index = lane * 2;
+                    let (source, index) = if index < count_lanes {
+                        (&a, index)
+                    } else {
+                        (&b, index - count_lanes)
+                    };
+                    (
+                        vector_lane(source, index, width),
+                        vector_lane(source, index + 1, width),
+                    )
                 } else {
-                    (&b, index - count_lanes)
+                    let source = if lane & 1 == 0 { &a } else { &b };
+                    (
+                        vector_lane(source, lane / 2, width),
+                        vector_lane(source, (lane + count_lanes) / 2, width),
+                    )
                 };
-                set_vector_lane(&mut even, lane, width, vector_lane(source, index, width));
-                set_vector_lane(&mut odd, lane, width, vector_lane(source, index + 1, width));
+                set_vector_lane(&mut even, lane, width, first);
+                set_vector_lane(&mut odd, lane, width, second);
             }
             self.set_dreg(rd, even[0]);
             self.set_dreg(rm, odd[0]);

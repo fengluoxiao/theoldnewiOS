@@ -583,6 +583,56 @@ mod tests {
     }
 
     #[test]
+    fn neon_permutations_match_independent_arm_for_all_sizes_and_register_banks() {
+        let cases: &[(u32, [u64; 4])] = include!("permutation_oracle.inc");
+        for &(instruction, expected) in cases {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                let rd = (((instruction >> 12) & 15) | ((instruction >> 18) & 16)) as usize;
+                let rm = ((instruction & 15) | ((instruction >> 1) & 16)) as usize;
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                context.extregs[2 * rd..2 * rd + 4]
+                    .copy_from_slice(&[0x03020100, 0x07060504, 0x0b0a0908, 0x0f0e0d0c]);
+                context.extregs[2 * rm..2 * rm + 4]
+                    .copy_from_slice(&[0x23222120, 0x27262524, 0x2b2a2928, 0x2f2e2d2c]);
+                if thumb {
+                    let encoded =
+                        0xef000000 | ((instruction & 0x01000000) << 4) | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((encoded >> 16) as u16).to_le_bytes(),
+                            (encoded as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                cpu.swap_context(&mut context);
+                assert!(
+                    matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                    "{instruction:08x}, thumb={thumb}"
+                );
+                cpu.swap_context(&mut context);
+                for (index, register) in [rd, rd + 1, rm, rm + 1].into_iter().enumerate() {
+                    let value = u64::from(context.extregs[2 * register])
+                        | (u64::from(context.extregs[2 * register + 1]) << 32);
+                    assert_eq!(
+                        value, expected[index],
+                        "{instruction:08x}, thumb={thumb}, d{register}"
+                    );
+                }
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn neon_vector_swap_covers_d_q_high_registers_and_both_instruction_sets() {
         for (rd, rm, quad) in [
             (5u32, 7u32, false),
