@@ -1211,6 +1211,30 @@ impl InterpreterCpu {
             let b = (insn >> 8) & 0xf;
             let bit21 = (insn >> 21) & 1;
             let bit4 = (insn >> 4) & 1;
+            if b == 0b1101 && bit4 == 1 && u == 0 && insn & (1 << 20) == 0 {
+                if q == 1 && (rd | rn | rm) & 1 != 0 {
+                    return None;
+                }
+                let (mut a, mut b, mut previous) = ([0.0; 4], [0.0; 4], [0.0; 4]);
+                for k in 0..lanes {
+                    a[k] = self.get_s_f32(2 * rn + k);
+                    b[k] = self.get_s_f32(2 * rm + k);
+                    previous[k] = self.get_s_f32(2 * rd + k);
+                }
+                for k in 0..lanes {
+                    // VMLA/VMLS round the multiply before the add/subtract;
+                    // using fused mul_add changes guest-visible results.
+                    let product = a[k] * b[k];
+                    let result = if bit21 == 0 {
+                        previous[k] + product
+                    } else {
+                        previous[k] - product
+                    };
+                    self.set_s_f32(2 * rd + k, result);
+                }
+                self.regs[15] = next;
+                return Some(CpuState::Normal);
+            }
             let fp_op: Option<fn(f32, f32) -> f32> = match (b, bit4, u, bit21) {
                 (0b1101, 0, 0, 0) => Some(|a, b| a + b), // VADD.F32
                 (0b1101, 0, 0, 1) => Some(|a, b| a - b), // VSUB.F32

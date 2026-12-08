@@ -532,6 +532,57 @@ mod tests {
     }
 
     #[test]
+    fn neon_float_vector_multiply_accumulate_is_nonfused_and_preserves_aliases() {
+        let cases: &[(u32, [u64; 2])] = include!("float_mac_oracle.inc");
+        for &(instruction, expected) in cases {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                let rd = (((instruction >> 12) & 15) | ((instruction >> 18) & 16)) as usize;
+                context.regs[15] = 0x1000;
+                context.cpsr = Cpu::CPSR_USER_MODE;
+                for (base, values) in [
+                    (rd, [1.0f32, 2.0, 3.0, 4.0]),
+                    (4, [1.1, -2.25, 0.25, 1e-30]),
+                    (10, [3.0, -4.0, 0.5, 1e-5]),
+                ] {
+                    for (i, value) in values.into_iter().enumerate() {
+                        context.extregs[2 * base + i] = value.to_bits();
+                    }
+                }
+                if thumb {
+                    let encoded = 0xef000000 | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((encoded >> 16) as u16).to_le_bytes(),
+                            (encoded as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                cpu.swap_context(&mut context);
+                assert!(
+                    matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                    "{instruction:08x}"
+                );
+                cpu.swap_context(&mut context);
+                for (i, value) in expected.into_iter().enumerate() {
+                    let actual = u64::from(context.extregs[2 * (rd + i)])
+                        | (u64::from(context.extregs[2 * (rd + i) + 1]) << 32);
+                    assert_eq!(
+                        actual,
+                        value,
+                        "{instruction:08x}, thumb={thumb}, d{}",
+                        rd + i
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn neon_vector_swap_covers_d_q_high_registers_and_both_instruction_sets() {
         for (rd, rm, quad) in [
             (5u32, 7u32, false),
