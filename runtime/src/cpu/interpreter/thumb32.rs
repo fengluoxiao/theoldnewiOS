@@ -37,6 +37,12 @@ impl InterpreterCpu {
     ) -> Option<CpuState> {
         let insn = ((hw0 as u32) << 16) | hw1 as u32;
 
+        if insn >> 28 == 0xe {
+            if let Some(state) = self.exec_thread_id(insn, pc) {
+                return Some(state);
+            }
+        }
+
         // Top-level split per ARM ARM A6.3: bits[15:11] of hw0 select the class.
         //   op1 = insn[28:27]  (i.e. hw0[12:11])
         //   op  = insn[15]     (i.e. hw1[15])

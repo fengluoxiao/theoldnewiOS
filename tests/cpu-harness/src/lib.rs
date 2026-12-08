@@ -1751,4 +1751,63 @@ mod tests {
         assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
         assert_eq!(cpu.regs()[2], 1, "STREX must fail after switching threads");
     }
+
+    #[test]
+    fn arm_and_thumb_thread_storage_registers_and_context_isolation() {
+        for thumb in [false, true] {
+            for rt in 0..15usize {
+                let write = 0xee0d_0f50 | ((rt as u32) << 12);
+                let read = 0xee1d_0f50 | ((rt as u32) << 12);
+                let readonly = 0xee1d_0f70 | ((rt as u32) << 12);
+                let (mut mem, mut cpu) = arm(&[write, read, readonly]);
+                if thumb {
+                    let bytes: Vec<_> = [write, read, readonly].iter().flat_map(|v| {
+                        ((v >> 16) as u16).to_le_bytes().into_iter()
+                            .chain((*v as u16).to_le_bytes())
+                    }).collect();
+                    mem.load(0x1000, &bytes);
+                    cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x1001));
+                }
+                cpu.set_thread_pointer(0x4567_8000);
+                cpu.regs_mut()[rt] = 0x1234_abcd;
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.regs_mut()[rt] = 0;
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                assert_eq!(cpu.regs()[rt], 0x1234_abcd);
+                let mut other = CpuContext::new();
+                other.regs[15] = 0x1008;
+                other.cpsr = 0x10 | if thumb { 0x20 } else { 0 };
+                other.tpidruro = 0x9876_5000;
+                cpu.swap_context(&mut other);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                assert_eq!(cpu.regs()[rt], 0x9876_5000);
+                cpu.swap_context(&mut other);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                assert_eq!(cpu.regs()[rt], 0x4567_8000);
+                assert_eq!(other.tpidrurw, 0);
+                assert_eq!(cpu.cpsr() & 0xf000_0000, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn user_thread_pointer_rejects_privileged_registers_and_readonly_writes() {
+        for insn in [0xee0d_0f70u32, 0xee1d_0f90, 0xee0d_0f90] {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[insn]);
+                if thumb {
+                    mem.load(0x1000, &[(insn >> 16) as u16, insn as u16]
+                        .into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+                    cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x1001));
+                }
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Error(CpuError::UndefinedInstruction)));
+            }
+        }
+        // MRCEQ must leave the destination unchanged when Z=0.
+        let (mut mem, mut cpu) = arm(&[0x0e1d_1f70]);
+        cpu.set_thread_pointer(0x3000);
+        cpu.regs_mut()[1] = 7;
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        assert_eq!(cpu.regs()[1], 7);
+    }
 }

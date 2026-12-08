@@ -298,6 +298,10 @@ impl super::InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        if let Some(state) = self.exec_thread_id(insn, pc) {
+            return Some(state);
+        }
+
         // ----- Coprocessor / VFP (cond 11xx): VLDM/VSTM/VLDR/VSTR/VFP -----
         if (insn & 0x0c00_0000) == 0x0c00_0000 {
             return self.exec_vfp(insn, pc, mem);

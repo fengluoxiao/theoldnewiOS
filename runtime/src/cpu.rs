@@ -95,6 +95,10 @@ impl Cpu {
         self.inner.swap_context(context);
     }
 
+    pub fn set_thread_pointer(&mut self, value: u32) {
+        self.inner.set_thread_pointer(value);
+    }
+
     pub fn pc_with_thumb_bit(&self) -> GuestFunction {
         GuestFunction::from_addr_and_thumb_flag(
             self.regs()[Self::PC],

@@ -64,6 +64,8 @@ def prepare():
     patch_web_load(destination, replace_once)
     from patch_fs_errors import apply as patch_fs_errors
     patch_fs_errors(destination, replace_once)
+    from patch_thread_storage import apply as patch_thread_storage
+    patch_thread_storage(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"
     with view_source.open("a", encoding="utf-8", newline="\n") as f:
         f.write('\nmod oldnewios_trace;\n')

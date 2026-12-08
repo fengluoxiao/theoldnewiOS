@@ -35,6 +35,8 @@ pub struct CpuContext {
     pub extregs: [u32; 64],
     pub cpsr: u32,
     pub fpscr: u32,
+    pub tpidrurw: u32,
+    pub tpidruro: u32,
 }
 
 // `[u32; 64]` doesn't implement `Default` (std only does arrays up to 32), so
@@ -46,6 +48,8 @@ impl Default for CpuContext {
             extregs: [0; 64],
             cpsr: CPSR_USER_MODE,
             fpscr: 0,
+            tpidrurw: 0,
+            tpidruro: 0,
         }
     }
 }
@@ -62,6 +66,8 @@ pub struct InterpreterCpu {
     extregs: [u32; 64],
     cpsr: u32,
     fpscr: u32,
+    tpidrurw: u32,
+    tpidruro: u32,
     /// Bytes below this address are the guest null segment; any access faults.
     null_segment_size: u32,
     /// Local exclusive monitor address (LDREX/STREX). Single host thread, so we
@@ -83,6 +89,8 @@ impl InterpreterCpu {
             extregs: [0; 64],
             cpsr: CPSR_USER_MODE,
             fpscr: 0,
+            tpidrurw: 0,
+            tpidruro: 0,
             null_segment_size: null_page_count * 0x1000,
             excl_addr: None,
             trace: [(0, 0); 64],
@@ -149,8 +157,30 @@ impl InterpreterCpu {
         std::mem::swap(&mut self.extregs, &mut ctx.extregs);
         std::mem::swap(&mut self.cpsr, &mut ctx.cpsr);
         std::mem::swap(&mut self.fpscr, &mut ctx.fpscr);
+        std::mem::swap(&mut self.tpidrurw, &mut ctx.tpidrurw);
+        std::mem::swap(&mut self.tpidruro, &mut ctx.tpidruro);
         // An exclusive reservation cannot carry across guest thread switches.
         self.excl_clear();
+    }
+
+    pub fn set_thread_pointer(&mut self, value: u32) {
+        self.tpidruro = value;
+    }
+
+    /// User-accessible ARMv6/v7 thread-ID registers. Privileged CP15 registers
+    /// and writes to TPIDRURO remain undefined in this user-mode interpreter.
+    fn exec_thread_id(&mut self, insn: u32, pc: u32) -> Option<CpuState> {
+        let encoding = insn & 0x0fff_0fff;
+        let rt = ((insn >> 12) & 15) as usize;
+        if rt == 15 { return None; }
+        match encoding {
+            0x0e1d_0f50 => self.regs[rt] = self.tpidrurw,
+            0x0e0d_0f50 => self.tpidrurw = self.regs[rt],
+            0x0e1d_0f70 => self.regs[rt] = self.tpidruro,
+            _ => return None,
+        }
+        self.regs[PC] = pc.wrapping_add(4);
+        Some(CpuState::Normal)
     }
 
     fn is_thumb(&self) -> bool {
