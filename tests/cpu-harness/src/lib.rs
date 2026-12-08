@@ -206,6 +206,32 @@ mod tests {
     }
 
     #[test]
+    fn vmov_core_single_covers_odd_registers_without_aliasing_high_doubles() {
+        for sn in 0..32 {
+            // VMOV Sn,r0; VMOV r1,Sn. Bit 7 is the low register-number bit.
+            let fields = ((sn / 2) << 16) | ((sn % 2) << 7);
+            let (mut mem, mut cpu) = arm(&[
+                0xee000a10 | fields,
+                0xee101a10 | fields,
+                0xef000006,
+            ]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.regs[0] = 0x41234567;
+            context.cpsr = Cpu::CPSR_USER_MODE;
+            context.extregs.fill(0xdeadbeef);
+            cpu.swap_context(&mut context);
+            let mut budget = 10;
+            assert!(matches!(cpu.run_or_step(&mut mem, Some(&mut budget)), CpuState::Svc(6)));
+            assert_eq!(cpu.regs()[1], 0x41234567, "s{sn} readback");
+            cpu.swap_context(&mut context);
+            for (index, &value) in context.extregs.iter().enumerate() {
+                assert_eq!(value, if index == sn as usize { 0x41234567 } else { 0xdeadbeef }, "s{sn}, word {index}");
+            }
+        }
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();

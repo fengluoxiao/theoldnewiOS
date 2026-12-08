@@ -489,7 +489,9 @@ impl InterpreterCpu {
         }
 
         // VMOV (core ↔ single-precision register): bits[27:21]==1110_000, bit20=op.
-        if a == 0b000 && (insn >> 8) & 0xf == 0b1010 && (insn >> 5) & 0b111 == 0 {
+        // Bit 7 is N (Sn's low bit), not part of the opcode. Including it
+        // misdecoded every odd Sn as a high double-register lane transfer.
+        if a == 0b000 && (insn >> 8) & 0xf == 0b1010 && (insn >> 5) & 0b11 == 0 {
             let n = (((insn >> 16) & 0xf) << 1 | ((insn >> 7) & 1)) as usize; // Sn
             if l == 1 {
                 self.regs[rt] = self.get_sreg(n); // VMOV Rt, Sn
