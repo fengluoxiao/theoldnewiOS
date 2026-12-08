@@ -181,7 +181,7 @@ jobs:
           name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/guest-probes/
           if-no-files-found: warn
-      - name: Verify UIKit multiple-finger lifecycle
+      - name: Verify UIKit touch and Unicode input lifecycle
         id: multitouch-test
         if: always() && (inputs.probe_multitouch || steps.native-probe.outcome == 'success')
         env:
@@ -192,6 +192,7 @@ jobs:
           sudo apt-get install -y -qq xvfb
           export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
           xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_multitouch_lifecycle -- --nocapture --test-threads=1
+          xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_text_input_unicode_roundtrip -- --nocapture --test-threads=1
       - name: Save native build cache
         if: always() && (steps.native-probe.outcome == 'success' || steps.multitouch-test.outcome == 'success')
         uses: actions/cache/save@v4
