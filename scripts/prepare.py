@@ -115,6 +115,8 @@ def prepare():
         'touchHLE_dynarmic_wrapper = { path = "src/cpu/dynarmic_wrapper" }',
         '# CPU backend: pure ARM32 interpreter (runtime/src/cpu.rs).',
     )
+    replace_once(destination / "Cargo.toml", 'regex = "1.10.0"',
+                 'regex = "1.10.0"\nglob = "=0.3.4"')
     replace_once(
         destination / "platform/ios/rust-entry/Cargo.toml",
         'name = "hyperhle_core"', 'name = "oldnewios_core"',

@@ -55,6 +55,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: Test the production ARM32 interpreter and HLE adapter
         run: cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked
+      - name: Test guest filesystem glob semantics
+        run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
       - name: Check interpreter-only source configuration
         run: python3 scripts/check_nojit.py
       - name: Test toolchain detection and error propagation
