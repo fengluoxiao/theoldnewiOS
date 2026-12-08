@@ -19,7 +19,7 @@ on:
       probe_app:
         description: Guest fixture for execution diagnostics
         type: choice
-        options: [touch-and-go, angry-birds, angry-birds-matrix, angry-birds-ios6]
+        options: [touch-and-go, angry-birds, angry-birds-matrix, angry-birds-ios6, angry-birds-15]
         default: touch-and-go
       probe_play:
         description: Replay fixture clicks and drags for manual screenshot review

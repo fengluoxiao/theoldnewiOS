@@ -623,6 +623,35 @@ impl InterpreterCpu {
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
 
+        // Floating-point VMUL/VMLA/VMLS by scalar. In this encoding U is Q
+        // (not signedness), and bit5 selects the scalar lane in D0-D15.
+        let scalar_op = (insn >> 8) & 15;
+        if insn & 0x00b0_0050 == 0x00a0_0040 && matches!(scalar_op, 1 | 5 | 9) {
+            let quad = u == 1;
+            if quad && (rd | rn) & 1 != 0 {
+                return None;
+            }
+            let count = if quad { 4 } else { 2 };
+            let scalar = self.get_s_f32((insn as usize & 15) * 2 + ((insn >> 5) & 1) as usize);
+            let mut source = [0.0; 4];
+            let mut previous = [0.0; 4];
+            for lane in 0..count {
+                source[lane] = self.get_s_f32(2 * rn + lane);
+                previous[lane] = self.get_s_f32(2 * rd + lane);
+            }
+            for lane in 0..count {
+                let product = source[lane] * scalar;
+                let value = match scalar_op {
+                    1 => previous[lane] + product,
+                    5 => previous[lane] - product,
+                    _ => product,
+                };
+                self.set_s_f32(2 * rd + lane, value);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // VEXT extracts a vector-width window from the concatenated sources.
         if u == 0 && insn & 0x00b0_0010 == 0x00b0_0000 {
             let offset = (insn >> 8) & 15;

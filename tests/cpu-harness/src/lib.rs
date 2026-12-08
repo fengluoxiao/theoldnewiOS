@@ -559,6 +559,81 @@ mod tests {
     }
 
     #[test]
+    fn neon_scalar_float_matrix_and_aliased_scalar() {
+        let instructions = [
+            0xf3e0a9c0_u32,
+            0xf3e689c1,
+            0xf3e4c9c2,
+            0xf24a8de8,
+            0xf3e2a9c3,
+            0xf2488dec,
+            0xf2488dea,
+        ];
+        for thumb in [false, true] {
+            let (mut mem, mut cpu) = arm(&instructions);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            if thumb {
+                context.cpsr = Cpu::CPSR_USER_MODE | Cpu::CPSR_THUMB;
+                for (index, word) in instructions.into_iter().enumerate() {
+                    let word = 0xef000000 | ((word & 0x01000000) << 4) | (word & 0x00ffffff);
+                    mem.load(
+                        0x1000 + index * 4,
+                        &[
+                            (word >> 16) as u8,
+                            (word >> 24) as u8,
+                            word as u8,
+                            (word >> 8) as u8,
+                        ],
+                    );
+                }
+            }
+            for (index, value) in [(0, 2.0_f32), (2, 3.0), (4, 5.0), (6, 7.0)] {
+                context.extregs[index] = value.to_bits();
+            }
+            for (start, scale) in [(32, 1.0_f32), (44, 10.0), (40, 100.0), (36, 1000.0)] {
+                for lane in 0..4 {
+                    context.extregs[start + lane] = ((lane + 1) as f32 * scale).to_bits();
+                }
+            }
+            cpu.swap_context(&mut context);
+            let mut budget = instructions.len() as u64;
+            assert!(matches!(
+                cpu.run_or_step(&mut mem, Some(&mut budget)),
+                CpuState::Normal
+            ));
+            cpu.swap_context(&mut context);
+            assert_eq!(
+                context.extregs[48..52]
+                    .iter()
+                    .map(|&v| f32::from_bits(v))
+                    .collect::<Vec<_>>(),
+                [7532.0, 15064.0, 22596.0, 30128.0]
+            );
+        }
+        // D form uses U=0 although bit6 is set, and the scalar aliases output.
+        for (insn, expected) in [
+            (0xf2a10960_u32, [12.0_f32, 20.0]),
+            (0xf2a10160, [14.0, 24.0]),
+            (0xf2a10560, [-10.0, -16.0]),
+        ] {
+            let (mut mem, mut cpu) = arm(&[insn]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.extregs[..4].copy_from_slice(&[
+                2.0_f32.to_bits(),
+                4.0_f32.to_bits(),
+                3.0_f32.to_bits(),
+                5.0_f32.to_bits(),
+            ]);
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(&context.extregs[..2], &expected.map(f32::to_bits));
+        }
+    }
+
+    #[test]
     fn neon_integer_multiply_accumulate_wraps_each_lane() {
         for (insn, a, b, expected) in [
             (0xf2010912_u32, 0x807fff02, 0x02020180, 0x00feff00),

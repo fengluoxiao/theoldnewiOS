@@ -39,6 +39,12 @@ ANGRY_BIRDS_IOS6 = (
     "e149aa90263ddf83b5e13708886a335b565c9ff2572bf56e8a727272548702a4",
     "https://archive.org/download/Angry_Birds_5.1.0_ios_6.0/Angry_Birds_5.1.0_ios_6.0.ipa",
 )
+ANGRY_BIRDS_15 = (
+    "AngryBirds1.5.3.ipa",
+    "14491d45d3d5579b7fb9a00b349016a7954adf69ade8d508190f17113c37dd26",
+    "https://archive.org/download/angry-birds-1.1.0_202208/Angry%20Birds-v1.5.3-%28Clutch-1.3%29.ipa",
+)
+ANGRY_BIRDS_CASES.append(ANGRY_BIRDS_15)
 
 
 def send_input(process, action, folder, index):
@@ -173,7 +179,7 @@ def probe(filename, digest, url=None, *, input_plans=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", choices=["touch-and-go", "angry-birds", "angry-birds-matrix", "angry-birds-ios6"], default="touch-and-go")
+    parser.add_argument("--app", choices=["touch-and-go", "angry-birds", "angry-birds-matrix", "angry-birds-ios6", "angry-birds-15"], default="touch-and-go")
     parser.add_argument("--input-plan", type=Path, help="Fixture-specific clicks/drags; screenshots still require review")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
@@ -182,6 +188,7 @@ if __name__ == "__main__":
         "angry-birds": [ANGRY_BIRDS],
         "angry-birds-matrix": ANGRY_BIRDS_CASES,
         "angry-birds-ios6": [ANGRY_BIRDS_IOS6],
+        "angry-birds-15": [ANGRY_BIRDS_15],
     }[args.app]
     plans = json.loads(args.input_plan.read_text()) if args.input_plan else None
     results = [probe(*case, input_plans=plans) for case in cases]
