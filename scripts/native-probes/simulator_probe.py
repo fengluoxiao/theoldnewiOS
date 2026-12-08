@@ -39,6 +39,21 @@ def remember_host(launch,folder=REPORTS):
     assert match,'simctl launch did not return a host PID'
     (folder/'host-process.json').write_text(json.dumps({'pid':int(match.group(1))})+'\n')
 
+
+def error_text(error,field):
+    value=getattr(error,field,None)
+    return value.decode('utf-8',errors='replace') if isinstance(value,bytes) else value
+
+
+def sign_host():
+    # The app bundle is immutable after compilation/extraction. Sign once per
+    # job, before any lane starts, rather than rewriting it during setup.
+    marker=ROOT/'host-signature-ready'
+    if marker.exists():return
+    app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
+    call('codesign','--force','--deep','--sign','-',str(app),timeout=180)
+    marker.write_text('signed in this job\n')
+
 def native_receipt(log, process_alive, expected_checks=()):
     fatal=any(marker in log for marker in ['Guest execution stopped','panicked at','emulator returned 2'])
     first_frame=any(marker in log for marker in ['[EAGLContext presentRenderbuffer:] first call','[UIKIT-PRESENT] first guest UI frame'])
@@ -435,7 +450,7 @@ def glkit_selftest():
     call('xcrun','simctl','boot',device,check=False)
     call('xcrun','simctl','bootstatus',device,'-b',timeout=300)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
-    call('codesign','--force','--deep','--sign','-',str(app))
+    sign_host()
     call('xcrun','simctl','install',device,str(app))
     stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
@@ -476,7 +491,7 @@ def prepare_device(folder=REPORTS):
     call('xcrun','simctl','bootstatus',device,'-b',timeout=300)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     if os.environ.get('OLDNEWIOS_PARALLEL_WORKER')!='1':
-        call('codesign','--force','--deep','--sign','-',str(app))
+        sign_host()
     call('xcrun','simctl','install',device,str(app))
     permission=subprocess.run(['xcrun','simctl','privacy',device,'grant','microphone',IDENTIFIER],
                               capture_output=True,text=True,timeout=30)
@@ -617,7 +632,7 @@ def run():
         except Exception as error:
             folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
             receipt=dict(app=filename,core_commit=core_commit,execution_receipt_passed=False,
-                         harness_error=str(error),stderr=getattr(error,'stderr',None))
+                         harness_error=str(error),stderr=error_text(error,'stderr'),stdout=error_text(error,'stdout'))
             (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
             print(filename,'probe failed; continuing the rest of the batch:',receipt,flush=True)
         finally:

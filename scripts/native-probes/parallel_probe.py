@@ -5,7 +5,7 @@ rates are observations under contention, not isolated performance benchmarks.
 """
 from pathlib import Path
 import json, os, subprocess, sys, time
-from simulator_probe import ROOT, RUNTIME, REPORTS, call, selected_cases, ensure_fixtures, prepare_device, stop_host, compiled_commit
+from simulator_probe import ROOT, RUNTIME, REPORTS, call, selected_cases, ensure_fixtures, prepare_device, stop_host, compiled_commit, sign_host, error_text
 
 
 def partition(cases):
@@ -25,7 +25,7 @@ def run():
     groups=partition(cases)
     assert sorted(case[0] for group in groups for case in group)==sorted(case[0] for case in cases)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
-    call('codesign','--force','--deep','--sign','-',str(app))
+    sign_host()
     original=json.loads((REPORTS/'device.json').read_text())
     assert '.iOS-27-' in original['runtime']
     devices=[original]
@@ -62,7 +62,7 @@ def run():
                 codes.append(1)
                 failed=[dict(app=case[0],execution_receipt_passed=False,
                              harness_stage='device preparation',harness_error=str(error),
-                             stderr=getattr(error,'stderr',None)) for case in group]
+                             stderr=error_text(error,'stderr'),stdout=error_text(error,'stdout')) for case in group]
                 (folder/'results.json').write_text(json.dumps(failed,indent=2)+'\n')
                 for result,case in zip(failed,group):
                     target=folder/Path(case[0]).stem;target.mkdir(exist_ok=True)
