@@ -929,6 +929,27 @@ impl InterpreterCpu {
 
         let is_imm12 = (insn >> 23) & 1 != 0;
 
+        // Rt=1111 in the byte-load space encodes PLD/PLI, and the unsigned
+        // halfword-load space encodes PLDW. These are cache hints, not loads
+        // into PC. Our interpreter has no guest cache to preload; do not read
+        // memory, fault, branch, write back the base, or alter flags.
+        // ARM ARM: PLD/PLDW immediate T1/T2, register T1; PLD literal T1;
+        // PLI immediate/literal T1/T2/T3 and register T1.
+        if l && rt == 15 && (access_bytes == 1 || (!is_signed && access_bytes == 2)) {
+            let literal = rn == 15;
+            let valid = if literal {
+                access_bytes == 1
+            } else if is_imm12 {
+                true
+            } else {
+                (insn & 0xf00) == 0xc00 // subtract imm8, without writeback
+                    || ((insn & 0xfc0) == 0 && (insn & 0xf) != 15) // Rm, LSL #imm2
+            };
+            if !valid { return None; }
+            self.regs[15] = pc.wrapping_add(4);
+            return Some(CpuState::Normal);
+        }
+
         // ---- address computation ----
         let addr: u32;
         let wback_addr: u32;

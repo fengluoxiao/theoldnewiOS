@@ -329,10 +329,17 @@ impl super::InterpreterCpu {
         // PLD / PLI / barriers (DMB/DSB/ISB) / CLREX / NOP-ish: treat as no-op.
         // DMB: 1111 0101 0111 1111 1111 0000 0101 xxxx
         // DSB: ... 0100 xxxx ; ISB: ... 0110 xxxx ; CLREX: ... 0001 1111
-        if (insn & 0xff70_f000) == 0xf550_f000
-            || (insn & 0xff70_f010) == 0xf750_f000
+        let preload_data = (insn & 0xff30_f000) == 0xf510_f000
+            || (insn & 0xff30_f010) == 0xf710_f000;
+        let preload_instruction = (insn & 0xff70_f000) == 0xf450_f000
+            || (insn & 0xff70_f010) == 0xf650_f000;
+        let register_offset = insn & (1 << 25) != 0;
+        let rn = (insn >> 16) & 15;
+        if (preload_data || preload_instruction)
+            && (!register_offset || insn & 15 != 15)
+            && (!preload_data || insn & (1 << 22) != 0 || rn != 15)
         {
-            // PLD immediate/literal/register, both offset signs. This hint
+            // PLD/PLDW/PLI immediate/literal/register, both offset signs. A hint
             // must not dereference the address or change architectural state.
             self.regs[15] = pc.wrapping_add(4);
             return Some(CpuState::Normal);

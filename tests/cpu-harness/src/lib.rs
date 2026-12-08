@@ -1791,6 +1791,82 @@ mod tests {
     }
 
     #[test]
+    fn preload_hints_never_load_pc_fault_or_modify_registers() {
+        fn check(insn: u32, thumb: bool) {
+            let (mut mem, mut cpu) = arm(&[insn]);
+            if thumb {
+                mem.load(0x1000, &[(insn >> 16) as u16, insn as u16]
+                    .into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+                cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x1001));
+            }
+            // All address registers point outside mapped memory. Hints must
+            // still complete and preserve general registers, flags and mode.
+            for register in 0..15 { cpu.regs_mut()[register] = 0x8000_0000 + register as u32; }
+            cpu.set_cpsr(cpu.cpsr() | 0xf800_0000);
+            let before = *cpu.regs(); let status = cpu.cpsr();
+            let bytes = mem.bytes.clone();
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal), "{insn:08x} thumb={thumb}");
+            assert_eq!(&cpu.regs()[..15], &before[..15], "{insn:08x}");
+            assert_eq!(cpu.regs()[15], 0x1004, "{insn:08x}");
+            assert_eq!(cpu.cpsr(), status, "{insn:08x}");
+            assert_eq!(mem.bytes, bytes, "{insn:08x}");
+        }
+        for base in [0xf810_f000u32, 0xf830_f000, 0xf910_f000] { // PLD, PLDW, PLI
+            for rn in 0..15 {
+                for offset in [0, 1, 255, 4095] {
+                    check(base | 0x0080_0000 | (rn << 16) | offset, true);
+                }
+                for offset in [0, 1, 255] { check(base | (rn << 16) | 0xc00 | offset, true); }
+                for rm in 0..15 {
+                    for shift in 0..4 { check(base | (rn << 16) | (shift << 4) | rm, true); }
+                }
+            }
+        }
+        for base in [0xf81f_f000u32, 0xf91f_f000] { // PLD/PLI literal, both signs
+            for add in [0, 0x0080_0000] {
+                for offset in [0, 1, 255, 4095] { check(base | add | offset, true); }
+            }
+        }
+        for base in [0xf510_f000u32, 0xf550_f000, 0xf450_f000] {
+            let write = base == 0xf510_f000;
+            for rn in 0..if write {15} else {16} {
+                for add in [0, 0x0080_0000] {
+                    for offset in [0, 1, 255, 4095] { check(base | (rn << 16) | add | offset, false); }
+                    for rm in 0..15 {
+                        for kind in 0..4 {
+                            for shift in [0, 1, 31] {
+                                check(base | 0x0200_0000 | (rn << 16) | add | (shift << 7) | (kind << 5) | rm, false);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn preload_aliases_preserve_real_byte_halfword_and_pc_loads() {
+        for (insn, expected) in [(0xf894_0000u32, 0x34), (0xf8b4_0000, 0x1234), (0xf994_0000, 0x34)] {
+            let (mut mem, mut cpu) = arm(&[]);
+            mem.load(0x1000, &[(insn >> 16) as u16, insn as u16]
+                .into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+            cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x1001));
+            cpu.regs_mut()[4] = 0x3000;
+            mem.load(0x3000, &[0x34, 0x12, 0, 0]);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            assert_eq!(cpu.regs()[0], expected);
+        }
+        // Word load into PC is a real indirect branch and must remain one.
+        let (mut mem, mut cpu) = arm(&[]);
+        mem.load(0x1000, &[0xd4, 0xf8, 0x00, 0xf0]); // LDR.W PC,[R4]
+        mem.load(0x3000, &0x4001u32.to_le_bytes());
+        cpu.branch(GuestFunction::from_addr_with_thumb_bit(0x1001)); cpu.regs_mut()[4] = 0x3000;
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        assert_eq!(cpu.regs()[15], 0x4000);
+        assert_ne!(cpu.cpsr() & 0x20, 0);
+    }
+
+    #[test]
     fn user_thread_pointer_rejects_privileged_registers_and_readonly_writes() {
         for insn in [0xee0d_0f70u32, 0xee1d_0f90, 0xee0d_0f90] {
             for thumb in [false, true] {
