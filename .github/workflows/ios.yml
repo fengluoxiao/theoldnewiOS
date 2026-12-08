@@ -19,7 +19,7 @@ on:
       probe_app:
         description: Guest fixture for execution diagnostics
         type: choice
-        options: [touch-and-go, angry-birds, angry-birds-matrix]
+        options: [touch-and-go, angry-birds, angry-birds-matrix, angry-birds-ios6]
         default: touch-and-go
 
 permissions:

@@ -34,9 +34,51 @@ ANGRY_BIRDS_CASES = [
         "https://archive.org/download/Angry_Birds_1.4.0_ios_3.0_1757319711/Angry_Birds_1.4.0_ios_3.0.ipa",
     ),
 ]
+ANGRY_BIRDS_IOS6 = (
+    "AngryBirds5.1.0.ipa",
+    "e149aa90263ddf83b5e13708886a335b565c9ff2572bf56e8a727272548702a4",
+    "https://archive.org/download/Angry_Birds_5.1.0_ios_6.0/Angry_Birds_5.1.0_ios_6.0.ipa",
+)
 
 
-def probe(filename, digest, url=None):
+def send_input(process, action, folder, index):
+    """Replay ordinary SDL mouse input; this does not change guest state/code."""
+    windows = subprocess.check_output(
+        ["xdotool", "search", "--onlyvisible", "--pid", str(process.pid)],
+        text=True, timeout=5,
+    ).splitlines()
+    window = windows[0]
+    geometry = dict(line.split("=", 1) for line in subprocess.check_output(
+        ["xdotool", "getwindowgeometry", "--shell", window], text=True, timeout=5,
+    ).splitlines() if "=" in line)
+    width, height = int(geometry["WIDTH"]), int(geometry["HEIGHT"])
+
+    def move(point):
+        x, y = point
+        assert 0 <= x <= 1 and 0 <= y <= 1
+        subprocess.run(["xdotool", "mousemove", "--window", window,
+                        str(min(width - 1, int(x * width))),
+                        str(min(height - 1, int(y * height)))], check=True, timeout=5)
+
+    move(action["start"])
+    subprocess.run(["xdotool", "mousedown", "1"], check=True, timeout=5)
+    try:
+        if action["kind"] == "drag":
+            start, end = action["start"], action["end"]
+            for step in range(1, 13):
+                move([start[i] + (end[i] - start[i]) * step / 12 for i in (0, 1)])
+                time.sleep(0.05)
+            subprocess.run(["import", "-window", "root", str(folder / f"input-{index}-held.png")],
+                           check=True, timeout=10)
+        else:
+            assert action["kind"] == "click"
+            time.sleep(0.1)
+    finally:
+        subprocess.run(["xdotool", "mouseup", "1"], check=True, timeout=5)
+    return {"action": action, "window": window, "size": [width, height]}
+
+
+def probe(filename, digest, url=None, *, input_plans=None):
     folder = OUT / filename.removesuffix(".ipa")
     folder.mkdir(parents=True, exist_ok=True)
     raw = urllib.request.urlopen(
@@ -56,11 +98,25 @@ def probe(filename, digest, url=None):
              "--no-error-popup", "--print-fps", "--trace-gl-errors"],
             cwd=RUNTIME, stdout=log, stderr=subprocess.STDOUT, env=env,
         )
-        snapshots = []
-        for target in ([5, 15, 35, 60] if filename.startswith("AngryBirds") else [5, 15, 35]):
+        snapshots, inputs = [], []
+        actions = (input_plans or {}).get(filename, [])
+        capture_times = {5, 15, 35, 60} if filename.startswith("AngryBirds") else {5, 15, 35}
+        capture_times.update(action["seconds"] + delay for action in actions for delay in (2, 6))
+        timeline = [(t, "capture", None) for t in capture_times]
+        timeline.extend((action["seconds"], "input", action) for action in actions)
+        for target, kind, action in sorted(timeline, key=lambda event: (event[0], event[1])):
             remaining = target - (time.monotonic() - started)
             if remaining > 0:
                 time.sleep(remaining)
+            if kind == "input":
+                if process.poll() is not None:
+                    break
+                try:
+                    inputs.append(send_input(process, action, folder, len(inputs)))
+                except (subprocess.SubprocessError, AssertionError, IndexError, KeyError) as error:
+                    inputs.append({"action": action, "error": str(error)})
+                    break
+                continue
             screenshot = folder / f"frame-{target}s.png"
             capture = subprocess.run(
                 ["import", "-window", "root", str(screenshot)],
@@ -92,10 +148,13 @@ def probe(filename, digest, url=None):
     render_loop = "frame 60 reached" in console
     fatal = any(marker in console for marker in (
         "Assertion failed:", "Guest execution stopped", "panicked at", "[INTERP-UNIMPL]"))
-    passed = first_frame and render_loop and not fatal and exited is None
+    input_ok = len(inputs) == len(actions) and all("error" not in item for item in inputs)
+    passed = first_frame and render_loop and not fatal and exited is None and input_ok
     result = {"app": filename, "sha256": digest, "natural_exit": exited,
               "first_guest_frame": first_frame, "render_loop_reached_60": render_loop,
               "fatal_diagnostic": fatal, "startup_passed": passed,
+              "inputs_sent": inputs,
+              "input_delivery_passed": input_ok,
               "snapshots": snapshots, "capture_seconds": time.monotonic() - started}
     (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     # The original apps remain downloadable from their source, not in CI logs.
@@ -107,10 +166,17 @@ def probe(filename, digest, url=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", choices=["touch-and-go", "angry-birds", "angry-birds-matrix"], default="touch-and-go")
+    parser.add_argument("--app", choices=["touch-and-go", "angry-birds", "angry-birds-matrix", "angry-birds-ios6"], default="touch-and-go")
+    parser.add_argument("--input-plan", type=Path, help="Fixture-specific clicks/drags; screenshots still require review")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    cases = ANGRY_BIRDS_CASES if args.app == "angry-birds-matrix" else [ANGRY_BIRDS] if args.app == "angry-birds" else CASES
-    results = [probe(*case) for case in cases]
+    cases = {
+        "touch-and-go": CASES,
+        "angry-birds": [ANGRY_BIRDS],
+        "angry-birds-matrix": ANGRY_BIRDS_CASES,
+        "angry-birds-ios6": [ANGRY_BIRDS_IOS6],
+    }[args.app]
+    plans = json.loads(args.input_plan.read_text()) if args.input_plan else None
+    results = [probe(*case, input_plans=plans) for case in cases]
     if not all(results):
         raise SystemExit("Guest startup regression: inspect the captured logs and screenshots")
