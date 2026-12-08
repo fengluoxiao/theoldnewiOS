@@ -184,6 +184,20 @@ impl super::InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        // MLS has its own ARM encoding, outside the MUL/MLA mask below.
+        if insn & 0x0ff0_00f0 == 0x0060_0090 {
+            let rd = ((insn >> 16) & 15) as usize;
+            let ra = ((insn >> 12) & 15) as usize;
+            let rs = ((insn >> 8) & 15) as usize;
+            let rm = (insn & 15) as usize;
+            if [rd, ra, rs, rm].contains(&15) {
+                return None;
+            }
+            self.regs[rd] = self.regs[ra].wrapping_sub(self.regs[rm].wrapping_mul(self.regs[rs]));
+            self.regs[15] = pc.wrapping_add(4);
+            return Some(CpuState::Normal);
+        }
+
         // ----- Multiply family: cond 0000 ... 1001 (bits 27..24 == 0, bits7..4==1001)
         if (insn & 0x0fc0_00f0) == 0x0000_0090 {
             // MUL / MLA  (bit21 = A)

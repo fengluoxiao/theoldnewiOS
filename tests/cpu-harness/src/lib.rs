@@ -905,6 +905,32 @@ mod tests {
     }
 
     #[test]
+    fn arm_multiply_subtract_wraps_and_preserves_flags_and_aliased_inputs() {
+        for rd in [0, 1, 2, 6] {
+            for (multiplicand, multiplier, accumulator, expected) in [
+                (2_u32, 3_u32, 20_u32, 14_u32),
+                (u32::MAX, 2, 1, 3),
+                (0x10000, 0x10000, 0xabcdef01, 0xabcdef01),
+            ] {
+                // MLS Rd,R2,R0,R1, including all three source aliases.
+                let (mut mem, mut cpu) = arm(&[0xe0601092 | (rd << 16)]);
+                let mut context = CpuContext::new();
+                context.regs[0] = multiplier;
+                context.regs[1] = accumulator;
+                context.regs[2] = multiplicand;
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                cpu.swap_context(&mut context);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.swap_context(&mut context);
+                assert_eq!(context.regs[rd as usize], expected);
+                assert_eq!(context.cpsr, 0xa80f0010);
+                assert_eq!(context.regs[15], 0x1004);
+            }
+        }
+    }
+
+    #[test]
     fn legacy_cp15_barriers_preserve_registers_and_reject_other_operations() {
         for instruction in [0xee074fba_u32, 0xee07af9a, 0xee072f95] {
             let (mut mem, mut cpu) = arm(&[instruction]);

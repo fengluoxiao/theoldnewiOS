@@ -337,10 +337,35 @@ private final class GameLibrary: ObservableObject {
                 TouchHLENativeHost.restoreHostWindow()
                 self.isLaunching = false
                 if result != 0 {
-                    self.launchError = "\(core.kind.displayName) could not start this game. The diagnostic log has been saved in Files."
+                    self.launchError = self.launchFailureDescription(coreName: core.kind.displayName)
                 }
             }
         }
+    }
+
+    private func launchFailureDescription(coreName: String) -> String {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        for name in ["touchhle-host.log", "touchHLE_log.txt"] {
+            guard let handle = try? FileHandle(forReadingFrom: documents.appendingPathComponent(name)) else {
+                continue
+            }
+            defer { try? handle.close() }
+            guard let length = try? handle.seekToEnd() else { continue }
+            do {
+                try handle.seek(toOffset: length > 16384 ? length - 16384 : 0)
+                let data = try handle.readToEnd() ?? Data()
+                let lines = String(decoding: data, as: UTF8.self).split(separator: "\n")
+                if let cause = lines.reversed().first(where: {
+                    $0.contains("touchHLE failed:") || $0.contains("Guest execution stopped at")
+                        || $0.contains("Could not open IPA archive") || $0.contains("Assertion failed:")
+                }) {
+                    return "\(cause)\n\nThe full report is available in Diagnostics."
+                }
+            } catch {
+                continue
+            }
+        }
+        return "\(coreName) could not start this game. The diagnostic log has been saved in Files."
     }
 
     private func uniqueDestination(for fileName: String) -> URL {
