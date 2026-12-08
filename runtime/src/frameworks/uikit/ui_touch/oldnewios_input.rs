@@ -97,7 +97,8 @@ mod tests {
             crate::image::Image::from_pixel_vec(vec![255; 4], (1, 1)),
         )
         .unwrap();
-        let pool: id = msg_class![&mut env; NSAutoreleasePool new];
+        let env = &mut env;
+        let pool: id = msg_class![env; NSAutoreleasePool new];
         let rect = CGRect {
             origin: CGPoint { x: 0.0, y: 0.0 },
             size: CGSize {
@@ -105,26 +106,23 @@ mod tests {
                 height: 480.0,
             },
         };
-        let window: id = msg_class![&mut env; UIWindow alloc];
-        let window: id = msg![&mut env; window initWithFrame:rect];
-        () = msg![&mut env; window setHidden:false];
-        let view: id = msg_class![&mut env; UIView alloc];
-        let view: id = msg![&mut env; view initWithFrame:rect];
-        () = msg![&mut env; window addSubview:view];
-        () = msg![&mut env; view setMultipleTouchEnabled:true];
+        let window: id = msg_class![env; UIWindow alloc];
+        let window: id = msg![env; window initWithFrame:rect];
+        () = msg![env; window setHidden:false];
+        let view: id = msg_class![env; UIView alloc];
+        let view: id = msg![env; view initWithFrame:rect];
+        () = msg![env; window addSubview:view];
+        () = msg![env; view setMultipleTouchEnabled:true];
         let a = FingerId::Touch(101);
         let b = FingerId::Touch(202);
         handle_event(
-            &mut env,
+            env,
             Event::TouchesDown(HashMap::from([(a, (60.0, 100.0)), (b, (240.0, 100.0))])),
         );
         let ids = env.framework_state.uikit.ui_touch.current_touches.clone();
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[&a], ids[&b]);
-        handle_event(
-            &mut env,
-            Event::TouchesMove(HashMap::from([(a, (50.0, 110.0))])),
-        );
+        handle_event(env, Event::TouchesMove(HashMap::from([(a, (50.0, 110.0))])));
         assert_eq!(env.framework_state.uikit.ui_touch.current_touches, ids);
         let first = env.objc.borrow::<UITouchHostObject>(ids[&a]);
         assert_eq!(first.view, view);
@@ -136,8 +134,8 @@ mod tests {
             UITouchPhaseStationary
         );
         // Keep a reference to inspect the cancelled object's final phase.
-        retain(&mut env, ids[&a]);
-        handle_event(&mut env, Event::TouchCancelled(a));
+        retain(env, ids[&a]);
+        handle_event(env, Event::TouchCancelled(a));
         assert_eq!(
             env.objc.borrow::<UITouchHostObject>(ids[&a]).phase,
             UITouchPhaseCancelled
@@ -148,29 +146,20 @@ mod tests {
             ids[&b]
         );
         // SDL's cleanup up must not end a second finger or resurrect the first.
-        handle_event(
-            &mut env,
-            Event::TouchesUp(HashMap::from([(a, (50.0, 110.0))])),
-        );
+        handle_event(env, Event::TouchesUp(HashMap::from([(a, (50.0, 110.0))])));
         assert_eq!(env.framework_state.uikit.ui_touch.current_touches.len(), 1);
-        handle_event(
-            &mut env,
-            Event::TouchesUp(HashMap::from([(b, (240.0, 100.0))])),
-        );
+        handle_event(env, Event::TouchesUp(HashMap::from([(b, (240.0, 100.0))])));
         assert!(env
             .framework_state
             .uikit
             .ui_touch
             .current_touches
             .is_empty());
-        () = msg![&mut env; view setMultipleTouchEnabled:false];
-        handle_event(
-            &mut env,
-            Event::TouchesDown(HashMap::from([(a, (60.0, 100.0))])),
-        );
+        () = msg![env; view setMultipleTouchEnabled:false];
+        handle_event(env, Event::TouchesDown(HashMap::from([(a, (60.0, 100.0))])));
         let first = env.framework_state.uikit.ui_touch.current_touches[&a];
         handle_event(
-            &mut env,
+            env,
             Event::TouchesDown(HashMap::from([(b, (240.0, 100.0))])),
         );
         assert_eq!(env.framework_state.uikit.ui_touch.current_touches.len(), 1);
@@ -178,13 +167,10 @@ mod tests {
             env.framework_state.uikit.ui_touch.current_touches[&a],
             first
         );
-        handle_event(
-            &mut env,
-            Event::TouchesUp(HashMap::from([(a, (60.0, 100.0))])),
-        );
-        release(&mut env, ids[&a]);
-        release(&mut env, view);
-        release(&mut env, window);
-        release(&mut env, pool);
+        handle_event(env, Event::TouchesUp(HashMap::from([(a, (60.0, 100.0))])));
+        release(env, ids[&a]);
+        release(env, view);
+        release(env, window);
+        release(env, pool);
     }
 }
