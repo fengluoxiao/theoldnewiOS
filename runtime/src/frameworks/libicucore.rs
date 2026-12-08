@@ -258,10 +258,23 @@ mod tests {
         let status = env.mem.alloc(4).cast::<i32>();
         env.mem.write(status, 0);
         let (pattern, length) = string(env, "(a)");
-        let handle = uregex_open(env, pattern.cast(), length, 0, MutPtr::null(), status);
+        let handle = uregex_open(
+            env,
+            pattern.cast_const(),
+            length,
+            0,
+            MutPtr::null(),
+            status,
+        );
         assert_ne!(handle, 0);
         let (text, length) = string(env, "1a2a3");
-        uregex_setText(env, handle, text.cast(), length, status);
+        uregex_setText(
+            env,
+            handle,
+            text.cast_const(),
+            length,
+            status,
+        );
         let (replacement, length) = string(env, "<$1>");
         let output = env.mem.alloc(128).cast::<u16>();
         let cursor = env.mem.alloc(4).cast::<MutPtr<u16>>();
@@ -273,7 +286,7 @@ mod tests {
             uregex_appendReplacement(
                 env,
                 handle,
-                replacement.cast(),
+                replacement.cast_const(),
                 length,
                 cursor,
                 capacity,
@@ -288,7 +301,7 @@ mod tests {
         uregex_appendReplacement(
             env,
             handle,
-            replacement.cast(),
+            replacement.cast_const(),
             length,
             cursor,
             capacity,

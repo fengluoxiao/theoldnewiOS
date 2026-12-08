@@ -532,6 +532,57 @@ mod tests {
     }
 
     #[test]
+    fn neon_register_comparison_masks_match_independent_arm_for_d_q_and_aliases() {
+        let cases: &[(u32, [u64; 2])] = include!("compare_oracle.inc");
+        for &(instruction, expected) in cases {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                if thumb {
+                    let encoded =
+                        0xef000000 | ((instruction & 0x01000000) << 4) | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((encoded >> 16) as u16).to_le_bytes(),
+                            (encoded as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                context.extregs[8..12]
+                    .copy_from_slice(&[0xfedcba98, 0x80ff7f01, 0xffffffff, 0x80000000]);
+                context.extregs[32..36]
+                    .copy_from_slice(&[0xfedcba98, 0x80ff7f01, 0x80000000, 0x7fffffff]);
+                cpu.swap_context(&mut context);
+                assert!(
+                    matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                    "{instruction:08x}"
+                );
+                cpu.swap_context(&mut context);
+                let rd = (((instruction >> 12) & 15) | ((instruction >> 18) & 16)) as usize;
+                for (index, value) in expected.into_iter().enumerate() {
+                    let actual = u64::from(context.extregs[2 * (rd + index)])
+                        | (u64::from(context.extregs[2 * (rd + index) + 1]) << 32);
+                    assert_eq!(
+                        actual,
+                        value,
+                        "{instruction:08x}, thumb={thumb}, d{}",
+                        rd + index
+                    );
+                }
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn neon_immediate_shift_accumulate_round_and_insert_match_independent_arm() {
         let cases: &[(u32, [u64; 2])] = include!("shift_oracle.inc");
         for &(instruction, expected) in cases {

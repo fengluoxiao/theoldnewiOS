@@ -902,6 +902,46 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        // Register VCGT/VCGE, signed/unsigned 8/16/32-bit elements.
+        if insn & 0x0080_0f00 == 0x0000_0300 {
+            let size = (insn >> 20) & 3;
+            if size == 3 || (q == 1 && (rd | rn | rm) & 1 != 0) {
+                return None;
+            }
+            let width = 8 << size;
+            let a = [
+                self.get_dreg(rn),
+                if q == 1 { self.get_dreg(rn + 1) } else { 0 },
+            ];
+            let b = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            for lane in 0..if q == 1 { 128 / width } else { 64 / width } {
+                let a = vector_lane(&a, lane, width);
+                let b = vector_lane(&b, lane, width);
+                let greater = if u == 1 {
+                    a > b
+                } else {
+                    sign_extend_lane(a, width) > sign_extend_lane(b, width)
+                };
+                let equal_allowed = insn & 0x10 != 0;
+                let mask = if greater || (equal_allowed && a == b) {
+                    lane_mask(width)
+                } else {
+                    0
+                };
+                set_vector_lane(&mut output, lane, width, mask);
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // VCGT/VCGE/VCEQ/VCLE/VCLT #0, signed integer and F32 forms.
         let zero_op = (insn >> 7) & 31;
         if u == 1 && insn & 0x00b3_0810 == 0x00b1_0000 && matches!(zero_op, 0..=4 | 8..=12) {
