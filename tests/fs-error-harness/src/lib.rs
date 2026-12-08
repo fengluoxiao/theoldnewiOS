@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 #[derive(Debug,PartialEq)]
-enum FsError {DoesNotExist,DirectoryNotEmpty,InvalidParentDir,AlreadyExist,AccessDenied}
+enum FsError {DoesNotExist,DirectoryNotEmpty,InvalidParentDir,AlreadyExist,AccessDenied,NonexistentParentDir}
 #[path = "../../../runtime/src/fs/oldnewios_io.rs"]
 mod oldnewios_io;
 #[test]
@@ -25,4 +25,29 @@ fn nonempty_directory_and_permission_failures_keep_guest_entries() {
     assert_eq!(oldnewios_io::finish_remove(&mut nodes,"entry",Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))),Err(FsError::AccessDenied));
     assert_eq!(nodes.get("entry"),Some(&123));assert_eq!(std::fs::read(&file).unwrap(),b"keep");
     std::fs::remove_file(file).unwrap();std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn directory_creation_reports_missing_parent_and_recursive_creation_recovers_it() {
+    let base=std::env::temp_dir().join(format!("oldnewios-mkdir-missing-{}",std::process::id()));
+    let parent=base.join("parent");let leaf=parent.join("leaf");
+    std::fs::create_dir_all(&parent).unwrap();
+    std::fs::remove_dir(&parent).unwrap();
+    assert_eq!(oldnewios_io::create_directory(&leaf,false),Err(FsError::NonexistentParentDir));
+    assert!(!leaf.exists());
+    oldnewios_io::create_directory(&leaf,true).unwrap();
+    assert!(leaf.is_dir());
+    std::fs::remove_dir(&leaf).unwrap();std::fs::remove_dir(&parent).unwrap();std::fs::remove_dir(base).unwrap();
+}
+
+#[test]
+fn directory_creation_never_adopts_or_overwrites_an_existing_file() {
+    let base=std::env::temp_dir().join(format!("oldnewios-mkdir-file-{}",std::process::id()));
+    std::fs::create_dir(&base).unwrap();let file=base.join("keep");
+    std::fs::write(&file,b"original").unwrap();
+    assert_eq!(oldnewios_io::create_directory(&file,false),Err(FsError::AlreadyExist));
+    assert!(oldnewios_io::create_directory(&file,true).is_err());
+    assert!(oldnewios_io::create_directory(&file.join("child"),true).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(),b"original");
+    std::fs::remove_file(file).unwrap();std::fs::remove_dir(base).unwrap();
 }

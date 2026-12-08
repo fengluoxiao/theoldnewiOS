@@ -1,5 +1,6 @@
 //! Exercise the actual production VFS against host-side disappearance on iOS27.
 use crate::{Environment,fs::{FsError,GuestPath}};
+use crate::objc::{id,msg,msg_class,nil,release};
 pub fn run(env:&mut Environment) {
     let dir=env.fs.home_directory().join("Library/Caches/oldnewios-ci-file-errors");
     env.fs.create_dir_all(&dir).unwrap();
@@ -17,4 +18,33 @@ pub fn run(env:&mut Environment) {
     assert!(matches!(env.fs.remove(&dir),Err(FsError::DirectoryNotEmpty)));
     env.fs.remove(&path).unwrap();env.fs.remove(&dir).unwrap();
     eprintln!("[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed");
+
+    let pool:id=msg_class![env;NSAutoreleasePool new];
+    let parent=env.fs.home_directory().join("Library/Caches/oldnewios-ci-directory-errors");
+    let child=parent.join("leaf");
+    env.fs.create_dir_all(&parent).unwrap();
+    crate::fs::ci_remove_backing_directory(&env.fs,GuestPath::new(parent.as_str()));
+    assert!(matches!(env.fs.create_dir(&child),Err(FsError::NonexistentParentDir)));
+    let manager:id=msg_class![env;NSFileManager defaultManager];
+    let name=crate::frameworks::foundation::ns_string::from_rust_string(env,child.as_str().to_owned());
+    let error=env.mem.alloc(4).cast::<id>();env.mem.write(error,nil);
+    let created:bool=msg![env;manager createDirectoryAtPath:name withIntermediateDirectories:false attributes:nil error:error];
+    assert!(!created);
+    let object:id=env.mem.read(error);assert!(object!=nil);
+    let code:i32=msg![env;object code];assert_eq!(code,4);
+    env.mem.write(error,nil);
+    let created:bool=msg![env;manager createDirectoryAtPath:name withIntermediateDirectories:true attributes:nil error:error];
+    assert!(created);assert!(env.mem.read(error)==nil);
+    let contents=child.join("keep");env.fs.write(&contents,b"original").unwrap();
+    assert!(matches!(env.fs.create_dir_all(&contents),Err(FsError::AlreadyExist)));
+    assert!(matches!(env.fs.create_dir_all(contents.join("bad")),Err(FsError::InvalidParentDir)));
+    assert_eq!(env.fs.read(&contents).unwrap(),b"original");
+    env.fs.remove(&contents).unwrap();env.fs.remove(&child).unwrap();
+    // Existing virtual directory is not sufficient when its backing vanished.
+    crate::fs::ci_remove_backing_directory(&env.fs,GuestPath::new(parent.as_str()));
+    env.fs.create_dir_all(&parent).unwrap();
+    let contents=parent.join("restored");env.fs.write(&contents,b"restored").unwrap();
+    env.fs.remove(&contents).unwrap();env.fs.remove(&parent).unwrap();
+    env.mem.free(error.cast());release(env,name);release(env,pool);
+    eprintln!("[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed");
 }

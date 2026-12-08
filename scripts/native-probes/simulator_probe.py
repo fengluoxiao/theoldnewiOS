@@ -276,6 +276,10 @@ pub(crate) fn ci_remove_backing_file(fs: &Fs, path: &GuestPath) {
     let Some(FsNode::File { location: FileLocation::Path(path), .. }) = fs.lookup_node(path) else { panic!("CI fixture backing file missing") };
     std::fs::remove_file(path).unwrap();
 }
+pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
+    let Some(FsNode::Directory { writeable:Some(path), .. }) = fs.lookup_node(path) else { panic!("CI fixture backing directory missing") };
+    std::fs::remove_dir(path).unwrap();
+}
 ''')
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
@@ -313,6 +317,7 @@ pub(crate) fn ci_remove_backing_file(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'''
                     if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() {
                         crate::oldnewios_ci_glkit::run(env);
+                        crate::oldnewios_ci_fs::run(env);
                         // A synthetic check must not return and free the primary
                         // stack or start guest code. simctl terminates this process.
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
@@ -465,18 +470,20 @@ def glkit_selftest():
     folder=REPORTS/'synthetic-glkit';folder.mkdir(exist_ok=True)
     remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
     marker='[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed'
+    directory_marker='[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed'
     log=''
     try:
         for _ in range(20):
             time.sleep(1)
             path=documents/'touchhle-host.log'
             if path.exists():log=path.read_text(errors='replace')
-            if marker in log or native_receipt(log,True)['fatal_diagnostic']:break
+            if marker in log and directory_marker in log or native_receipt(log,True)['fatal_diagnostic']:break
         for name in ['touchhle-host.log','touchHLE_log.txt']:
             path=documents/name
             if path.exists():shutil.copy2(path,folder/name)
         print(log[-16000:],flush=True)
         assert marker in log,'Synthetic GLKit API test failed; game success was not tested'
+        assert directory_marker in log,'Synthetic directory API test failed; game success was not tested'
         assert not native_receipt(log,True)['fatal_diagnostic'],'Synthetic GLKit API host failed'
         (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'passed':True,
             'game_execution':False,'core_commit':compiled_commit()},indent=2)+'\n')
