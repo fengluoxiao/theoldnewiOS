@@ -29,6 +29,10 @@ on:
         description: Test the native Apple ImageIO bridge without packaging
         type: boolean
         default: false
+      probe_multitouch:
+        description: Test UIKit finger lifecycle without game replay or packaging
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,7 +61,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
-    if: ${{ !inputs.probe_games && !inputs.probe_native_image }}
+    if: ${{ !inputs.probe_games && !inputs.probe_native_image && !inputs.probe_multitouch }}
     needs: [interpreter-tests, runtime-check]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -169,16 +173,18 @@ jobs:
           if [ "$PROBE_PLAY" = true ]; then args+=(--input-plan tests/fixtures/angry-birds-input.json); fi
           xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py "${args[@]}"
       - name: Verify UIKit multiple-finger lifecycle
-        if: always() && steps.native-probe.outcome == 'success'
+        id: multitouch-test
+        if: always() && (inputs.probe_multitouch || steps.native-probe.outcome == 'success')
         env:
           SDL_AUDIODRIVER: dummy
           ALSOFT_DRIVERS: "null"
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
+          sudo apt-get install -y -qq xvfb
           export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
           xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_multitouch_lifecycle -- --nocapture --test-threads=1
       - name: Save native build cache
-        if: always() && steps.native-probe.outcome == 'success'
+        if: always() && (steps.native-probe.outcome == 'success' || steps.multitouch-test.outcome == 'success')
         uses: actions/cache/save@v4
         with:
           path: |
