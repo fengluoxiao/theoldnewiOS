@@ -797,48 +797,53 @@ impl super::InterpreterCpu {
         CpuState::Normal
     }
 
-    /// Media instructions: UXTB/SXTB/UXTH/SXTH/UBFX/SBFX/BFI/BFC/REV.
+    /// Media instructions: signed/unsigned extends, extend-and-add, bitfields, REV.
     fn exec_media(&mut self, insn: u32, pc: u32) -> Option<CpuState> {
-        // Sign/zero extends: cond 0110 1mm0 1111 Rd rot 00 0111 Rm
-        //   SXTB:  0110 1010 1111 ...  (op 0x6A)
-        //   SXTH:  0110 1011 1111 ...  (op 0x6B)
-        //   UXTB:  0110 1110 1111 ...  (op 0x6E)
-        //   UXTH:  0110 1111 1111 ...  (op 0x6F)
-        // The "1111" at Rn means no add (the with-Rn forms are *XTA*, not here).
+        // ARMv6 extends: rotate Rm by a byte multiple, extend byte/halfword,
+        // then add Rn. Rn == 15 selects the alias without addition.
+        // The *B16 forms operate on two independent halfword lanes.
         let op_high = (insn >> 20) & 0xff; // bits 27..20
         let rn = (insn >> 16) & 0xf;
-        if (insn & 0x0000_03f0) == 0x0000_0070 && rn == 0xf {
+        if (insn & 0x0000_03f0) == 0x0000_0070
+            && matches!(op_high, 0x68 | 0x6a | 0x6b | 0x6c | 0x6e | 0x6f)
+        {
             let rd = ((insn >> 12) & 0xf) as usize;
             let rm = (insn & 0xf) as usize;
+            if rd == 15 || rm == 15 {
+                return None;
+            }
             let rot = ((insn >> 10) & 3) * 8;
             let rotated = self.get_reg(rm).rotate_right(rot);
-            match op_high {
-                0x6a => {
-                    // SXTB
-                    self.regs[rd] = (rotated as u8) as i8 as i32 as u32;
-                    self.regs[15] = pc.wrapping_add(4);
-                    return Some(CpuState::Normal);
+            let base = if rn == 15 {
+                0
+            } else {
+                self.get_reg(rn as usize)
+            };
+            self.regs[rd] = match op_high {
+                0x68 | 0x6c => {
+                    let signed = op_high == 0x68;
+                    let lo = if signed {
+                        rotated as u8 as i8 as i16 as u16
+                    } else {
+                        rotated as u8 as u16
+                    };
+                    let hi = if signed {
+                        (rotated >> 16) as u8 as i8 as i16 as u16
+                    } else {
+                        (rotated >> 16) as u8 as u16
+                    };
+                    u32::from((base as u16).wrapping_add(lo))
+                        | (u32::from(((base >> 16) as u16).wrapping_add(hi)) << 16)
                 }
-                0x6b => {
-                    // SXTH
-                    self.regs[rd] = (rotated as u16) as i16 as i32 as u32;
-                    self.regs[15] = pc.wrapping_add(4);
-                    return Some(CpuState::Normal);
-                }
-                0x6e => {
-                    // UXTB
-                    self.regs[rd] = rotated & 0xff;
-                    self.regs[15] = pc.wrapping_add(4);
-                    return Some(CpuState::Normal);
-                }
-                0x6f => {
-                    // UXTH
-                    self.regs[rd] = rotated & 0xffff;
-                    self.regs[15] = pc.wrapping_add(4);
-                    return Some(CpuState::Normal);
-                }
-                _ => {}
-            }
+                0x6a => base.wrapping_add(rotated as u8 as i8 as i32 as u32),
+                0x6b => base.wrapping_add(rotated as u16 as i16 as i32 as u32),
+                0x6e => base.wrapping_add(rotated & 0xff),
+                0x6f => base.wrapping_add(rotated & 0xffff),
+                _ => unreachable!(),
+            };
+            // No NZCV, Q or GE flags are modified, including packed addition.
+            self.regs[15] = pc.wrapping_add(4);
+            return Some(CpuState::Normal);
         }
 
         // REV: cond 0110 1011 1111 Rd 1111 0011 Rm  (op 0x6B, bits 11..4 == 0xF3)

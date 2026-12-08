@@ -255,6 +255,52 @@ mod tests {
     }
 
     #[test]
+    fn arm_extend_add_handles_rotation_sign_and_independent_lanes() {
+        // SXTAB, SXTAH, UXTAB, UXTAH, SXTAB16, UXTAB16 and no-add aliases.
+        let cases = [
+            (0xe6a10472, 0x10, 0x00008000, 0xffffff90),
+            (0xe6b10072, 0xfffffff0, 0x12348000, 0xffff7ff0),
+            (0xe6e10072, 0xfffffff0, 0xabef0030, 0x20),
+            (0xe6f10872, 0x20, 0xfff01234, 0x10010),
+            (0xe6810072, 0x00010001, 0x008000ff, 0xff810000),
+            (0xe6c10072, 0xfffffff0, 0x00020030, 0x00010020),
+            (0xe68f0072, 0xdeadbeef, 0x00800001, 0xff800001),
+            (0xe6cf0c72, 0xdeadbeef, 0x12345678, 0x00560012),
+        ];
+        for (insn, base, source, expected) in cases {
+            let (mut mem, mut cpu) = arm(&[insn]);
+            cpu.regs_mut()[1] = base;
+            cpu.regs_mut()[2] = source;
+            let flags = 0xa80f0010;
+            cpu.set_cpsr(flags);
+            assert!(
+                matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                "{insn:#x}"
+            );
+            assert_eq!(cpu.regs()[0], expected, "{insn:#x}");
+            assert_eq!(cpu.cpsr(), flags);
+            assert_eq!(cpu.regs()[15], 0x1004);
+        }
+    }
+
+    #[test]
+    fn arm_uxtah_accepts_guest_encoding_and_aliased_destinations() {
+        // The first word is the actual previously unsupported guest encoding.
+        let (mut mem, mut cpu) = arm(&[0xe6f9e072, 0xe6e12072, 0xe6a11072, 0xef000003]);
+        cpu.regs_mut()[9] = 6;
+        cpu.regs_mut()[1] = 0xfffffff0;
+        cpu.regs_mut()[2] = 0x30;
+        let mut budget = 10;
+        assert!(matches!(
+            cpu.run_or_step(&mut mem, Some(&mut budget)),
+            CpuState::Svc(3)
+        ));
+        assert_eq!(cpu.regs()[14], 0x36);
+        assert_eq!(cpu.regs()[2], 0x20); // Rd == Rm, read before write
+        assert_eq!(cpu.regs()[1], 0x10); // Rd == Rn
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();

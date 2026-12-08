@@ -21,6 +21,19 @@ ANGRY_BIRDS = (
     "34015568a02ec395da034b8d031764a9c439dbf89d8f8830fca966abf0ccb89c",
     "https://archive.org/download/angry-birds-1.0_202602/AngryBirds1.0.ipa",
 )
+ANGRY_BIRDS_CASES = [
+    ANGRY_BIRDS,
+    (
+        "AngryBirds1.2.0.ipa",
+        "b56f28f22a7cafa41f933e148707d1f2195aa0ecf2dd42e002ac191140761d85",
+        "https://archive.org/download/Angry_Birds_1.2.0_ios_3.0/Angry_Birds_1.2.0_ios_3.0.ipa",
+    ),
+    (
+        "AngryBirds1.4.0.ipa",
+        "4152fc868d60d49b0ce1f010d24693f190f328165fb34b9d9f48928f07778b17",
+        "https://archive.org/download/Angry_Birds_1.4.0_ios_3.0_1757319711/Angry_Birds_1.4.0_ios_3.0.ipa",
+    ),
+]
 
 
 def probe(filename, digest, url=None):
@@ -44,7 +57,7 @@ def probe(filename, digest, url=None):
             cwd=RUNTIME, stdout=log, stderr=subprocess.STDOUT, env=env,
         )
         snapshots = []
-        for target in ([5, 15, 35, 60] if filename == ANGRY_BIRDS[0] else [5, 15, 35]):
+        for target in ([5, 15, 35, 60] if filename.startswith("AngryBirds") else [5, 15, 35]):
             remaining = target - (time.monotonic() - started)
             if remaining > 0:
                 time.sleep(remaining)
@@ -88,10 +101,10 @@ def probe(filename, digest, url=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--app", choices=["touch-and-go", "angry-birds"], default="touch-and-go")
+    parser.add_argument("--app", choices=["touch-and-go", "angry-birds", "angry-birds-matrix"], default="touch-and-go")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    cases = [ANGRY_BIRDS] if args.app == "angry-birds" else CASES
+    cases = ANGRY_BIRDS_CASES if args.app == "angry-birds-matrix" else [ANGRY_BIRDS] if args.app == "angry-birds" else CASES
     results = [probe(*case) for case in cases]
     if not all(results):
         raise SystemExit("Guest startup regression: inspect the captured logs and screenshots")
