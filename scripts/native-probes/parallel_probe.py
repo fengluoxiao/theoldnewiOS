@@ -81,7 +81,14 @@ def run():
             process=subprocess.Popen([sys.executable,'-u',str(ROOT/'simulator_probe.py'),'run'],
                                      env=env,stdout=handle,stderr=subprocess.STDOUT,cwd=ROOT)
             processes.append((index,process))
+        progress={index:0 for index,_ in processes}
         while any(process.poll() is None for _,process in processes):
+            for index,_ in processes:
+                log=(REPORTS/f'lane-{index}'/'worker.log').read_text(errors='replace')
+                fresh=log[progress[index]:];progress[index]=len(log)
+                for line in fresh.splitlines():
+                    if line.startswith('Native command:') or 'captured' in line or 'probe failed' in line:
+                        print(f'Lane {index}: {line[:1200]}',flush=True)
             time.sleep(5)
         for index,process in processes:
             codes.append(process.returncode)
