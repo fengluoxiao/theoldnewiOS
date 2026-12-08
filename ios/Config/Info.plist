@@ -62,6 +62,8 @@
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Some games record from the microphone, like talking-character apps that repeat what you say.</string>
+	<string>Allow the running app to use live microphone audio for voice interaction and sound effects.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>Allow the running app to use device tilt, acceleration and rotation for motion controls.</string>
 </dict>
 </plist>

@@ -66,6 +66,12 @@ def prepare():
     patch_fs_errors(destination, replace_once)
     from patch_thread_storage import apply as patch_thread_storage
     patch_thread_storage(destination, replace_once)
+    from patch_native_services import apply as patch_native_services
+    patch_native_services(destination, replace_once)
+    from patch_motion import apply as patch_motion
+    patch_motion(destination, replace_once)
+    from patch_microphone import apply as patch_microphone
+    patch_microphone(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"
     with view_source.open("a", encoding="utf-8", newline="\n") as f:
         f.write('\nmod oldnewios_trace;\n')
