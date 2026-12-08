@@ -76,6 +76,7 @@ mod tests {
         .unwrap();
         let env = &mut env;
         let pool: id = msg_class![env; NSAutoreleasePool new];
+        let _application: id = msg_class![env; UIApplication new];
         let presenter: id = msg_class![env; UIViewController new];
         let modal: id = msg_class![env; UIViewController new];
         let bounds = CGRect {
