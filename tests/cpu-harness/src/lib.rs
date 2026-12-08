@@ -532,6 +532,62 @@ mod tests {
     }
 
     #[test]
+    fn neon_vector_swap_covers_d_q_high_registers_and_both_instruction_sets() {
+        for (rd, rm, quad) in [
+            (5u32, 7u32, false),
+            (0, 31, false),
+            (16, 30, true),
+            (0, 2, true),
+        ] {
+            let instruction = 0xf3b20000
+                | ((rd & 15) << 12)
+                | ((rd >> 4) << 22)
+                | (rm & 15)
+                | ((rm >> 4) << 5)
+                | (u32::from(quad) << 6);
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                for (index, value) in context.extregs.iter_mut().enumerate() {
+                    *value = 0x12340000 | index as u32;
+                }
+                let mut expected = context.extregs;
+                for i in 0..if quad { 4 } else { 2 } {
+                    expected.swap(2 * rd as usize + i, 2 * rm as usize + i);
+                }
+                if thumb {
+                    let encoded = (instruction & 0x00ffffff) | 0xff000000;
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((encoded >> 16) as u16).to_le_bytes(),
+                            (encoded as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                cpu.swap_context(&mut context);
+                assert!(
+                    matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                    "{instruction:08x}"
+                );
+                cpu.swap_context(&mut context);
+                assert_eq!(
+                    context.extregs, expected,
+                    "{instruction:08x}, thumb={thumb}"
+                );
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn neon_register_comparison_masks_match_independent_arm_for_d_q_and_aliases() {
         let cases: &[(u32, [u64; 2])] = include!("compare_oracle.inc");
         for &(instruction, expected) in cases {

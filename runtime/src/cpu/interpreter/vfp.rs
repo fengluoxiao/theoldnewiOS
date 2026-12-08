@@ -708,6 +708,29 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        // VSWP exchanges both complete D/Q operands, including high registers.
+        if u == 1 && insn & 0x00bf_0f90 == 0x00b2_0000 {
+            if rd == rm || (q == 1 && (rd | rm) & 1 != 0) {
+                return None;
+            }
+            let a = [
+                self.get_dreg(rd),
+                if q == 1 { self.get_dreg(rd + 1) } else { 0 },
+            ];
+            let b = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            self.set_dreg(rd, b[0]);
+            self.set_dreg(rm, a[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, b[1]);
+                self.set_dreg(rm + 1, a[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // VREV64/32/16: reverse elements inside each fixed-size block, without
         // changing byte order within an element or crossing the block boundary.
         if u == 1 && insn & 0x00b3_0e10 == 0x00b0_0000 {
