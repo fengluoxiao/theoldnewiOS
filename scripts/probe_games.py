@@ -81,6 +81,12 @@ def probe(filename, digest, url=None):
     core_log = RUNTIME / "touchHLE_log.txt"
     if core_log.exists():
         (folder / "runtime.log").write_bytes(core_log.read_bytes())
+    # Every fixture is a clean installation; one version's preferences/save
+    # format must not change the next version's startup path. Keep the state
+    # with its diagnostics instead of deleting it.
+    sandbox = RUNTIME / "touchHLE_sandbox"
+    if sandbox.exists():
+        sandbox.rename(folder / "sandbox")
     console = (folder / "console.log").read_text(errors="replace")
     first_frame = "[EAGLContext presentRenderbuffer:] first call" in console
     render_loop = "frame 60 reached" in console
