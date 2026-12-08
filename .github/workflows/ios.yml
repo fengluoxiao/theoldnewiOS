@@ -60,6 +60,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/thread-storage-harness/Cargo.toml --locked
       - name: Test ARM32 Blocks stack promotion, captures and byref lifetime
         run: cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
+      - name: Test ARC return ownership and zero-argument autorelease pools
+        run: cargo +stable test --manifest-path tests/arc-harness/Cargo.toml --locked
       - name: Test Mach exception port registration and bounded output groups
         run: cargo +stable test --manifest-path tests/mach-exception-harness/Cargo.toml --locked
       - name: Test guest filesystem errors and stale cache entries

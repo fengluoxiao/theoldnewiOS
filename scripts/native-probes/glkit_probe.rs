@@ -44,7 +44,7 @@ pub fn run(env:&mut Environment) {
     let width:NSInteger=msg![env;view drawableWidth];let height:NSInteger=msg![env;view drawableHeight];
     assert_eq!((width,height),(96,32));verify_pixel(env);
     ()=msg![env;view deleteDrawable];()=msg![env;view display];verify_pixel(env);
-    ()=msg![env;window setHidden:true];()=msg![env;window setRootViewController:crate::objc::nil];
+    ()=msg![env;window setHidden:true];()=msg![env;window setRootViewController:(crate::objc::nil)];
     release(env,window);release(env,controller);release(env,view);release(env,context);release(env,pool);
     let _:bool=msg_class![env;EAGLContext setCurrentContext:previous];
     env.cpu.regs_mut().copy_from_slice(&regs);env.cpu.set_cpsr(cpsr);
