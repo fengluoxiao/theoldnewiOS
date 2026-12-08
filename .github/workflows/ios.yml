@@ -174,6 +174,13 @@ jobs:
           args=(--app "$PROBE_APP")
           if [ "$PROBE_PLAY" = true ]; then args+=(--input-plan tests/fixtures/angry-birds-input.json); fi
           xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py "${args[@]}"
+      - name: Upload guest diagnostic captures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.probe_games
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/guest-probes/
+          if-no-files-found: warn
       - name: Verify UIKit multiple-finger lifecycle
         id: multitouch-test
         if: always() && (inputs.probe_multitouch || steps.native-probe.outcome == 'success')
@@ -194,14 +201,6 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
           key: native-v1-${{ runner.os }}-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
-      - name: Upload guest diagnostic captures
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.probe_games
-        uses: actions/upload-artifact@v4
-        with:
-          name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
-          path: build/guest-probes/
-          if-no-files-found: warn
-
   apple-image-tests:
     if: ${{ inputs.probe_native_image }}
     runs-on: xcode-27

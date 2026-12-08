@@ -157,7 +157,9 @@ def probe(filename, digest, url=None, *, input_plans=None):
         state_root.mkdir(parents=True, exist_ok=True)
         sandbox.rename(state_root / filename.removesuffix(".ipa"))
     console = (folder / "console.log").read_text(errors="replace")
-    first_frame = "[EAGLContext presentRenderbuffer:] first call" in console
+    gles_frame = "[EAGLContext presentRenderbuffer:] first call" in console
+    uikit_frame = "[UIKIT-PRESENT] first guest UI frame" in console
+    first_frame = gles_frame or uikit_frame
     render_loop = "frame 60 reached" in console
     fatal = any(marker in console for marker in (
         "Assertion failed:", "Guest execution stopped", "panicked at", "[INTERP-UNIMPL]"))
@@ -165,6 +167,8 @@ def probe(filename, digest, url=None, *, input_plans=None):
     passed = first_frame and render_loop and not fatal and exited is None and input_ok
     result = {"app": filename, "sha256": digest, "natural_exit": exited,
               "first_guest_frame": first_frame, "render_loop_reached_60": render_loop,
+              "opengles_presented": gles_frame, "uikit_presented": uikit_frame,
+              "run_loop_started": "Main NSRunLoop reached its first iteration" in console,
               "fatal_diagnostic": fatal, "startup_passed": passed,
               "inputs_sent": inputs,
               "input_delivery_passed": input_ok,
@@ -181,6 +185,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", choices=["touch-and-go", "angry-birds", "angry-birds-matrix", "angry-birds-ios6", "angry-birds-15"], default="touch-and-go")
     parser.add_argument("--input-plan", type=Path, help="Fixture-specific clicks/drags; screenshots still require review")
+    parser.add_argument("--manifest", type=Path, help="Local fixture list: file, sha256, path; uses the same runtime and criteria")
     args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     cases = {
@@ -191,6 +196,10 @@ if __name__ == "__main__":
         "angry-birds-15": [ANGRY_BIRDS_15],
     }[args.app]
     plans = json.loads(args.input_plan.read_text()) if args.input_plan else None
-    results = [probe(*case, input_plans=plans) for case in cases]
+    if args.manifest:
+        fixtures = json.loads(args.manifest.read_text(encoding="utf-8"))
+        results = [probe(case["file"], case["sha256"], Path(case["path"]).resolve().as_uri(), input_plans=plans) for case in fixtures]
+    else:
+        results = [probe(*case, input_plans=plans) for case in cases]
     if not all(results):
         raise SystemExit("Guest startup regression: inspect the captured logs and screenshots")

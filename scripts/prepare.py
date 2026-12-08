@@ -56,6 +56,21 @@ def prepare():
         '    () = msg![env; this drawRect:bounds];\n    UIGraphicsPopContext(env);',
         '    () = msg![env; this drawRect:bounds];\n    UIGraphicsPopContext(env);\n'
         '    CGContextRestoreGState(env, context);')
+    replace_once(destination / "src/frameworks/opengles/gles_guest.rs",
+        'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {',
+        'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {\n'
+        '    // Fixed-function fog state does not exist in OpenGL ES 2/3.\n'
+        '    if gles.is_es2() { return None; }')
+    replace_once(destination / "src/frameworks/core_animation/composition.rs",
+        '    window.swap_window();',
+        '    window.swap_window();\n'
+        '    {\n'
+        '        use std::sync::atomic::{AtomicU32, Ordering};\n'
+        '        static FRAMES: AtomicU32 = AtomicU32::new(0);\n'
+        '        let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;\n'
+        '        if frame == 1 { log!("[UIKIT-PRESENT] first guest UI frame"); }\n'
+        '        if frame == 60 { log!("[UIKIT-PRESENT] guest UI frame 60 reached"); }\n'
+        '    }')
     replace_once(view_source,
         '    env.framework_state.uikit.ui_view.views.push(this);',
         '    env.framework_state.uikit.ui_view.views.push(this);\n'
