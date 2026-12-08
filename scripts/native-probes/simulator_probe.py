@@ -58,7 +58,7 @@ def select():
         raise RuntimeError('No available iOS 27 iPhone simulator; do not substitute Linux or an older iOS result')
     # Prefer the newest installed iOS27 runtime instead of inventory order.
     # The current Xcode27.1 image also carries an older iOS27.0 runtime.
-    candidates.sort(key=lambda item:tuple(int(part) for part in item[0].rsplit('iOS-',1)[1].split('-')),reverse=True)
+    candidates.sort(key=lambda item:tuple(map(int,re.search(r'\.iOS-(\d+(?:-\d+)*)',item[0])[1].split('-'))),reverse=True)
     runtime, device = candidates[0]
     REPORTS.mkdir(exist_ok=True)
     (REPORTS/'device.json').write_text(json.dumps({'runtime':runtime, **device}, indent=2))
