@@ -752,6 +752,48 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        // Integer VMUL/VMLA/VMLS (8/16/32-bit lanes, modulo element width).
+        // U=1 with bit4=1 is polynomial multiplication, a distinct operation.
+        if insn & 0x0080_0f00 == 0x0000_0900 {
+            let multiply_only = insn & 0x10 != 0;
+            let size = (insn >> 20) & 3;
+            if size == 3 || (multiply_only && u == 1) || (q == 1 && (rd | rn | rm) & 1 != 0) {
+                return None;
+            }
+            let width = 8 << size;
+            let a = [
+                self.get_dreg(rn),
+                if q == 1 { self.get_dreg(rn + 1) } else { 0 },
+            ];
+            let b = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let previous = [
+                self.get_dreg(rd),
+                if q == 1 { self.get_dreg(rd + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            for lane in 0..if q == 1 { 128 / width } else { 64 / width } {
+                let product =
+                    vector_lane(&a, lane, width).wrapping_mul(vector_lane(&b, lane, width));
+                let result = if multiply_only {
+                    product
+                } else if u == 0 {
+                    vector_lane(&previous, lane, width).wrapping_add(product)
+                } else {
+                    vector_lane(&previous, lane, width).wrapping_sub(product)
+                };
+                set_vector_lane(&mut output, lane, width, result);
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // Integer VADD/VSUB, VTST and register VCEQ (same-length operands).
         if insn & 0x0080_0f00 == 0x0000_0800 {
             let size = (insn >> 20) & 3;

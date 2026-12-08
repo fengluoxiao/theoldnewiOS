@@ -559,6 +559,58 @@ mod tests {
     }
 
     #[test]
+    fn neon_integer_multiply_accumulate_wraps_each_lane() {
+        for (insn, a, b, expected) in [
+            (0xf2010912_u32, 0x807fff02, 0x02020180, 0x00feff00),
+            (0xf2110912, 0x8000ffff, 0x0002ffff, 1),
+            (0xf2210912, 0xffffffff, 2, 0xfffffffe),
+            (0xf2010902, 0x807fff02, 0x02020180, 0x01ff0001),
+            (0xf3010902, 0x807fff02, 0x02020180, 0x01030201),
+        ] {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[insn]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                if thumb {
+                    let word = 0xef000000 | ((insn & 0x01000000) << 4) | (insn & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            (word >> 16) as u8,
+                            (word >> 24) as u8,
+                            word as u8,
+                            (word >> 8) as u8,
+                        ],
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                context.extregs[..6].copy_from_slice(&[0x01010101, 0x01010101, a, a, b, b]);
+                cpu.swap_context(&mut context);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.swap_context(&mut context);
+                assert_eq!(&context.extregs[..2], &[expected; 2]);
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+        let (mut mem, mut cpu) = arm(&[0xf26629f2]); // VMUL.I32 q9,q11,q9 (aliased input).
+        let mut context = CpuContext::new();
+        context.regs[15] = 0x1000;
+        context.extregs[36..40].copy_from_slice(&[0x80, 0x10000, 2, 0xffffffff]);
+        context.extregs[44..48].copy_from_slice(&[0xff, 0x10000, 0xffffffff, 2]);
+        cpu.swap_context(&mut context);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        cpu.swap_context(&mut context);
+        assert_eq!(
+            &context.extregs[36..40],
+            &[0x7f80, 0, 0xfffffffe, 0xfffffffe]
+        );
+    }
+
+    #[test]
     fn neon_extract_and_scalar_duplication_preserve_aliases() {
         for thumb in [false, true] {
             // VEXT.64 q9,q8,q8,#1; VDUP.32 q9,d16[1].
