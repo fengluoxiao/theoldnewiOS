@@ -43,7 +43,7 @@ fn valid(env: &Environment, key: u32) -> bool {
         .is_some_and(Option::is_some)
 }
 
-fn pthread_key_create(env: &mut Environment, out: MutPtr<pthread_key_t>, destructor: GuestFunction) -> i32 {
+pub(crate) fn pthread_key_create(env: &mut Environment, out: MutPtr<pthread_key_t>, destructor: GuestFunction) -> i32 {
     if out.is_null() { return 22; }
     let keys = &mut env.libc_state.pthread.key.keys;
     let idx = keys.iter().position(Option::is_none).unwrap_or(keys.len());
@@ -53,21 +53,21 @@ fn pthread_key_create(env: &mut Environment, out: MutPtr<pthread_key_t>, destruc
     0
 }
 
-fn pthread_getspecific(env: &mut Environment, key: pthread_key_t) -> MutVoidPtr {
+pub(crate) fn pthread_getspecific(env: &mut Environment, key: pthread_key_t) -> MutVoidPtr {
     if key >= SLOT_COUNT || (key >= FIRST_DYNAMIC_KEY && !valid(env, key)) { return Ptr::null(); }
-    let table = Ptr::<MutVoidPtr>::from_bits(thread_pointer(env));
+    let table = MutPtr::<MutVoidPtr>::from_bits(thread_pointer(env));
     env.mem.read(table + key)
 }
 
-fn pthread_setspecific(env: &mut Environment, key: pthread_key_t, value: ConstVoidPtr) -> i32 {
+pub(crate) fn pthread_setspecific(env: &mut Environment, key: pthread_key_t, value: ConstVoidPtr) -> i32 {
     // The reserved range is also used by Apple's inline/private TSD helpers.
     if key >= SLOT_COUNT || (key >= FIRST_DYNAMIC_KEY && !valid(env, key)) { return 22; }
-    let table = Ptr::<MutVoidPtr>::from_bits(thread_pointer(env));
+    let table = MutPtr::<MutVoidPtr>::from_bits(thread_pointer(env));
     env.mem.write(table + key, value.cast_mut());
     0
 }
 
-fn pthread_key_delete(env: &mut Environment, key: pthread_key_t) -> i32 {
+pub(crate) fn pthread_key_delete(env: &mut Environment, key: pthread_key_t) -> i32 {
     if !valid(env, key) { return 22; }
     env.libc_state.pthread.key.keys[(key - FIRST_DYNAMIC_KEY) as usize] = None;
     let tables: Vec<_> = env.libc_state.pthread.key.tables.values().copied().collect();

@@ -50,6 +50,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked
       - name: Test guest filesystem glob semantics
         run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
+      - name: Test guest inline and pthread thread-specific storage
+        run: cargo +stable test --manifest-path tests/thread-storage-harness/Cargo.toml --locked
       - name: Test guest filesystem errors and stale cache entries
         run: cargo +stable test --manifest-path tests/fs-error-harness/Cargo.toml --locked
       - name: Test legacy Objective-C type layout and invocation words
