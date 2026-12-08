@@ -559,6 +559,62 @@ mod tests {
     }
 
     #[test]
+    fn neon_reverse_blocks_and_register_shifts() {
+        for (instruction, expected) in [
+            (0xf3b00000_u32, 0x0807060504030201_u64),
+            (0xf3b00080, 0x0403020108070605),
+            (0xf3b00100, 0x0201040306050807),
+            (0xf3b80000, 0x0506070801020304),
+        ] {
+            let (mut mem, mut cpu) = arm(&[instruction]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.extregs[..2].copy_from_slice(&[0x05060708, 0x01020304]);
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(
+                u64::from(context.extregs[0]) | u64::from(context.extregs[1]) << 32,
+                expected
+            );
+        }
+        for (instruction, values, shifts, expected) in [
+            (
+                0xf3320444_u32,
+                [1, 0x8000000000000000_u64],
+                [63, 0xff],
+                [0x8000000000000000, 0x4000000000000000],
+            ),
+            (0xf3320444, [u64::MAX, u64::MAX], [64, 0xc0], [0, 0]),
+            // The high bits of the count are ignored; -128 must not overflow.
+            (
+                0xf2320444,
+                [0x8000000000000000, 1],
+                [0x123480, 0x12347f],
+                [u64::MAX, 0],
+            ),
+        ] {
+            let (mut mem, mut cpu) = arm(&[instruction]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            for (index, value) in shifts.into_iter().chain(values).enumerate() {
+                context.extregs[4 + index * 2] = value as u32;
+                context.extregs[5 + index * 2] = (value >> 32) as u32;
+            }
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            for (index, expected) in expected.into_iter().enumerate() {
+                assert_eq!(
+                    u64::from(context.extregs[index * 2])
+                        | u64::from(context.extregs[index * 2 + 1]) << 32,
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
     fn neon_integer_abs_neg_wrap_at_signed_minimum() {
         for (instruction, input, expected) in [
             (0xf3b10380_u32, 0x807fff01_u32, 0x808101ff_u32),

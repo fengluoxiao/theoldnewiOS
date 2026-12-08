@@ -623,6 +623,83 @@ impl InterpreterCpu {
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
 
+        // VREV64/32/16: reverse elements inside each fixed-size block, without
+        // changing byte order within an element or crossing the block boundary.
+        if u == 1 && insn & 0x00b3_0e10 == 0x00b0_0000 {
+            let size = (insn >> 18) & 3;
+            let operation = (insn >> 7) & 3;
+            if operation == 3 || size + operation >= 3 || (q == 1 && (rd | rm) & 1 != 0) {
+                return None;
+            }
+            let width = 8 << size;
+            let per_block = (64 >> operation) / width;
+            let source = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            for lane in 0..if q == 1 { 128 / width } else { 64 / width } {
+                let source_lane = (lane / per_block) * per_block + per_block - 1 - lane % per_block;
+                set_vector_lane(
+                    &mut output,
+                    lane,
+                    width,
+                    vector_lane(&source, source_lane, width),
+                );
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
+        // VSHL by signed per-lane register counts. Only the low byte of each
+        // count matters; negative counts shift right, with sign extension for S.
+        if insn & 0x0080_0f10 == 0x0000_0400 {
+            if q == 1 && (rd | rn | rm) & 1 != 0 {
+                return None;
+            }
+            let width = 8 << ((insn >> 20) & 3);
+            let source = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let shifts = [
+                self.get_dreg(rn),
+                if q == 1 { self.get_dreg(rn + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            for lane in 0..if q == 1 { 128 / width } else { 64 / width } {
+                let value = vector_lane(&source, lane, width);
+                let shift = vector_lane(&shifts, lane, width) as u8 as i8 as i32;
+                let result = if shift >= 0 {
+                    if shift as u32 >= width {
+                        0
+                    } else {
+                        value << shift
+                    }
+                } else {
+                    let right = (-shift) as u32;
+                    if u == 0 {
+                        (sign_extend_lane(value, width) >> right.min(width - 1)) as u64
+                    } else if right >= width {
+                        0
+                    } else {
+                        value >> right
+                    }
+                };
+                set_vector_lane(&mut output, lane, width, result);
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // Integer VADD/VSUB, VTST and register VCEQ (same-length operands).
         if insn & 0x0080_0f00 == 0x0000_0800 {
             let size = (insn >> 20) & 3;
