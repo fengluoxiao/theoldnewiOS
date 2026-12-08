@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Capture actual ARM32 guest execution under Xvfb; not a compatibility claim."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import subprocess
+import time
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ROOT / "build/runtime"
+OUT = ROOT / "build/guest-probes"
+CASES = [
+    ("Touch_and_Go_v1.1.ipa", "d734c39a7e3ea791c225b835dcf40676e661f5f2808078d5426a82038ecbff16"),
+    ("Touch_and_Go_LITE_v1.2.ipa", "9e6e9bd40fcbaf8a6375b5429651bfb498e63f97ccd9ee1d9c43731f9228f77d"),
+]
+
+
+def probe(filename, digest):
+    folder = OUT / filename.removesuffix(".ipa")
+    folder.mkdir(parents=True, exist_ok=True)
+    raw = urllib.request.urlopen(
+        "https://touchhle.org/app-archive/apps/TheGameCreators/" + filename,
+        timeout=60,
+    ).read()
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise RuntimeError("Unexpected official archive checksum: " + filename)
+    ipa = folder / filename
+    ipa.write_bytes(raw)
+    env = dict(os.environ, OLDNEWIOS_TRACE_CPU="1", LIBGL_ALWAYS_SOFTWARE="1",
+               SDL_AUDIODRIVER="dummy", ALSOFT_DRIVERS="null")
+    started = time.monotonic()
+    with (folder / "console.log").open("wb") as log:
+        process = subprocess.Popen(
+            [str(RUNTIME / "target/release/touchHLE"), str(ipa),
+             "--no-error-popup", "--print-fps", "--trace-gl-errors"],
+            cwd=RUNTIME, stdout=log, stderr=subprocess.STDOUT, env=env,
+        )
+        snapshots = []
+        for target in [5, 15, 35]:
+            remaining = target - (time.monotonic() - started)
+            if remaining > 0:
+                time.sleep(remaining)
+            screenshot = folder / f"frame-{target}s.png"
+            capture = subprocess.run(
+                ["import", "-window", "root", str(screenshot)],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+            )
+            snapshots.append({"seconds": target, "capture_exit": capture.returncode,
+                              "guest_exit": process.poll()})
+            if process.poll() is not None:
+                break
+        exited = process.poll()
+        if exited is None:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
+    core_log = RUNTIME / "touchHLE_log.txt"
+    if core_log.exists():
+        (folder / "runtime.log").write_bytes(core_log.read_bytes())
+    result = {"app": filename, "sha256": digest, "natural_exit": exited,
+              "snapshots": snapshots, "capture_seconds": time.monotonic() - started}
+    (folder / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+    # The original apps remain downloadable from their source, not in CI logs.
+    ipa.unlink()
+    print(json.dumps(result), flush=True)
+    print((folder / "console.log").read_text(errors="replace")[-18000:], flush=True)
+
+
+if __name__ == "__main__":
+    OUT.mkdir(parents=True, exist_ok=True)
+    for case in CASES:
+        probe(*case)

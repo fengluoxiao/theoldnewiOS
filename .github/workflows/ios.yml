@@ -12,6 +12,10 @@ on:
         description: Also package an arm64 simulator build
         type: boolean
         default: false
+      probe_games:
+        description: Capture Touch and Go runtime diagnostics on Linux only
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +43,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
+    if: ${{ !inputs.probe_games }}
     needs: [interpreter-tests, runtime-check]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -118,3 +123,19 @@ jobs:
           export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
           chmod +x "$CMAKE"
           cargo +stable check --locked --manifest-path build/runtime/Cargo.toml
+      - name: Build guest execution probe
+        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
+        run: |
+          sudo apt-get install -y -qq xvfb imagemagick
+          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
+          cargo +stable build --release --locked --manifest-path build/runtime/Cargo.toml --bin touchHLE
+      - name: Capture guest execution logs and frames
+        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
+        run: xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py
+      - name: Upload guest diagnostic captures
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.probe_games
+        uses: actions/upload-artifact@v4
+        with:
+          name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/guest-probes/
+          if-no-files-found: warn

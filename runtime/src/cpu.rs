@@ -8,6 +8,7 @@
 
 use crate::abi::GuestFunction;
 use crate::mem::{GuestUSize, Mem};
+use std::time::{Duration, Instant};
 
 #[path = "cpu/interpreter/mod.rs"]
 mod interpreter;
@@ -31,6 +32,15 @@ pub enum CpuError {
 
 pub struct Cpu {
     inner: Box<interpreter::InterpreterCpu>,
+    trace: Option<CpuTrace>,
+}
+
+struct CpuTrace {
+    started: Instant,
+    next_report: Instant,
+    calls: u64,
+    instructions: u64,
+    svc_calls: u64,
 }
 
 impl Cpu {
@@ -46,6 +56,18 @@ impl Cpu {
         let null_pages = memory.map_or(0, |mem| mem.null_segment_size() / 4096);
         Self {
             inner: interpreter::InterpreterCpu::new(null_pages),
+            trace: if cfg!(target_os = "ios") || std::env::var_os("OLDNEWIOS_TRACE_CPU").is_some() {
+                let now = Instant::now();
+                Some(CpuTrace {
+                    started: now,
+                    next_report: now,
+                    calls: 0,
+                    instructions: 0,
+                    svc_calls: 0,
+                })
+            } else {
+                None
+            },
         }
     }
 
@@ -110,8 +132,30 @@ impl Cpu {
     }
 
     #[must_use]
-    pub fn run_or_step(&mut self, mem: &mut Mem, ticks: Option<&mut u64>) -> CpuState {
-        self.inner.run_or_step(mem, ticks)
+    pub fn run_or_step(&mut self, mem: &mut Mem, mut ticks: Option<&mut u64>) -> CpuState {
+        let before = ticks.as_deref().copied().unwrap_or(1);
+        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());
+        let used = before.saturating_sub(ticks.as_deref().copied().unwrap_or(0));
+        let pc = self.inner.regs()[Self::PC];
+        let lr = self.inner.regs()[Self::LR];
+        let cpsr = self.inner.cpsr();
+        if let Some(trace) = self.trace.as_mut() {
+            trace.calls += 1;
+            trace.instructions = trace.instructions.saturating_add(used);
+            if matches!(state, CpuState::Svc(_)) {
+                trace.svc_calls += 1;
+            }
+            // Do not read the clock on every single-step call during linking.
+            if trace.calls & 255 == 0 || !matches!(state, CpuState::Normal) {
+                let now = Instant::now();
+                if now >= trace.next_report || matches!(state, CpuState::Error(_)) {
+                    trace.next_report = now + Duration::from_secs(1);
+                    echo!("[CPU-PROGRESS] ms={} instructions={} host_calls={} pc={:#010x} lr={:#010x} cpsr={:#010x} state={:?}",
+                        now.duration_since(trace.started).as_millis(), trace.instructions, trace.svc_calls, pc, lr, cpsr, state);
+                }
+            }
+        }
+        state
     }
 
     pub fn dump_regs(&self) {
