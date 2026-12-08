@@ -5,8 +5,10 @@ def apply(destination, replace_once):
     layer = destination / 'src/frameworks/core_animation/ca_layer.rs'
     replace_once(layer, '    pub(super) cg_context: Option<CGContextRef>,',
                  '    pub(super) cg_context: Option<CGContextRef>,\n    pub(crate) cg_context_is_uikit: bool,')
-    replace_once(layer, '            cg_context: None,',
-                 '            cg_context: None,\n            cg_context_is_uikit: false,')
+    replace_once(layer, 'pub(super) struct CALayerHostObject {',
+                 'pub(crate) struct CALayerHostObject {')
+    replace_once(layer, 'cg_context: None,',
+                 'cg_context: None,\n        cg_context_is_uikit: false,')
     view = destination / 'src/frameworks/uikit/ui_view.rs'
     replace_once(view, '- (())drawLayer:(id)layer inContext:(CGContextRef)context {',
                  '- (())drawLayer:(id)layer inContext:(CGContextRef)context {\n'

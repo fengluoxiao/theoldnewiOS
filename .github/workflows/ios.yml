@@ -181,9 +181,9 @@ jobs:
           name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/guest-probes/
           if-no-files-found: warn
-      - name: Verify UIKit touch and Unicode input lifecycle
+      - name: Verify UIKit layout, shared input and libc regressions
         id: multitouch-test
-        if: always() && (inputs.probe_multitouch || steps.native-probe.outcome == 'success')
+        if: success()
         env:
           SDL_AUDIODRIVER: dummy
           ALSOFT_DRIVERS: "null"

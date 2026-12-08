@@ -2,6 +2,23 @@
 
 
 def apply(destination, replace_once):
+    pump = destination / 'vendor/rust-sdl2/sdl2-sys/SDL/src/video/uikit/SDL_uikitevents.m'
+    text = pump.read_text(encoding='utf-8')
+    start = text.index('    /* touchHLE: while the emulated app is receiving text,')
+    end = text.index('    /* Pump most event types. */', start)
+    text = text[:start] + '''    /* OldNewiOS: input must not add a 20ms wait to every SDL poll.
+     * The host launches the interpreter outside GCD's main queue, so the
+     * keyboard's asynchronous replies can now run normally. Drain ready
+     * sources, with a shared time budget for both run-loop modes, then
+     * return control to guest timers, rendering and UIKeyInput delivery. */
+    const CFAbsoluteTime pumpDeadline = CFAbsoluteTimeGetCurrent() + 0.002;
+
+''' + text[end:]
+    text = text.replace('while (result == kCFRunLoopRunHandledSource);',
+                        'while (result == kCFRunLoopRunHandledSource && CFAbsoluteTimeGetCurrent() < pumpDeadline);')
+    text = text.replace('while(result == kCFRunLoopRunHandledSource);',
+                        'while (result == kCFRunLoopRunHandledSource && CFAbsoluteTimeGetCurrent() < pumpDeadline);')
+    pump.write_text(text, encoding='utf-8', newline='\n')
     field = destination / 'src/frameworks/uikit/ui_view/ui_control/ui_text_field.rs'
     replace_once(field,
         '    let range = NSRange {\n        location: len - 1,\n        length: 1,\n    };',
