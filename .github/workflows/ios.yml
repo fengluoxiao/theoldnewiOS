@@ -12,10 +12,6 @@ on:
         description: Also package an arm64 simulator build
         type: boolean
         default: false
-      probe_games:
-        description: Capture Touch and Go runtime diagnostics on Linux only
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -30,7 +26,7 @@ concurrency:
 
 jobs:
   interpreter-tests:
-    runs-on: ubuntu-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -43,8 +39,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
-    if: ${{ !inputs.probe_games }}
-    needs: [interpreter-tests, runtime-check]
+    needs: [interpreter-tests]
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -98,44 +93,42 @@ jobs:
           retention-days: 14
 
   runtime-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      RUSTFLAGS: -C link-arg=-latomic
-      CC: clang
-      CXX: clang++
-      CFLAGS: -std=gnu17
-      CXXFLAGS: -include cstdint
+    name: Build the iOS 27 simulator host
+    runs-on: xcode-27
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch pinned runtime dependencies
+      - name: Fetch pinned runtime and native dependencies
         run: |
           git submodule update --init --depth 1 engine
           git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
-      - name: Install native build dependencies
+      - name: Confirm Xcode 27 and install tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq cmake ninja-build libasound2-dev libpulse-dev libsndio-dev libx11-dev libxext-dev libxcursor-dev libxrandr-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
+          bash scripts/xcode-version.sh
+          xcrun --sdk iphonesimulator --show-sdk-version
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
           rustup toolchain install stable --profile minimal
-      - name: Check complete framework runtime with the interpreter adapter
-        run: |
-          python3 scripts/prepare.py
-          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
-          chmod +x "$CMAKE"
-          cargo +stable check --locked --manifest-path build/runtime/Cargo.toml
-      - name: Build guest execution probe
-        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
-        run: |
-          sudo apt-get install -y -qq xvfb imagemagick
-          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
-          cargo +stable build --release --locked --manifest-path build/runtime/Cargo.toml --bin touchHLE
-      - name: Capture guest execution logs and frames
-        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
-        run: xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py
-      - name: Upload guest diagnostic captures
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.probe_games
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim
+      - name: Prepare the same production runtime for iOS
+        run: python3 scripts/prepare.py
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime/build/rust-ios-native
+            build/runtime/build/sdl-shared-iphonesimulator
+          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-
+      - name: Compile the native iOS 27 simulator app
+        run: bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
+      - name: Upload native simulator package and diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
-          path: build/guest-probes/
+          name: OldNewiOS-native-simulator-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            dist/OldNewiOS-simulator.zip
+            build-simulator.log
           if-no-files-found: warn
+          retention-days: 14
