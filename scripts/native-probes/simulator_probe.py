@@ -570,14 +570,31 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     pid=re.search(r':\s*(\d+)\s*$',launch)
     captures={t for t in [5,30,65,95,120,180,300,425,455,565,600,observation] if t <= observation}
     captures.update(action['seconds']+delay for action in actions for delay in [2,6] if action['seconds']+delay<=observation)
+    capture_attempts=[]
     for seconds in sorted(captures):
+        elapsed=time.monotonic()-started
+        # A slow capture must not cause a burst of mislabeled stale samples.
+        if seconds<elapsed-2 and seconds!=observation:continue
         delay=seconds-(time.monotonic()-started)
         if delay>0:time.sleep(delay)
-        for name in ['touchhle-host.log','touchHLE_log.txt']:
-            path=documents/name
-            if path.exists(): shutil.copy2(path,folder/name)
-        call('xcrun','simctl','io',device,'screenshot',str(folder/f'frame-{seconds}s.png'),timeout=20)
-        print(filename,'captured',seconds,'seconds',flush=True)
+        target=folder/f'frame-{seconds}s.png'
+        attempt=dict(planned_seconds=seconds,started_seconds=time.monotonic()-started,file=target.name)
+        try:
+            call('xcrun','simctl','io',device,'screenshot',str(target),timeout=20)
+            attempt['captured']=target.exists()
+        except (OSError,subprocess.SubprocessError) as error:
+            attempt.update(captured=False,error=str(error),stderr=error_text(error,'stderr'))
+            print(filename,'capture failed; continue observing guest:',str(error),flush=True)
+        finally:
+            # Keep the failure reached while simctl was waiting, not only the
+            # pre-capture log. Capture-service latency is not a game crash.
+            for name in ['touchhle-host.log','touchHLE_log.txt']:
+                path=documents/name
+                if path.exists():shutil.copy2(path,folder/name)
+        attempt['completed_seconds']=time.monotonic()-started
+        capture_attempts.append(attempt)
+        (folder/'capture-attempts.json').write_text(json.dumps(capture_attempts,indent=2)+'\n')
+        print(filename,'capture attempt',seconds,'seconds:',attempt['captured'],flush=True)
         captured=(folder/'touchhle-host.log').read_text(errors='replace') if (folder/'touchhle-host.log').exists() else ''
         if native_receipt(captured,True)['fatal_diagnostic']:
             print(filename,'fatal guest error captured; continuing other selected fixtures',flush=True)
@@ -612,6 +629,9 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         if (RUNTIME/'src/oldnewios_ci_fs.rs').exists():
             expected.append('[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed')
     receipt=native_receipt(log,alive,expected)
+    receipt['capture_attempts']=capture_attempts
+    receipt['visual_evidence_available']=any(attempt['captured'] for attempt in capture_attempts)
+    receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
     receipt.update(app=filename,core_commit=core_commit,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
