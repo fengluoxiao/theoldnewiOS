@@ -12,7 +12,7 @@ def apply(destination, replace_once):
     names = [('CMTimeMake',2),('CMTimeMakeWithEpoch',3),('CMTimeMakeWithSeconds',2),
              ('CMTimeGetSeconds',1),('CMTimeCompare',2),('CMTimeAdd',2),('CMTimeSubtract',2),
              ('CMTimeMultiply',2),('CMTimeMultiplyByFloat64',2),('CMTimeConvertScale',3),
-             ('CMTimeGetAbsoluteValue',1),('CMTimeMinimum',2),('CMTimeMaximum',2),
+             ('CMTimeAbsoluteValue',1),('CMTimeMinimum',2),('CMTimeMaximum',2),
              ('CMTimeRangeMake',2),('CMTimeRangeGetEnd',1),('CMTimeRangeContainsTime',2),
              ('CMTimeRangeContainsTimeRange',2),('CMTimeRangeEqual',2),
              ('CMTimeRangeGetUnion',2),('CMTimeRangeGetIntersection',2)]

@@ -153,6 +153,14 @@ impl InterpreterCpu {
 
         // VLDM / VSTM (multiple). imm8 counts words; a double is two words.
         let count = if single { imm8 } else { imm8 / 2 };
+        // Invalid extension-register lists are unpredictable guest encodings,
+        // never permission to index beyond the host register bank.
+        if count == 0 || dreg + count as usize > 32
+            || (!single && (imm8 & 1 != 0 || count > 16))
+            || (rn == 15 && w == 1)
+        {
+            return None;
+        }
         let bytes = imm8 << 2;
         let start = if u == 1 {
             base
@@ -738,6 +746,29 @@ impl InterpreterCpu {
             if q == 1 {
                 self.set_dreg(rd + 1, output[1]);
             }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
+        // VTBL/VTBX: byte table lookup across one to four consecutive D
+        // registers. Bit6 is the extension operation, not a Q-register flag.
+        if u == 1 && insn & 0x00b0_0c10 == 0x00b0_0800 {
+            let count = ((insn >> 8) & 3) as usize + 1;
+            if rn + count > 32 { return None; }
+            let mut table = [0u8; 32];
+            for register in 0..count {
+                table[register * 8..register * 8 + 8]
+                    .copy_from_slice(&self.get_dreg(rn + register).to_le_bytes());
+            }
+            let indexes = self.get_dreg(rm).to_le_bytes();
+            let previous = self.get_dreg(rd).to_le_bytes();
+            let mut output = [0u8; 8];
+            for lane in 0..8 {
+                let index = indexes[lane] as usize;
+                output[lane] = if index < count * 8 { table[index] }
+                    else if q == 1 { previous[lane] } else { 0 };
+            }
+            self.set_dreg(rd, u64::from_le_bytes(output));
             self.regs[15] = next;
             return Some(CpuState::Normal);
         }

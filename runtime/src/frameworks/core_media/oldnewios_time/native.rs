@@ -26,7 +26,7 @@ extern "C" {
     pub fn CMTimeMultiply(time: Time, multiplier: i32) -> Time;
     pub fn CMTimeMultiplyByFloat64(time: Time, multiplier: f64) -> Time;
     pub fn CMTimeConvertScale(time: Time, scale: i32, rounding: u32) -> Time;
-    pub fn CMTimeGetAbsoluteValue(time: Time) -> Time;
+    pub fn CMTimeAbsoluteValue(time: Time) -> Time;
     pub fn CMTimeMinimum(a: Time, b: Time) -> Time;
     pub fn CMTimeMaximum(a: Time, b: Time) -> Time;
     pub fn CMTimeRangeMake(start: Time, duration: Time) -> Range;

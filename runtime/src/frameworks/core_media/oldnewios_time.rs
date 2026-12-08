@@ -72,7 +72,7 @@ bridge!(CMTimeSubtract(a: CMTime, b: CMTime) -> CMTime);
 bridge!(CMTimeMultiply(time: CMTime, multiplier: i32) -> CMTime);
 bridge!(CMTimeMultiplyByFloat64(time: CMTime, multiplier: f64) -> CMTime);
 bridge!(CMTimeConvertScale(time: CMTime, scale: i32, rounding: u32) -> CMTime);
-bridge!(CMTimeGetAbsoluteValue(time: CMTime) -> CMTime);
+bridge!(CMTimeAbsoluteValue(time: CMTime) -> CMTime);
 bridge!(CMTimeMinimum(a: CMTime, b: CMTime) -> CMTime);
 bridge!(CMTimeMaximum(a: CMTime, b: CMTime) -> CMTime);
 bridge!(CMTimeRangeMake(start: CMTime, duration: CMTime) -> CMTimeRange);

@@ -30,6 +30,12 @@ fn finite_special_values_and_rounding_follow_coremedia() {
         assert_eq!(rounded.value,3);
         assert_ne!(rounded.flags & 2,0);
         assert_eq!(CMTimeGetSeconds(CMTimeAdd(CMTimeMake(1,2),CMTimeMake(1,4))),0.75);
+        assert_eq!(CMTimeGetSeconds(CMTimeAbsoluteValue(CMTimeMake(-1,2))),0.5);
+        assert_eq!(CMTimeGetSeconds(CMTimeSubtract(CMTimeMake(1,1),CMTimeMake(1,4))),0.75);
+        assert_eq!(CMTimeGetSeconds(CMTimeMultiply(CMTimeMake(1,2),3)),1.5);
+        assert_eq!(CMTimeGetSeconds(CMTimeMultiplyByFloat64(CMTimeMake(1,2),3.0)),1.5);
+        assert_eq!(CMTimeGetSeconds(CMTimeMinimum(CMTimeMake(1,2),CMTimeMake(1,4))),0.25);
+        assert_eq!(CMTimeGetSeconds(CMTimeMaximum(CMTimeMake(1,2),CMTimeMake(1,4))),0.5);
     }
 }
 #[test]
@@ -45,5 +51,8 @@ fn time_range_is_half_open_and_composes() {
         assert_eq!(CMTimeGetSeconds(common.duration),1.0);
         assert_eq!(CMTimeRangeContainsTimeRange(range,common),1);
         assert_eq!(CMTimeRangeEqual(range,range),1);
+        let union=CMTimeRangeGetUnion(range,b);
+        assert_eq!(CMTimeGetSeconds(union.start),1.0);
+        assert_eq!(CMTimeGetSeconds(union.duration),3.0);
     }
 }
