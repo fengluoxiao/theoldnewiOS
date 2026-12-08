@@ -75,6 +75,19 @@ def prepare():
     replace_once(destination / "src/libc.rs", '        cxxabi::FUNCTIONS,',
                  '        cxxabi::FUNCTIONS,\n        cxx_constructors::FUNCTIONS,')
     linker = destination / "src/dyld.rs"
+    # External relocations must use the real guest C++ runtime when present.
+    # Inherited RTTI/personality placeholders otherwise override its vtables
+    # before the existing guest-symbol lookup can run, breaking catch matching.
+    replace_once(linker,
+        '            let target: ConstVoidPtr = if let Some(name) = name.strip_prefix("_OBJC_CLASS_$_") {',
+        '            let guest_cxx = if (name.starts_with("__Z") || name.starts_with("___cxa_")\n'
+        '                || name.starts_with("___gxx_") || name.starts_with("__Unwind_"))\n'
+        '                && !crate::libc::cxx_constructors::is_adapter(name) {\n'
+        '                bins.iter().find_map(|bin| bin.exported_symbols.get(name)).copied()\n'
+        '            } else { None };\n'
+        '            let target: ConstVoidPtr = if let Some(address) = guest_cxx {\n'
+        '                Ptr::from_bits(address)\n'
+        '            } else if let Some(name) = name.strip_prefix("_OBJC_CLASS_$_") {')
     replace_once(linker,
         '                .flat_map(|other_bin| other_bin.exported_symbols.get(name))',
         '                .filter(|_| !crate::libc::cxx_constructors::is_adapter(name))\n'
