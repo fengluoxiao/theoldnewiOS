@@ -35,7 +35,8 @@ def prepare():
     devices=subprocess.check_output(['xcrun','simctl','list','devices','available','--json'],text=True)
     (WORK/'devices.json').write_text(devices)
     subprocess.run([sys.executable,'simulator_probe.py','select'],cwd=WORK,check=True)
-    subprocess.run([sys.executable,'simulator_probe.py','instrument'],cwd=WORK,check=True)
+    if os.environ.get('OLDNEWIOS_REUSE_COMPILED_HOST')!='1':
+        subprocess.run([sys.executable,'simulator_probe.py','instrument'],cwd=WORK,check=True)
 
 def aggregate():
     results=[]

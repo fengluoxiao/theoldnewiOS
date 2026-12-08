@@ -5,7 +5,7 @@ rates are observations under contention, not isolated performance benchmarks.
 """
 from pathlib import Path
 import json, os, subprocess, sys, time
-from simulator_probe import ROOT, RUNTIME, REPORTS, call, selected_cases, ensure_fixtures, prepare_device, stop_host
+from simulator_probe import ROOT, RUNTIME, REPORTS, call, selected_cases, ensure_fixtures, prepare_device, stop_host, compiled_commit
 
 
 def partition(cases):
@@ -44,7 +44,7 @@ def run():
         udid=call('xcrun','simctl','create','OldNewiOS parallel lane 2',type_id,original['runtime'])
         devices.append(dict(original,udid=udid,name='OldNewiOS parallel lane 2',state='Shutdown'))
         plan=dict(selection=selection,concurrent_devices=2,builds=1,
-                  core_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
+                  core_commit=compiled_commit(),
                   performance_scope='shared host contention; not an isolated FPS benchmark',
                   lanes=[dict(device=device,apps=[case[0] for case in group])
                          for device,group in zip(devices,groups)])

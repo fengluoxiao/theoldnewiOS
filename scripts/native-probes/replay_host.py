@@ -1,0 +1,112 @@
+"""Reuse an attested native host after CI-only edits; diagnose simulator boot.
+
+Never substitute another runtime build for changed compatibility code.
+"""
+from pathlib import Path
+import hashlib, io, json, os, subprocess, sys, time, urllib.parse, urllib.request, zipfile
+
+REPO=Path(__file__).resolve().parents[2]
+WORK=REPO/'build/native-probes'
+
+
+def command(*args,timeout=90,check=True):
+    print('Native recovery:', ' '.join(map(str,args)),flush=True)
+    result=subprocess.run(args,capture_output=True,text=True,timeout=timeout)
+    print(result.stdout,flush=True)
+    if result.stderr:print(result.stderr,flush=True)
+    if check:result.check_returncode()
+    return result.stdout.strip()
+
+
+def api(path,raw=False):
+    headers={'Accept':'application/vnd.github+json','User-Agent':'OldNewiOS-native-replay'}
+    if os.environ.get('GH_TOKEN'):headers['Authorization']='Bearer '+os.environ['GH_TOKEN']
+    request=urllib.request.Request('https://api.github.com/repos/'+os.environ['GITHUB_REPOSITORY']+path,headers=headers)
+    # urllib drops the Authorization header manually on a cross-host redirect.
+    class Redirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,req,fp,code,msg,headers,url):
+            redirected=super().redirect_request(req,fp,code,msg,headers,url)
+            if redirected and urllib.parse.urlsplit(req.full_url).netloc!=urllib.parse.urlsplit(url).netloc:
+                redirected.remove_header('Authorization')
+            return redirected
+    with urllib.request.build_opener(Redirect()).open(request,timeout=120) as response:data=response.read()
+    return data if raw else json.loads(data)
+
+
+def fetch(run_id):
+    assert run_id.isdigit()
+    run=api('/actions/runs/'+run_id)
+    artifacts=api('/actions/runs/'+run_id+'/artifacts')['artifacts']
+    name=f"native-public-apps-{run['run_number']}-{run['run_attempt']}"
+    artifact=next(item for item in artifacts if item['name']==name)
+    archive=api('/actions/artifacts/'+str(artifact['id'])+'/zip',raw=True)
+    assert 'sha256:'+hashlib.sha256(archive).hexdigest()==artifact['digest']
+    with zipfile.ZipFile(io.BytesIO(archive)) as outer:
+        assert outer.testzip() is None
+        manifest=json.loads(outer.read('dist/build-manifest.json'))
+        host=outer.read('dist/OldNewiOS-simulator.zip')
+    source=manifest['commit']
+    assert source==run['head_sha'] and len(source)==40
+    assert manifest['sdk']=='iphonesimulator' and str(manifest['sdk_version']).startswith('27.')
+    assert manifest['cpu_backend']=='interpreter' and manifest['guest_jit'] is False and manifest['guest_aot'] is False
+    command('git','fetch','--depth','1','origin',source)
+    changes=command('git','diff','--name-only',source,'HEAD','--','runtime','ios','engine','scripts').splitlines()
+    assert all(path.startswith('scripts/native-probes/') for path in changes),changes
+    target=REPO/'build/runtime/build/host-iphonesimulator/Build/Products/Release-iphonesimulator'
+    target.mkdir(parents=True,exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(host)) as inner:
+        assert inner.testzip() is None
+        for entry in inner.infolist():
+            path=(target/entry.filename).resolve()
+            assert path.is_relative_to(target.resolve())
+            assert entry.filename.startswith('OldNewiOS.app/')
+        packed=WORK/'reused-native-host.zip';packed.parent.mkdir(parents=True,exist_ok=True);packed.write_bytes(host)
+    command('ditto','-x','-k',str(packed),str(target))
+    record=dict(source_commit=source,harness_commit=command('git','rev-parse','HEAD'),
+                run_id=run_id,artifact_id=artifact['id'],artifact_digest=artifact['digest'],
+                compiled_host_sha256=hashlib.sha256(host).hexdigest(),
+                production_sources_unchanged=True,manifest=manifest)
+    (WORK/'host-provenance.json').write_text(json.dumps(record,indent=2)+'\n')
+    print(json.dumps(record,indent=2),flush=True)
+
+
+def recover():
+    reports=WORK/'simulator-reports';reports.mkdir(exist_ok=True)
+    health=reports/'simulator-health';health.mkdir(exist_ok=True)
+    (reports/'host-provenance.json').write_bytes((WORK/'host-provenance.json').read_bytes())
+    # These are ephemeral CI devices. Clear the stuck service, then boot one
+    # fresh iOS27 device with the Simulator app managing its GUI lifecycle.
+    for args in [('xcrun','simctl','shutdown','all'),
+                 ('killall','-9','com.apple.CoreSimulator.CoreSimulatorService')]:
+        try:command(*args,timeout=30,check=False)
+        except subprocess.TimeoutExpired as error:print('Cleanup timeout:',error,flush=True)
+    inventory=command('xcrun','simctl','list','devices','available','--json')
+    (health/'devices-before.json').write_text(inventory+'\n')
+    original=json.loads((reports/'device.json').read_text())
+    assert '.iOS-27-' in original['runtime']
+    identifier=original['deviceTypeIdentifier']
+    device=command('xcrun','simctl','create','OldNewiOS capture recovery',identifier,original['runtime'])
+    original.update(udid=device,name='OldNewiOS capture recovery',state='Shutdown')
+    for stale in ['dataPath','logPath','dataPathSize']:original.pop(stale,None)
+    (reports/'device.json').write_text(json.dumps(original,indent=2)+'\n')
+    command('open','-a','Simulator','--args','-CurrentDeviceUDID',device,check=False)
+    try:command('xcrun','simctl','boot',device,timeout=60,check=False)
+    except subprocess.TimeoutExpired as error:
+        print('Boot request timed out; retain bootstatus progress:',error,flush=True)
+    log_path=health/'bootstatus.log'
+    with log_path.open('w') as log:
+        process=subprocess.Popen(['xcrun','simctl','bootstatus',device,'-b'],stdout=log,stderr=subprocess.STDOUT)
+        started=time.monotonic();offset=0
+        while process.poll() is None:
+            time.sleep(10)
+            content=log_path.read_text(errors='replace');print(content[offset:],end='',flush=True);offset=len(content)
+            if time.monotonic()-started>300:
+                process.kill();process.wait();break
+    (health/'boot-result.json').write_text(json.dumps(dict(returncode=process.returncode,seconds=time.monotonic()-started))+'\n')
+    command('xcrun','simctl','io',device,'screenshot',str(health/'springboard.png'),timeout=30,check=False)
+    command('ps','-axo','pid,pcpu,pmem,command',check=False)
+    if process.returncode:raise SystemExit('iOS27 simulator did not boot; no application execution claimed')
+
+
+if __name__=='__main__':
+    {'fetch':lambda:fetch(sys.argv[2]),'recover':recover}[sys.argv[1]]()

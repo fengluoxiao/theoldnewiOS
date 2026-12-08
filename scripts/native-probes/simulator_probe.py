@@ -11,6 +11,12 @@ RUNTIME = ROOT / 'source/build/runtime'
 REPORTS = ROOT / 'simulator-reports' / os.environ.get('OLDNEWIOS_REPORT_LANE', '')
 IDENTIFIER = 'io.github.fengluoxiao.theoldnewios'
 
+
+def compiled_commit():
+    provenance=ROOT/'host-provenance.json'
+    if provenance.exists():return json.loads(provenance.read_text())['source_commit']
+    return call('git','-C',str(ROOT/'source'),'rev-parse','HEAD')
+
 def call(*args, check=True, env=None, timeout=90):
     print('Native command:', ' '.join(map(str,args)),flush=True)
     result = subprocess.run(args, capture_output=True, text=True, check=check, env=env, timeout=timeout)
@@ -455,7 +461,7 @@ def glkit_selftest():
         assert marker in log,'Synthetic GLKit API test failed; game success was not tested'
         assert not native_receipt(log,True)['fatal_diagnostic'],'Synthetic GLKit API host failed'
         (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'passed':True,
-            'game_execution':False,'core_commit':call('git','-C',str(ROOT/'source'),'rev-parse','HEAD')},indent=2)+'\n')
+            'game_execution':False,'core_commit':compiled_commit()},indent=2)+'\n')
     finally:
         stop_host()
 
@@ -483,6 +489,11 @@ def selected_cases(selection):
     if phase=='initial':cases=[case for case in cases if case['fixture'] in initial]
     elif phase=='remaining':cases=[case for case in cases if case['fixture'] not in initial]
     elif phase!='all':raise ValueError(phase)
+    if 'OLDNEWIOS_PROBE_CASES' in os.environ:
+        requested=json.loads(os.environ['OLDNEWIOS_PROBE_CASES'])
+        assert len(requested)==len(set(requested))
+        assert set(requested)<=set(case['fixture'] for case in cases)
+        cases=[case for case in cases if case['fixture'] in requested]
     return [(case['fixture'],case['aspect'],case['observation']) for case in cases]
 
 def ensure_fixtures(cases):
@@ -576,7 +587,9 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         if (RUNTIME/'src/oldnewios_ci_fs.rs').exists():
             expected.append('[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed')
     receipt=native_receipt(log,alive,expected)
-    receipt.update(app=filename,core_commit=core_commit,device=json.loads((REPORTS/'device.json').read_text()),
+    receipt.update(app=filename,core_commit=core_commit,
+                   harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
+                   device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
     (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
     stop_host()
@@ -594,7 +607,7 @@ def run():
         cases=[case for case in cases if case[0] in requested]
     ensure_fixtures(cases)
     outcomes=[]
-    core_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD')
+    core_commit=compiled_commit()
     for filename, aspect, observation in cases:
         try:
             receipt=run_case(device,filename,aspect,observation,selection,core_commit)

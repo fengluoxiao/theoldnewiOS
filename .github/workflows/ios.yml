@@ -24,6 +24,10 @@ on:
         description: Run public SHA-pinned app fixtures on native iOS27 simulators without packaging
         type: boolean
         default: false
+      source_run:
+        description: Reuse a public native host after CI-only changes (no recompilation)
+        type: string
+        default: ""
       probe_audio_packets:
         description: Test packet bounds against AudioToolbox on iOS 27 without packaging
         type: boolean
@@ -211,7 +215,7 @@ jobs:
         run: python3 scripts/test_ios27_packets.py
 
   public-native-apps:
-    if: ${{ inputs.probe_public_apps }}
+    if: ${{ inputs.probe_public_apps && !inputs.source_run }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -294,4 +298,66 @@ jobs:
           key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Fail if any native API or app probe failed
         if: ${{ always() && (steps.glkit.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
+        run: exit 1
+
+  replayed-native-apps:
+    if: ${{ inputs.source_run }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      OLDNEWIOS_REUSE_COMPILED_HOST: '1'
+      OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require Xcode27 and verify unchanged compiled runtime provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: |
+          bash scripts/xcode-version.sh
+          python3 scripts/native-probes/replay_host.py fetch "$SOURCE_RUN"
+      - name: Fetch original public fixtures without recompiling or reinstrumenting
+        run: python3 scripts/native-probes/bootstrap.py prepare
+      - name: Recover CoreSimulator and retain its actual startup progress
+        id: health
+        continue-on-error: true
+        run: python3 -u scripts/native-probes/replay_host.py recover
+      - name: Capture Fruit Ninja Free first on the recovered iOS27 device
+        if: steps.health.outcome == 'success'
+        id: initial
+        continue-on-error: true
+        working-directory: build/native-probes
+        env:
+          OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa"]'
+        run: python3 -u simulator_probe.py run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-first-captures-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/native-probes/simulator-reports/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Continue six other fixtures on two native iOS27 devices
+        if: steps.health.outcome == 'success'
+        id: remaining
+        continue-on-error: true
+        working-directory: build/native-probes
+        env:
+          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
+        run: python3 -u parallel_probe.py
+      - name: Aggregate actual application receipts
+        if: always() && steps.health.outcome == 'success'
+        run: python3 scripts/native-probes/bootstrap.py aggregate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-replayed-apps-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/native-probes/simulator-reports/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Preserve actual failures
+        if: always() && (steps.health.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure')
         run: exit 1
