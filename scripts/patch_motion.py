@@ -29,12 +29,14 @@ def apply(root, replace_once):
     assert source.count(before)==3
     source=source.replace(before,before+'\n    bridge::sync(env,this);')
     path.write_text(source,encoding='utf-8',newline='\n')
-    replace_once(path, '@implementation CMMotionManager: NSObject', '''@implementation CMMotionManager: NSObject
-- (())dealloc {
+    replace_once(path, '''// =========================================================================
+// Availability checks''', '''- (())dealloc {
     native::request(u64::from(this.to_bits()),0,1.0);
     env.objc.dealloc_object(this,&mut env.mem)
 }
-''')
+
+// =========================================================================
+// Availability checks''')
     replace_once(path, '- (id)attitude {', '''- (id)attitude {
     if let Some(values) = env.objc.borrow::<CMDeviceMotionHostObject>(this).native_attitude {
         let attitude: id = msg_class![env; CMAttitude new];
