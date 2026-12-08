@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Check startup of two pinned guests under Xvfb, retaining logs and frames."""
+"""Execute pinned ARM32 guest fixtures under Xvfb, retaining logs and frames."""
 from pathlib import Path
+import argparse
 import hashlib
 import json
 import os
@@ -15,17 +16,22 @@ CASES = [
     ("Touch_and_Go_v1.1.ipa", "d734c39a7e3ea791c225b835dcf40676e661f5f2808078d5426a82038ecbff16"),
     ("Touch_and_Go_LITE_v1.2.ipa", "9e6e9bd40fcbaf8a6375b5429651bfb498e63f97ccd9ee1d9c43731f9228f77d"),
 ]
+ANGRY_BIRDS = (
+    "AngryBirds1.0.ipa",
+    "34015568a02ec395da034b8d031764a9c439dbf89d8f8830fca966abf0ccb89c",
+    "https://archive.org/download/angry-birds-1.0_202602/AngryBirds1.0.ipa",
+)
 
 
-def probe(filename, digest):
+def probe(filename, digest, url=None):
     folder = OUT / filename.removesuffix(".ipa")
     folder.mkdir(parents=True, exist_ok=True)
     raw = urllib.request.urlopen(
-        "https://touchhle.org/app-archive/apps/TheGameCreators/" + filename,
+        url or "https://touchhle.org/app-archive/apps/TheGameCreators/" + filename,
         timeout=60,
     ).read()
     if hashlib.sha256(raw).hexdigest() != digest:
-        raise RuntimeError("Unexpected official archive checksum: " + filename)
+        raise RuntimeError("Unexpected fixture checksum: " + filename)
     ipa = folder / filename
     ipa.write_bytes(raw)
     env = dict(os.environ, OLDNEWIOS_TRACE_CPU="1", LIBGL_ALWAYS_SOFTWARE="1",
@@ -33,12 +39,12 @@ def probe(filename, digest):
     started = time.monotonic()
     with (folder / "console.log").open("wb") as log:
         process = subprocess.Popen(
-            [str(RUNTIME / "target/release/touchHLE"), str(ipa),
+            [str(Path(os.environ.get("CARGO_TARGET_DIR", str(RUNTIME / "target"))) / "release/touchHLE"), str(ipa),
              "--no-error-popup", "--print-fps", "--trace-gl-errors"],
             cwd=RUNTIME, stdout=log, stderr=subprocess.STDOUT, env=env,
         )
         snapshots = []
-        for target in [5, 15, 35]:
+        for target in ([5, 15, 35, 60] if filename == ANGRY_BIRDS[0] else [5, 15, 35]):
             remaining = target - (time.monotonic() - started)
             if remaining > 0:
                 time.sleep(remaining)
@@ -81,7 +87,11 @@ def probe(filename, digest):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--app", choices=["touch-and-go", "angry-birds"], default="touch-and-go")
+    args = parser.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    results = [probe(*case) for case in CASES]
+    cases = [ANGRY_BIRDS] if args.app == "angry-birds" else CASES
+    results = [probe(*case) for case in cases]
     if not all(results):
         raise SystemExit("Guest startup regression: inspect the captured logs and screenshots")
