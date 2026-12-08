@@ -623,6 +623,58 @@ impl InterpreterCpu {
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
 
+        // VEXT extracts a vector-width window from the concatenated sources.
+        if u == 0 && insn & 0x00b0_0010 == 0x00b0_0000 {
+            let offset = (insn >> 8) & 15;
+            let bytes = if q == 1 { 16 } else { 8 };
+            if offset >= bytes || (q == 1 && (rd | rn | rm) & 1 != 0) {
+                return None;
+            }
+            let source = if q == 1 {
+                [
+                    self.get_dreg(rn),
+                    self.get_dreg(rn + 1),
+                    self.get_dreg(rm),
+                    self.get_dreg(rm + 1),
+                ]
+            } else {
+                [self.get_dreg(rn), self.get_dreg(rm), 0, 0]
+            };
+            let mut output = [0; 2];
+            for lane in 0..bytes {
+                let index = (lane + offset) as usize;
+                let value = source[index / 8] >> ((index % 8) * 8) & 255;
+                set_vector_lane(&mut output, lane, 8, value);
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
+        // VDUP (scalar): the lowest set bit of imm4 selects element width.
+        if u == 1 && insn & 0x00b0_0f90 == 0x00b0_0c00 {
+            let imm4 = (insn >> 16) & 15;
+            let size = imm4.trailing_zeros();
+            if size > 2 || (q == 1 && rd & 1 != 0) {
+                return None;
+            }
+            let width = 8 << size;
+            let value = vector_lane(&[self.get_dreg(rm), 0], imm4 >> (size + 1), width);
+            let mut output = [0; 2];
+            for lane in 0..if q == 1 { 128 / width } else { 64 / width } {
+                set_vector_lane(&mut output, lane, width, value);
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // VREV64/32/16: reverse elements inside each fixed-size block, without
         // changing byte order within an element or crossing the block boundary.
         if u == 1 && insn & 0x00b3_0e10 == 0x00b0_0000 {

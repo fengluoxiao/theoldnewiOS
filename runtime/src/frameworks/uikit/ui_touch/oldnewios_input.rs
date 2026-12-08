@@ -16,11 +16,8 @@ pub(super) fn trace_location(env: &Environment, touch: id, view: id, point: CGPo
         return;
     }
     let phase = env.objc.borrow::<UITouchHostObject>(touch).phase;
-    log!(
-        "[TOUCH-LOCATION] touch={touch:?} view={view:?} phase={phase} x={} y={}",
-        point.x,
-        point.y
-    );
+    let (x, y) = (point.x, point.y);
+    log!("[TOUCH-LOCATION] touch={touch:?} view={view:?} phase={phase} x={x} y={y}");
 }
 
 pub(super) fn cancel(env: &mut Environment, fingers: &[FingerId]) {

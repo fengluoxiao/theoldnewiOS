@@ -559,6 +559,54 @@ mod tests {
     }
 
     #[test]
+    fn neon_extract_and_scalar_duplication_preserve_aliases() {
+        for thumb in [false, true] {
+            // VEXT.64 q9,q8,q8,#1; VDUP.32 q9,d16[1].
+            let instructions = [0xf2f028e0_u32, 0xf3fc2c60];
+            let (mut mem, mut cpu) = arm(&instructions);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            if thumb {
+                context.cpsr = Cpu::CPSR_USER_MODE | Cpu::CPSR_THUMB;
+                for (index, word) in instructions.into_iter().enumerate() {
+                    let word = 0xef000000 | ((word & 0x01000000) << 4) | (word & 0x00ffffff);
+                    mem.load(
+                        0x1000 + index * 4,
+                        &[
+                            (word >> 16) as u8,
+                            (word >> 24) as u8,
+                            word as u8,
+                            (word >> 8) as u8,
+                        ],
+                    );
+                }
+            }
+            context.extregs[32..36].copy_from_slice(&[1, 2, 3, 4]);
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(&context.extregs[36..40], &[3, 4, 1, 2]);
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            cpu.swap_context(&mut context);
+            assert_eq!(&context.extregs[36..40], &[2; 4]);
+        }
+        // D form straddling the two inputs, then an in-place byte broadcast.
+        let (mut mem, mut cpu) = arm(&[0xf2b10302, 0xf3b50c00]);
+        let mut context = CpuContext::new();
+        context.regs[15] = 0x1000;
+        context.extregs[2..6].copy_from_slice(&[0x03020100, 0x07060504, 0x0b0a0908, 0x0f0e0d0c]);
+        cpu.swap_context(&mut context);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        cpu.swap_context(&mut context);
+        assert_eq!(&context.extregs[..2], &[0x06050403, 0x0a090807]);
+        cpu.swap_context(&mut context);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        cpu.swap_context(&mut context);
+        assert_eq!(&context.extregs[..2], &[0x05050505; 2]);
+    }
+
+    #[test]
     fn neon_reverse_blocks_and_register_shifts() {
         for (instruction, expected) in [
             (0xf3b00000_u32, 0x0807060504030201_u64),

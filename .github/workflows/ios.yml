@@ -169,7 +169,7 @@ jobs:
           if [ "$PROBE_PLAY" = true ]; then args+=(--input-plan tests/fixtures/angry-birds-input.json); fi
           xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py "${args[@]}"
       - name: Verify UIKit multiple-finger lifecycle
-        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
+        if: always() && steps.native-probe.outcome == 'success'
         env:
           SDL_AUDIODRIVER: dummy
           ALSOFT_DRIVERS: "null"
