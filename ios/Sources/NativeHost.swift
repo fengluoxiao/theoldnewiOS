@@ -306,6 +306,8 @@ private final class GameLibrary: ObservableObject {
         }
 
         isLaunching = true
+        UserDefaults.standard.set(game.url.lastPathComponent, forKey: "lastLaunchedApp")
+        print("[HOST-LAUNCH] \(game.displayName) file=\(game.url.lastPathComponent) scale=\(scaleHack)")
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             guard let self else { return }
@@ -455,7 +457,7 @@ private final class GameLibrary: ObservableObject {
 }
 
 private final class GameControlsWindow: UIWindow {
-    weak var interactiveView: UIView?
+    var interactiveViews: [UIView] = []
 
     // Only `hitTest` may be overridden here. Overriding `point(inside:)` on a
     // UIWindow also changes how UIKit picks which window an event belongs to,
@@ -463,9 +465,11 @@ private final class GameControlsWindow: UIWindow {
     // from receiving touches. Letting `super.hitTest` do the work and merely
     // filtering the result keeps the pass-through behaviour without that.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if rootViewController?.presentedViewController != nil {
+            return super.hitTest(point, with: event)
+        }
         guard let hitView = super.hitTest(point, with: event),
-              let interactiveView,
-              hitView === interactiveView || hitView.isDescendant(of: interactiveView)
+              interactiveViews.contains(where: { hitView === $0 || hitView.isDescendant(of: $0) })
         else {
             return nil
         }
@@ -476,6 +480,21 @@ private final class GameControlsWindow: UIWindow {
 private final class GameControlsViewController: UIViewController {
     var allowedOrientations: UIInterfaceOrientationMask = .portrait
     var onExit: (() -> Void)?
+    private let launchStarted = Date()
+    private let launchStatus = UILabel()
+    private var loggedFirstFrame = false
+
+    private(set) lazy var diagnosticsButton: UIButton = {
+        let button = UIButton(type: .system)
+        var configuration = UIButton.Configuration.gray()
+        configuration.image = UIImage(systemName: "doc.text.magnifyingglass")
+        configuration.cornerStyle = .capsule
+        button.configuration = configuration
+        button.accessibilityLabel = "Diagnostics"
+        button.addTarget(self, action: #selector(showDiagnostics), for: .touchUpInside)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        return button
+    }()
 
     private(set) lazy var exitButton: UIButton = {
         let button = UIButton(type: .system)
@@ -529,22 +548,42 @@ private final class GameControlsViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .clear
         view.addSubview(exitButton)
+        view.addSubview(diagnosticsButton)
+        launchStatus.text = "Starting app…"
+        launchStatus.font = .preferredFont(forTextStyle: .subheadline)
+        launchStatus.textColor = .white
+        launchStatus.backgroundColor = UIColor.black.withAlphaComponent(0.8)
+        launchStatus.textAlignment = .center
+        launchStatus.numberOfLines = 0
+        launchStatus.layer.cornerRadius = 12
+        launchStatus.clipsToBounds = true
+        launchStatus.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(launchStatus)
 
         NSLayoutConstraint.activate([
             exitButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 10),
             exitButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
             exitButton.widthAnchor.constraint(equalToConstant: 48),
-            exitButton.heightAnchor.constraint(equalToConstant: 48)
+            exitButton.heightAnchor.constraint(equalToConstant: 48),
+            diagnosticsButton.topAnchor.constraint(equalTo: exitButton.topAnchor),
+            diagnosticsButton.trailingAnchor.constraint(equalTo: exitButton.leadingAnchor, constant: -8),
+            diagnosticsButton.widthAnchor.constraint(equalToConstant: 48),
+            diagnosticsButton.heightAnchor.constraint(equalToConstant: 48),
+            launchStatus.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            launchStatus.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+            launchStatus.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, multiplier: 0.85),
+            launchStatus.widthAnchor.constraint(greaterThanOrEqualToConstant: 230),
+            launchStatus.heightAnchor.constraint(greaterThanOrEqualToConstant: 70)
         ])
 
-        guard UserDefaults.standard.bool(forKey: "showFPSOverlay") else { return }
-
-        view.addSubview(fpsIndicator)
-        NSLayoutConstraint.activate([
-            fpsIndicator.centerYAnchor.constraint(equalTo: exitButton.centerYAnchor),
-            fpsIndicator.trailingAnchor.constraint(equalTo: exitButton.leadingAnchor, constant: -8),
-            fpsIndicator.heightAnchor.constraint(equalToConstant: 48)
-        ])
+        if UserDefaults.standard.bool(forKey: "showFPSOverlay") {
+            view.addSubview(fpsIndicator)
+            NSLayoutConstraint.activate([
+                fpsIndicator.centerYAnchor.constraint(equalTo: exitButton.centerYAnchor),
+                fpsIndicator.trailingAnchor.constraint(equalTo: diagnosticsButton.leadingAnchor, constant: -8),
+                fpsIndicator.heightAnchor.constraint(equalToConstant: 48)
+            ])
+        }
 
         updateFPS()
         fpsTimer = Timer.scheduledTimer(
@@ -561,13 +600,34 @@ private final class GameControlsViewController: UIViewController {
         fpsTimer?.invalidate()
     }
 
+    func stopUpdates() {
+        fpsTimer?.invalidate()
+        fpsTimer = nil
+    }
+
     @objc private func exitGame() {
         exitButton.isEnabled = false
         onExit?()
     }
 
+    @objc private func showDiagnostics() {
+        present(UIHostingController(rootView: DiagnosticsView()), animated: true)
+    }
+
     @objc private func updateFPS() {
         let fps = EmulatorCore.running?.currentFPS() ?? 0
+        let frames = EmulatorCore.running?.presentedFrames() ?? 0
+        launchStatus.isHidden = frames > 0
+        if frames > 0 && !loggedFirstFrame {
+            loggedFirstFrame = true
+            print("[HOST-FIRST-FRAME] presented=\(frames) elapsed=\(Date().timeIntervalSince(launchStarted))s")
+        }
+        if frames == 0 {
+            let elapsed = Int(Date().timeIntervalSince(launchStarted))
+            launchStatus.text = elapsed < 10
+                ? "Starting app… \(elapsed)s"
+                : "Waiting for the first frame · \(elapsed)s\nOpen Diagnostics to inspect the startup log."
+        }
         fpsIndicator.configuration?.title = fps > 0 ? "\(Int(fps.rounded())) FPS" : "— FPS"
         fpsIndicator.accessibilityValue = fps > 0 ? "\(Int(fps.rounded())) frames per second" : "Unavailable"
     }
@@ -670,7 +730,7 @@ final class TouchHLENativeHost: NSObject {
 
         controlsWindow.rootViewController = viewController
         viewController.loadViewIfNeeded()
-        controlsWindow.interactiveView = viewController.exitButton
+        controlsWindow.interactiveViews = [viewController.exitButton, viewController.diagnosticsButton]
         controlsWindow.isHidden = false
         gameControlsWindow = controlsWindow
 
@@ -745,6 +805,7 @@ final class TouchHLENativeHost: NSObject {
 
     @MainActor
     private func dismissGameControls() {
+        (gameControlsWindow?.rootViewController as? GameControlsViewController)?.stopUpdates()
         gameControlsWindow?.isHidden = true
         gameControlsWindow?.rootViewController = nil
         gameControlsWindow = nil
@@ -761,10 +822,11 @@ private struct LibraryView: View {
     @State private var showingImporter = false
     @State private var showingSettings = false
     @State private var showingAbout = false
+    @State private var showingDiagnostics = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
 
-    @AppStorage("scaleHack") private var scaleHack = 3
+    @AppStorage("scaleHack") private var scaleHack = 1
     @AppStorage("orientation") private var orientation = 0
     @AppStorage("networkAccess") private var networkAccess = false
     @AppStorage("analogTilt") private var analogTilt = true
@@ -825,6 +887,11 @@ private struct LibraryView: View {
 
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
+                        showingDiagnostics = true
+                    } label: {
+                        Label("Diagnostics", systemImage: "doc.text.magnifyingglass")
+                    }
+                    Button {
                         showingSettings = true
                     } label: {
                         Label("Settings", systemImage: "gearshape")
@@ -863,6 +930,9 @@ private struct LibraryView: View {
             }
             .sheet(isPresented: $showingAbout) {
                 AboutView()
+            }
+            .sheet(isPresented: $showingDiagnostics) {
+                DiagnosticsView()
             }
             .alert("Couldn’t Import Game", isPresented: errorBinding(for: $library.importError)) {
                 Button("OK", role: .cancel) {}
@@ -1045,7 +1115,7 @@ private struct GameCard: View {
 
 private struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("scaleHack") private var scaleHack = 3
+    @AppStorage("scaleHack") private var scaleHack = 1
     @AppStorage("orientation") private var orientation = 0
     @AppStorage("networkAccess") private var networkAccess = false
     @AppStorage("analogTilt") private var analogTilt = true
@@ -1298,4 +1368,103 @@ private struct AboutView: View {
             }
         }
     }
+}
+
+@MainActor
+private struct DiagnosticsView: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var report = "Reading logs…"
+    @State private var shareURL: URL?
+    @State private var showingShare = false
+
+    var body: some View {
+        TouchHLENavigationContainer {
+            ScrollView {
+                Text(report)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            }
+            .navigationTitle("Diagnostics")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button { reload() } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    Button {
+                        if shareURL != nil { showingShare = true }
+                    } label: {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(shareURL == nil)
+                }
+            }
+            .task { reload() }
+            .sheet(isPresented: $showingShare) {
+                if let shareURL { DiagnosticShareSheet(url: shareURL) }
+            }
+        }
+    }
+
+    private func reload() {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let lastApp = UserDefaults.standard.string(forKey: "lastLaunchedApp") ?? "(none)"
+        var parts = [
+            "OldNewiOS diagnostic report",
+            "Time: \(ISO8601DateFormatter().string(from: Date()))",
+            "Device: \(UIDevice.current.model) / \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
+            "Last app: \(lastApp)",
+            "Presented frames: \(EmulatorCore.running?.presentedFrames() ?? 0)",
+        ]
+        if let url = Bundle.main.url(forResource: "oldnewios-build", withExtension: "json"),
+           let receipt = try? String(contentsOf: url, encoding: .utf8) {
+            parts.append("\nBUILD\n\(receipt)")
+        }
+        for name in ["touchHLE_log.txt", "touchhle-host.log", "touchhle-host-previous.log"] {
+            parts.append("\n===== \(name) (last 64 KiB) =====\n" + tail(documents.appendingPathComponent(name)))
+        }
+        report = parts.joined(separator: "\n")
+        do {
+            let folder = documents.appendingPathComponent("Diagnostics", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent("OldNewiOS-diagnostics.txt")
+            try report.write(to: url, atomically: true, encoding: .utf8)
+            shareURL = url
+        } catch {
+            shareURL = nil
+            report += "\nCould not export report: \(error.localizedDescription)"
+        }
+    }
+
+    private func tail(_ url: URL) -> String {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let length = try handle.seekToEnd()
+            try handle.seek(toOffset: length > 65536 ? length - 65536 : 0)
+            return String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self)
+        } catch {
+            return "(unavailable: \(error.localizedDescription))"
+        }
+    }
+}
+
+@MainActor
+private struct DiagnosticShareSheet: UIViewControllerRepresentable {
+    let url: URL
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        let controller = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = controller.popoverPresentationController {
+            popover.sourceView = controller.view
+            popover.sourceRect = CGRect(x: 1, y: 1, width: 1, height: 1)
+            popover.permittedArrowDirections = []
+        }
+        return controller
+    }
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

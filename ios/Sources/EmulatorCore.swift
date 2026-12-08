@@ -36,6 +36,7 @@ final class EmulatorCore {
     typealias MetadataFree = @convention(c) (OpaquePointer?) -> Void
     typealias RequestExit = @convention(c) () -> Void
     typealias CurrentFPS = @convention(c) () -> Float
+    typealias PresentedFrames = @convention(c) () -> UInt32
 
     let kind: CoreKind
     let runGame: RunGame
@@ -49,6 +50,7 @@ final class EmulatorCore {
     let metadataFree: MetadataFree
     let requestExit: RequestExit
     let currentFPS: CurrentFPS
+    let presentedFrames: PresentedFrames
 
     /// Cores are never unloaded: a core that has run a game leaves SDL and its
     /// audio and CPU state behind it, and there is nothing to gain from
@@ -105,6 +107,7 @@ final class EmulatorCore {
         metadataFree = try symbol("touchhle_ios_game_metadata_free")
         requestExit = try symbol("touchhle_ios_request_exit")
         currentFPS = try symbol("touchhle_ios_current_fps")
+        presentedFrames = try symbol("touchhle_ios_presented_frames")
     }
 }
 

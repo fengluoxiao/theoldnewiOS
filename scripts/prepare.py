@@ -88,6 +88,34 @@ def prepare():
                  '    writeln!(out, "{DYNARMIC_BOOST_LICENSE}")?;\n']:
         text = text.replace(line, '')
     licenses.write_text(text, encoding="utf-8", newline="\n")
+    # Surface actual frame presentation to the native host. An FPS average can
+    # remain zero while a game is still loading or has only submitted one frame.
+    library = destination / "src/lib.rs"
+    replace_once(library,
+        'static HOST_FPS_BITS: AtomicU32 = AtomicU32::new(0);',
+        'static HOST_FPS_BITS: AtomicU32 = AtomicU32::new(0);\n'
+        '#[cfg(target_os = "ios")]\nstatic HOST_FRAME_COUNT: AtomicU32 = AtomicU32::new(0);')
+    replace_once(library,
+        '    HOST_FPS_BITS.store(0, Ordering::Release);',
+        '    HOST_FPS_BITS.store(0, Ordering::Release);\n'
+        '    HOST_FRAME_COUNT.store(0, Ordering::Release);')
+    with library.open('a', encoding='utf-8', newline='\n') as f:
+        f.write('''
+#[cfg(target_os = "ios")]
+pub fn host_frame_count() -> u32 { HOST_FRAME_COUNT.load(Ordering::Acquire) }
+#[cfg(target_os = "ios")]
+pub(crate) fn report_host_frame() { HOST_FRAME_COUNT.fetch_add(1, Ordering::Release); }
+''')
+    replace_once(destination / 'src/window.rs',
+        '    pub fn swap_window(&self) {\n        self.window.gl_swap_window();\n    }',
+        '    pub fn swap_window(&self) {\n        self.window.gl_swap_window();\n'
+        '        #[cfg(target_os = "ios")]\n        crate::report_host_frame();\n    }')
+    entry = destination / 'platform/ios/rust-entry/src/lib.rs'
+    with entry.open('a', encoding='utf-8', newline='\n') as f:
+        f.write('''
+#[no_mangle]
+pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_count() }
+''')
     # No alternate JIT packaging modes or JIT source tree in the prepared build.
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
         path = destination / relative
