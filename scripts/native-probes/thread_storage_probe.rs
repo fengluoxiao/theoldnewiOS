@@ -1,5 +1,5 @@
 //! Exercise actual exported pthread APIs and inline ARM32 TSD access on iOS27.
-use crate::{Environment, abi::GuestFunction, cpu::Cpu, mem::{MutPtr, Ptr}};
+use crate::{Environment, abi::{GuestFunction,CallFromHost}, cpu::Cpu, mem::{MutPtr, Ptr}};
 fn call(env: &mut Environment, name: &str, words: &[u32]) -> u32 {
     let proc = env.dyld.create_proc_address(&mut env.mem, &mut env.cpu, name).unwrap();
     for (i, value) in words.iter().enumerate() { env.cpu.regs_mut()[i] = *value; }

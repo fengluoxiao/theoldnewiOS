@@ -271,8 +271,9 @@ pub(crate) fn ci_remove_backing_file(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'''
                     if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() {
                         crate::oldnewios_ci_glkit::run(env);
-                        env.threads[env.current_thread].active=false;
-                        return;
+                        // A synthetic check must not return and free the primary
+                        // stack or start guest code. simctl terminates this process.
+                        loop { env.sleep(std::time::Duration::from_millis(50)); }
                     }
 '''))
 
@@ -449,6 +450,11 @@ def prepare_device():
     if os.environ.get('OLDNEWIOS_PARALLEL_WORKER')!='1':
         call('codesign','--force','--deep','--sign','-',str(app))
     call('xcrun','simctl','install',device,str(app))
+    permission=subprocess.run(['xcrun','simctl','privacy',device,'grant','microphone',IDENTIFIER],
+                              capture_output=True,text=True,timeout=30)
+    (REPORTS/'microphone-authorization.json').write_text(json.dumps(dict(returncode=permission.returncode,
+        stdout=permission.stdout,stderr=permission.stderr,
+        scope='Simulator authorization only; physical microphone capture and sound still need device validation.'),indent=2)+'\n')
     return device
 
 def selected_cases(selection):
