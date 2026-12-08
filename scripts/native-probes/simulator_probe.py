@@ -4,7 +4,7 @@ No changes to guest code or compatibility behavior. These prepared-tree edits
 are never committed to the runtime or included in the user-facing device IPA.
 """
 from pathlib import Path
-import hashlib, json, os, re, shutil, signal, subprocess, sys, time, urllib.request
+import hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT / 'source/build/runtime'
@@ -509,18 +509,59 @@ def synthetic_selftest(suite):
         stop_host()
 
 
+def installed_host_receipt(device, app):
+    """Attest a completed simulator copy even if simctl's reply timed out."""
+    info=plistlib.loads((app/'Info.plist').read_bytes())
+    required=['oldnewios-build.json',info['CFBundleExecutable'],'Frameworks/liboldnewios_core.dylib']
+    expected={name:hashlib.sha256((app/name).read_bytes()).hexdigest() for name in required}
+    # Use this job's exact ephemeral device UUID, never another simulator's
+    # app or the stale dataPath copied from the source device inventory.
+    containers=Path.home()/'Library/Developer/CoreSimulator/Devices'/device/'data/Containers/Bundle/Application'
+    for candidate in containers.glob('*/OldNewiOS.app'):
+        try:
+            actual={name:hashlib.sha256((candidate/name).read_bytes()).hexdigest() for name in required}
+        except OSError:
+            continue
+        if actual==expected:
+            return dict(bundle=str(candidate),sha256=actual,copy_matches_compiled_host=True)
+    return None
+
+
 def prepare_device(folder=REPORTS):
     device=json.loads((folder/'device.json').read_text())['udid']
     if os.environ.get('OLDNEWIOS_DEVICE_PREPARED')=='1':return device
     receipt=folder/'device-prepared.json'
     expected=dict(device=device,compiled_commit=compiled_commit())
     if receipt.exists() and json.loads(receipt.read_text())==expected:return device
-    call('xcrun','simctl','boot',device,check=False)
+    preparation=dict(device=device,compiled_commit=compiled_commit())
+    try:
+        call('xcrun','simctl','boot',device,check=False,timeout=60)
+    except subprocess.TimeoutExpired as error:
+        # A boot request can time out while CoreSimulator continues booting.
+        # bootstatus remains the authoritative check below.
+        preparation['boot_request_error']=str(error)
+        print('Boot request timed out; verify actual bootstatus.',flush=True)
     call('xcrun','simctl','bootstatus',device,'-b',timeout=300)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     if os.environ.get('OLDNEWIOS_PARALLEL_WORKER')!='1':
         sign_host()
-    call('xcrun','simctl','install',device,str(app))
+    try:
+        call('xcrun','simctl','install',device,str(app),timeout=180)
+    except subprocess.TimeoutExpired as error:
+        preparation['install_request_error']=str(error)
+        # The native service may finish the copy before returning its reply.
+        # Do not accept a stale app, a partial copy, or a mere existing folder.
+        for _ in range(12):
+            installed=installed_host_receipt(device,app)
+            if installed:
+                preparation['installed_host']=installed
+                print('Timed-out install completed: manifest, executable and core SHA256 match this build.',flush=True)
+                break
+            time.sleep(5)
+        else:
+            (folder/'device-preparation.json').write_text(json.dumps(preparation,indent=2)+'\n')
+            raise
+    (folder/'device-preparation.json').write_text(json.dumps(preparation,indent=2)+'\n')
     permission_record=dict(scope='Simulator authorization only; physical microphone capture and sound still need device validation.')
     try:
         permission=subprocess.run(['xcrun','simctl','privacy',device,'grant','microphone',IDENTIFIER],
