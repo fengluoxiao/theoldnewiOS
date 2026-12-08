@@ -3,8 +3,8 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
-//! VFP (floating-point, cp10/cp11) + the small slice of Advanced SIMD (NEON)
-//! the game actually uses, for the pure-Rust interpreter (iOS backend).
+//! Shared VFP (floating-point, cp10/cp11) and Advanced SIMD (NEON) execution
+//! for the pure-Rust ARM32 interpreter.
 //!
 //! Reached from BOTH decoders: the ARM decoder (cond 11xx after the cond strip)
 //! and the Thumb-2 decoder (op1∈{01,11} with insn[26]==1). A VFP/SIMD
@@ -13,11 +13,9 @@
 //! caller, so this module decodes only bits[27:0]. All these instructions are
 //! 4 bytes in both states, so PC advances by 4.
 //!
-//! Scan of the game binary's __text: ~91.7k VFP (scalar f32/f64) vs only ~2.9k
-//! NEON-quad, almost all of which are `VMOV.I32 qN,#0`. So the bulk here is
-//! scalar VFP: VLDR/VSTR/VLDM/VSTM, VMOV (all forms), VADD/VSUB/VMUL/VDIV/MAC,
-//! VABS/VNEG/VSQRT, VCMP(E), VCVT, VMRS/VMSR; plus NEON VMOV.I / VORR / VAND /
-//! VLD1 / VST1. Anything not yet implemented returns None → `[INTERP-UNIMPL]`.
+//! Scalar VFP and SIMD arithmetic share register state. Integer SIMD families
+//! live in neon_integer.rs; structure, lane and replicate transfers live in
+//! neon_memory.rs. Unsupported encodings halt instead of silently continuing.
 
 use super::InterpreterCpu;
 use crate::cpu::{CpuError, CpuState};
@@ -605,12 +603,10 @@ impl InterpreterCpu {
         Some(CpuState::Normal)
     }
 
-    // ============================ NEON (the small slice used) ============================
+    // ============================ Advanced SIMD ============================
 
-    /// NEON data-processing — the slice the game emits: vector FP arithmetic
-    /// (VADD/VSUB/VMUL/VMAX/VMIN .F32), vector FP convert/abs/neg (VCVT/VABS/
-    /// VNEG), VMOV/VMVN immediate (esp. `VMOV.I32 qN,#0`), and VORR/VAND/VMOV
-    /// register (d/q bitwise). Lanes are 32-bit; Q=0 → 2 lanes (d), Q=1 → 4 (q).
+    /// Shared SIMD integer and floating-point data-processing. Decode semantics
+    /// depend on encoding fields and register state, never on application PCs.
     fn neon_data_proc(&mut self, insn: u32, pc: u32) -> Option<CpuState> {
         let next = pc.wrapping_add(4);
         // The U bit is at bit24 in ARM (prefix 0xf2/0xf3) but bit28 in Thumb
@@ -626,6 +622,65 @@ impl InterpreterCpu {
         let rd = (((insn >> 22) & 1) << 4 | (insn >> 12) & 0xf) as usize; // (D:Vd)
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
+
+        if let Some(state) = self.neon_integer(insn, pc, u) {
+            return Some(state);
+        }
+
+        // Register VCEQ/VCGT/VCGE and absolute VACGT/VACGE.F32. NEON uses
+        // standard FP mode: flush denormal inputs and flag invalid NaNs.
+        if insn & 0x0090_0f00 == 0x0000_0e00 {
+            let greater = insn & (1 << 21) != 0;
+            let absolute = insn & 0x10 != 0;
+            if (u == 0 && (greater || absolute)) || (q == 1 && (rd | rn | rm) & 1 != 0) {
+                return None;
+            }
+            let a = [
+                self.get_dreg(rn),
+                if q == 1 { self.get_dreg(rn + 1) } else { 0 },
+            ];
+            let b = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let mut output = [0; 2];
+            for lane in 0..lanes {
+                let mut values = [0.0f32; 2];
+                for (index, source) in [&a, &b].into_iter().enumerate() {
+                    let bits = vector_lane(source, lane as u32, 32) as u32;
+                    let magnitude = bits & 0x7fffffff;
+                    if magnitude > 0x7f800000 && (u == 1 || bits & 0x00400000 == 0) {
+                        self.fpscr |= 1;
+                    }
+                    let bits = if magnitude != 0 && magnitude < 0x00800000 {
+                        self.fpscr |= 1 << 7;
+                        bits & 0x80000000
+                    } else {
+                        bits
+                    };
+                    values[index] = f32::from_bits(if absolute { bits & 0x7fffffff } else { bits });
+                }
+                let matches = if u == 0 {
+                    values[0] == values[1]
+                } else if greater {
+                    values[0] > values[1]
+                } else {
+                    values[0] >= values[1]
+                };
+                set_vector_lane(
+                    &mut output,
+                    lane as u32,
+                    32,
+                    if matches { u32::MAX as u64 } else { 0 },
+                );
+            }
+            self.set_dreg(rd, output[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, output[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
 
         // Floating-point VMUL/VMLA/VMLS by scalar. In this encoding U is Q
         // (not signedness), and bit5 selects the scalar lane in D0-D15.
@@ -1412,133 +1467,31 @@ impl InterpreterCpu {
         None
     }
 
-    /// NEON element/structure load/store — VLD1 / VST1 "multiple single elements"
-    /// (the {dN} / {dN-dM} register-list forms the game uses for f32 vectors).
-    /// Encoding (A7.7): 1111 0100 0D L0 Rn Vd type sz align Rm, type∈{0111,1010,
-    /// 0110,0010} = 1/2/3/4 registers.
+    /// Shared structure, lane and replication transfers for all applications.
     fn neon_ldst(&mut self, insn: u32, pc: u32, mem: &mut Mem) -> Option<CpuState> {
-        let next = pc.wrapping_add(4);
-        // Only handle "multiple single elements" (bit23==0, the A1 form).
-        let l = (insn >> 21) & 1; // 1 = load
-        let rn = ((insn >> 16) & 0xf) as usize;
-        let d = (insn >> 22) & 1;
-        let vd = (insn >> 12) & 0xf;
-        let typ = (insn >> 8) & 0xf;
-        let rm = (insn & 0xf) as usize;
-        let dreg = ((d << 4) | vd) as usize;
-
-        if (insn >> 23) & 1 == 1 {
-            // VLD1/VST1 single element: preserve the other lanes of Dd.
-            let size = (insn >> 10) & 3;
-            if size == 3 || (insn >> 8) & 3 != 0 || rn == 15 {
-                return None;
-            }
-            let width = 8 << size;
-            let lane = (insn >> (5 + size)) & ((8 >> size) - 1);
-            let addr = self.get_reg(rn);
-            let mut vector = [self.get_dreg(dreg), 0];
-            let success = if l == 1 {
-                let value = match size {
-                    0 => self.data_r_u8(mem, addr).map(u64::from),
-                    1 => self.data_r_u16(mem, addr).map(u64::from),
-                    _ => self.data_r_u32(mem, addr).map(u64::from),
-                };
-                if let Some(value) = value {
-                    set_vector_lane(&mut vector, lane, width, value);
-                    self.set_dreg(dreg, vector[0]);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                let value = vector_lane(&vector, lane, width);
-                match size {
-                    0 => self.data_w_u8(mem, addr, value as u8),
-                    1 => self.data_w_u16(mem, addr, value as u16),
-                    _ => self.data_w_u32(mem, addr, value as u32),
-                }
-            };
-            self.regs[15] = next;
-            if !success {
-                return Some(CpuState::Error(CpuError::MemoryError));
-            }
-            if rm != 15 {
-                self.regs[rn] = addr.wrapping_add(if rm == 13 {
-                    1 << size
-                } else {
-                    self.get_reg(rm)
-                });
-            }
-            return Some(CpuState::Normal);
-        }
-
-        // Number of d-registers from `type`.
-        let regs = match typ {
-            0b0111 => 1,
-            0b1010 => 2,
-            0b0110 => 3,
-            0b0010 => 4,
-            _ => return None,
-        };
-        if dreg + regs > 32 || rn == 15 {
-            return None;
-        }
-        let mut addr = self.get_reg(rn);
-        for i in 0..regs {
-            let r = dreg + i;
-            if l == 1 {
-                let (Some(lo), Some(hi)) = (
-                    self.data_r_u32(mem, addr),
-                    self.data_r_u32(mem, addr.wrapping_add(4)),
-                ) else {
-                    self.regs[15] = next;
-                    return Some(CpuState::Error(CpuError::MemoryError));
-                };
-                self.set_dreg(r, (lo as u64) | ((hi as u64) << 32));
-            } else {
-                let v = self.get_dreg(r);
-                if !self.data_w_u32(mem, addr, v as u32)
-                    || !self.data_w_u32(mem, addr.wrapping_add(4), (v >> 32) as u32)
-                {
-                    self.regs[15] = next;
-                    return Some(CpuState::Error(CpuError::MemoryError));
-                }
-            }
-            addr = addr.wrapping_add(8);
-        }
-        // Write-back: Rm==15 → no wb; Rm==13 → wb by transfer size; else wb by Rm.
-        let bytes = (regs as u32) * 8;
-        if rm == 15 {
-            // no write-back
-        } else if rm == 13 {
-            self.regs[rn] = self.get_reg(rn).wrapping_add(bytes);
-        } else {
-            self.regs[rn] = self.get_reg(rn).wrapping_add(self.get_reg(rm));
-        }
-        self.regs[15] = next;
-        Some(CpuState::Normal)
+        self.neon_memory(insn, pc, mem)
     }
 }
 
-fn lane_mask(width: u32) -> u64 {
+pub(super) fn lane_mask(width: u32) -> u64 {
     if width == 64 {
         u64::MAX
     } else {
         (1u64 << width) - 1
     }
 }
-fn vector_lane(words: &[u64; 2], lane: u32, width: u32) -> u64 {
+pub(super) fn vector_lane(words: &[u64; 2], lane: u32, width: u32) -> u64 {
     let bit = lane * width;
     (words[(bit / 64) as usize] >> (bit % 64)) & lane_mask(width)
 }
-fn set_vector_lane(words: &mut [u64; 2], lane: u32, width: u32, value: u64) {
+pub(super) fn set_vector_lane(words: &mut [u64; 2], lane: u32, width: u32, value: u64) {
     let bit = lane * width;
     let shift = bit % 64;
     let mask = lane_mask(width);
     let word = &mut words[(bit / 64) as usize];
     *word = (*word & !(mask << shift)) | ((value & mask) << shift);
 }
-fn sign_extend_lane(value: u64, width: u32) -> i64 {
+pub(super) fn sign_extend_lane(value: u64, width: u32) -> i64 {
     ((value << (64 - width)) as i64) >> (64 - width)
 }
 

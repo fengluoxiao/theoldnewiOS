@@ -14,6 +14,8 @@ use crate::cpu::{CpuError, CpuState};
 use crate::mem::{ConstVoidPtr, Mem, Ptr};
 
 mod arm;
+mod neon_integer;
+mod neon_memory;
 mod thumb16;
 mod thumb32;
 mod vfp;

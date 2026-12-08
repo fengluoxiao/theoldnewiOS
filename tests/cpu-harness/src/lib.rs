@@ -583,6 +583,136 @@ mod tests {
     }
 
     #[test]
+    fn neon_structure_lane_and_replicate_memory_transfers_match_independent_arm() {
+        let cases: &[(u32, [u64; 8], [u64; 8], u32)] = include!("memory_families_oracle.inc");
+        for &(instruction, values, memory, base) in cases {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.regs[2] = 0x4000;
+                context.regs[3] = 37;
+                context.cpsr = 0xa80f0010;
+                context.fpscr = 0x08000010;
+                let initial: Vec<u8> = (0..256).map(|i| (i * 11 + 9) as u8).collect();
+                for (i, word) in initial.chunks_exact(4).enumerate() {
+                    context.extregs[i] = u32::from_le_bytes(word.try_into().unwrap());
+                }
+                let rd = (((instruction >> 12) & 15) | ((instruction >> 18) & 16)) as usize;
+                let mut expected = context.extregs;
+                for (i, value) in values.into_iter().enumerate() {
+                    expected[2 * (rd + i)] = value as u32;
+                    expected[2 * (rd + i) + 1] = (value >> 32) as u32;
+                }
+                let initial_memory: Vec<u8> = (0..128).map(|i| (i * 7 + 3) as u8).collect();
+                mem.load(0x4000, &initial_memory);
+                let mut expected_memory = initial_memory;
+                for (i, value) in memory.into_iter().enumerate() {
+                    expected_memory[8 * i..8 * i + 8].copy_from_slice(&value.to_le_bytes());
+                }
+                if thumb {
+                    let encoded = 0xf9000000 | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((encoded >> 16) as u16).to_le_bytes(),
+                            (encoded as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                cpu.swap_context(&mut context);
+                assert!(
+                    matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                    "{instruction:08x}, thumb={thumb}"
+                );
+                cpu.swap_context(&mut context);
+                assert_eq!(
+                    context.extregs, expected,
+                    "{instruction:08x}, thumb={thumb}"
+                );
+                assert_eq!(
+                    &mem.bytes[0x4000..0x4080],
+                    expected_memory.as_slice(),
+                    "memory {instruction:08x}, thumb={thumb}"
+                );
+                assert_eq!(
+                    context.regs[2], base,
+                    "base {instruction:08x}, thumb={thumb}"
+                );
+                assert_eq!(context.regs[3], 37);
+                assert_eq!(context.fpscr, 0x08000010);
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn neon_shared_integer_families_and_float_comparisons_match_independent_arm() {
+        let cases: &[(u32, usize, [u64; 2], u32)] = include!("integer_families_oracle.inc");
+        let pattern = [
+            0x80000000, 0x7fffffff, 0xffffffff, 0x01020304, 0x807fff01, 0x3f800000, 0x7fc12345,
+            0x7f812345, 0x00000001, 0x80000001, 0x7f800000, 0xff800000, 0, 0x80008000, 0x7fff7fff,
+            0xfedcba98,
+        ];
+        for &(instruction, seed, values, fpscr) in cases {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                context.fpscr = 0x10 | (((seed & 1) as u32) << 27);
+                for (i, value) in context.extregs.iter_mut().enumerate() {
+                    *value = pattern[(i * 5 + seed) % 16];
+                }
+                let rd = (((instruction >> 12) & 15) | ((instruction >> 18) & 16)) as usize;
+                let mut expected = context.extregs;
+                for (i, value) in values.into_iter().enumerate() {
+                    if rd + i < 32 {
+                        expected[2 * (rd + i)] = value as u32;
+                        expected[2 * (rd + i) + 1] = (value >> 32) as u32;
+                    }
+                }
+                if thumb {
+                    let encoded =
+                        0xef000000 | ((instruction & 0x01000000) << 4) | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((encoded >> 16) as u16).to_le_bytes(),
+                            (encoded as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                cpu.swap_context(&mut context);
+                assert!(
+                    matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal),
+                    "{instruction:08x}, thumb={thumb}, seed={seed}"
+                );
+                cpu.swap_context(&mut context);
+                assert_eq!(
+                    context.extregs, expected,
+                    "{instruction:08x}, thumb={thumb}, seed={seed}"
+                );
+                assert_eq!(
+                    context.fpscr, fpscr,
+                    "FPSCR {instruction:08x}, thumb={thumb}, seed={seed}"
+                );
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn neon_permutations_match_independent_arm_for_all_sizes_and_register_banks() {
         let cases: &[(u32, [u64; 4])] = include!("permutation_oracle.inc");
         for &(instruction, expected) in cases {
