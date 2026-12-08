@@ -25,6 +25,10 @@ on:
         description: Replay fixture clicks and drags for manual screenshot review
         type: boolean
         default: false
+      probe_native_image:
+        description: Test the native Apple ImageIO bridge without packaging
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -39,6 +43,7 @@ concurrency:
 
 jobs:
   interpreter-tests:
+    if: ${{ !inputs.probe_native_image }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -52,7 +57,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
-    if: ${{ !inputs.probe_games }}
+    if: ${{ !inputs.probe_games && !inputs.probe_native_image }}
     needs: [interpreter-tests, runtime-check]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -77,6 +82,8 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           rustup target add aarch64-apple-ios
+      - name: Test the native ImageIO bridge
+        run: cargo +stable test --manifest-path tests/apple-image-harness/Cargo.toml --locked
       - name: Build and validate unsigned IPA
         run: |
           set -euo pipefail
@@ -107,6 +114,7 @@ jobs:
           retention-days: 14
 
   runtime-check:
+    if: ${{ !inputs.probe_native_image }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -174,3 +182,16 @@ jobs:
           name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/guest-probes/
           if-no-files-found: warn
+
+  apple-image-tests:
+    if: ${{ inputs.probe_native_image }}
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust and confirm Xcode
+        run: |
+          rustup toolchain install stable --profile minimal
+          bash scripts/xcode-version.sh
+      - name: Decode PNG and JPEG through the production ImageIO bridge
+        run: cargo +stable test --manifest-path tests/apple-image-harness/Cargo.toml --locked

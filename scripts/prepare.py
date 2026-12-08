@@ -36,6 +36,18 @@ def prepare():
     )
     shutil.copytree(ROOT / "runtime", destination, dirs_exist_ok=True)
     shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
+    # Reuse modern iOS ImageIO for bulk decoding. Only owned RGBA data crosses
+    # back into the guest-facing Image abstraction; keep legacy format fallback.
+    replace_once(destination / "src/image.rs",
+        'use std::ffi::{c_int, c_uchar, CStr};',
+        '#[cfg(target_os = "ios")]\nmod native_apple;\n\nuse std::ffi::{c_int, c_uchar, CStr};')
+    replace_once(destination / "src/image.rs",
+        '    pub fn from_bytes(bytes: &[u8]) -> Result<Image, String> {',
+        '    pub fn from_bytes(bytes: &[u8]) -> Result<Image, String> {\n'
+        '        #[cfg(target_os = "ios")]\n'
+        '        if let Some((pixels, dimensions)) = native_apple::decode(bytes) {\n'
+        '            return Ok(Self::from_pixel_vec(pixels, dimensions));\n'
+        '        }')
     replace_once(
         destination / "Cargo.toml",
         'touchHLE_dynarmic_wrapper = { path = "src/cpu/dynarmic_wrapper" }',
