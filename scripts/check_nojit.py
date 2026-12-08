@@ -20,4 +20,6 @@ with (ROOT / 'ios/Config/OldNewiOS.entitlements').open('rb') as f:
         raise SystemExit('This build requests no special entitlements')
 workflow = (ROOT / '.github/workflows/ios.yml').read_text(encoding='utf-8')
 assert 'runs-on: xcode-27' in workflow
-print('Interpreter-only CPU, no debugger/JIT launch gate, no special entitlements; xcode-27 selected.')
+assert all(runner.strip() == 'xcode-27' for runner in re.findall(r'^\s*runs-on:\s*(.+)$', workflow, re.M)), 'Only xcode-27 runners are authorized'
+assert not re.search(r'ubuntu|xvfb|apt-get|wsl', workflow, re.I), 'Out-of-scope platform in workflow'
+print('Interpreter-only CPU, no special entitlements; only xcode-27 and native iOS27 build paths.')

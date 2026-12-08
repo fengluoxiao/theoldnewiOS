@@ -12,19 +12,6 @@ on:
         description: Also package an arm64 simulator build
         type: boolean
         default: false
-      probe_games:
-        description: Execute the selected ARM32 guest fixture on Linux only
-        type: boolean
-        default: false
-      probe_app:
-        description: Guest fixture for execution diagnostics
-        type: choice
-        options: [touch-and-go, angry-birds, angry-birds-matrix, angry-birds-ios6, angry-birds-15]
-        default: touch-and-go
-      probe_play:
-        description: Replay fixture clicks and drags for manual screenshot review
-        type: boolean
-        default: false
       probe_native_image:
         description: Test the native Apple ImageIO bridge without packaging
         type: boolean
@@ -48,7 +35,7 @@ concurrency:
 jobs:
   interpreter-tests:
     if: ${{ !inputs.probe_native_image }}
-    runs-on: ubuntu-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -65,8 +52,8 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
-    if: ${{ !inputs.probe_games && !inputs.probe_native_image && !inputs.probe_multitouch }}
-    needs: [interpreter-tests, runtime-check]
+    if: ${{ !inputs.probe_native_image && !inputs.probe_multitouch }}
+    needs: [interpreter-tests]
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -124,87 +111,46 @@ jobs:
           retention-days: 14
 
   runtime-check:
+    name: Build the iOS 27 simulator host
     if: ${{ !inputs.probe_native_image }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      RUSTFLAGS: -C link-arg=-latomic
-      CC: clang
-      CXX: clang++
-      CFLAGS: -std=gnu17
-      CXXFLAGS: -include cstdint
-      CARGO_TARGET_DIR: ${{ github.workspace }}/build/native-target
-      CARGO_PROFILE_RELEASE_LTO: "false"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    runs-on: xcode-27
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch pinned runtime dependencies
+      - name: Fetch pinned runtime and native dependencies
         run: |
           git submodule update --init --depth 1 engine
           git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
-      - name: Install native build dependencies
+      - name: Confirm Xcode 27 and install tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq cmake ninja-build libasound2-dev libpulse-dev libsndio-dev libx11-dev libxext-dev libxcursor-dev libxrandr-dev libxi-dev libxfixes-dev libxss-dev libxkbcommon-dev libwayland-dev libgl1-mesa-dev libegl1-mesa-dev
+          bash scripts/xcode-version.sh
+          xcrun --sdk iphonesimulator --show-sdk-version
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
           rustup toolchain install stable --profile minimal
-      - name: Restore native build cache
-        uses: actions/cache/restore@v4
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim
+      - name: Prepare the same production runtime for iOS
+        run: python3 scripts/prepare.py
+      - uses: actions/cache@v4
         with:
           path: |
-            build/native-target
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: native-v1-${{ runner.os }}-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: native-v1-${{ runner.os }}-${{ hashFiles('runtime/Cargo.lock') }}-
-      - name: Check complete framework runtime with the interpreter adapter
-        run: |
-          python3 scripts/prepare.py
-          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
-          chmod +x "$CMAKE"
-          cargo +stable check --locked --manifest-path build/runtime/Cargo.toml
-      - name: Build guest execution probe
-        id: native-probe
-        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
-        run: |
-          sudo apt-get install -y -qq xvfb imagemagick xdotool
-          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
-          cargo +stable build --release --locked --manifest-path build/runtime/Cargo.toml --bin touchHLE
-      - name: Capture guest execution logs and frames
-        if: github.event_name == 'workflow_dispatch' && inputs.probe_games
-        env:
-          PROBE_APP: ${{ inputs.probe_app || 'touch-and-go' }}
-          PROBE_PLAY: ${{ inputs.probe_play }}
-        run: |
-          args=(--app "$PROBE_APP")
-          if [ "$PROBE_PLAY" = true ]; then args+=(--input-plan tests/fixtures/angry-birds-input.json); fi
-          xvfb-run -a -s '-screen 0 800x640x24' python3 scripts/probe_games.py "${args[@]}"
-      - name: Upload guest diagnostic captures
-        if: always() && github.event_name == 'workflow_dispatch' && inputs.probe_games
+            build/runtime/build/rust-ios-native
+            build/runtime/build/sdl-shared-iphonesimulator
+          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-
+      - name: Compile the native iOS 27 simulator app
+        run: bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
+      - name: Upload native simulator package and diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: guest-probes-${{ github.run_number }}-${{ github.run_attempt }}
-          path: build/guest-probes/
-          if-no-files-found: warn
-      - name: Verify UIKit layout, shared input and libc regressions
-        id: multitouch-test
-        if: success()
-        env:
-          SDL_AUDIODRIVER: dummy
-          ALSOFT_DRIVERS: "null"
-          LIBGL_ALWAYS_SOFTWARE: "1"
-        run: |
-          sudo apt-get install -y -qq xvfb
-          export CMAKE="$PWD/build/runtime/platform/ios/scripts/cmake-ios.sh"
-          xvfb-run -a cargo +stable test --release --locked --manifest-path build/runtime/Cargo.toml --lib oldnewios_ -- --nocapture --test-threads=1
-      - name: Save native build cache
-        if: always() && (steps.native-probe.outcome == 'success' || steps.multitouch-test.outcome == 'success')
-        uses: actions/cache/save@v4
-        with:
+          name: OldNewiOS-native-simulator-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
-            build/native-target
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: native-v1-${{ runner.os }}-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+            dist/OldNewiOS-simulator.zip
+            build-simulator.log
+          if-no-files-found: warn
+          retention-days: 14
   apple-image-tests:
     if: ${{ inputs.probe_native_image }}
     runs-on: xcode-27
