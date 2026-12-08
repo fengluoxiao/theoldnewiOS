@@ -658,6 +658,26 @@ private final class GameControlsViewController: UIViewController {
     }
 }
 
+/// Enter the nested SDL event loop from a run-loop callback. Entering it from
+/// a DispatchQueue.main block leaves that serial queue occupied for the entire
+/// guest session: SDL's nested run-loop pump cannot execute later main-queue
+/// work, including native framework completions and keyboard/UI updates.
+@MainActor
+private final class GameLaunchTimerTarget: NSObject {
+    private let completion: @MainActor () -> Void
+
+    init(completion: @escaping @MainActor () -> Void) {
+        self.completion = completion
+        super.init()
+    }
+
+    @objc func fire(_ timer: Timer) {
+        let run = completion
+        timer.invalidate()
+        run()
+    }
+}
+
 @objc(TouchHLENativeHost)
 final class TouchHLENativeHost: NSObject {
     private static let shared = TouchHLENativeHost()
@@ -811,9 +831,15 @@ final class TouchHLENativeHost: NSObject {
             // UIKit stops dispatching touches to every window in it — timers
             // and hit-testing keep working, which is what made this so hard to
             // see. Give the transition run-loop turns to commit first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                completion()
-            }
+            let target = GameLaunchTimerTarget(completion: completion)
+            let timer = Timer(
+                timeInterval: 1.0,
+                target: target,
+                selector: #selector(GameLaunchTimerTarget.fire(_:)),
+                userInfo: nil,
+                repeats: false
+            )
+            RunLoop.main.add(timer, forMode: .common)
             return
         }
 
