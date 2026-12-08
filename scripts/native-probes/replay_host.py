@@ -89,7 +89,12 @@ def recover():
     original.update(udid=device,name='OldNewiOS capture recovery',state='Shutdown')
     for stale in ['dataPath','logPath','dataPathSize']:original.pop(stale,None)
     (reports/'device.json').write_text(json.dumps(original,indent=2)+'\n')
-    command('open','-a','Simulator','--args','-CurrentDeviceUDID',device,check=False)
+    developer=Path(command('xcode-select','-p'))
+    simulator=developer/'Applications/Simulator.app'
+    assert simulator.is_dir(),f'Active Xcode has no Simulator.app: {simulator}'
+    # CI Xcode installations need not be registered with LaunchServices;
+    # `open -a Simulator` failed even though Xcode's bundled app is present.
+    command('open','-a',str(simulator),'--args','-CurrentDeviceUDID',device)
     try:command('xcrun','simctl','boot',device,timeout=60,check=False)
     except subprocess.TimeoutExpired as error:
         print('Boot request timed out; retain bootstatus progress:',error,flush=True)
