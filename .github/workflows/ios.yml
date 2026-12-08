@@ -124,6 +124,8 @@ jobs:
       CFLAGS: -std=gnu17
       CXXFLAGS: -include cstdint
       CARGO_TARGET_DIR: ${{ github.workspace }}/build/native-target
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
     steps:
       - uses: actions/checkout@v4
       - name: Fetch pinned runtime dependencies

@@ -50,8 +50,10 @@ def prepare():
         '                .flat_map(|other_bin| other_bin.exported_symbols.get(name))')
     replace_once(linker, '            for other_bin in bins {',
         '            for other_bin in bins.iter().filter(|_| !crate::libc::cxx_constructors::is_adapter(symbol)) {')
-    replace_once(linker, '        for dylib in bins.iter() {',
-        '        for dylib in bins.iter().filter(|_| !crate::libc::cxx_constructors::is_adapter(symbol)) {')
+    replace_once(linker,
+        '        for dylib in bins.iter() {\n            if let Some(&addr) = dylib.exported_symbols.get(symbol) {',
+        '        for dylib in bins.iter().filter(|_| !crate::libc::cxx_constructors::is_adapter(symbol)) {\n'
+        '            if let Some(&addr) = dylib.exported_symbols.get(symbol) {')
     # Reuse modern iOS ImageIO for bulk decoding. Only owned RGBA data crosses
     # back into the guest-facing Image abstraction; keep legacy format fallback.
     replace_once(destination / "src/image.rs",
