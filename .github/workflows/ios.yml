@@ -46,6 +46,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
       - name: Test legacy Objective-C type layout and invocation words
         run: cargo +stable test --manifest-path tests/objc-encoding-harness/Cargo.toml --locked
+      - name: Test AudioQueue sample accounting and discontinuities
+        run: cargo +stable test --manifest-path tests/audio-clock-harness/Cargo.toml --locked
       - name: Test system ICU regex semantics
         run: cargo +stable test --manifest-path tests/native-icu-harness/Cargo.toml --locked
       - name: Check interpreter-only source configuration
