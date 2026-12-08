@@ -931,6 +931,36 @@ impl InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
+        // VADDHN/VSUBHN and their rounding variants narrow Q sources into D.
+        // U selects rounding here. Arithmetic wraps at the source width before
+        // extracting the high half; capture both sources before an aliased write.
+        if matches!(insn & 0x0080_0f50, 0x0080_0400 | 0x0080_0600) {
+            let size = (insn >> 20) & 3;
+            if size == 3 || (rn | rm) & 1 != 0 {
+                return None;
+            }
+            let width = 8 << size;
+            let source_width = 2 * width;
+            let a = [self.get_dreg(rn), self.get_dreg(rn + 1)];
+            let b = [self.get_dreg(rm), self.get_dreg(rm + 1)];
+            let rounding = if u == 1 { 1u64 << (width - 1) } else { 0 };
+            let mut output = [0; 2];
+            for lane in 0..64 / width {
+                let a = vector_lane(&a, lane, source_width);
+                let b = vector_lane(&b, lane, source_width);
+                let value = if insn & 0x200 == 0 {
+                    a.wrapping_add(b)
+                } else {
+                    a.wrapping_sub(b)
+                };
+                let value = value.wrapping_add(rounding) & lane_mask(source_width);
+                set_vector_lane(&mut output, lane, width, value >> width);
+            }
+            self.set_dreg(rd, output[0]);
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // Integer shifts by immediate, including widening VMOVL/VSHLL.
         let imm = ((insn >> 16) & 0x3f) | (((insn >> 7) & 1) << 6);
         if (insn >> 23) & 1 == 1 && insn & 0x10 != 0 && imm >= 8 {

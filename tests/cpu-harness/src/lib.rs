@@ -840,6 +840,71 @@ mod tests {
     }
 
     #[test]
+    fn neon_high_narrow_arithmetic_matches_independent_arm_execution() {
+        // Expected D30 values were captured using Unicorn's ARM CPU model.
+        // All variants alias Q15's low half and leave its upper half intact.
+        for (instruction, expected) in [
+            (0xf2cee4aa_u32, 0x7fff7f7f807f0001_u64),
+            (0xf3cee4aa, 0x8000808080800001),
+            (0xf2cee6aa, 0x7fff807f8080ffff),
+            (0xf3cee6aa, 0x800080808080ff00),
+            (0xf2dee4aa, 0x7fff7fff80020000),
+            (0xf3dee4aa, 0x80007fff80020000),
+            (0xf2dee6aa, 0x7fff80008000feff),
+            (0xf3dee6aa, 0x800080008001ff00),
+            (0xf2eee4aa, 0x8000000080028000),
+            (0xf3eee4aa, 0x8000000080028000),
+            (0xf2eee6aa, 0x7fffffff80008001),
+            (0xf3eee6aa, 0x8000000080008002),
+        ] {
+            for thumb in [false, true] {
+                let (mut mem, mut cpu) = arm(&[instruction]);
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.cpsr = 0xa80f0010;
+                context.fpscr = 0x08000000;
+                if thumb {
+                    let encoded =
+                        0xef000000 | ((instruction & 0x01000000) << 4) | (instruction & 0x00ffffff);
+                    mem.load(
+                        0x1000,
+                        &[
+                            (encoded >> 16) as u8,
+                            (encoded >> 24) as u8,
+                            encoded as u8,
+                            (encoded >> 8) as u8,
+                        ],
+                    );
+                    context.cpsr |= Cpu::CPSR_THUMB;
+                }
+                context.extregs[60..64]
+                    .copy_from_slice(&[0xff80007f, 0x80018000, 0xffffffff, 0xffffffff]);
+                context.extregs[52..56]
+                    .copy_from_slice(&[0x00800081, 0x0000ffff, 0x7fff8000, 0x80000000]);
+                cpu.swap_context(&mut context);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.swap_context(&mut context);
+                assert_eq!(
+                    u64::from(context.extregs[60]) | u64::from(context.extregs[61]) << 32,
+                    expected,
+                    "instruction {instruction:08x}, thumb={thumb}"
+                );
+                assert_eq!(&context.extregs[62..64], &[u32::MAX; 2]);
+                assert_eq!(
+                    &context.extregs[52..56],
+                    &[0x00800081, 0x0000ffff, 0x7fff8000, 0x80000000]
+                );
+                assert_eq!(context.regs[15], 0x1004);
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+                assert_eq!(context.fpscr, 0x08000000);
+            }
+        }
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();
