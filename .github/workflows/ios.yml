@@ -20,6 +20,10 @@ on:
         description: Test UIKit finger lifecycle without game replay or packaging
         type: boolean
         default: false
+      probe_audio_packets:
+        description: Test packet bounds against AudioToolbox on iOS 27 without packaging
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,7 +38,7 @@ concurrency:
 
 jobs:
   interpreter-tests:
-    if: ${{ !inputs.probe_native_image }}
+    if: ${{ !inputs.probe_native_image && !inputs.probe_audio_packets }}
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +66,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
 
   build-ipa:
-    if: ${{ !inputs.probe_native_image && !inputs.probe_multitouch }}
+    if: ${{ !inputs.probe_native_image && !inputs.probe_multitouch && !inputs.probe_audio_packets }}
     needs: [interpreter-tests]
     runs-on: xcode-27
     timeout-minutes: 60
@@ -126,7 +130,7 @@ jobs:
 
   runtime-check:
     name: Build the iOS 27 simulator host
-    if: ${{ !inputs.probe_native_image }}
+    if: ${{ !inputs.probe_native_image && !inputs.probe_audio_packets }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -166,7 +170,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
   apple-image-tests:
-    if: ${{ inputs.probe_native_image }}
+    if: ${{ inputs.probe_native_image && !inputs.probe_audio_packets }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -177,3 +181,17 @@ jobs:
           bash scripts/xcode-version.sh
       - name: Decode PNG and JPEG through the production ImageIO bridge
         run: cargo +stable test --manifest-path tests/apple-image-harness/Cargo.toml --locked
+  packet-contracts:
+    if: ${{ inputs.probe_audio_packets }}
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode 27
+        run: bash scripts/xcode-version.sh
+      - name: Install the iOS simulator Rust target
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup +stable target add aarch64-apple-ios-sim
+      - name: Exercise production packet bounds and compare system AudioToolbox
+        run: python3 scripts/test_ios27_packets.py
