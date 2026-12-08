@@ -623,6 +623,124 @@ impl InterpreterCpu {
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
 
+        // Integer shifts by immediate, including widening VMOVL/VSHLL.
+        let imm = ((insn >> 16) & 0x3f) | (((insn >> 7) & 1) << 6);
+        if (insn >> 23) & 1 == 1 && insn & 0x10 != 0 && imm >= 8 {
+            let width = 1u32 << (31 - imm.leading_zeros());
+            let opcode = (insn >> 8) & 0xf;
+            if opcode == 10 && width <= 32 && rd & 1 == 0 {
+                let source = [self.get_dreg(rm), 0];
+                let mut output = [0; 2];
+                for lane in 0..64 / width {
+                    let value = vector_lane(&source, lane, width);
+                    let value = if u == 1 {
+                        value
+                    } else {
+                        sign_extend_lane(value, width) as u64
+                    };
+                    set_vector_lane(&mut output, lane, width * 2, value << (imm - width));
+                }
+                self.set_dreg(rd, output[0]);
+                self.set_dreg(rd + 1, output[1]);
+                self.regs[15] = next;
+                return Some(CpuState::Normal);
+            }
+            if opcode == 0 || (opcode == 5 && u == 0) {
+                if q == 1 && (rd | rm) & 1 != 0 {
+                    return None;
+                }
+                let count = if q == 1 { 2 } else { 1 };
+                let source = [
+                    self.get_dreg(rm),
+                    if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+                ];
+                let mut output = [0; 2];
+                for lane in 0..64 * count / width {
+                    let value = vector_lane(&source, lane, width);
+                    let value = if opcode == 5 {
+                        value << (imm - width)
+                    } else {
+                        let shift = 2 * width - imm;
+                        if u == 0 {
+                            (sign_extend_lane(value, width) >> shift.min(63)) as u64
+                        } else if shift == 64 {
+                            0
+                        } else {
+                            value >> shift
+                        }
+                    };
+                    set_vector_lane(&mut output, lane, width, value);
+                }
+                self.set_dreg(rd, output[0]);
+                if q == 1 {
+                    self.set_dreg(rd + 1, output[1]);
+                }
+                self.regs[15] = next;
+                return Some(CpuState::Normal);
+            }
+        }
+
+        // VMOVN: truncate the elements of a Q register into a D register.
+        if u == 1 && insn & 0x00b3_0fd0 == 0x00b2_0200 {
+            let size = (insn >> 18) & 3;
+            if size == 3 || rm & 1 != 0 {
+                return None;
+            }
+            let width = 8 << size;
+            let source = [self.get_dreg(rm), self.get_dreg(rm + 1)];
+            let mut output = [0; 2];
+            for lane in 0..64 / width {
+                set_vector_lane(
+                    &mut output,
+                    lane,
+                    width,
+                    vector_lane(&source, lane, width * 2),
+                );
+            }
+            self.set_dreg(rd, output[0]);
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
+        // VUZP: unzip even and odd elements from the concatenated operands.
+        if u == 1 && insn & 0x00b3_0f90 == 0x00b2_0100 {
+            let size = (insn >> 18) & 3;
+            if size == 3 || rd == rm || (q == 1 && (rd | rm) & 1 != 0) {
+                return None;
+            }
+            let count = if q == 1 { 2 } else { 1 };
+            let width = 8 << size;
+            let a = [
+                self.get_dreg(rd),
+                if q == 1 { self.get_dreg(rd + 1) } else { 0 },
+            ];
+            let b = [
+                self.get_dreg(rm),
+                if q == 1 { self.get_dreg(rm + 1) } else { 0 },
+            ];
+            let mut even = [0; 2];
+            let mut odd = [0; 2];
+            let count_lanes = 64 * count / width;
+            for lane in 0..count_lanes {
+                let index = lane * 2;
+                let (source, index) = if index < count_lanes {
+                    (&a, index)
+                } else {
+                    (&b, index - count_lanes)
+                };
+                set_vector_lane(&mut even, lane, width, vector_lane(source, index, width));
+                set_vector_lane(&mut odd, lane, width, vector_lane(source, index + 1, width));
+            }
+            self.set_dreg(rd, even[0]);
+            self.set_dreg(rm, odd[0]);
+            if q == 1 {
+                self.set_dreg(rd + 1, even[1]);
+                self.set_dreg(rm + 1, odd[1]);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // ---- 3-register same length, F32 (bit23==0, B=1101/1111) ----
         if (insn >> 23) & 1 == 0 {
             let b = (insn >> 8) & 0xf;
@@ -787,6 +905,51 @@ impl InterpreterCpu {
         let rm = (insn & 0xf) as usize;
         let dreg = ((d << 4) | vd) as usize;
 
+        if (insn >> 23) & 1 == 1 {
+            // VLD1/VST1 single element: preserve the other lanes of Dd.
+            let size = (insn >> 10) & 3;
+            if size == 3 || (insn >> 8) & 3 != 0 || rn == 15 {
+                return None;
+            }
+            let width = 8 << size;
+            let lane = (insn >> (5 + size)) & ((8 >> size) - 1);
+            let addr = self.get_reg(rn);
+            let mut vector = [self.get_dreg(dreg), 0];
+            let success = if l == 1 {
+                let value = match size {
+                    0 => self.data_r_u8(mem, addr).map(u64::from),
+                    1 => self.data_r_u16(mem, addr).map(u64::from),
+                    _ => self.data_r_u32(mem, addr).map(u64::from),
+                };
+                if let Some(value) = value {
+                    set_vector_lane(&mut vector, lane, width, value);
+                    self.set_dreg(dreg, vector[0]);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                let value = vector_lane(&vector, lane, width);
+                match size {
+                    0 => self.data_w_u8(mem, addr, value as u8),
+                    1 => self.data_w_u16(mem, addr, value as u16),
+                    _ => self.data_w_u32(mem, addr, value as u32),
+                }
+            };
+            self.regs[15] = next;
+            if !success {
+                return Some(CpuState::Error(CpuError::MemoryError));
+            }
+            if rm != 15 {
+                self.regs[rn] = addr.wrapping_add(if rm == 13 {
+                    1 << size
+                } else {
+                    self.get_reg(rm)
+                });
+            }
+            return Some(CpuState::Normal);
+        }
+
         // Number of d-registers from `type`.
         let regs = match typ {
             0b0111 => 1,
@@ -795,6 +958,9 @@ impl InterpreterCpu {
             0b0010 => 4,
             _ => return None,
         };
+        if dreg + regs > 32 || rn == 15 {
+            return None;
+        }
         let mut addr = self.get_reg(rn);
         for i in 0..regs {
             let r = dreg + i;
@@ -830,6 +996,28 @@ impl InterpreterCpu {
         self.regs[15] = next;
         Some(CpuState::Normal)
     }
+}
+
+fn lane_mask(width: u32) -> u64 {
+    if width == 64 {
+        u64::MAX
+    } else {
+        (1u64 << width) - 1
+    }
+}
+fn vector_lane(words: &[u64; 2], lane: u32, width: u32) -> u64 {
+    let bit = lane * width;
+    (words[(bit / 64) as usize] >> (bit % 64)) & lane_mask(width)
+}
+fn set_vector_lane(words: &mut [u64; 2], lane: u32, width: u32, value: u64) {
+    let bit = lane * width;
+    let shift = bit % 64;
+    let mask = lane_mask(width);
+    let word = &mut words[(bit / 64) as usize];
+    *word = (*word & !(mask << shift)) | ((value & mask) << shift);
+}
+fn sign_extend_lane(value: u64, width: u32) -> i64 {
+    ((value << (64 - width)) as i64) >> (64 - width)
 }
 
 /// FP comparison → (N,Z,C,V) per ARM VCMP semantics. `None` ordering = unordered

@@ -391,6 +391,106 @@ mod tests {
     }
 
     #[test]
+    fn neon_lane_widen_shift_narrow_and_unzip_pipeline() {
+        let instructions = [
+            0xf4a0083f_u32,
+            0xf3880a10,
+            0xf3904a10,
+            0xf3ba8054,
+            0xf2a18558,
+            0xf3b68208,
+            0xf3b2810a,
+            0xf483880f,
+        ];
+        for thumb in [false, true] {
+            let (mut mem, mut cpu) = arm(&[]);
+            let mut code = Vec::new();
+            for insn in instructions {
+                if thumb {
+                    let prefix = match insn >> 24 {
+                        0xf4 => 0xf9,
+                        0xf3 => 0xff,
+                        _ => 0xef,
+                    };
+                    let insn = (insn & 0xffffff) | prefix << 24;
+                    code.extend_from_slice(&((insn >> 16) as u16).to_le_bytes());
+                    code.extend_from_slice(&(insn as u16).to_le_bytes());
+                } else {
+                    code.extend_from_slice(&insn.to_le_bytes());
+                }
+            }
+            code.extend_from_slice(if thumb { &[7, 0xdf] } else { &[7, 0, 0, 0xef] });
+            mem.load(0x1000, &code);
+            mem.load(0x3000, &[0x10, 0x20, 0x80, 0xff]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.regs[0] = 0x3000;
+            context.regs[3] = 0x4000;
+            context.cpsr = 0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 };
+            context.extregs.fill(0xdeadbeef);
+            cpu.swap_context(&mut context);
+            let mut budget = 20;
+            assert!(matches!(
+                cpu.run_or_step(&mut mem, Some(&mut budget)),
+                CpuState::Svc(7)
+            ));
+            assert_eq!(&mem.bytes[0x4000..0x4004], &[0, 0, 4, 6]);
+            cpu.swap_context(&mut context);
+            assert_eq!(&context.extregs[8..12], &[0x10, 0x20, 0x80, 0xff]);
+            assert_eq!(
+                context.cpsr,
+                0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn neon_lane_transfers_preserve_unselected_bits_and_write_back() {
+        let cases = [
+            (0xf4a000ed, 1, 0xaa22334455667788_u64),
+            (0xf4a004cd, 2, 0xbbaa334455667788),
+            (0xf4a0088d, 4, 0xddccbbaa55667788),
+        ];
+        for (insn, bytes, expected) in cases {
+            let (mut mem, mut cpu) = arm(&[insn, 0xf4810882]);
+            mem.load(0x3000, &[0xaa, 0xbb, 0xcc, 0xdd]);
+            let mut context = CpuContext::new();
+            context.regs[15] = 0x1000;
+            context.regs[0] = 0x3000;
+            context.regs[1] = 0x4000;
+            context.regs[2] = 8;
+            context.extregs[0] = 0x55667788;
+            context.extregs[1] = 0x11223344;
+            cpu.swap_context(&mut context);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            assert_eq!(cpu.regs()[0], 0x3000 + bytes);
+            assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+            assert_eq!(cpu.regs()[1], 0x4008);
+            assert_eq!(
+                &mem.bytes[0x4000..0x4004],
+                &(expected >> 32).to_le_bytes()[..4]
+            );
+            cpu.swap_context(&mut context);
+            assert_eq!(
+                u64::from(context.extregs[0]) | u64::from(context.extregs[1]) << 32,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn neon_signed_widening_keeps_negative_bytes() {
+        let (mut mem, mut cpu) = arm(&[0xf2880a10]);
+        let mut context = CpuContext::new();
+        context.regs[15] = 0x1000;
+        context.extregs[0] = 0x007fff80;
+        cpu.swap_context(&mut context);
+        assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+        cpu.swap_context(&mut context);
+        assert_eq!(&context.extregs[..4], &[0xffffff80, 0x0000007f, 0, 0]);
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();
