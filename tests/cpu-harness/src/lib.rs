@@ -301,6 +301,55 @@ mod tests {
     }
 
     #[test]
+    fn neon_vdup_core_supports_element_sizes_high_registers_and_thumb() {
+        let cases = [
+            (0xeec09b10_u32, 0, 2, 0xefefefef_u32), // VDUP.8 d0,r9
+            (0xeea09b30, 0, 4, 0xcdefcdef),         // VDUP.16 q0,r9
+            (0xeee09b10, 0, 4, 0xefefefef),         // VDUP.8 q0,r9 (not FPSCR)
+            (0xeea09b90, 32, 4, 0x89abcdef),        // actual guest VDUP.32 q8,r9
+        ];
+        for thumb in [false, true] {
+            for (insn, first, words, expected) in cases {
+                let (mut mem, mut cpu) = arm(&[insn]);
+                if thumb {
+                    mem.load(
+                        0x1000,
+                        &[
+                            ((insn >> 16) as u16).to_le_bytes(),
+                            (insn as u16).to_le_bytes(),
+                        ]
+                        .concat(),
+                    );
+                }
+                let mut context = CpuContext::new();
+                context.regs[15] = 0x1000;
+                context.regs[9] = 0x89abcdef;
+                context.cpsr = 0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 };
+                context.extregs.fill(0xdeadbeef);
+                context.fpscr = 0x01000000;
+                cpu.swap_context(&mut context);
+                assert!(matches!(cpu.run_or_step(&mut mem, None), CpuState::Normal));
+                cpu.swap_context(&mut context);
+                for (index, value) in context.extregs.iter().enumerate() {
+                    assert_eq!(
+                        *value,
+                        if (first..first + words).contains(&index) {
+                            expected
+                        } else {
+                            0xdeadbeef
+                        }
+                    );
+                }
+                assert_eq!(context.fpscr, 0x01000000);
+                assert_eq!(
+                    context.cpsr,
+                    0xa80f0010 | if thumb { Cpu::CPSR_THUMB } else { 0 }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn vfp_execution_and_thread_context_roundtrip() {
         let (mut mem, mut cpu) = arm(&[0xee300a20, 0xef000006]); // VADD.F32 s0,s0,s1
         let mut context = CpuContext::new();

@@ -460,6 +460,32 @@ impl InterpreterCpu {
         let rt = ((insn >> 12) & 0xf) as usize;
         let a = (insn >> 21) & 0b111; // opc1
 
+        // VDUP (ARM core register), A1/T1: duplicate the low byte, halfword,
+        // or word into a D/Q register. Bit 7 selects D16-D31, bit 21 is Q.
+        // Decode this before system transfers: VDUP.8 Q shares opc1 == 111.
+        if insn & 0x0f90_0f5f == 0x0e80_0b10 {
+            let b = (insn >> 22) & 1;
+            let e = (insn >> 5) & 1;
+            let q = (insn >> 21) & 1;
+            let d = ((((insn >> 7) & 1) << 4) | ((insn >> 16) & 0xf)) as usize;
+            if rt == 15 || (q == 1 && d & 1 != 0) || (b == 1 && e == 1) {
+                return None;
+            }
+            let value = u64::from(self.get_reg(rt));
+            let repeated = match (b, e) {
+                (1, 0) => (value & 0xff) * 0x0101_0101_0101_0101,
+                (0, 1) => (value & 0xffff) * 0x0001_0001_0001_0001,
+                (0, 0) => value | (value << 32),
+                _ => unreachable!(),
+            };
+            self.set_dreg(d, repeated);
+            if q == 1 {
+                self.set_dreg(d + 1, repeated);
+            }
+            self.regs[15] = next;
+            return Some(CpuState::Normal);
+        }
+
         // VMSR/VMRS: bits[27:21]==1110_111, L selects R/W, special reg in bits[19:16].
         if (insn >> 21) & 0b111 == 0b111 {
             let sysreg = (insn >> 16) & 0xf;
