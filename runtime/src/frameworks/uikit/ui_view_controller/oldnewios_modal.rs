@@ -78,12 +78,6 @@ mod tests {
         let pool: id = msg_class![env; NSAutoreleasePool new];
         let presenter: id = msg_class![env; UIViewController new];
         let modal: id = msg_class![env; UIViewController new];
-        () = msg![env; presenter presentModalViewController:modal animated:false];
-        let view: id = msg![env; modal view];
-        let before: id = msg![env; view window];
-        assert_eq!(before, nil);
-        let references = env.objc.get_refcount(presenter);
-        let window: id = msg_class![env; UIWindow alloc];
         let bounds = CGRect {
             origin: CGPoint { x: 0.0, y: 0.0 },
             size: CGSize {
@@ -91,6 +85,20 @@ mod tests {
                 height: 480.0,
             },
         };
+        // This test has no application bundle/nib. Supply ordinary views so
+        // it tests the presentation lifecycle without fake resource lookup.
+        for controller in [presenter, modal] {
+            let view: id = msg_class![env; UIView alloc];
+            let view: id = msg![env; view initWithFrame:bounds];
+            () = msg![env; controller setView:view];
+            release(env, view);
+        }
+        () = msg![env; presenter presentModalViewController:modal animated:false];
+        let view: id = msg![env; modal view];
+        let before: id = msg![env; view window];
+        assert_eq!(before, nil);
+        let references = env.objc.get_refcount(presenter);
+        let window: id = msg_class![env; UIWindow alloc];
         let window: id = msg![env; window initWithFrame:bounds];
         () = msg![env; window makeKeyAndVisible];
         crate::frameworks::uikit::ui_view::oldnewios_layout::flush(env);
