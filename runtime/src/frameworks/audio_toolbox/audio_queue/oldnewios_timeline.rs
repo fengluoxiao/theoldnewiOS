@@ -4,6 +4,13 @@ use super::*;
 mod clock;
 pub(super) use clock::QueueClock;
 
+// OpenAL 1.1 constants from the pinned vendor/openal-soft/include/AL/al.h.
+// The inherited wrapper does not expose these buffer/position queries.
+const AL_SAMPLE_OFFSET: al::ALenum = 0x1025;
+const AL_BITS: al::ALenum = 0x2002;
+const AL_CHANNELS: al::ALenum = 0x2003;
+const AL_SIZE: al::ALenum = 0x2004;
+
 #[repr(C, packed)]
 pub struct OpaqueAudioQueueTimeline {
     _tag: u8,
@@ -18,9 +25,9 @@ pub(super) struct Timeline {
 pub(super) fn buffer_frames(context: &OpenAL<'_>, buffer: ALuint) -> u64 {
     let (mut bytes, mut bits, mut channels) = (0, 0, 0);
     unsafe {
-        context.GetBufferi(buffer, al::AL_SIZE, &mut bytes);
-        context.GetBufferi(buffer, al::AL_BITS, &mut bits);
-        context.GetBufferi(buffer, al::AL_CHANNELS, &mut channels);
+        context.GetBufferi(buffer, AL_SIZE, &mut bytes);
+        context.GetBufferi(buffer, AL_BITS, &mut bits);
+        context.GetBufferi(buffer, AL_CHANNELS, &mut channels);
         assert_eq!(context.GetError(), 0);
     }
     if bits <= 0 || channels <= 0 {
@@ -101,7 +108,7 @@ pub fn AudioQueueGetCurrentTime(
     } else if let Some(source) = host.al_source {
         let (mut offset, mut processed, mut status) = (0, 0, 0);
         unsafe {
-            context.GetSourcei(source, al::AL_SAMPLE_OFFSET, &mut offset);
+            context.GetSourcei(source, AL_SAMPLE_OFFSET, &mut offset);
             context.GetSourcei(source, al::AL_BUFFERS_PROCESSED, &mut processed);
             context.GetSourcei(source, al::AL_SOURCE_STATE, &mut status);
             if context.GetError() != 0 {
