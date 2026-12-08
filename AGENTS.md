@@ -10,3 +10,5 @@
 - 用户已确认 Angry Birds 1.0 发射与双指缩放可用，不要反复把相反的离线现象当真机故障。
 - 用户不采集日志；自行复现、采集诊断。不要启动子代理。
 - 已交付 34b7ee0 的 Angry Birds 5.1.0 真机仍闪退，不能标成可用；Fruit Ninja 闪退未修；Jetpack Joyride 的 THE STASH 进入/返回与星星渲染需继续验证。
+
+- 最新补充：用户确认水果忍者在 9880215 仍停在 Loading，不能称已修复。新一批 8 个原始 IPA（Doodle Jump、Office Mobile、Chrome 25/47、Apple Store、Fruit Ninja Free、Subway Surf、Temple Run 2）也必须保留为通用能力与原生回归目标。
