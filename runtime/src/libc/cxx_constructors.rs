@@ -4,6 +4,8 @@
 //! Adapt the return convention of the pinned Apple libstdc++ constructors.
 //! Modern callers chain operations using the constructor's returned `this`.
 //! Preserve real construction and ownership; only adapt its return convention.
+//! This also applies when a derived exception constructor immediately installs
+//! its own vtable after constructing the std::runtime_error base.
 #![allow(non_snake_case)]
 use crate::abi::{CallFromHost, GuestFunction};
 use crate::dyld::{export_c_func, FunctionExports};
@@ -35,6 +37,8 @@ macro_rules! adapters {
 }
 
 adapters! {
+    _ZNSt13runtime_errorC1ERKSs(message);
+    _ZNSt13runtime_errorC2ERKSs(message);
     _ZNSsC1EPKcRKSaIcE(text, allocator);
     _ZNSsC2EPKcRKSaIcE(text, allocator);
     _ZNSsC1EPKcmRKSaIcE(text, length, allocator);
@@ -58,5 +62,6 @@ adapters! {
 }
 
 pub fn is_adapter(symbol: &str) -> bool {
-    symbol.starts_with("__ZNSsC") && FUNCTIONS.iter().any(|(name, _)| *name == symbol)
+    (symbol.starts_with("__ZNSsC") || symbol.starts_with("__ZNSt13runtime_errorC"))
+        && FUNCTIONS.iter().any(|(name, _)| *name == symbol)
 }
