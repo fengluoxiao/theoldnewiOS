@@ -15,6 +15,12 @@ extern "C" {
 pub(super) struct Capture(usize);
 impl Capture {
     pub(super) fn new(format: &AudioStreamBasicDescription) -> Result<Self, i32> {
+        // This bridge transports PCM frames. Compressed packets need their
+        // own packet descriptions and must never be presented as PCM bytes.
+        if format.format_id != crate::frameworks::core_audio_types::kAudioFormatLinearPCM
+            || format.frames_per_packet != 1 {
+            return Err(0x666d743f); // kAudioFormatUnsupportedDataFormatError
+        }
         #[cfg(target_os = "ios")]
         unsafe {
             let mut handle = 0;

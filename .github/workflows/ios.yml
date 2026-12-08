@@ -44,6 +44,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal
+      - name: Check native service sources with both iOS 27 SDKs
+        run: python3 scripts/check_native_services.py
       - name: Fetch pinned guest C++ library for iterator checks
         run: git submodule update --init --depth 1 engine
       - name: Test the production ARM32 interpreter and HLE adapter
@@ -52,6 +54,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
       - name: Test guest inline and pthread thread-specific storage
         run: cargo +stable test --manifest-path tests/thread-storage-harness/Cargo.toml --locked
+      - name: Test Mach exception port registration and bounded output groups
+        run: cargo +stable test --manifest-path tests/mach-exception-harness/Cargo.toml --locked
       - name: Test guest filesystem errors and stale cache entries
         run: cargo +stable test --manifest-path tests/fs-error-harness/Cargo.toml --locked
       - name: Test legacy Objective-C type layout and invocation words

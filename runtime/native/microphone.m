@@ -73,18 +73,18 @@ static void capture(void *context, AudioQueueRef queue, AudioQueueBufferRef buff
 }
 - (OSStatus)start {
     [lock lock];
-    if (disposed) { [lock unlock]; return kAudioQueueErr_InvalidQueue; }
+    if (disposed) { [lock unlock]; return -50; }
     running = YES;
     readOffset = writeOffset = 0;
     [lock unlock];
-    AVAudioSessionRecordPermission permission = AVAudioSession.sharedInstance.recordPermission;
-    if (permission == AVAudioSessionRecordPermissionDenied) {
+    AVAudioApplicationRecordPermission permission = AVAudioApplication.sharedInstance.recordPermission;
+    if (permission == AVAudioApplicationRecordPermissionDenied) {
         [lock lock]; running = NO; error = (OSStatus)0x7065726d; [lock unlock];
         return error; // 'perm': report denial rather than fabricate microphone samples.
     }
-    if (permission == AVAudioSessionRecordPermissionUndetermined) {
+    if (permission == AVAudioApplicationRecordPermissionUndetermined) {
         __weak ONCapture *weak = self;
-        [AVAudioSession.sharedInstance requestRecordPermission:^(BOOL granted) {
+        [AVAudioApplication requestRecordPermissionWithCompletionHandler:^(BOOL granted) {
             ONCapture *strong = weak;
             if (!strong) return;
             [strong->lock lock]; BOOL wanted = strong->running && !strong->disposed; [strong->lock unlock];
