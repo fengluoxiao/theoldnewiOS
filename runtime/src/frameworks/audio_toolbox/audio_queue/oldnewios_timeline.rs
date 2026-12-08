@@ -6,10 +6,10 @@ pub(super) use clock::QueueClock;
 
 // OpenAL 1.1 constants from the pinned vendor/openal-soft/include/AL/al.h.
 // The inherited wrapper does not expose these buffer/position queries.
-const AL_SAMPLE_OFFSET: al::ALenum = 0x1025;
-const AL_BITS: al::ALenum = 0x2002;
-const AL_CHANNELS: al::ALenum = 0x2003;
-const AL_SIZE: al::ALenum = 0x2004;
+const AL_SAMPLE_OFFSET: al::al_types::ALenum = 0x1025;
+const AL_BITS: al::al_types::ALenum = 0x2002;
+const AL_CHANNELS: al::al_types::ALenum = 0x2003;
+const AL_SIZE: al::al_types::ALenum = 0x2004;
 
 #[repr(C, packed)]
 pub struct OpaqueAudioQueueTimeline {
