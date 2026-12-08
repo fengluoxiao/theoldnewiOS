@@ -126,7 +126,7 @@ mod tests {
         let children: id = msg![env; field subviews];
         let label: id = msg![env; children objectAtIndex:0u32];
         let before: CGRect = msg![env; label bounds];
-        assert_eq!(before.size.width, 0.0);
+        assert_eq!({ before.size.width }, 0.0);
         let references = env.objc.get_refcount(field);
         flush(env);
         let bounds: CGRect = msg![env; label bounds];

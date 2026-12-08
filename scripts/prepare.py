@@ -42,6 +42,8 @@ def prepare():
     patch_keyboard(destination, replace_once)
     from patch_layout import apply as patch_layout
     patch_layout(destination, replace_once)
+    from patch_text_input import apply as patch_text_input
+    patch_text_input(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"
     with view_source.open("a", encoding="utf-8", newline="\n") as f:
         f.write('\nmod oldnewios_trace;\n')
