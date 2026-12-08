@@ -14,6 +14,10 @@ def apply(destination, replace_once):
         '        Event::TouchesUp(map) => handle_touches_up(env, map),\n'
         '        Event::TouchCancelled(finger) => oldnewios_input::cancel(env, &[finger]),')
     replace_once(touch,
+        '    result\n}\n\n- (CGPoint)previousLocationInView:',
+        '    oldnewios_input::trace_location(env, this, that_view, result);\n'
+        '    result\n}\n\n- (CGPoint)previousLocationInView:')
+    replace_once(touch,
         '            return handle_touches_move(env, HashMap::from([(finger_id, coords)]));',
         '            // A duplicate must not abandon other fingers in the batch.\n'
         '            continue;')

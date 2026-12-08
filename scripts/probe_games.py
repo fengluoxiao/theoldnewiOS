@@ -65,9 +65,12 @@ def send_input(process, action, folder, index):
     try:
         if action["kind"] == "drag":
             start, end = action["start"], action["end"]
-            for step in range(1, 13):
-                move([start[i] + (end[i] - start[i]) * step / 12 for i in (0, 1)])
-                time.sleep(0.05)
+            # Allow at least one guest frame to observe the initial press;
+            # otherwise frame-sampled games may first see an already-moved cursor.
+            time.sleep(0.2)
+            for step in range(1, 49):
+                move([start[i] + (end[i] - start[i]) * step / 48 for i in (0, 1)])
+                time.sleep(0.025)
             subprocess.run(["import", "-window", "root", str(folder / f"input-{index}-held.png")],
                            check=True, timeout=10)
         else:

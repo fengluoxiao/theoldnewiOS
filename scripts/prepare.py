@@ -45,6 +45,18 @@ def prepare():
         '- (id)hitTest:(CGPoint)point withEvent:(id)event {',
         '- (id)hitTest:(CGPoint)point withEvent:(id)event {\n    oldnewios_trace::on_touch(env);')
     replace_once(view_source,
+        '    if env.objc.borrow::<UIViewHostObject>(this).clears_context_before_drawing {',
+        '    // UIView draws in UIKit coordinates (origin at the top left).\n'
+        '    use crate::frameworks::core_graphics::cg_context::{CGContextSaveGState, CGContextRestoreGState, CGContextTranslateCTM, CGContextScaleCTM};\n'
+        '    CGContextSaveGState(env, context);\n'
+        '    CGContextTranslateCTM(env, context, 0.0, bounds.size.height);\n'
+        '    CGContextScaleCTM(env, context, 1.0, -1.0);\n'
+        '    if env.objc.borrow::<UIViewHostObject>(this).clears_context_before_drawing {')
+    replace_once(view_source,
+        '    () = msg![env; this drawRect:bounds];\n    UIGraphicsPopContext(env);',
+        '    () = msg![env; this drawRect:bounds];\n    UIGraphicsPopContext(env);\n'
+        '    CGContextRestoreGState(env, context);')
+    replace_once(view_source,
         '    env.framework_state.uikit.ui_view.views.push(this);',
         '    env.framework_state.uikit.ui_view.views.push(this);\n'
         '    // Newly exposed custom views need their first deferred draw.\n'

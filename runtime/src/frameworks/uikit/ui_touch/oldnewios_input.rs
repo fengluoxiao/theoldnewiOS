@@ -4,6 +4,25 @@
 //! Preserve per-finger cancellation through SDL2 and the guest UIKit ABI.
 use super::*;
 
+pub(super) fn trace_location(env: &Environment, touch: id, view: id, point: CGPoint) {
+    use std::sync::{
+        atomic::{AtomicU32, Ordering},
+        LazyLock,
+    };
+    static ENABLED: LazyLock<bool> =
+        LazyLock::new(|| std::env::var_os("OLDNEWIOS_TRACE_VIEWS").is_some());
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    if !*ENABLED || COUNT.fetch_add(1, Ordering::Relaxed) >= 128 {
+        return;
+    }
+    let phase = env.objc.borrow::<UITouchHostObject>(touch).phase;
+    log!(
+        "[TOUCH-LOCATION] touch={touch:?} view={view:?} phase={phase} x={} y={}",
+        point.x,
+        point.y
+    );
+}
+
 pub(super) fn cancel(env: &mut Environment, fingers: &[FingerId]) {
     let pool: id = msg_class![env; NSAutoreleasePool new];
     let all: id = msg_class![env; NSMutableSet new];
