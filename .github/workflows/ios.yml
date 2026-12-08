@@ -240,11 +240,6 @@ jobs:
       - name: Build the native iOS27 probe host once
         id: build
         run: bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
-      - name: Check GLKit in a separate native process before guest entry
-        id: glkit
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u simulator_probe.py glkit-selftest
       - name: Capture Fruit Ninja Free and Jetpack on two independent simulators
         id: initial
         continue-on-error: true
@@ -272,6 +267,12 @@ jobs:
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
         run: python3 scripts/native-probes/bootstrap.py aggregate
+      - name: Check GLKit in a separate native process after app captures
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        id: glkit
+        continue-on-error: true
+        working-directory: build/native-probes
+        run: python3 -u simulator_probe.py glkit-selftest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -279,8 +280,18 @@ jobs:
           path: |
             build-simulator.log
             build/native-probes/simulator-reports/
+            dist/OldNewiOS-simulator.zip
+            dist/build-manifest.json
           retention-days: 7
           if-no-files-found: warn
+      - name: Preserve successful host compilation even when a game fails
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/runtime/build/rust-ios-native
+            build/runtime/build/sdl-shared-iphonesimulator
+          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Fail if any native API or app probe failed
         if: ${{ always() && (steps.glkit.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
         run: exit 1

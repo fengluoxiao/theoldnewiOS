@@ -37,7 +37,9 @@ pub fn run(env:&mut Environment) {
     assert_eq!(UPDATES.load(Ordering::Relaxed),2);assert_eq!(DRAWS.load(Ordering::Relaxed),2);
     let frames:NSInteger=msg![env;controller framesDisplayed];assert_eq!(frames,2);
     let rect=CGRect{origin:CGPoint{x:0.,y:0.},size:CGSize{width:48.,height:16.}};
-    ()=msg![env;view setFrame:rect];()=msg![env;view setContentScaleFactor:2.0f32];
+    // The window may rotate its root view for the fixture's landscape
+    // orientation. Drawable size follows local bounds, not transformed frame.
+    ()=msg![env;view setBounds:rect];()=msg![env;view setContentScaleFactor:2.0f32];
     ()=msg![env;view setDrawableDepthFormat:24i32];()=msg![env;view setDrawableStencilFormat:8i32];
     ()=msg![env;view setDrawableMultisample:1i32];
     ()=msg![env;view display];

@@ -4,16 +4,34 @@ No changes to guest code or compatibility behavior. These prepared-tree edits
 are never committed to the runtime or included in the user-facing device IPA.
 """
 from pathlib import Path
-import hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
+import hashlib, json, os, re, shutil, signal, subprocess, sys, time, urllib.request
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT / 'source/build/runtime'
 REPORTS = ROOT / 'simulator-reports' / os.environ.get('OLDNEWIOS_REPORT_LANE', '')
 IDENTIFIER = 'io.github.fengluoxiao.theoldnewios'
 
-def call(*args, check=True, env=None):
-    result = subprocess.run(args, capture_output=True, text=True, check=check, env=env, timeout=180)
+def call(*args, check=True, env=None, timeout=90):
+    print('Native command:', ' '.join(map(str,args)),flush=True)
+    result = subprocess.run(args, capture_output=True, text=True, check=check, env=env, timeout=timeout)
     return result.stdout.strip()
+
+
+def stop_host(folder=REPORTS):
+    # simctl terminate can wait on a wedged UIKit main thread after a guest
+    # panic. Kill only the PID returned by this lane's own simctl launch.
+    record=folder/'host-process.json'
+    if not record.exists():return
+    process=json.loads(record.read_text())
+    try:os.kill(process['pid'],signal.SIGKILL)
+    except ProcessLookupError:pass
+    record.unlink()
+
+
+def remember_host(launch,folder=REPORTS):
+    match=re.search(r':\s*(\d+)\s*$',launch)
+    assert match,'simctl launch did not return a host PID'
+    (folder/'host-process.json').write_text(json.dumps({'pid':int(match.group(1))})+'\n')
 
 def native_receipt(log, process_alive, expected_checks=()):
     fatal=any(marker in log for marker in ['Guest execution stopped','panicked at','emulator returned 2'])
@@ -410,7 +428,7 @@ def glkit_selftest():
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     call('codesign','--force','--deep','--sign','-',str(app))
     call('xcrun','simctl','install',device,str(app))
-    call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+    stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
     documents=data/'Documents';documents.mkdir(exist_ok=True)
     apps=documents/'touchHLE_apps';apps.mkdir(exist_ok=True)
@@ -421,7 +439,7 @@ def glkit_selftest():
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_GLKIT_SELFTEST_ONLY='1')
     folder=REPORTS/'synthetic-glkit';folder.mkdir(exist_ok=True)
-    call('xcrun','simctl','launch',device,IDENTIFIER,env=env)
+    remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
     marker='[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed'
     log=''
     try:
@@ -439,11 +457,12 @@ def glkit_selftest():
         (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'passed':True,
             'game_execution':False,'core_commit':call('git','-C',str(ROOT/'source'),'rev-parse','HEAD')},indent=2)+'\n')
     finally:
-        call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+        stop_host()
 
 
-def prepare_device():
-    device=json.loads((REPORTS/'device.json').read_text())['udid']
+def prepare_device(folder=REPORTS):
+    device=json.loads((folder/'device.json').read_text())['udid']
+    if os.environ.get('OLDNEWIOS_DEVICE_PREPARED')=='1':return device
     call('xcrun','simctl','boot',device,check=False)
     call('xcrun','simctl','bootstatus',device,'-b')
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
@@ -452,7 +471,7 @@ def prepare_device():
     call('xcrun','simctl','install',device,str(app))
     permission=subprocess.run(['xcrun','simctl','privacy',device,'grant','microphone',IDENTIFIER],
                               capture_output=True,text=True,timeout=30)
-    (REPORTS/'microphone-authorization.json').write_text(json.dumps(dict(returncode=permission.returncode,
+    (folder/'microphone-authorization.json').write_text(json.dumps(dict(returncode=permission.returncode,
         stdout=permission.stdout,stderr=permission.stderr,
         scope='Simulator authorization only; physical microphone capture and sound still need device validation.'),indent=2)+'\n')
     return device
@@ -475,7 +494,7 @@ def ensure_fixtures(cases):
 
 
 def run_case(device, filename, aspect, observation, selection, core_commit):
-    call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+    stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
     documents=data/'Documents'
     documents.mkdir(exist_ok=True)
@@ -493,8 +512,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
-    if (RUNTIME/'src/oldnewios_ci_shared.rs').exists():
-        env['SIMCTL_CHILD_OLDNEWIOS_SHARED_SELFTEST']='1'
+    # Actual application runs do not warm up classes, queues or thread storage
+    # with synthetic API checks before guest initialization.
     if filename=='Fruit Ninja.ipa':
         env['SIMCTL_CHILD_OLDNEWIOS_INVOCATION_SELFTEST']='1'
         env['SIMCTL_CHILD_OLDNEWIOS_WEB_SELFTEST']='1'
@@ -508,6 +527,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_INPUT']=json.dumps(actions)
     folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
     launch=call('xcrun','simctl','launch',device,IDENTIFIER,env=env)
+    remember_host(launch)
     (folder/'launch.txt').write_text(launch+'\n')
     print(filename,launch,flush=True)
     started=time.monotonic()
@@ -517,10 +537,10 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     for seconds in sorted(captures):
         delay=seconds-(time.monotonic()-started)
         if delay>0:time.sleep(delay)
-        call('xcrun','simctl','io',device,'screenshot',str(folder/f'frame-{seconds}s.png'),check=False)
         for name in ['touchhle-host.log','touchHLE_log.txt']:
             path=documents/name
             if path.exists(): shutil.copy2(path,folder/name)
+        call('xcrun','simctl','io',device,'screenshot',str(folder/f'frame-{seconds}s.png'),timeout=20)
         print(filename,'captured',seconds,'seconds',flush=True)
         captured=(folder/'touchhle-host.log').read_text(errors='replace') if (folder/'touchhle-host.log').exists() else ''
         if native_receipt(captured,True)['fatal_diagnostic']:
@@ -555,15 +575,11 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         expected=['[CI-AUDIO-TEST] reset discontinuity and disposed-handle validation passed']
         if (RUNTIME/'src/oldnewios_ci_fs.rs').exists():
             expected.append('[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed')
-    if (RUNTIME/'src/oldnewios_ci_shared.rs').exists():
-        expected.append('[CI-SHARED-ABI] native charset tables, ARM32 overflow and guest string ownership passed')
-    if (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
-        expected.append('[CI-TSD-TEST] native iOS27 MRC/pthread bidirectional storage, pthread_self, deletion and key reuse passed')
     receipt=native_receipt(log,alive,expected)
     receipt.update(app=filename,core_commit=core_commit,device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
     (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
-    call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+    stop_host()
     return receipt
 
 
@@ -589,7 +605,7 @@ def run():
             (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
             print(filename,'probe failed; continuing the rest of the batch:',receipt,flush=True)
         finally:
-            call('xcrun','simctl','terminate',device,IDENTIFIER,check=False)
+            stop_host()
         outcomes.append(receipt)
         (REPORTS/'results.json').write_text(json.dumps(outcomes,indent=2)+'\n')
     print('Native iOS27 captures complete; screenshots require visual review.',flush=True)

@@ -5,7 +5,7 @@ rates are observations under contention, not isolated performance benchmarks.
 """
 from pathlib import Path
 import json, os, subprocess, sys, time
-from simulator_probe import ROOT, RUNTIME, REPORTS, call, selected_cases, ensure_fixtures
+from simulator_probe import ROOT, RUNTIME, REPORTS, call, selected_cases, ensure_fixtures, prepare_device, stop_host
 
 
 def partition(cases):
@@ -50,19 +50,40 @@ def run():
                          for device,group in zip(devices,groups)])
         (REPORTS/'parallel-plan.json').write_text(json.dumps(plan,indent=2)+'\n')
         print(json.dumps(plan,indent=2),flush=True)
+        prepared=[]
+        # CoreSimulator installation/boot is serialized. Only guest execution
+        # is concurrent, avoiding service contention during device setup.
         for index,(device,group) in enumerate(zip(devices,groups),1):
             lane=f'lane-{index}'
             folder=REPORTS/lane;folder.mkdir(exist_ok=True)
             (folder/'device.json').write_text(json.dumps(device,indent=2)+'\n')
+            try:prepare_device(folder)
+            except Exception as error:
+                codes.append(1)
+                failed=[dict(app=case[0],execution_receipt_passed=False,
+                             harness_stage='device preparation',harness_error=str(error),
+                             stderr=getattr(error,'stderr',None)) for case in group]
+                (folder/'results.json').write_text(json.dumps(failed,indent=2)+'\n')
+                for result,case in zip(failed,group):
+                    target=folder/Path(case[0]).stem;target.mkdir(exist_ok=True)
+                    (target/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+                outcomes.extend(failed)
+                print(lane,'preparation failed:',str(error),flush=True)
+                continue
+            prepared.append((index,group))
+        for index,group in prepared:
+            lane=f'lane-{index}'
+            folder=REPORTS/lane
             env=dict(os.environ,OLDNEWIOS_REPORT_LANE=lane,OLDNEWIOS_PARALLEL_WORKER='1',
+                     OLDNEWIOS_DEVICE_PREPARED='1',
                      OLDNEWIOS_PROBE_CASES=json.dumps([case[0] for case in group]))
             handle=(folder/'worker.log').open('w',encoding='utf-8');handles.append(handle)
             process=subprocess.Popen([sys.executable,'-u',str(ROOT/'simulator_probe.py'),'run'],
                                      env=env,stdout=handle,stderr=subprocess.STDOUT,cwd=ROOT)
-            processes.append(process)
-        while any(process.poll() is None for process in processes):
+            processes.append((index,process))
+        while any(process.poll() is None for _,process in processes):
             time.sleep(5)
-        for index,process in enumerate(processes,1):
+        for index,process in processes:
             codes.append(process.returncode)
             folder=REPORTS/f'lane-{index}'
             results=folder/'results.json'
@@ -75,14 +96,15 @@ def run():
         if any(codes) or not all(item['execution_receipt_passed'] for item in outcomes):
             raise SystemExit('Native iOS27 batch recorded failures; inspect per-app reports')
     finally:
-        for process in processes:
+        for _,process in processes:
             if process.poll() is None:process.terminate()
-        for process in processes:
+        for _,process in processes:
             try:process.wait(timeout=15)
             except subprocess.TimeoutExpired:process.kill();process.wait()
         for handle in handles:handle.close()
-        for device in devices:call('xcrun','simctl','shutdown',device['udid'],check=False)
-        if len(devices)>1:call('xcrun','simctl','delete',devices[1]['udid'],check=False)
+        for index in range(1,len(devices)+1):stop_host(REPORTS/f'lane-{index}')
+        # Do not delay artifact publication behind simulator shutdown. The job
+        # owns these ephemeral devices; final workflow cleanup handles them.
 
 
 if __name__=='__main__':run()
