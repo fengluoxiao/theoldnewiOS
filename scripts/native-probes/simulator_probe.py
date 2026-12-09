@@ -181,7 +181,7 @@ static UITextField *ci_text_field(UIView *view) {
     const char *probe_aspect = getenv("OLDNEWIOS_PROBE_ASPECT");
     if (probe_aspect != NULL) {
         double aspect = atof(probe_aspect);
-        void (^probe_touch)(double, double) = ^(double relative_x, double relative_y) {
+        void (^probe_touch)(double, double, double, double, double) = ^(double relative_x, double relative_y, double end_x, double end_y, double duration) {
             SDL_Window *window = SDL_GetWindowFromID(1);
             if (window == NULL) { fprintf(stderr, "[CI-INPUT] no SDL window\\n"); return; }
             int width, height;
@@ -200,11 +200,28 @@ static UITextField *ci_text_field(UIView *view) {
             click.tfinger.y = ((height - viewport_height) / 2 + relative_y * viewport_height) / height;
             SDL_PushEvent(&click);
             fprintf(stderr, "[CI-INPUT] down at %.3f,%.3f in %dx%d\\n", click.tfinger.x, click.tfinger.y, width, height);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+            double normalized_end_x = ((width - viewport_width) / 2 + end_x * viewport_width) / width;
+            double normalized_end_y = ((height - viewport_height) / 2 + end_y * viewport_height) / height;
+            if (end_x != relative_x || end_y != relative_y) {
+                for (int step=1; step<=12; step++) {
+                    double fraction=step/12.0;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, duration*fraction*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                        SDL_Event move=click;
+                        move.type=SDL_FINGERMOTION;
+                        move.tfinger.timestamp=SDL_GetTicks();
+                        move.tfinger.x=click.tfinger.x+(normalized_end_x-click.tfinger.x)*fraction;
+                        move.tfinger.y=click.tfinger.y+(normalized_end_y-click.tfinger.y)*fraction;
+                        SDL_PushEvent(&move);
+                    });
+                }
+            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, duration*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
                 SDL_Event up = click;
                 up.type = SDL_FINGERUP;
                 up.tfinger.timestamp = SDL_GetTicks();
                 up.tfinger.pressure = 0.0;
+                up.tfinger.x = normalized_end_x;
+                up.tfinger.y = normalized_end_y;
                 SDL_PushEvent(&up);
                 fprintf(stderr, "[CI-INPUT] up\\n");
             });
@@ -217,7 +234,11 @@ static UITextField *ci_text_field(UIView *view) {
                 double seconds = [action[@"seconds"] doubleValue];
                 NSArray *point = action[@"start"];
                 double x = [point[0] doubleValue], y = [point[1] doubleValue];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ probe_touch(x, y); });
+                NSArray *end = action[@"end"] ?: point;
+                double ex = [end[0] doubleValue], ey = [end[1] doubleValue];
+                double duration = action[@"duration"] ? [action[@"duration"] doubleValue] : 0.25;
+                duration=duration<0.05?0.05:(duration>2.0?2.0:duration);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ probe_touch(x, y, ex, ey, duration); });
             }
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
@@ -547,6 +568,23 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
     }).unwrap()
 }
 ''')
+
+    path=RUNTIME/'src/frameworks/uikit/ui_view.rs'
+    source=path.read_text(encoding='utf-8')
+    before='    let inside: bool = msg![env; layer containsPoint:point];'
+    assert source.count(before)==1
+    source=source.replace(before,before+'''
+    if std::env::var_os("OLDNEWIOS_TRACE_VIEWS").is_some() {
+        static COUNT:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+        if COUNT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<256 {
+            let name=env.objc.get_class_name(ObjC::read_isa(this,&env.mem)).to_owned();
+            let bounds:CGRect=msg![env; this bounds];
+            let frame:CGRect=msg![env; this frame];
+            eprintln!("[CI-HIT-TEST] view={this:?} class={name} point={point:?} inside={inside} bounds={bounds:?} frame={frame:?}");
+        }
+    }
+''')
+    path.write_text(source,encoding='utf-8')
 
     # Capture the first corrupt cleanup arguments before the final return
     # address/stack is damaged. This only observes the normal guest execution.

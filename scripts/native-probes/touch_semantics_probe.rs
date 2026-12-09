@@ -40,6 +40,24 @@ pub(crate) fn ci_verify_touch_semantics(env: &mut Environment) {
     assert_eq!(count,1);
     assert_eq!(CI_TAPS.load(SeqCst),1,"ancestor tap must receive child touch");
     release(env,touch);
+    // Decorative siblings must let the underlying control receive touches;
+    // an application's explicit opt-in must still make each overlay hittable.
+    for class_name in ["UIImageView", "UILabel"] {
+        let class = env.objc.get_known_class(class_name, &mut env.mem);
+        let overlay:id = msg![env; class alloc];
+        let overlay:id = msg![env; overlay initWithFrame:rect];
+        () = msg![env; parent addSubview:overlay];
+        let interactive:bool = msg![env; overlay isUserInteractionEnabled];
+        assert!(!interactive,"decorative view default must match native UIKit");
+        let point = CGPoint { x:80.0,y:100.0 };
+        let hit:id = msg![env; window hitTest:point withEvent:nil];
+        assert_eq!(hit,child,"decorative overlay must not intercept underlying view");
+        () = msg![env; overlay setUserInteractionEnabled:true];
+        let hit:id = msg![env; window hitTest:point withEvent:nil];
+        assert_eq!(hit,overlay,"explicit interaction opt-in must still be honored");
+        () = msg![env; overlay removeFromSuperview];
+        release(env,overlay);
+    }
     // A swipe still receives touchesEnded, but must not qualify as a tap.
     let touch = down(env);
     handle_event(env, Event::TouchesMove(HashMap::from([(finger,(180.0,100.0))])));
