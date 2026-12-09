@@ -96,6 +96,8 @@ def prepare():
     patch_dispatch_depth(destination, replace_once)
     from patch_host_imps import apply as patch_host_imps
     patch_host_imps(destination, replace_once)
+    from patch_bitmap_formats import apply as patch_bitmap_formats
+    patch_bitmap_formats(destination, replace_once)
     from patch_game_profiles import apply as patch_game_profiles
     patch_game_profiles(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"

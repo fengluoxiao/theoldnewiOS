@@ -327,6 +327,17 @@ fn record(tag: &'static str, elapsed: u128) {
         before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_WEB_SELFTEST").is_some() { crate::oldnewios_ci_web::run(env); }'))
 
+    if (RUNTIME/'src/frameworks/core_graphics/cg_bitmap_context/oldnewios_pixels.rs').exists():
+        shutil.copy2(ROOT/'bitmap_probe.rs',RUNTIME/'src/oldnewios_ci_bitmap.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_bitmap;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'''
+                    if std::env::var_os("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").is_some() {
+                        crate::oldnewios_ci_bitmap::run(env);
+                    }
+'''))
+
     if (RUNTIME/'src/fs/oldnewios_io.rs').exists():
         shutil.copy2(ROOT/'fs_error_probe.rs',RUNTIME/'src/oldnewios_ci_fs.rs')
         shutil.copy2(ROOT/'bundle_resource_probe.rs',RUNTIME/'src/oldnewios_ci_bundle.rs')
@@ -614,6 +625,8 @@ def synthetic_selftest(suite):
             '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
+        markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if not (RUNTIME/'src'/module).exists():
         print(suite,'selftest not applicable to this source revision; no test pass claimed.',flush=True)
         return
