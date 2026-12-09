@@ -78,5 +78,20 @@
     "fixture": "AngryBirdsSeasons6.6.2.ipa",
     "sha256": "3644731e8d0fcd949ffd37d5bdab9be4564a0994ad7306f8117431a9f4289b00",
     "aspect": 1.5
+  },
+  {
+    "fixture": "DoodleJump1.28.ipa",
+    "sha256": "4b6004ac8558cb29b58031a32a4ae6484d80480c978adb0076bdec043492bede",
+    "aspect": 0.6666666666666666
+  },
+  {
+    "fixture": "DoodleJump2.9.ipa",
+    "sha256": "78d1dea7f9794339c243ab294cb487253981d797de8436e8e9557765da0b578c",
+    "aspect": 0.6666666666666666
+  },
+  {
+    "fixture": "DoodleJump3.8.ipa",
+    "sha256": "3d83f7711722088f97e08915ed0b682fe0ba6ef9030d480beddf5b571b2893cb",
+    "aspect": 0.6666666666666666
   }
 ]

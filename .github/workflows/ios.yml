@@ -36,6 +36,10 @@ on:
         description: Check original Angry Birds major versions and Temple Run 2 MENU navigation
         type: boolean
         default: false
+      probe_rendering_batch:
+        description: Observe Doodle Jump versions, Temple Menu, Bad Piggies, Fruit Ninja and Jetpack on two iOS27 devices
+        type: boolean
+        default: false
       source_run:
         description: Reuse a public native host after CI-only changes (no recompilation)
         type: string
@@ -240,6 +244,7 @@ jobs:
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
       OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
       OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
+      OLDNEWIOS_RENDERING_BATCH: ${{ inputs.probe_rendering_batch && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Prepare native iOS27 tools and pinned runtime
@@ -298,7 +303,7 @@ jobs:
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
       - name: Capture Angry Birds popup layout first after shared UIImage fixes
-        if: steps.health.outcome == 'success' && !inputs.probe_api_only
+        if: steps.health.outcome == 'success' && !inputs.probe_api_only && !inputs.probe_rendering_batch
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
@@ -321,8 +326,8 @@ jobs:
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]' }}
-        run: python3 -u simulator_probe.py run
+          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_rendering_batch && '["TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","DoodleJump1.28.ipa","DoodleJump2.9.ipa","DoodleJump3.8.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa"]' || inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]' }}
+        run: ${{ inputs.probe_rendering_batch && 'python3 -u parallel_probe.py' || 'python3 -u simulator_probe.py run' }}
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
         run: python3 scripts/native-probes/bootstrap.py aggregate
@@ -352,6 +357,7 @@ jobs:
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
       OLDNEWIOS_PROBE_SELECTION: compatibility-batch
       OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
+      OLDNEWIOS_RENDERING_BATCH: ${{ inputs.probe_rendering_batch && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Require Xcode27 and verify unchanged compiled runtime provenance
@@ -368,7 +374,7 @@ jobs:
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
       - name: Capture language-matched Angry Birds first on native iOS27
-        if: steps.health.outcome == 'success'
+        if: steps.health.outcome == 'success' && !inputs.probe_rendering_batch
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
@@ -388,8 +394,8 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]' }}
-        run: python3 -u simulator_probe.py run
+          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_rendering_batch && '["TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","DoodleJump1.28.ipa","DoodleJump2.9.ipa","DoodleJump3.8.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa"]' || inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]' }}
+        run: ${{ inputs.probe_rendering_batch && 'python3 -u parallel_probe.py' || 'python3 -u simulator_probe.py run' }}
       - name: Aggregate actual application receipts
         if: always() && steps.health.outcome == 'success'
         run: python3 scripts/native-probes/bootstrap.py aggregate

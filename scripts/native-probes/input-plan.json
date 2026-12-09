@@ -314,5 +314,59 @@
         0.4
       ]
     }
+  ],
+  "DoodleJump1.28.ipa": [
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.16
+      ]
+    },
+    {
+      "seconds": 100,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.16
+      ]
+    }
+  ],
+  "DoodleJump2.9.ipa": [
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.16
+      ]
+    },
+    {
+      "seconds": 100,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.16
+      ]
+    }
+  ],
+  "DoodleJump3.8.ipa": [
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.16
+      ]
+    },
+    {
+      "seconds": 100,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.16
+      ]
+    }
   ]
 }

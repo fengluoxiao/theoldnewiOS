@@ -17,7 +17,8 @@
     "md5": "aa5da90497456475060840e75816ab03",
     "aspect": 0.6666666666666666,
     "observation": 210,
-    "trace_gl_errors": true
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   },
   {
     "fixture": "BadPiggies1.6.0.ipa",
@@ -183,5 +184,32 @@
     "launch_options": [
       "--preferred-languages=zh-Hans,com"
     ]
+  },
+  {
+    "fixture": "DoodleJump1.28.ipa",
+    "sha256": "4b6004ac8558cb29b58031a32a4ae6484d80480c978adb0076bdec043492bede",
+    "url": "https://archive.org/download/Doodle_Jump___BE_WARNED__Insanely_Addictive__1.28_ios_3.0/Doodle_Jump___BE_WARNED__Insanely_Addictive__1.28_ios_3.0.ipa",
+    "size": 19929846,
+    "aspect": 0.6666666666666666,
+    "observation": 150,
+    "matrix": "doodle-versions"
+  },
+  {
+    "fixture": "DoodleJump2.9.ipa",
+    "sha256": "78d1dea7f9794339c243ab294cb487253981d797de8436e8e9557765da0b578c",
+    "url": "https://archive.org/download/Doodle_Jump___BE_WARNED__Insanely_Addictive__2.9_ios_3.1/Doodle_Jump___BE_WARNED__Insanely_Addictive__2.9_ios_3.1.ipa",
+    "size": 19369091,
+    "aspect": 0.6666666666666666,
+    "observation": 150,
+    "matrix": "doodle-versions"
+  },
+  {
+    "fixture": "DoodleJump3.8.ipa",
+    "sha256": "3d83f7711722088f97e08915ed0b682fe0ba6ef9030d480beddf5b571b2893cb",
+    "url": "https://archive.org/download/Doodle_Jump_3.8_ios_4.3/Doodle_Jump_3.8_ios_4.3.ipa",
+    "size": 30257186,
+    "aspect": 0.6666666666666666,
+    "observation": 150,
+    "matrix": "doodle-versions"
   }
 ]

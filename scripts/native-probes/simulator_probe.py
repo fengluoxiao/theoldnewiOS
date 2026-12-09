@@ -113,7 +113,7 @@ def instrument():
                     profile.frameLimit = .thirty
                     profile.gameCenter = mode == "default" ? .automatic : .localPlayer
                     GameProfileStore().save(profile, for: name)
-                }
+                } else { GameProfileStore().remove(name) }
                 self.launch(game, scaleHack: 1, orientation: 0, networkAccess: false, analogTilt: true)
             }
         }
