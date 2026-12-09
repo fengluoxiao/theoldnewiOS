@@ -394,6 +394,10 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_SHARED_SELFTEST").is_some() { crate::oldnewios_ci_tsd::run(env); }'))
 
     if (RUNTIME/'src/frameworks/gl_kit/drawable.rs').exists():
+        if (ROOT/'present_arbitration_probe.rs').exists():
+            shutil.copy2(ROOT/'present_arbitration_probe.rs',RUNTIME/'src/oldnewios_ci_present_arbitration.rs')
+            path=RUNTIME/'src/lib.rs'
+            path.write_text(path.read_text(encoding='utf-8')+'\nmod oldnewios_ci_present_arbitration;\n',encoding='utf-8')
         if (ROOT/'framebuffer_attachment_probe.rs').exists():
             path=RUNTIME/'src/frameworks/opengles/gles_guest.rs'
             path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'framebuffer_attachment_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -420,6 +424,11 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_readback(env: &mut crate::Environment) { eagl::ci_verify_readback(env); }\n')
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_present_swap(env: &mut crate::Environment) { eagl::ci_verify_present_swap(env); }\n')
         shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
+        if (ROOT/'present_arbitration_probe.rs').exists():
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+            source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+                'pub fn run(env:&mut Environment) {\n    crate::oldnewios_ci_present_arbitration::run(env);')
+            path.write_text(source,encoding='utf-8')
         if (ROOT/'framebuffer_attachment_probe.rs').exists():
             path=RUNTIME/'src/oldnewios_ci_glkit.rs'
             source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
@@ -647,6 +656,7 @@ def synthetic_selftest(suite):
             '[CI-READBACK-TEST] native iOS27 selected renderbuffer, odd-width packing, state restoration and incomplete-target rejection passed',
             '[CI-READBACK-SPLIT-TEST] native iOS27 distinct read/draw framebuffers preserve both bindings and read the requested renderbuffer passed',
             '[CI-ES2-PRESENT-STATE-TEST] native iOS27 actual shader-present pixels, distinct read/draw bindings and odd-width pack/unpack8 preservation passed',
+            '[CI-ES2-GPU-COPY-TEST] native iOS27 GPU-copied RGBA and RGB565 actual shader output, format change, odd-width resize and read/draw binding preservation passed',
             '[CI-PRESENT-SWAP-TEST] native iOS27 ES1 and ES2 three actual UIKit swaps preserve selected renderbuffer, draw/read framebuffers and guest pixels passed',
             '[CI-ES2-CONTEXT-CACHE-TEST] native iOS27 independent and shared contexts preserve actual shader output across switching and sibling destruction passed',
             '[CI-ES1-PRESENT-TEXTURE-TEST] native iOS27 actual copied texture pixels after reuse, frame color change and drawable resize passed',
@@ -665,6 +675,8 @@ def synthetic_selftest(suite):
             '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
+    if suite=='glkit' and (ROOT/'present_arbitration_probe.rs').exists():
+        markers.append('[CI-PRESENT-ARBITRATION-TEST] native iOS27 transparent siblings, real text overlays, forced composition and absence of competing compositor swaps passed')
     if suite=='glkit' and (ROOT/'framebuffer_attachment_probe.rs').exists():
         markers.append('[CI-FRAMEBUFFER-ATTACHMENT-TEST] native iOS27 guest color-only attachment, resize, four-sample completeness and detach preserve the requested attachment set passed')
     if suite=='glkit' and (RUNTIME/'src/frameworks/foundation/ns_run_loop/oldnewios_deadlines.rs').exists():

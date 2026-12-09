@@ -143,6 +143,31 @@ pub(crate) fn ci_verify_readback(env: &mut Environment) {
             g.PixelStorei(gles11::PACK_ALIGNMENT, 8);
         }
         eprintln!("[CI-ES2-PRESENT-STATE-TEST] native iOS27 actual shader-present pixels, distinct read/draw bindings and odd-width pack/unpack8 preservation passed");
+        assert_eq!(cache.borrow().copy_storage, Some((3,2,0x1908)));
+        g.BindRenderbufferOES(gles11::RENDERBUFFER_OES,buffers[0]);
+        g.RenderbufferStorageOES(gles11::RENDERBUFFER_OES,0x8d62,5,3);
+        g.BindFramebufferOES(gles11::FRAMEBUFFER_OES,framebuffers[0]);
+        g.ClearColor(0.2,0.6,0.9,1.0);g.Clear(gles11::COLOR_BUFFER_BIT);
+        g.BindRenderbufferOES(gles11::RENDERBUFFER_OES,buffers[2]);
+        g.RenderbufferStorageOES(gles11::RENDERBUFFER_OES,0x8058,5,3);
+        g.BindRenderbufferOES(gles11::RENDERBUFFER_OES,buffers[0]);
+        g.BindFramebufferOES(0x8ca8,framebuffers[1]);
+        g.BindFramebufferOES(0x8ca9,framebuffers[0]);
+        present_renderbuffer_es2(g,&mut cache.borrow_mut(),framebuffers[2],(0,0,5,3),
+            crate::matrix::Matrix::<2>::identity(),None);
+        assert_eq!(cache.borrow().copy_storage,Some((5,3,0x1907)));
+        assert_eq!(get_int(g,0x8caa) as GLuint,framebuffers[1]);
+        assert_eq!(get_int(g,0x8ca6) as GLuint,framebuffers[0]);
+        g.BindFramebufferOES(0x8ca8,framebuffers[2]);g.PixelStorei(gles11::PACK_ALIGNMENT,1);
+        let mut actual=[0u8;60];
+        g.ReadPixels(0,0,5,3,gles11::RGBA,gles11::UNSIGNED_BYTE,actual.as_mut_ptr().cast());
+        for pixel in actual.chunks_exact(4) {
+            assert!((45..=57).contains(&pixel[0]) && (147..=159).contains(&pixel[1])
+                && pixel[2]>=220 && pixel[3]==255,"RGB565 GPU-copy output {pixel:?}");
+        }
+        assert_eq!(g.GetError(),0,"RGBA/RGB565 native GPU presentation copies");
+        g.PixelStorei(gles11::PACK_ALIGNMENT,8);
+        eprintln!("[CI-ES2-GPU-COPY-TEST] native iOS27 GPU-copied RGBA and RGB565 actual shader output, format change, odd-width resize and read/draw binding preservation passed");
         g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, framebuffers[0]);
         // A depth-only renderbuffer cannot be read as a color attachment.
         g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, buffers[3]);
