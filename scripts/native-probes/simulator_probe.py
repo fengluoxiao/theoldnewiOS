@@ -80,6 +80,11 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    from audio_route_instrument import instrument as instrument_audio_route
+    instrument_audio_route(RUNTIME)
+    from asset_io_instrument import instrument as instrument_asset_io
+    instrument_asset_io(ROOT, RUNTIME)
+
     if (ROOT/"gpu_instrument.py").exists():
         from gpu_instrument import instrument as instrument_gpu
         instrument_gpu(ROOT, RUNTIME)
@@ -394,6 +399,21 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_SHARED_SELFTEST").is_some() { crate::oldnewios_ci_tsd::run(env); }'))
 
     if (RUNTIME/'src/frameworks/gl_kit/drawable.rs').exists():
+        if (ROOT/'touch_semantics_probe.rs').exists():
+            path=RUNTIME/'src/frameworks/uikit/ui_touch.rs'
+            source=path.read_text(encoding='utf-8')
+            before='@end\n\n};';assert source.count(before)==1
+            source=source.replace(before,'''@end
+@implementation OldNewIOSTouchProbe: NSObject
+- (())didTap { CI_TAPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+- (())didSwipe { CI_SWIPES.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+@end
+
+};''')
+            path.write_text(source+'\n'+(ROOT/'touch_semantics_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        if (ROOT/'audio_route_probe.rs').exists():
+            path=RUNTIME/'src/frameworks/audio_toolbox/audio_session.rs'
+            path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'audio_route_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
         if (ROOT/'present_arbitration_probe.rs').exists():
             shutil.copy2(ROOT/'present_arbitration_probe.rs',RUNTIME/'src/oldnewios_ci_present_arbitration.rs')
             path=RUNTIME/'src/lib.rs'
@@ -424,6 +444,16 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_readback(env: &mut crate::Environment) { eagl::ci_verify_readback(env); }\n')
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_present_swap(env: &mut crate::Environment) { eagl::ci_verify_present_swap(env); }\n')
         shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
+        if (ROOT/'touch_semantics_probe.rs').exists():
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+            source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+                'pub fn run(env:&mut Environment) {\n    crate::frameworks::uikit::ui_touch::ci_verify_touch_semantics(env);')
+            path.write_text(source,encoding='utf-8')
+        if (ROOT/'audio_route_probe.rs').exists():
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+            source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+                'pub fn run(env:&mut Environment) {\n    crate::frameworks::audio_toolbox::audio_session::ci_verify_audio_route(env);')
+            path.write_text(source,encoding='utf-8')
         if (ROOT/'present_arbitration_probe.rs').exists():
             path=RUNTIME/'src/oldnewios_ci_glkit.rs'
             source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
@@ -675,6 +705,10 @@ def synthetic_selftest(suite):
             '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
+    if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():
+        markers.append('[CI-TOUCH-SEMANTICS-TEST] native iOS27 child-to-ancestor tap/swipe dispatch, irreversible tap slop, release-only movement and cancellation passed')
+    if suite=='glkit' and (ROOT/'audio_route_probe.rs').exists():
+        markers.append('[CI-AUDIO-ROUTE-TEST] native iOS27 actual AVAudioSession ports match owned ARM32 route dictionaries and undersized output preserves guards passed')
     if suite=='glkit' and (ROOT/'present_arbitration_probe.rs').exists():
         markers.append('[CI-PRESENT-ARBITRATION-TEST] native iOS27 transparent siblings, real text overlays, forced composition and absence of competing compositor swaps passed')
     if suite=='glkit' and (ROOT/'framebuffer_attachment_probe.rs').exists():
@@ -869,6 +903,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    if record.get('trace_audio_route',False):
+        env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     if record.get('trace_gpu_state',False):
         env['SIMCTL_CHILD_OLDNEWIOS_GPU_STATE_TRACE']='1'
     # Actual application runs do not warm up classes, queues or thread storage
