@@ -47,8 +47,11 @@ def fetch(run_id):
     assert 'sha256:'+hashlib.sha256(archive).hexdigest()==artifact['digest']
     with zipfile.ZipFile(io.BytesIO(archive)) as outer:
         assert outer.testzip() is None
-        manifest=json.loads(outer.read('dist/build-manifest.json'))
-        host=outer.read('dist/OldNewiOS-simulator.zip')
+        # Compiled-only artifacts upload dist/ as their root; full reports
+        # retain the repository-relative dist/ prefix. Both are exact schemas.
+        prefix='' if artifact['name']==compiled else 'dist/'
+        manifest=json.loads(outer.read(prefix+'build-manifest.json'))
+        host=outer.read(prefix+'OldNewiOS-simulator.zip')
     source=manifest['commit']
     assert source==run['head_sha'] and len(source)==40
     assert manifest['sdk']=='iphonesimulator' and str(manifest['sdk_version']).startswith('27.')
