@@ -109,7 +109,7 @@ jobs:
           codesign --force --sign - native-alert-driver.dylib
       - name: Observe newer Unity display connection with real Foundation maps
         id: temple1
-        if: ${{ steps.health.outcome == 'success' && !inputs.probe_api_only }}
+        if: ${{ always() && steps.build.outcome == 'success' && !inputs.probe_api_only }}
         continue-on-error: true
         working-directory: build/native-probes
         env:
@@ -128,7 +128,7 @@ jobs:
           if-no-files-found: warn
       - name: Observe Cut age confirmation and gameplay with other Unity and native engine regressions
         id: initial
-        if: ${{ steps.health.outcome == 'success' && !inputs.probe_api_only }}
+        if: ${{ always() && steps.build.outcome == 'success' && !inputs.probe_api_only }}
         continue-on-error: true
         working-directory: build/native-probes
         env:
