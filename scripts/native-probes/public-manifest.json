@@ -329,7 +329,7 @@
     "size": 94337975,
     "sha256": "971050e3f31bb6ba6b2ea350a84accbaca1a1aac45abd76a490206ea0693e3ef",
     "aspect": 1.3333333333333333,
-    "observation": 180,
+    "observation": 210,
     "trace_gl_errors": true,
     "trace_gpu_state": true,
     "install_original_ipa": true
@@ -340,7 +340,7 @@
     "size": 95746303,
     "sha256": "1bdd80d45a85824668573a21a57fa6b2e4f13cba3d59860e14d22995048275fd",
     "aspect": 1.3333333333333333,
-    "observation": 180,
+    "observation": 210,
     "trace_gl_errors": true,
     "trace_gpu_state": true,
     "install_original_ipa": true
@@ -351,7 +351,7 @@
     "size": 88315576,
     "sha256": "4ea06d0acae2399033c240298cf6fddb9aa8f488b984fd489dcfef19d2d892c0",
     "aspect": 1.5,
-    "observation": 150,
+    "observation": 180,
     "trace_gl_errors": true,
     "trace_gpu_state": true
   },
@@ -361,7 +361,7 @@
     "size": 23922308,
     "sha256": "743d042cfe22911a0cc1ba7284ad1349c904ec779264b37566127d2013119f06",
     "aspect": 1.5,
-    "observation": 150,
+    "observation": 180,
     "trace_gl_errors": true,
     "trace_gpu_state": true
   },
@@ -371,7 +371,7 @@
     "size": 28134921,
     "sha256": "fcf8cd16b2c67ea79c5641ca704c122097d46252554744fa8349c25db5c8d0e3",
     "aspect": 1.5,
-    "observation": 150,
+    "observation": 180,
     "trace_gl_errors": true,
     "trace_gpu_state": true
   },
