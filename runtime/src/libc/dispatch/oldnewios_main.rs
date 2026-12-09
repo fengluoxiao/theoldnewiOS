@@ -18,7 +18,7 @@ impl Work {
     fn invoke(self, env: &mut Environment) {
         match self {
             Self::Block(block) => {
-                blocks::invoke(env, block);
+                blocks::invoke(env, block.cast_mut().cast());
                 blocks::release_block(env, block);
             }
             Self::Function(function, context) => {
