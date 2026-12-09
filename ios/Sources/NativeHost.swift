@@ -146,12 +146,14 @@ private struct GameFile: Identifiable {
         // tapped picks the wrong one about half the time.
         let wantsDeviceLandscapeLeft = orientationCapabilities & 4 != 0
         let wantsDeviceLandscapeRight = orientationCapabilities & 8 != 0
-        // An explicit landscape or portrait choice overrides what the device is
-        // doing, but never what a single-orientation bundle declares.
+        // Explicit choices override both the physical orientation and bundle hints.
         let isExplicitLandscape = orientation == OrientationSetting.landscapeLeft
             || orientation == OrientationSetting.landscapeRight
         let isExplicitPortrait = orientation == OrientationSetting.portrait
 
+        // Explicit per-game choices take precedence over bundle hints.
+        if isExplicitLandscape { return orientation }
+        if isExplicitPortrait { return 0 }
         if supportsPortrait && !supportsLandscape {
             return 0
         }
@@ -266,6 +268,7 @@ private final class GameLibrary: ObservableObject {
     func delete(_ game: GameFile) {
         do {
             try FileManager.default.removeItem(at: game.url)
+            GameProfileStore().remove(game.url.lastPathComponent)
             reload()
         } catch {
             importError = error.localizedDescription
@@ -295,6 +298,11 @@ private final class GameLibrary: ObservableObject {
         networkAccess: Bool,
         analogTilt: Bool
     ) {
+        let profile = GameProfileStore().load(game.url.lastPathComponent)
+        let scaleHack = profile.scaleHack.flatMap { (1...4).contains($0) ? $0 : nil } ?? scaleHack
+        let orientation = profile.orientation.flatMap { [0,1,2,4].contains($0) ? $0 : nil } ?? orientation
+        let networkAccess = profile.networkAccess ?? networkAccess
+        let analogTilt = profile.analogTilt ?? analogTilt
         let core: EmulatorCore
         do {
             core = try EmulatorCore.load(
@@ -317,22 +325,24 @@ private final class GameLibrary: ObservableObject {
             )
             TouchHLENativeHost.hideHostWindow()
             TouchHLENativeHost.prepareGameControls(
-                launchOrientation: launchOrientation
+                launchOrientation: launchOrientation,
+                showFPSOverride: profile.showFPS
             ) { [weak self] in
                 guard let self else { return }
-                let result = EmulatorCore.withRunning(core) {
-                    game.url.path.withCString { path in
-                        touchhle_ios_launch_game(
-                            core.runGame,
-                            path,
-                            Int32(scaleHack),
-                            Int32(launchOrientation),
-                            networkAccess ? 1 : 0,
-                            analogTilt ? 1 : 0
-                        )
+                let result = profile.withRuntimeEnvironment {
+                    EmulatorCore.withRunning(core) {
+                        game.url.path.withCString { path in
+                            touchhle_ios_launch_game(
+                                core.runGame,
+                                path,
+                                Int32(scaleHack),
+                                Int32(launchOrientation),
+                                networkAccess ? 1 : 0,
+                                analogTilt ? 1 : 0
+                            )
+                        }
                     }
                 }
-
                 TouchHLENativeHost.hideGameControls()
                 TouchHLENativeHost.restoreHostWindow()
                 self.isLaunching = false
@@ -503,6 +513,7 @@ private final class GameControlsWindow: UIWindow {
 }
 
 private final class GameControlsViewController: UIViewController {
+    var showFPSOverride: Bool?
     var allowedOrientations: UIInterfaceOrientationMask = .portrait
     var onExit: (() -> Void)?
     private let launchStarted = Date()
@@ -601,7 +612,7 @@ private final class GameControlsViewController: UIViewController {
             launchStatus.heightAnchor.constraint(greaterThanOrEqualToConstant: 70)
         ])
 
-        if UserDefaults.standard.bool(forKey: "showFPSOverlay") {
+        if showFPSOverride ?? UserDefaults.standard.bool(forKey: "showFPSOverlay") {
             view.addSubview(fpsIndicator)
             NSLayoutConstraint.activate([
                 fpsIndicator.centerYAnchor.constraint(equalTo: exitButton.centerYAnchor),
@@ -713,10 +724,12 @@ final class TouchHLENativeHost: NSObject {
     @MainActor
     static func prepareGameControls(
         launchOrientation: Int,
+        showFPSOverride: Bool? = nil,
         completion: @escaping @MainActor () -> Void
     ) {
         shared.presentGameControls(
             launchOrientation: launchOrientation,
+            showFPSOverride: showFPSOverride,
             completion: completion
         )
     }
@@ -744,6 +757,7 @@ final class TouchHLENativeHost: NSObject {
     @MainActor
     private func presentGameControls(
         launchOrientation: Int,
+        showFPSOverride: Bool?,
         completion: @escaping @MainActor () -> Void
     ) {
         guard gameControlsWindow == nil,
@@ -759,6 +773,7 @@ final class TouchHLENativeHost: NSObject {
         controlsWindow.backgroundColor = .clear
 
         let viewController = GameControlsViewController()
+        viewController.showFPSOverride = showFPSOverride
         let launchOrientationMask: UIInterfaceOrientationMask
         switch launchOrientation {
         case 1:
@@ -1077,6 +1092,7 @@ private struct GameCard: View {
 
     /// `nil` means this game follows the default core.
     @State private var coreOverride: CoreKind?
+    @State private var showingGameSettings = false
     @AppStorage("defaultCore") private var defaultCoreRaw = ""
 
     private var defaultCore: CoreKind {
@@ -1144,6 +1160,9 @@ private struct GameCard: View {
         .accessibilityLabel(game.displayName)
         .accessibilityHint("Starts this game in \(core.displayName)")
         .contextMenu {
+            Button { showingGameSettings = true } label: {
+                Label("游戏设置", systemImage: "slider.horizontal.3")
+            }
             if CoreKind.installed.count > 1, game.bundleIdentifier != nil {
                 Picker("Core", selection: coreSelection) {
                     Text("Default (\(defaultCore.displayName))")
@@ -1158,8 +1177,123 @@ private struct GameCard: View {
                 Label("Remove from Library", systemImage: "trash")
             }
         }
+        .sheet(isPresented: $showingGameSettings) {
+            PerGameSettingsView(filename: game.url.lastPathComponent, displayName: game.displayName)
+        }
         .onAppear {
             coreOverride = CoreSelection.override(forBundleIdentifier: game.bundleIdentifier)
+        }
+    }
+}
+
+private struct PerGameSettingsView: View {
+    let filename: String
+    let displayName: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var profile: GameLaunchProfile
+
+    init(filename: String, displayName: String) {
+        self.filename = filename
+        self.displayName = displayName
+        _profile = State(initialValue: GameProfileStore().load(filename))
+    }
+
+    private func booleanChoice(_ title: String, value: Binding<Bool?>) -> some View {
+        Picker(title, selection: value) {
+            Text("跟随全局").tag(Bool?.none)
+            Text("开启").tag(Bool?.some(true))
+            Text("关闭").tag(Bool?.some(false))
+        }
+    }
+
+    var body: some View {
+        TouchHLENavigationContainer {
+            Form {
+                Section {
+                    Text(displayName).font(.headline)
+                    Text(filename).font(.caption).foregroundStyle(.secondary)
+                }
+                Section {
+                    Picker("屏幕方向", selection: $profile.orientation) {
+                        Text("跟随全局").tag(Int?.none)
+                        Text("自动（按游戏声明）").tag(Int?.some(OrientationSetting.automatic))
+                        Text("竖屏").tag(Int?.some(OrientationSetting.portrait))
+                        Text("横屏（前摄在左）").tag(Int?.some(OrientationSetting.landscapeLeft))
+                        Text("横屏（前摄在右）").tag(Int?.some(OrientationSetting.landscapeRight))
+                    }
+                    Picker("屏幕规格", selection: $profile.screen) {
+                        Text("自动").tag(GameLaunchProfile.Screen.automatic)
+                        Text("经典 320 × 480").tag(GameLaunchProfile.Screen.classic)
+                        Text("Retina 320 × 480").tag(GameLaunchProfile.Screen.retina)
+                        Text("宽屏 320 × 568").tag(GameLaunchProfile.Screen.widescreen)
+                    }
+                    Picker("渲染倍率", selection: $profile.scaleHack) {
+                        Text("跟随全局").tag(Int?.none)
+                        ForEach(1...4, id: \.self) { factor in
+                            Text("\(factor)×").tag(Int?.some(factor))
+                        }
+                    }
+                } header: { Text("显示") } footer: {
+                    Text("横屏可指定前摄所在的一侧。屏幕规格和渲染倍率用于兼容游戏布局与分辨率。")
+                }
+                Section {
+                    Picker("画面呈现", selection: $profile.presentation) {
+                        Text("自动").tag(GameLaunchProfile.Presentation.automatic)
+                        Text("兼容合成").tag(GameLaunchProfile.Presentation.composite)
+                        Text("直接呈现").tag(GameLaunchProfile.Presentation.direct)
+                    }
+                    Toggle("纹理黑块兼容", isOn: $profile.textureFilterFix)
+                    Toggle("尝试 OpenGL ES 2 上下文", isOn: $profile.preferGLES2)
+                    Picker("帧率上限", selection: $profile.frameLimit) {
+                        Text("自动").tag(GameLaunchProfile.FrameLimit.automatic)
+                        Text("30 FPS").tag(GameLaunchProfile.FrameLimit.thirty)
+                        Text("60 FPS").tag(GameLaunchProfile.FrameLimit.sixty)
+                    }
+                    booleanChoice("显示帧率", value: $profile.showFPS)
+                } header: { Text("画面兼容") } footer: {
+                    Text("兼容合成适合包含原生控件的画面；直接呈现可用于排查黑屏，但可能缺少控件叠加。纹理选项用于未提供完整缩略层的图片。ES 2 上下文供使用可编程渲染的游戏尝试。")
+                }
+                Section {
+                    booleanChoice("网络访问", value: $profile.networkAccess)
+                    Picker("Game Center", selection: $profile.gameCenter) {
+                        Text("默认处理").tag(GameLaunchProfile.GameCenter.automatic)
+                        Text("本地离线玩家").tag(GameLaunchProfile.GameCenter.localPlayer)
+                    }
+                } header: { Text("服务兼容") } footer: {
+                    Text("本地离线玩家提供本机玩家身份，供依赖 Game Center 初始化的游戏使用；不登录 Apple 账号，不提供在线排行榜或联机。")
+                }
+                Section {
+                    booleanChoice("手柄摇杆模拟倾斜", value: $profile.analogTilt)
+                    Picker("游戏语言", selection: $profile.language) {
+                        Text("自动").tag(GameLaunchProfile.Language.automatic)
+                        Text("简体中文").tag(GameLaunchProfile.Language.chinese)
+                        Text("English").tag(GameLaunchProfile.Language.english)
+                    }
+                } header: { Text("输入与语言") } footer: {
+                    Text("手机传感器由兼容层接入，摇杆选项只控制手柄模拟。语言取决于游戏自身提供的资源。")
+                }
+                Section {
+                    Button("恢复这个游戏的默认设置", role: .destructive) {
+                        profile = GameLaunchProfile()
+                        GameProfileStore().remove(filename)
+                    }
+                } footer: {
+                    Text("设置自动保存，下次启动这个游戏时生效。恢复设置不会删除游戏存档。")
+                }
+            }
+            .navigationTitle("游戏设置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") {
+                        GameProfileStore().save(profile, for: filename)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .touchHLEOnChange(of: profile) { value in
+            GameProfileStore().save(value, for: filename)
         }
     }
 }
