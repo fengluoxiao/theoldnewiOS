@@ -1,0 +1,64 @@
+// CI-only native accessibility input. Never linked into a delivered IPA.
+#import <UIKit/UIKit.h>
+#include <stdio.h>
+#include <stdlib.h>
+static BOOL finished=NO;
+static NSUInteger attempts=0;
+static NSString *normalize(NSString *text) {
+    return [[(text ?: @"") stringByReplacingOccurrencesOfString:@"’" withString:@"'"] lowercaseString];
+}
+static BOOL activate(id element,NSString *choice,NSMutableSet *visited,NSUInteger depth) {
+    if (!element || depth>24 || visited.count>1024) return NO;
+    NSValue *key=[NSValue valueWithPointer:(__bridge const void *)element];
+    if ([visited containsObject:key]) return NO;
+    [visited addObject:key];
+    NSString *label=[element respondsToSelector:@selector(accessibilityLabel)]?[element accessibilityLabel]:nil;
+    if ([element isKindOfClass:UILabel.class] && !label.length) label=[(UILabel *)element text];
+    if (attempts<=4 && visited.count<96) fprintf(stderr,"[CI-NATIVE-ALERT-TREE] class=%s label=%s control=%d\n",NSStringFromClass([element class]).UTF8String,(label?:@"").UTF8String,[element isKindOfClass:UIControl.class]);
+    if ([element isKindOfClass:UIButton.class]) {
+        NSString *title=[(UIButton *)element titleForState:UIControlStateNormal];
+        if (title.length) label=title;
+    }
+    if ([normalize(label) isEqualToString:choice]) {
+        fprintf(stderr,"[CI-NATIVE-ALERT] matched class=%s label=%s\n",NSStringFromClass([element class]).UTF8String,label.UTF8String);
+        id candidate=element;
+        for (NSUInteger parent=0; candidate && parent<10; parent++) {
+            if ([candidate respondsToSelector:@selector(accessibilityActivate)] && [candidate accessibilityActivate]) {
+                fprintf(stderr,"[CI-NATIVE-ALERT] public accessibility activation succeeded\n");
+                return YES;
+            }
+            if ([candidate isKindOfClass:UIControl.class]) {
+                [(UIControl *)candidate sendActionsForControlEvents:UIControlEventTouchUpInside];
+                fprintf(stderr,"[CI-NATIVE-ALERT] public control action delivered\n");
+                return YES;
+            }
+            candidate=[candidate isKindOfClass:UIView.class]?[(UIView *)candidate superview]:nil;
+        }
+    }
+    if ([element isKindOfClass:UIView.class]) {
+        for (UIView *child in [(UIView *)element subviews]) if (activate(child,choice,visited,depth+1)) return YES;
+    }
+    if ([element respondsToSelector:@selector(accessibilityElements)]) {
+        for (id child in [element accessibilityElements]) if (activate(child,choice,visited,depth+1)) return YES;
+    }
+    return NO;
+}
+static void tick(void) {
+    if (finished || ++attempts>120) return;
+    NSString *choice=normalize([NSString stringWithUTF8String:getenv("OLDNEWIOS_NATIVE_ALERT_CHOICE")?:""]);
+    if (!choice.length) return;
+    NSMutableSet *visited=[NSMutableSet new];
+    NSMutableOrderedSet<UIWindow *> *windows=[NSMutableOrderedSet orderedSetWithArray:UIApplication.sharedApplication.windows];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if ([scene isKindOfClass:UIWindowScene.class]) [windows addObjectsFromArray:((UIWindowScene *)scene).windows];
+    }
+    if (attempts==1 || attempts==4) fprintf(stderr,"[CI-NATIVE-ALERT] native driver active windows=%lu choice=%s\n",(unsigned long)windows.count,choice.UTF8String);
+    for (UIWindow *window in windows) {
+        if (activate(window,choice,visited,0)) {finished=YES;break;}
+    }
+    if (!finished) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
+}
+__attribute__((constructor)) static void initialize_probe(void) {
+    if (!getenv("OLDNEWIOS_NATIVE_ALERT_CHOICE")) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
+}
