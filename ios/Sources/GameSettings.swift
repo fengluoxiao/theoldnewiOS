@@ -14,6 +14,7 @@ struct GameLaunchProfile: Codable, Equatable {
     var networkAccess: Bool?
     var analogTilt: Bool?
     var showFPS: Bool?
+    var nativeResolution: Bool?
     var presentation: Presentation = .automatic
     var screen: Screen = .automatic
     var language: Language = .automatic
@@ -63,7 +64,8 @@ struct GameLaunchProfile: Codable, Equatable {
     func withRuntimeEnvironment<T>(_ body: () -> T) -> T {
         let values: [String: String?] = [
             "OLDNEWIOS_LAUNCH_OPTIONS": runtimeOptions.isEmpty ? nil : runtimeOptions.joined(separator: " "),
-            "OLDNEWIOS_GAME_CENTER_MODE": gameCenter == .localPlayer ? "local" : nil
+            "OLDNEWIOS_GAME_CENTER_MODE": gameCenter == .localPlayer ? "local" : nil,
+            "OLDNEWIOS_PRESENT_RESOLUTION": nativeResolution.map { $0 ? "native" : "standard" }
         ]
         let previous = values.keys.map { key in (key, getenv(key).map { String(cString: $0) }) }
         for (key, value) in values {

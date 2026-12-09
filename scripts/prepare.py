@@ -80,6 +80,8 @@ def prepare():
     patch_nib_root_outlets(destination, replace_once)
     from patch_present_pacing import apply as patch_present_pacing
     patch_present_pacing(destination, replace_once)
+    from patch_present_resolution import apply as patch_present_resolution
+    patch_present_resolution(destination, replace_once)
     from patch_thread_storage import apply as patch_thread_storage
     patch_thread_storage(destination, replace_once)
     from patch_native_services import apply as patch_native_services

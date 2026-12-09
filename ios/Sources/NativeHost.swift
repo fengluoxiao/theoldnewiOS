@@ -1251,6 +1251,11 @@ private struct PerGameSettingsView: View {
                         Text("兼容合成").tag(GameLaunchProfile.Presentation.composite)
                         Text("直接呈现").tag(GameLaunchProfile.Presentation.direct)
                     }
+                    Picker("输出分辨率", selection: $profile.nativeResolution) {
+                        Text("自动（跟随旧屏幕规格）").tag(Bool?.none)
+                        Text("标准（减少呈现开销）").tag(Bool?.some(false))
+                        Text("本机原生").tag(Bool?.some(true))
+                    }
                     Toggle("纹理黑块兼容", isOn: $profile.textureFilterFix)
                     Toggle("尝试 OpenGL ES 2 上下文", isOn: $profile.preferGLES2)
                     Picker("帧率上限", selection: $profile.frameLimit) {
@@ -1260,7 +1265,7 @@ private struct PerGameSettingsView: View {
                     }
                     booleanChoice("显示帧率", value: $profile.showFPS)
                 } header: { Text("画面兼容") } footer: {
-                    Text("兼容合成适合包含原生控件的画面；直接呈现可用于排查黑屏，但可能缺少控件叠加。纹理选项用于未提供完整缩略层的图片。ES 2 上下文供使用可编程渲染的游戏尝试。")
+                    Text("标准输出可降低呈现开销，本机原生输出保留更高精度。兼容合成适合包含原生控件的画面。纹理选项用于未提供完整缩略层的图片，ES 2 上下文供可编程渲染尝试。")
                 }
                 Section {
                     booleanChoice("网络访问", value: $profile.networkAccess)
