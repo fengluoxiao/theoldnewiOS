@@ -53,6 +53,17 @@ pub unsafe fn after_draw(gles: &mut dyn GLES, context: u32) {
     gl::PixelStorei(0x0d05,pack);
     eprintln!("[CI-GPU-PIXELS] ctx={context:x} frame={frame} draw={draw} fbo={fbo} program={} center/TL/TR/BL/BR={samples:?}",integer(0x8b8d));
 }
+// A multisample draw cannot be read directly. Observe its existing resolve
+// destination after the application's resolve, then restore the READ binding.
+pub unsafe fn after_resolve(gles: &mut dyn GLES, context: u32) {
+    if !*ENABLED || !gles.is_es2() { return; }
+    let read=integer(0x8caa);
+    let draw=integer(0x8ca6);
+    if draw==0 || read==draw { return; }
+    gl::BindFramebuffer(0x8ca8,draw as u32);
+    after_draw(gles,context);
+    gl::BindFramebuffer(0x8ca8,read as u32);
+}
 unsafe fn integer(name: u32) -> i32 {
     let mut value = 0;
     gl::GetIntegerv(name, &mut value);

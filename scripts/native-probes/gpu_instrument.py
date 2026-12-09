@@ -34,4 +34,14 @@ def instrument(templates, runtime):
             assert fragment.count(draw_call)==1
             fragment=fragment.replace(draw_call,draw_call+'\n        crate::gles::oldnewios_ci_gpu::after_draw(gles,ci_context);')
         source=source[:start]+fragment+source[end:]
+    before='''    with_ctx_and_mem(env, |gles, _mem| unsafe {
+        gles.ResolveMultisampleFramebufferAPPLE()
+    })'''
+    assert source.count(before)==1
+    source=source.replace(before,'''    let ci_context=env.framework_state.opengles.current_ctx_for_thread(env.current_thread)
+        .unwrap_or(crate::objc::nil).to_bits();
+    with_ctx_and_mem(env, |gles, _mem| unsafe {
+        gles.ResolveMultisampleFramebufferAPPLE();
+        crate::gles::oldnewios_ci_gpu::after_resolve(gles,ci_context);
+    })''')
     path.write_text(source,encoding='utf-8')

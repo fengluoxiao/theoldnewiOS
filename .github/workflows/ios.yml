@@ -1,4 +1,4 @@
-name: Observe native guest GPU pixels and Unity asset-open callers on iOS27
+name: Verify EAGL display dispatch and continue native game regressions on iOS27
 on:
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa"]'
+      OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "TempleRun1.6.1.ipa"]'
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
       OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
       OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
@@ -73,14 +73,14 @@ jobs:
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
           xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
           codesign --force --sign - native-alert-driver.dylib
-      - name: Observe Temple Run 2 MENU and actual guest framebuffer pixels
+      - name: Observe Fruit Ninja first after the layer display fix
         id: temple1
         if: steps.health.outcome == 'success'
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
@@ -88,18 +88,18 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-temple-first-${{ github.run_number }}-${{ github.run_attempt }}
+          name: native-fruit-first-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Observe Fruit and both Subway versions with bounded GPU and file caller traces
+      - name: Observe both Temple games and both Subway versions
         id: initial
         if: steps.health.outcome == 'success'
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["TempleRun1.6.1.ipa", "TempleRun2.1.15.1.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"

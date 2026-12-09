@@ -62,6 +62,8 @@ pub fn run(env:&mut Environment) {
     ()=msg![env;controller setPaused:false];crate::frameworks::gl_kit::pump(env);
     assert_eq!(UPDATES.load(Ordering::Relaxed),2);assert_eq!(DRAWS.load(Ordering::Relaxed),2);
     let frames:NSInteger=msg![env;controller framesDisplayed];assert_eq!(frames,2);
+    let layer:id=msg![env;view layer];
+    crate::frameworks::core_animation::ca_eagl_layer::ci_verify_layer_display(env,layer);
     let rect=CGRect{origin:CGPoint{x:0.,y:0.},size:CGSize{width:48.,height:16.}};
     // The window may rotate its root view for the fixture's landscape
     // orientation. Drawable size follows local bounds, not transformed frame.

@@ -420,6 +420,17 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_SHARED_SELFTEST").is_some() { crate::oldnewios_ci_tsd::run(env); }'))
 
     if (RUNTIME/'src/frameworks/gl_kit/drawable.rs').exists():
+        if (ROOT/'layer_display_probe.rs').exists():
+            path=RUNTIME/'src/frameworks/core_animation/ca_eagl_layer.rs'
+            source=path.read_text(encoding='utf-8')
+            before='@end\n\n};';assert source.count(before)==1
+            source=source.replace(before,'''@end
+@implementation OldNewiOSDisplayProbeLayer: CALayer
+- (())display { ci_display_callback(); }
+@end
+
+};''')
+            path.write_text(source+'\n'+(ROOT/'layer_display_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
         if (ROOT/'input_view_probe.rs').exists():
             path=RUNTIME/'src/frameworks/uikit/ui_text_input.rs'
             path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'input_view_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
