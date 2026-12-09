@@ -40,6 +40,7 @@ fn verify_color_storage(env:&mut Environment,view:id,requested:i32,multisample:b
     }
 }
 pub fn run(env:&mut Environment) {
+    crate::oldnewios_ci_nibroot::run(env);
     let regs=*env.cpu.regs();let cpsr=env.cpu.cpsr();
     let pool:id=msg_class![env;NSAutoreleasePool new];
     let previous:id=msg_class![env;EAGLContext currentContext];
