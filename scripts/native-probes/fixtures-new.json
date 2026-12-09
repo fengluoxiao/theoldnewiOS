@@ -4,17 +4,20 @@
     "sha256": "c664093b82c82491497040938a8164034063299e569f1de6e0beabf81fd45ca3",
     "aspect": 1.5,
     "trace_audio_route": true,
-    "observation": 600
+    "observation": 240,
+    "trace_gpu_state": true
   },
   {
     "fixture": "SubwaySurf1.59.1.ipa",
     "sha256": "788625e10ed620416070c76fa379d801cf4c851b9082ea34fd66a710fa02cb9d",
-    "aspect": 0.6666666666666666
+    "aspect": 0.6666666666666666,
+    "trace_gpu_state": true
   },
   {
     "fixture": "TempleRun2.1.15.1.ipa",
     "sha256": "6e7fa2bead5cb0265970db2dcef0244b6201774e6b8681d6bd7bf1f70e5d3abd",
-    "aspect": 0.6666666666666666
+    "aspect": 0.6666666666666666,
+    "trace_gpu_state": true
   },
   {
     "fixture": "BadPiggies1.6.0.ipa",

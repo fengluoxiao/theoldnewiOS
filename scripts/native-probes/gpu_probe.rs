@@ -27,6 +27,32 @@ pub fn frame(context: u32) {
     frame.0 += 1;
     frame.1 = 0;
 }
+// Observe the actual guest draw framebuffer before any presenter/compositor
+// copy. Read only complete single-sample ES2 targets; preserve packing and do
+// not consume the guest's GL error state or alter any framebuffer binding.
+pub unsafe fn after_draw(gles: &mut dyn GLES, context: u32) {
+    if !*ENABLED || !gles.is_es2() {return;}
+    let (frame,draw)={
+        let state=STATE.lock().unwrap();
+        let Some(&(frame,draw))=state.frames.get(&context) else {return;};
+        if !(frame<2 || frame%120==0) || draw==0 || draw>48 || state.snapshots>2400 {return;}
+        (frame,draw)
+    };
+    let fbo=integer(0x8ca6);
+    // APPLE_framebuffer_multisample, already checked by the native API suite.
+    if integer(0x8caa)!=fbo || integer(0x80a8)!=0 || gl::CheckFramebufferStatus(0x8d40)!=0x8cd5 {return;}
+    let mut viewport=[0;4];gl::GetIntegerv(0x0ba2,viewport.as_mut_ptr());
+    if viewport[2]<=0 || viewport[3]<=0 {return;}
+    let pack=integer(0x0d05);gl::PixelStorei(0x0d05,1);
+    let mut samples=[[0u8;4];5];
+    for (pixel,(fx,fy)) in samples.iter_mut().zip([(0.5,0.5),(0.1,0.1),(0.9,0.1),(0.1,0.9),(0.9,0.9)]) {
+        let x=viewport[0]+(viewport[2] as f64*fx) as i32;
+        let y=viewport[1]+(viewport[3] as f64*fy) as i32;
+        gl::ReadPixels(x,y,1,1,0x1908,0x1401,pixel.as_mut_ptr().cast());
+    }
+    gl::PixelStorei(0x0d05,pack);
+    eprintln!("[CI-GPU-PIXELS] ctx={context:x} frame={frame} draw={draw} fbo={fbo} program={} center/TL/TR/BL/BR={samples:?}",integer(0x8b8d));
+}
 unsafe fn integer(name: u32) -> i32 {
     let mut value = 0;
     gl::GetIntegerv(name, &mut value);

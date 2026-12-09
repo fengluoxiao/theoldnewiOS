@@ -48,7 +48,9 @@ fn stat(env: &mut Environment, path: ConstPtr<u8>, buf: MutPtr<stat>) -> i32 {
     let result = ci_asset_stat_impl(env, path, buf);
     if trace {
         let bytes = if result == 0 { env.mem.get_bytes_fallible(buf.cast_const().cast(), std::mem::size_of::<stat>() as u32) } else { None };
-        eprintln!("[CI-ASSET-STAT] path={name:?} result={result} raw={bytes:02x?}");
+        eprintln!("[CI-ASSET-STAT] path={name:?} result={result} lr={:#x} raw={bytes:02x?}",env.cpu.regs()[14]);
+        static STACKS:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+        if STACKS.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<24 {env.stack_trace_current();}
     }
     result
 }

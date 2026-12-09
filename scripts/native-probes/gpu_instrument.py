@@ -29,5 +29,9 @@ def instrument(templates, runtime):
     with_ctx_and_mem(env, |gles, mem| unsafe {
         '''+call
         fragment=fragment.replace(before,after)
+        if name in ['glDrawArrays','glDrawElements']:
+            draw_call = '        gles.DrawArrays(mode, first, count);' if name=='glDrawArrays' else '        gles.DrawElements(mode, count, type_, indices);'
+            assert fragment.count(draw_call)==1
+            fragment=fragment.replace(draw_call,draw_call+'\n        crate::gles::oldnewios_ci_gpu::after_draw(gles,ci_context);')
         source=source[:start]+fragment+source[end:]
     path.write_text(source,encoding='utf-8')

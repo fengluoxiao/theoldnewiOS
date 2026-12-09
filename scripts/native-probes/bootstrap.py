@@ -11,16 +11,10 @@ WORK=REPO/'build/native-probes'
 
 def application_records():
     records=json.loads((WORK/'public-manifest.json').read_text())
-    wanted={'TempleRun1.6.1.ipa','TempleRun2.1.15.1.ipa','SubwaySurf1.41.0.ipa','SubwaySurf1.59.1.ipa','DoodleJump1.23.ipa','FruitNinjaFree2.3.2.ipa','DoodleJumpFree2.4.ipa'}
-    return [r for r in records if r['fixture'] in wanted]
-    if os.environ.get('OLDNEWIOS_RENDERING_BATCH')=='1':
-        wanted={'FruitNinjaFree2.3.2.ipa', 'DoodleJump1.28.ipa', 'DoodleJump3.8.ipa', 'Jetpack Joyride.ipa', 'DoodleJump2.9.ipa', 'BadPiggies1.6.0.ipa', 'TempleRun2.1.15.1.ipa'}
-        return [r for r in records if r['fixture'] in wanted]
-    expanded=os.environ.get('OLDNEWIOS_VERSION_MATRIX')=='1'
-    if expanded:
-        return [r for r in records if r.get('matrix')=='expanded-angry'
-                or r['fixture'] in {'AngryBirds5.1.0.ipa','TempleRun2.1.15.1.ipa'}]
-    return [r for r in records if r.get('matrix') not in {'expanded-angry','doodle-versions'}]
+    wanted=set(json.loads(os.environ.get('OLDNEWIOS_PROBE_CASES','[]')))
+    assert wanted and wanted<=set(item['fixture'] for item in records)
+    return [item for item in records if item['fixture'] in wanted]
+
 
 def download(record):
     name=record['fixture']
