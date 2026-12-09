@@ -33,6 +33,7 @@ static void ci_type_name(void) {
     double t=NSProcessInfo.processInfo.systemUptime-input_start;
     if (t>175 || typed_name) return;
     for (UIWindow *window in UIApplication.sharedApplication.windows) {
+        activate(window,@"continue",[NSMutableSet new],0);
         UITextField *field=ci_find_editor(window);
         if (!field) continue;
         [field setMarkedText:@"play" selectedRange:NSMakeRange(4,0)];
