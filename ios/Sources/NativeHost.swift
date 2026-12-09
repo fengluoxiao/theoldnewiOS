@@ -1218,8 +1218,8 @@ private struct PerGameSettingsView: View {
                         Text("跟随全局").tag(Int?.none)
                         Text("自动（按游戏声明）").tag(Int?.some(OrientationSetting.automatic))
                         Text("竖屏").tag(Int?.some(OrientationSetting.portrait))
-                        Text("横屏（前摄在左）").tag(Int?.some(OrientationSetting.landscapeLeft))
-                        Text("横屏（前摄在右）").tag(Int?.some(OrientationSetting.landscapeRight))
+                        Text("横屏（前摄在左）").tag(Int?.some(OrientationSetting.landscapeRight))
+                        Text("横屏（前摄在右）").tag(Int?.some(OrientationSetting.landscapeLeft))
                     }
                     Picker("屏幕规格", selection: $profile.screen) {
                         Text("自动").tag(GameLaunchProfile.Screen.automatic)
