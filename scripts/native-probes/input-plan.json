@@ -404,5 +404,23 @@
         0.31
       ]
     }
+  ],
+  "TempleRun1.6.1.ipa": [
+    {
+      "seconds": 70,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.66
+      ]
+    },
+    {
+      "seconds": 110,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.6
+      ]
+    }
   ]
 }

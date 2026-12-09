@@ -109,6 +109,17 @@ pub unsafe fn draw(
     gl::GetBooleanv(0x0c23, mask.as_mut_ptr());
     eprintln!("[CI-GPU] t={seconds:.2} ctx={context:x} frame={frame} draw={draw} mode={mode:x} count={count} index={index_type:x} program={program} fbo={} viewport={viewport:?} scissor_on={} scissor={scissor:?} color_mask={mask:?} blend_on={} blend_rgb={:x}/{:x} blend_alpha={:x}/{:x} blend_eq={:x}/{:x} depth_on={} depth_func={:x} cull_on={} cull_face={:x}",
         integer(0x8ca6),gl::IsEnabled(0x0c11),gl::IsEnabled(0x0be2),integer(0x80c9),integer(0x80c8),integer(0x80cb),integer(0x80ca),integer(0x8009),integer(0x883d),gl::IsEnabled(0x0b71),integer(0x0b74),gl::IsEnabled(0x0b44),integer(0x0b45));
+    let framebuffer=integer(0x8ca6) as u32;
+    let status=gl::CheckFramebufferStatus(0x8d40);
+    eprintln!("[CI-GPU-FRAMEBUFFER] ctx={context:x} frame={frame} draw={draw} fbo={framebuffer} status={status:x}");
+    if framebuffer!=0 {
+        for attachment in [0x8ce0u32,0x8d00,0x8d20] {
+            let mut kind=0;let mut name=0;
+            gl::GetFramebufferAttachmentParameteriv(0x8d40,attachment,0x8cd0,&mut kind);
+            gl::GetFramebufferAttachmentParameteriv(0x8d40,attachment,0x8cd1,&mut name);
+            eprintln!("[CI-GPU-ATTACHMENT] fbo={framebuffer} slot={attachment:x} kind={kind:x} name={name}");
+        }
+    }
     if program == 0 {
         return;
     }

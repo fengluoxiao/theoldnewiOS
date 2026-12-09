@@ -261,7 +261,9 @@
     "url": "https://archive.org/download/iOSObscura/iOS%206/com.kiloo.subwaysurfers/Subway%20Surf-%28com.kiloo.subwaysurfers%29-1.41.0-%28iOS_6.0%29-1b0db7a3e26077b11974142064cfa63f.ipa",
     "sha256": "dc9ae1c4b5b7a13d701317317fb032e88b2c42633f9ced6a2b00f481c17845fe",
     "aspect": 0.6666666666666666,
-    "observation": 120
+    "observation": 120,
+    "trace_gpu_state": true,
+    "trace_gl_errors": true
   },
   {
     "fixture": "SubwaySurf1.59.1.ipa",
@@ -295,5 +297,18 @@
       "--ios-es2-direct-present",
       "--no-force-composition"
     ]
+  },
+  {
+    "fixture": "TempleRun1.6.1.ipa",
+    "url": "https://archive.org/download/iOSObscura/iOS%204/com.imangi.templerun/Temple%20Run-%28com.imangi.templerun%29-1.6.1-%28iOS_4.3%29-83d4ad590af9e51462794bc534ed2d70.ipa",
+    "sha256": "63fc23d3af67648bb2029b58655efefc9b091767d4d639d429e30e3e8b96668f",
+    "size": 29390043,
+    "bundle": "com.imangi.templerun",
+    "version": "1.6.1",
+    "min_ios": "4.3",
+    "aspect": 0.6666666666666666,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   }
 ]
