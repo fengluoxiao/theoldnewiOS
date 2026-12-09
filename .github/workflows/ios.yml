@@ -52,6 +52,15 @@ jobs:
             build/runtime/build/rust-ios-native
             build/runtime/build/sdl-shared-iphonesimulator
           key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+      - name: Retain the exact compiled host before simulator service operations
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-compiled-host-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            dist/OldNewiOS-simulator.zip
+            dist/build-manifest.json
+          retention-days: 7
+          if-no-files-found: error
       - name: Recover one iOS27 device before application observations
         id: health
         continue-on-error: true

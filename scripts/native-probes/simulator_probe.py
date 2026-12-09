@@ -40,15 +40,30 @@ def remember_host(launch,folder=REPORTS):
     (folder/'host-process.json').write_text(json.dumps({'pid':int(match.group(1))})+'\n')
 
 
-def fresh_launch(device,env):
+def fresh_launch(device,env,documents=None):
     # A simulator launch can return an already running application. Force a
     # real relaunch, especially after a synthetic suite parks before guest entry.
     launch_env=dict(env)
+    token=env.get('SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN',uuid.uuid4().hex)
+    launch_env['SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN']=token
     for name in ['OLDNEWIOS_GLKIT_SELFTEST_ONLY','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY']:
         launch_env['SIMCTL_CHILD_'+name]='0'
     for name in ['OLDNEWIOS_GLKIT_SELFTEST_ONLY','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY']:
         if env.get('SIMCTL_CHILD_'+name)=='1':launch_env['SIMCTL_CHILD_'+name]='1'
-    return call('xcrun','simctl','launch','--terminate-running-process',device,IDENTIFIER,env=launch_env)
+    try:
+        return call('xcrun','simctl','launch','--terminate-running-process',device,IDENTIFIER,env=launch_env)
+    except subprocess.TimeoutExpired:
+        # CoreSimulator can start the app but hang while replying. Accept only
+        # this exact launch token emitted by the actual new native process.
+        if documents is not None:
+            path=documents/'touchhle-host.log'
+            log=path.read_text(errors='replace') if path.exists() else ''
+            match=re.search(r'\[CI-LAUNCH-IDENTITY\] token='+re.escape(token)+r'[^\n]* pid=(\d+)',log)
+            if match:
+                pid=int(match.group(1));os.kill(pid,0)
+                print('Timed-out launch verified by fresh native token and live PID:',token,pid,flush=True)
+                return IDENTIFIER+': '+str(pid)
+        raise
 
 
 def error_text(error,field):
@@ -99,17 +114,6 @@ def instrument():
     if (ROOT/"gpu_instrument.py").exists():
         from gpu_instrument import instrument as instrument_gpu
         instrument_gpu(ROOT, RUNTIME)
-    path=RUNTIME/'src/environment.rs';source=path.read_text()
-    before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;'
-    assert source.count(before)==1
-    path.write_text(source.replace(before,before+'''
-                    if let Ok(token)=std::env::var("OLDNEWIOS_OBSERVATION_TOKEN") {
-                        eprintln!("[CI-LAUNCH-IDENTITY] token={} app={} glkit={} filesystem={}",token,
-                            std::env::var("OLDNEWIOS_PROBE_APP").unwrap_or_default(),
-                            std::env::var("OLDNEWIOS_GLKIT_SELFTEST_ONLY").unwrap_or_default(),
-                            std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").unwrap_or_default());
-                    }
-'''))
     # Observe every dispatch with an RAII frame, isolated by runtime owner and
     # guest coroutine. Dump only the first overflow, without bypassing calls.
     shutil.copy2(ROOT/'dispatch_chain_probe.rs',RUNTIME/'src/oldnewios_ci_dispatch.rs')
@@ -726,6 +730,18 @@ pub(super) fn ci_observe_operation(env:&mut crate::Environment,queue:id,op:id,ph
 }
 '''
     path.write_text(source)
+    path=RUNTIME/'src/environment.rs';source=path.read_text()
+    before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;'
+    assert source.count(before)==1
+    path.write_text(source.replace(before,before+'''
+                    if let Ok(token)=std::env::var("OLDNEWIOS_OBSERVATION_TOKEN") {
+                        eprintln!("[CI-LAUNCH-IDENTITY] token={} app={} glkit={} filesystem={} pid={}",token,
+                            std::env::var("OLDNEWIOS_PROBE_APP").unwrap_or_default(),
+                            std::env::var("OLDNEWIOS_GLKIT_SELFTEST_ONLY").unwrap_or_default(),
+                            std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").unwrap_or_default(),std::process::id());
+                    }
+'''))
+
 
 def profiles_selftest():
     device=prepare_device()
@@ -739,7 +755,7 @@ def profiles_selftest():
     outcomes=[]
     # Inspect the real SwiftUI settings sheet in the iOS27 host.
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROFILE_UI=name)
-    remember_host(fresh_launch(device,env))
+    remember_host(fresh_launch(device,env,documents))
     time.sleep(6)
     call('xcrun','simctl','io',device,'screenshot',str(folder/'game-settings.png'))
     log=(documents/'touchhle-host.log').read_text(errors='replace')
@@ -750,7 +766,7 @@ def profiles_selftest():
     for mode in ['default','local-left','local-right']:
         (documents/'touchhle-host.log').unlink(missing_ok=True)
         env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=name,SIMCTL_CHILD_OLDNEWIOS_PROFILE_SELFTEST=mode)
-        remember_host(fresh_launch(device,env))
+        remember_host(fresh_launch(device,env,documents))
         log=''
         for _ in range(60):
             time.sleep(1)
@@ -807,8 +823,7 @@ def synthetic_selftest(suite):
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if not (RUNTIME/'src'/module).exists():
-        print(suite,'selftest not applicable to this source revision; no test pass claimed.',flush=True)
-        return
+        raise SystemExit(suite+' selftest unavailable in this source revision; no API pass')
     device=prepare_device()
     stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
@@ -837,12 +852,14 @@ def synthetic_selftest(suite):
         for index in range(14):
             (bundle/f'ci-image-{index}@2x~iphone.png').write_bytes(png)
         (bundle/'ci-image-invalid.png').write_bytes(b'not an image')
-    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name)
+    token=uuid.uuid4().hex
+    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
+             SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN=token)
     env['SIMCTL_CHILD_'+variable]='1'
     folder=REPORTS/('synthetic-'+suite);folder.mkdir(exist_ok=True)
     for name in ['touchhle-host.log','touchHLE_log.txt']:
         (documents/name).unlink(missing_ok=True)
-    remember_host(fresh_launch(device,env))
+    remember_host(fresh_launch(device,env,documents))
     log=''
     started=time.monotonic()
     try:
@@ -856,9 +873,11 @@ def synthetic_selftest(suite):
             if path.exists():shutil.copy2(path,folder/name)
         print(log[-16000:],flush=True)
         checks={marker:marker in log for marker in markers}
-        passed=all(checks.values()) and not native_receipt(log,True)['fatal_diagnostic']
+        identity=f'[CI-LAUNCH-IDENTITY] token={token} app={launch_name} glkit={int(suite=="glkit")} filesystem={int(suite=="filesystem")}'
+        fresh=identity in log
+        passed=fresh and all(checks.values()) and not native_receipt(log,True)['fatal_diagnostic']
         (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'suite':suite,'passed':passed,
-            'checks':checks,'seconds':time.monotonic()-started,
+            'checks':checks,'fresh_launch_identity':fresh,'observation_token':token,'seconds':time.monotonic()-started,
             'game_execution':False,'core_commit':compiled_commit()},indent=2)+'\n')
         if not passed:
             raise SystemExit('Synthetic '+suite+' API test failed; game success was not tested')
@@ -1016,7 +1035,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         actions=[{'seconds':t,'start':[0.5,y]} for t,y in [(60,0.94),(420,0.94),(440,0.42),(540,0.94),(550,0.42)]]
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_INPUT']=json.dumps(actions)
     folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
-    launch=fresh_launch(device,env)
+    launch=fresh_launch(device,env,documents)
     remember_host(launch)
     (folder/'launch.txt').write_text(launch+'\n')
     print(filename,launch,flush=True)
