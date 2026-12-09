@@ -16,7 +16,10 @@ fn check(env: &mut Environment, calendar: id, unit: u32, time: f64, start: f64, 
     let actual: f64 = msg![env; result timeIntervalSinceReferenceDate];
     assert_eq!(actual, start);
     assert_eq!(env.mem.read(interval), duration);
-    let passed: bool = msg![env; calendar rangeOfUnit:unit startDate:MutPtr::<id>::null() interval:MutPtr::<f64>::null() forDate:date];
+    let no_date = MutPtr::<id>::null();
+    let no_interval = MutPtr::<f64>::null();
+    let passed: bool =
+        msg![env; calendar rangeOfUnit:unit startDate:no_date interval:no_interval forDate:date];
     assert!(passed, "optional out parameters can both be null");
     env.mem.write(output, id::from_bits(0x1234));
     env.mem.write(interval, -2.0f64);

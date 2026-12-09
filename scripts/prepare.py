@@ -82,6 +82,8 @@ def prepare():
     patch_web_load(destination, replace_once)
     from patch_fs_errors import apply as patch_fs_errors
     patch_fs_errors(destination, replace_once)
+    from patch_random_devices import apply as patch_random_devices
+    patch_random_devices(destination, replace_once)
     from patch_ipa_metadata import apply as patch_ipa_metadata
     patch_ipa_metadata(destination, replace_once)
     from patch_bundle_resources import apply as patch_bundle_resources

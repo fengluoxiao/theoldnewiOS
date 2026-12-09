@@ -737,6 +737,13 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_main_dispatch::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_calendar_range::run(env);'))
+    if (ROOT/'random_devices_probe.rs').exists():
+        shutil.copy2(ROOT/'random_devices_probe.rs',RUNTIME/'src/oldnewios_ci_random_devices.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_random_devices;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_calendar_range::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_random_devices::run(env);'))
     path=RUNTIME/'src/cpu.rs';source=path.read_text()
     before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
     path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
@@ -898,6 +905,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-DISPATCH-MAIN-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_calendar_range.rs').exists():
         markers.append('[CI-CALENDAR-RANGE-TEST]')
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_random_devices.rs').exists():
+        markers.append('[CI-RANDOM-DEVICES-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
