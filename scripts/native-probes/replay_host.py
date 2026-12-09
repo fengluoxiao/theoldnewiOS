@@ -130,7 +130,13 @@ def recover():
     except subprocess.TimeoutExpired as error:
         (health/'screenshot-error.txt').write_text(str(error)+'\n')
         print('Diagnostic screenshot unavailable; actual app execution is still untested.',flush=True)
-    command('ps','-axo','pid,pcpu,pmem,comm',check=False)
+    try:
+        command('ps','-axo','pid,pcpu,pmem,comm',timeout=10,check=False)
+    except (OSError,subprocess.SubprocessError) as error:
+        # Process enumeration is diagnostic only. A slow ps must not turn a
+        # successful CoreSimulator boot into skipped application observations.
+        (health/'process-observation-error.txt').write_text(str(error)+'\n')
+        print('Optional process observation unavailable; continue to application tests:',error,flush=True)
     if process.returncode:raise SystemExit('iOS27 simulator did not boot; no application execution claimed')
 
 
