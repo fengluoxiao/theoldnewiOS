@@ -23,7 +23,7 @@ pub fn read(env: &mut Environment, fd: FileDescriptor, buffer: MutVoidPtr, size:
     let result = ci_asset_read_impl(env, fd, buffer, size);
     if trace {
         let sample_len = (result.max(0) as u32).min(65536);
-        let bytes = env.mem.get_bytes_fallible(buffer.cast(), sample_len).unwrap_or(&[]);
+        let bytes = env.mem.get_bytes_fallible(buffer.cast_const(), sample_len).unwrap_or(&[]);
         let hash = bytes.iter().fold(2166136261u32, |hash, byte| (hash ^ u32::from(*byte)).wrapping_mul(16777619));
         let prefix = &bytes[..bytes.len().min(32)];
         eprintln!("[CI-ASSET-READ] fd={fd} path={name:?} offset={offset:?} requested={size} result={result} sample_len={sample_len} fnv1a={hash:08x} prefix={prefix:02x?}");
