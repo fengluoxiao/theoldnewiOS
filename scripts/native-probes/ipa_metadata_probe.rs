@@ -1,4 +1,4 @@
-//! Native iOS27 file metadata does not allocate or inflate ZIP asset bodies.
+// Native iOS27 file metadata does not allocate or inflate ZIP asset bodies.
 pub(crate) fn ci_check_ipa_metadata() {
     use std::io::{Read, Seek, Write};
     let path =
