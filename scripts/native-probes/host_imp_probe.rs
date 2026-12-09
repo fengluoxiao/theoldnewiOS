@@ -10,6 +10,8 @@ pub const CLASSES: objc::ClassExports = objc_classes! {
 (env, this, _cmd);
 @implementation OldNewiOSHostIMPProbe: NSObject
 + (u32)classValue { 0x77 }
++ (u32)otherClassValue { 0x88 }
++ (id)layerClass { crate::objc::nil }
 - (u32)first { 0x11 }
 - (u32)second { 0x22 }
 - (u32)mix:(u32)a b:(u32)b c:(u32)c d:(u32)d e:(u32)e {
@@ -18,6 +20,8 @@ pub const CLASSES: objc::ClassExports = objc_classes! {
 }
 - (CGPoint)point { CGPoint{x:17.0,y:-9.0} }
 - (CGRect)rectangle { CGRect{origin:CGPoint{x:3.5,y:-2.0},size:CGSize{width:19.0,height:23.0}} }
+@end
+@implementation OldNewiOSHostIMPChildProbe: OldNewiOSHostIMPProbe
 @end
 };
 
@@ -62,6 +66,39 @@ pub fn run(env: &mut Environment) {
     let actual: u32 = GuestFunction::from_addr_with_thumb_bit(class_pointer)
         .call_from_host(env, (class, class_value));
     assert_eq!(actual, 0x77, "class-object convenience lookup");
+    let method = objc::class_getClassMethod(env, class, class_value);
+    let metaclass = objc::ObjC::read_isa(class, &env.mem);
+    assert_eq!(method, objc::class_getInstanceMethod(env, metaclass, class_value));
+    let child = env.objc.get_known_class("OldNewiOSHostIMPChildProbe", &mut env.mem);
+    assert_eq!(method, objc::class_getClassMethod(env, child, class_value), "inherited defining method handle");
+    let other = env.objc.lookup_selector("otherClassValue").unwrap();
+    let other_method = objc::class_getClassMethod(env, class, other);
+    assert_ne!(method, other_method, "two selectors must have distinct Method handles");
+    let saved = objc::method_getImplementation(env, method);
+    let alternate = objc::method_getImplementation(env, other_method);
+    assert_eq!(objc::method_setImplementation(env, method, alternate), saved);
+    let value:u32=msg![env;class classValue];assert_eq!(value,0x88);
+    let value:u32=msg![env;child classValue];assert_eq!(value,0x88);
+    assert_eq!(invoke(env,saved,class,class_value),0x77,"saved class IMP remains callable");
+    objc::method_setImplementation(env,method,saved);
+    assert!(objc::class_getClassMethod(env,crate::objc::nil,class_value).is_null());
+    assert!(objc::class_getClassMethod(env,class,crate::objc::SEL::from_bits(0)).is_null());
+    // A normal interpreted guest IMP, as used by runtime-selected layerClass.
+    let layer_selector=env.objc.lookup_selector("layerClass").unwrap();
+    let layer_method=objc::class_getClassMethod(env,class,layer_selector);
+    let old_layer=objc::method_getImplementation(env,layer_method);
+    let eagl=env.objc.get_known_class("CAEAGLLayer",&mut env.mem);
+    let bits=eagl.to_bits();
+    let code=env.mem.alloc(12).cast::<u32>();
+    env.mem.write(code,0xe3000000u32|((bits&0xf000)<<4)|(bits&0xfff));
+    let high=bits>>16;
+    env.mem.write(code+1,0xe3400000u32|((high&0xf000)<<4)|(high&0xfff));
+    env.mem.write(code+2,0xe12fff1eu32);
+    objc::method_setImplementation(env,layer_method,code.cast_const().cast());
+    let actual:id=msg![env;class layerClass];assert_eq!(actual,eagl);
+    objc::method_setImplementation(env,layer_method,old_layer);
+    env.mem.free(code.cast());
+    eprintln!("[CI-CLASS-METHOD-TEST] native iOS27 stable class Method handles, inherited lookup, live replacement and interpreted guest layerClass IMP passed");
 
     assert_eq!(
         invoke(env, original_a, object, first),
