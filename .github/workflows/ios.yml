@@ -1,6 +1,15 @@
 name: Validate generic number bridging and Cut family rendering on iOS27
 on:
   workflow_dispatch:
+    inputs:
+      build_device:
+        description: Build a new device IPA
+        type: boolean
+        default: true
+      run_native:
+        description: Compile and execute the native iOS27 regressions
+        type: boolean
+        default: true
 permissions:
   contents: read
 defaults:
@@ -8,7 +17,7 @@ defaults:
     shell: bash
 jobs:
   public-native-apps:
-
+    if: ${{ inputs.run_native }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -144,6 +153,7 @@ jobs:
         run: exit 1
 
   device-candidate:
+    if: ${{ inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:

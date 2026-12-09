@@ -52,7 +52,8 @@ pub(crate) fn run(env: &mut Environment) {
         ),
         1
     );
-    assert_eq!(env.mem.read::<f64>(output.cast()), 12.75);
+    let converted_double: f64 = env.mem.read(output.cast());
+    assert_eq!(converted_double, 12.75);
     assert_eq!(
         call(
             env,
@@ -61,7 +62,8 @@ pub(crate) fn run(env: &mut Environment) {
         ),
         0
     );
-    assert_eq!(env.mem.read::<i32>(output.cast()), 12);
+    let converted_integer: i32 = env.mem.read(output.cast());
+    assert_eq!(converted_integer, 12);
     let equal: id = msg_class![env; NSNumber numberWithDouble:(12.75f64)];
     let forward: i32 = msg![env; decimal compare:equal];
     let reverse: i32 = msg![env; equal compare:decimal];
