@@ -619,12 +619,14 @@ def ensure_fixtures(cases):
         assert hashlib.sha256(original.read_bytes()).hexdigest()==record['sha256']
 
 
-def run_case(device, filename, aspect, observation, selection, core_commit):
+def run_case(device, filename, aspect, observation, selection, core_commit,
+             preserve_sandbox=False, report_name=None, actions_override=None):
     stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
     documents=data/'Documents'
     documents.mkdir(exist_ok=True)
     for relative in ['touchHLE_apps','touchHLE_sandbox']:
+        if relative == 'touchHLE_sandbox' and preserve_sandbox:continue
         target=(documents/relative).resolve()
         assert target.is_relative_to(data)
         if target.exists(): shutil.rmtree(target)
@@ -669,10 +671,13 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         env['SIMCTL_CHILD_OLDNEWIOS_CLEANUP_TRACE']='1'
     plans=json.loads((ROOT/'input-plan.json').read_text())
     actions=plans.get(filename, [])
+    if actions_override is not None:actions=actions_override
     if filename=='PvZ.ipa':
         actions=[{'seconds':t,'start':[0.5,y]} for t,y in [(60,0.94),(420,0.94),(440,0.42),(540,0.94),(550,0.42)]]
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_INPUT']=json.dumps(actions)
-    folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
+    label=report_name or Path(filename).stem
+    assert Path(label).name==label and label not in ['.','..']
+    folder=REPORTS/label;folder.mkdir(exist_ok=True)
     launch=call('xcrun','simctl','launch',device,IDENTIFIER,env=env)
     remember_host(launch)
     (folder/'launch.txt').write_text(launch+'\n')
@@ -744,6 +749,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     receipt['visual_evidence_available']=any(attempt['captured'] for attempt in capture_attempts)
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
     receipt.update(app=filename,core_commit=core_commit,
+                   sandbox_preserved=preserve_sandbox,
                    diagnostic_gl_errors=trace_gl,
                    launch_options=launch_options,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
