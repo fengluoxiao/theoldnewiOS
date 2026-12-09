@@ -82,6 +82,11 @@ def run():
                                      env=env,stdout=handle,stderr=subprocess.STDOUT,cwd=ROOT)
             processes.append((index,process))
         progress={index:0 for index,_ in processes}
+        started=time.monotonic()
+        # A blocked simctl subprocess must not consume the whole Actions job
+        # and prevent publication of the screenshots already collected.
+        budget=max(900,max((sum(case[2] for case in group) for group in groups),default=0)+180)
+        timed_out=False
         while any(process.poll() is None for _,process in processes):
             for index,_ in processes:
                 log=(REPORTS/f'lane-{index}'/'worker.log').read_text(errors='replace')
@@ -89,12 +94,33 @@ def run():
                 for line in fresh.splitlines():
                     if line.startswith('Native command:') or 'captured' in line or 'probe failed' in line:
                         print(f'Lane {index}: {line[:1200]}',flush=True)
+            if time.monotonic()-started>budget:
+                timed_out=True
+                print('Native observation workers exceeded the harness wall-time budget; preserve partial evidence.',flush=True)
+                for _,process in processes:
+                    if process.poll() is None:process.terminate()
+                for _,process in processes:
+                    try:process.wait(timeout=15)
+                    except subprocess.TimeoutExpired:process.kill();process.wait()
+                break
             time.sleep(5)
         for index,process in processes:
             codes.append(process.returncode)
             folder=REPORTS/f'lane-{index}'
             results=folder/'results.json'
-            if results.exists():outcomes.extend(json.loads(results.read_text()))
+            observed_results=json.loads(results.read_text()) if results.exists() else []
+            outcomes.extend(observed_results)
+            observed_names={item['app'] for item in observed_results}
+            group=groups[index-1]
+            for case in group:
+                if case[0] in observed_names:continue
+                target=folder/Path(case[0]).stem;target.mkdir(exist_ok=True)
+                missing=dict(app=case[0],execution_receipt_passed=False,
+                             harness_stage='observation worker',harness_timeout=timed_out,
+                             harness_error='Worker ended without an application result; game failure is unestablished',
+                             screenshots_collected=len(list(target.glob('frame-*.png'))))
+                (target/'result.json').write_text(json.dumps(missing,indent=2)+'\n')
+                outcomes.append(missing)
             print(f'Lane {index} exited with {process.returncode}',flush=True)
             print((folder/'worker.log').read_text(errors='replace')[-16000:],flush=True)
         (REPORTS/'results.json').write_text(json.dumps(outcomes,indent=2)+'\n')
