@@ -101,6 +101,21 @@ pub fn run(env: &mut Environment) {
         .unwrap();
     let past: u64 = early.call_from_host(env, (10u64, -20i64));
     assert_eq!(past, 1, "negative delta must not cast to FOREVER");
+    let wall = env
+        .dyld
+        .create_proc_address(&mut env.mem, &mut env.cpu, "_dispatch_walltime")
+        .unwrap();
+    let future: u64 = wall.call_from_host(env, (crate::mem::ConstVoidPtr::null(), 10_000_000i64));
+    let empty = call(env, "_dispatch_semaphore_create", &[0, 0xa5a55a5a]);
+    let started = Instant::now();
+    assert_ne!(wait(env, empty, future), 0);
+    assert!(started.elapsed() >= Duration::from_millis(5));
+    call(env, "_dispatch_release", &[empty]);
+    let past_wall: u64 = early.call_from_host(env, ((-10i64) as u64, -20i64));
+    assert_eq!(
+        past_wall, 1,
+        "expired wall deadline must not become FOREVER"
+    );
     env.cpu.regs_mut().copy_from_slice(&regs);
     env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-DISPATCH-SEMAPHORE-TEST] native iOS27 ARM32 long ABI, real producer ordering, NOW/FOREVER/finite waits, signal accounting and retain/release passed");

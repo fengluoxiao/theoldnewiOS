@@ -26,7 +26,12 @@ fn add_delta(base: u64, delta: i64, wall: bool) -> u64 {
     if result > i128::from(i64::MAX) {
         return DISPATCH_TIME_FOREVER;
     }
-    let result = result.max(1) as u64;
+    // -1 is FOREVER, so an expired wall deadline must use the past-deadline
+    // sentinel 1 rather than wrapping a clamped epoch of 1 into FOREVER.
+    if result <= 1 {
+        return 1;
+    }
+    let result = result as u64;
     if wall {
         result.wrapping_neg()
     } else {
