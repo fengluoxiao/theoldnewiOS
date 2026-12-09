@@ -645,6 +645,11 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
     path=RUNTIME/'src/cpu/interpreter/mod.rs';source=path.read_text()
     before='        self.last_pc = pc;';assert source.count(before)==1
     source=source.replace(before,before+'\n        crate::oldnewios_ci_tree::observe(pc, &self.regs, mem);')
+    if (ROOT/'instruction_state_probe.rs').exists():
+        shutil.copy2(ROOT/'instruction_state_probe.rs',RUNTIME/'src/oldnewios_ci_instruction.rs')
+        library=RUNTIME/'src/lib.rs'
+        library.write_text(library.read_text()+'\nmod oldnewios_ci_instruction;\n')
+        source=source.replace(before,before+'\n        crate::oldnewios_ci_instruction::observe(pc, &self.regs, mem);')
     before='        #[cfg(debug_assertions)]\n        {\n            self.trace[self.trace_pos] = (pc, insn);';assert source.count(before)==1
     source=source.replace(before,before.replace('        #[cfg(debug_assertions)]\n',''))
     path.write_text(source)
@@ -969,6 +974,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     if record.get('trace_gpu_state',False):
         env['SIMCTL_CHILD_OLDNEWIOS_GPU_STATE_TRACE']='1'
+    if record.get('observe_guest_pcs'):
+        env['SIMCTL_CHILD_OLDNEWIOS_OBSERVE_PCS']=','.join(record['observe_guest_pcs'])
     # Actual application runs do not warm up classes, queues or thread storage
     # with synthetic API checks before guest initialization.
     if filename=='Fruit Ninja.ipa':

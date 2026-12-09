@@ -3,7 +3,7 @@
 use super::{gles2_raw as gl, GLES};
 use crate::mem::{ConstVoidPtr, Mem};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{LazyLock, Mutex},
     time::Instant,
 };
@@ -14,6 +14,8 @@ struct State {
     frames: HashMap<u32, (u32, u32)>,
     programs: HashSet<(u32, u32)>,
     buffers: HashMap<(u32, u32), Vec<u8>>,
+    buffer_valid: HashMap<(u32,u32),Vec<bool>>,
+    buffer_order: VecDeque<(u32,u32)>,
     start: Option<Instant>,
     snapshots: u32,
 }
@@ -87,21 +89,33 @@ pub unsafe fn upload(
         return;
     }
     let mut state = STATE.lock().unwrap();
-    if state.buffers.len() >= 256 && !state.buffers.contains_key(&(context, buffer)) {
-        return;
+    let key=(context,buffer);
+    if let Some(index)=state.buffer_order.iter().position(|&entry|entry==key) {
+        state.buffer_order.remove(index);
+    } else if state.buffers.len()>=256 {
+        if let Some(old)=state.buffer_order.pop_front() {
+            state.buffers.remove(&old);state.buffer_valid.remove(&old);
+        }
     }
-    let bytes = state.buffers.entry((context, buffer)).or_default();
+    state.buffer_order.push_back(key);
+    let bytes = state.buffers.entry(key).or_default();
     if replace {
         bytes.clear();
         bytes.resize((size as usize).min(4096), 0);
     }
+    let tracked_length=bytes.len();
     let offset = offset as usize;
-    if data.is_null() || offset >= bytes.len() {
-        return;
+    let input=if !data.is_null() && offset<tracked_length {
+        let length=(size as usize).min(tracked_length-offset);
+        mem.get_bytes_fallible(data.cast(),length as u32)
+    } else {None};
+    if let Some(input)=input {
+        bytes[offset..offset+input.len()].copy_from_slice(input);
     }
-    let length = (size as usize).min(bytes.len() - offset);
-    if let Some(input) = mem.get_bytes_fallible(data.cast(), length as u32) {
-        bytes[offset..offset + length].copy_from_slice(input);
+    let valid=state.buffer_valid.entry(key).or_default();
+    if replace {valid.clear();valid.resize(tracked_length,false);}
+    if let Some(input)=input {
+        valid[offset..offset+input.len()].fill(true);
     }
 }
 pub unsafe fn draw(
@@ -192,12 +206,15 @@ pub unsafe fn draw(
         let bytes = if values[4] != 0 {
             let state = STATE.lock().unwrap();
             let offset = pointer as usize;
-            state
+            let known=state.buffer_valid.get(&(context,values[4] as u32))
+                .and_then(|mask|mask.get(offset..(offset+64).min(mask.len())))
+                .is_some_and(|mask|!mask.is_empty() && mask.iter().all(|known|*known));
+            if known {state
                 .buffers
                 .get(&(context, values[4] as u32))
                 .and_then(|b| b.get(offset..(offset + 64).min(b.len())))
                 .unwrap_or(&[])
-                .to_vec()
+                .to_vec()} else {Vec::new()}
         } else if mem.is_host_ptr_in_guest_mem(pointer) {
             let guest = mem.host_ptr_to_guest_ptr(pointer).cast::<u8>();
             mem.get_bytes_fallible(guest.cast(), 64).unwrap_or(&[]).to_vec()

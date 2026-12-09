@@ -272,7 +272,15 @@
     "sha256": "788625e10ed620416070c76fa379d801cf4c851b9082ea34fd66a710fa02cb9d",
     "aspect": 0.6666666666666666,
     "observation": 120,
-    "trace_gpu_state": true
+    "trace_gpu_state": true,
+    "observe_guest_pcs": [
+      "00a3a77a",
+      "00a3a7b0",
+      "00b4085a",
+      "00b6c4a4",
+      "00b4073c",
+      "00a3a1fa"
+    ]
   },
   {
     "fixture": "DoodleJump3.11.2-alt.ipa",
