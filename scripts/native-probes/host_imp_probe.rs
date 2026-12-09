@@ -50,9 +50,17 @@ pub fn run(env:&mut Environment) {
     let actual:u32=GuestFunction::from_addr_with_thumb_bit(pointer.to_bits())
         .call_from_host(env,(object,mix,2u32,3u32,5u32,7u32,11u32));
     assert_eq!(actual,206,"IMP register and stack arguments");
+    eprintln!("[CI-HOST-IMP-CALLS] native direct calls, immutable snapshots, method exchange and stack arguments passed");
     let rectangle=env.objc.lookup_selector("rectangle").unwrap();
     let pointer=objc::class_getMethodImplementation_stret(env,class,rectangle);
-    let actual:CGRect=GuestFunction::from_addr_with_thumb_bit(pointer.to_bits()).call_from_host(env,(object,rectangle));
+    // A normal ARM32 caller passes the struct destination in r0 before self
+    // and _cmd. Spell that ABI explicitly: the host-to-guest test convenience
+    // adapter does not implement large Rust return values and asserts before
+    // entering guest code. Keep the actual bridge's struct-return assertion.
+    let output=env.mem.alloc(crate::mem::guest_size_of::<CGRect>()).cast::<CGRect>();
+    let _:()=GuestFunction::from_addr_with_thumb_bit(pointer.to_bits()).call_from_host(env,(output,object,rectangle));
+    let actual:CGRect=env.mem.read(output);
+    env.mem.free(output.cast());
     assert_eq!((actual.origin.x,actual.origin.y,actual.size.width,actual.size.height),(3.5,-2.0,19.0,23.0),"IMP struct return");
     release(env,object);env.cpu.regs_mut().copy_from_slice(&registers);env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-HOST-IMP-TEST] native iOS27 direct calls, stable saved implementations, replacement, exchange, stack arguments and struct returns passed");
