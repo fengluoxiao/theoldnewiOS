@@ -273,14 +273,14 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
-      - name: Capture Talking Tom first after the generic dispatch fix
+      - name: Capture Angry Birds popup layout first after shared UIImage fixes
         if: steps.health.outcome == 'success' && !inputs.probe_api_only
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["TalkingTom2.7.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
         run: python3 -u simulator_probe.py run
       - name: Publish the first app captures immediately
         if: ${{ always() && steps.build.outcome == 'success' }}
@@ -290,14 +290,14 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Continue six public fixtures on the same prepared native device
+      - name: Check three earlier Angry Birds versions and the remaining apps
         if: steps.health.outcome == 'success' && !inputs.probe_api_only && !inputs.probe_dispatch_only
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]'
         run: python3 -u simulator_probe.py run
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}

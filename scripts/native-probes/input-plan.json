@@ -74,5 +74,83 @@
         0.08
       ]
     }
+  ],
+  "AngryBirds1.2.0.ipa": [
+    {
+      "seconds": 30,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.55
+      ]
+    },
+    {
+      "seconds": 45,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    },
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.38
+      ]
+    }
+  ],
+  "AngryBirds1.4.0.ipa": [
+    {
+      "seconds": 30,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.55
+      ]
+    },
+    {
+      "seconds": 45,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    },
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.38
+      ]
+    }
+  ],
+  "AngryBirds1.5.3.ipa": [
+    {
+      "seconds": 30,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.55
+      ]
+    },
+    {
+      "seconds": 45,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    },
+    {
+      "seconds": 60,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.38
+      ]
+    }
   ]
 }

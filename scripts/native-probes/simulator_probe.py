@@ -298,8 +298,10 @@ fn record(tag: &'static str, elapsed: u128) {
         shutil.copy2(ROOT/'bundle_resource_probe.rs',RUNTIME/'src/oldnewios_ci_bundle.rs')
         shutil.copy2(ROOT/'sqlite_capability_probe.rs',RUNTIME/'src/oldnewios_ci_sqlite.rs')
         shutil.copy2(ROOT/'host_imp_probe.rs',RUNTIME/'src/oldnewios_ci_imp.rs')
+        shutil.copy2(ROOT/'image_probe.rs',RUNTIME/'src/oldnewios_ci_image.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\nmod oldnewios_ci_bundle;\nmod oldnewios_ci_sqlite;\n')
         path.write_text(path.read_text()+'\nmod oldnewios_ci_imp;\n')
+        path.write_text(path.read_text()+'\nmod oldnewios_ci_image;\n')
         path=RUNTIME/'src/frameworks/foundation.rs';source=path.read_text()
         before='    class_exports: &[';assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_imp::CLASSES,'))
@@ -322,6 +324,7 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
                         crate::oldnewios_ci_imp::run(env);
                         crate::oldnewios_ci_bundle::run(env);
                         crate::oldnewios_ci_sqlite::run(env);
+                        crate::oldnewios_ci_image::run(env);
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
                     }
 '''))
@@ -530,7 +533,8 @@ def synthetic_selftest(suite):
             '[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed',
             '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed',
             '[CI-SQLITE-CAPABILITY-TEST] native iOS27 initialization, compile options and thread mode agree with actual SQL engine queries',
-            '[CI-SQLITE-PARAMETER-TEST] native iOS27 sparse, repeated, named and anonymous parameters; stable guest names; SQL bindings verified']),
+            '[CI-SQLITE-PARAMETER-TEST] native iOS27 sparse, repeated, named and anonymous parameters; stable guest names; SQL bindings verified',
+            '[CI-IMAGE-TEST] native iOS27 suffix lookup, scale, point sizes, orientation metadata, cap scale, nil failures and cache lifetime passed']),
     }
     module,variable,markers=settings[suite]
     if not (RUNTIME/'src'/module).exists():
@@ -551,6 +555,19 @@ def synthetic_selftest(suite):
     # The CI-only branch returns before any guest static initializer or entry.
     from materialize_fixture import install
     launch_name=install(ROOT,'FruitNinjaFree2.3.2.ipa',apps)
+    if suite == 'filesystem':
+        # Only this synthetic bundle gets generated resource fixtures. No
+        # original IPA or normal game installation is changed.
+        import struct, zlib
+        def chunk(kind, data):
+            return struct.pack('>I', len(data))+kind+data+struct.pack('>I', zlib.crc32(kind+data))
+        png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',6,4,8,6,0,0,0))
+        png+=chunk(b'IDAT',zlib.compress((b'\0'+bytes([128,64,255,255])*6)*4))+chunk(b'IEND',b'')
+        bundle=apps/launch_name
+        assert bundle.is_dir(), 'synthetic fixture installation did not produce a bundle'
+        for index in range(14):
+            (bundle/f'ci-image-{index}@2x~iphone.png').write_bytes(png)
+        (bundle/'ci-image-invalid.png').write_bytes(b'not an image')
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name)
     env['SIMCTL_CHILD_'+variable]='1'
     folder=REPORTS/('synthetic-'+suite);folder.mkdir(exist_ok=True)

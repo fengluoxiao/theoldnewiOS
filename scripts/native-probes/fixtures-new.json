@@ -23,5 +23,20 @@
     "fixture": "TalkingTom2.7.ipa",
     "sha256": "314d2ee23fda8a98f9ec5a6439c7f67ce832277350d7c418c972defaaf871ea8",
     "aspect": 0.6666666666666666
+  },
+  {
+    "fixture": "AngryBirds1.2.0.ipa",
+    "sha256": "b56f28f22a7cafa41f933e148707d1f2195aa0ecf2dd42e002ac191140761d85",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds1.4.0.ipa",
+    "sha256": "4152fc868d60d49b0ce1f010d24693f190f328165fb34b9d9f48928f07778b17",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds1.5.3.ipa",
+    "sha256": "14491d45d3d5579b7fb9a00b349016a7954adf69ade8d508190f17113c37dd26",
+    "aspect": 1.5
   }
 ]
