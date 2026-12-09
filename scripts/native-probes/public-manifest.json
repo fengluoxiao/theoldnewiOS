@@ -331,7 +331,8 @@
     "aspect": 1.3333333333333333,
     "observation": 180,
     "trace_gl_errors": true,
-    "trace_gpu_state": true
+    "trace_gpu_state": true,
+    "install_original_ipa": true
   },
   {
     "fixture": "CutTheRopeTimeTravelHD1.5.0.ipa",
@@ -341,6 +342,7 @@
     "aspect": 1.3333333333333333,
     "observation": 180,
     "trace_gl_errors": true,
-    "trace_gpu_state": true
+    "trace_gpu_state": true,
+    "install_original_ipa": true
   }
 ]
