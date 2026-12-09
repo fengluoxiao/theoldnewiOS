@@ -1,4 +1,4 @@
-name: Verify EAGL display dispatch and continue native game regressions on iOS27
+name: Check shared dispatch synchronization and package iOS27 candidate
 on:
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "TempleRun1.6.1.ipa"]'
+      OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "TempleRun1.6.1.ipa", "BadPiggies1.6.0.ipa"]'
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
       OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
       OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
@@ -85,7 +85,7 @@ jobs:
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
           xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
           codesign --force --sign - native-alert-driver.dylib
-      - name: Observe Fruit Ninja first after the layer display fix
+      - name: Observe original new Fruit Ninja beyond loading and popup input
         id: temple1
         if: steps.health.outcome == 'success'
         continue-on-error: true
@@ -104,14 +104,14 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Observe both Temple games and both Subway versions
+      - name: Observe Bad Piggies, both Temple games and both Subway versions
         id: initial
         if: steps.health.outcome == 'success'
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["TempleRun1.6.1.ipa", "TempleRun2.1.15.1.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
@@ -133,3 +133,93 @@ jobs:
       - name: Fail if any native API or app probe failed
         if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.temple1.outcome == 'failure') }}
         run: exit 1
+
+  device-candidate:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - name: Check native service sources with both iOS 27 SDKs
+        run: python3 scripts/check_native_services.py
+      - name: Fetch pinned guest C++ library for iterator checks
+        run: git submodule update --init --depth 1 engine
+      - name: Test independent game profile persistence and launch cleanup
+        run: |
+          swiftc ios/Sources/GameSettings.swift tests/ios-profile-tests.swift -o "$RUNNER_TEMP/profile-tests"
+          "$RUNNER_TEMP/profile-tests"
+      - name: Test the production ARM32 interpreter and HLE adapter
+        run: cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked
+      - name: Test guest filesystem glob semantics
+        run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
+      - name: Test guest inline and pthread thread-specific storage
+        run: cargo +stable test --manifest-path tests/thread-storage-harness/Cargo.toml --locked
+      - name: Test separate guest coroutine recursion limits
+        run: cargo +stable test --manifest-path tests/dispatch-depth-harness/Cargo.toml --locked
+      - name: Test ARM32 Blocks stack promotion, captures and byref lifetime
+        run: cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
+      - name: Test ARC return ownership and zero-argument autorelease pools
+        run: cargo +stable test --manifest-path tests/arc-harness/Cargo.toml --locked
+      - name: Test Mach exception port registration and bounded output groups
+        run: cargo +stable test --manifest-path tests/mach-exception-harness/Cargo.toml --locked
+      - name: Test guest filesystem errors and stale cache entries
+        run: cargo +stable test --manifest-path tests/fs-error-harness/Cargo.toml --locked
+      - name: Test legacy Objective-C type layout and invocation words
+        run: cargo +stable test --manifest-path tests/objc-encoding-harness/Cargo.toml --locked
+      - name: Test AudioQueue sample accounting and discontinuities
+        run: cargo +stable test --manifest-path tests/audio-clock-harness/Cargo.toml --locked
+      - name: Test AudioFile packet capacities and guest-memory boundaries
+        run: cargo +stable test --manifest-path tests/audio-packet-harness/Cargo.toml --locked
+      - name: Test system ICU regex semantics
+        run: cargo +stable test --manifest-path tests/native-icu-harness/Cargo.toml --locked
+      - name: Check interpreter-only source configuration
+        run: python3 scripts/check_nojit.py
+      - name: Test toolchain detection and error propagation
+        run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
+      - name: Check out pinned runtime and native dependencies
+        run: |
+          git submodule update --init --depth 1 engine
+          git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
+      - name: Confirm Xcode 27
+        run: |
+          bash scripts/xcode-version.sh
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Install build tools
+        run: |
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios
+      - name: Test the native ImageIO bridge
+        run: cargo +stable test --manifest-path tests/apple-image-harness/Cargo.toml --locked
+      - name: Test native CoreFoundation charset tables and ARM32 bounds
+        run: cargo +stable test --manifest-path tests/apple-encoding-harness/Cargo.toml --locked
+      - name: Test native CoreMedia rational time and range operations
+        run: cargo +stable test --manifest-path tests/apple-time-harness/Cargo.toml --locked
+      - name: Build and validate unsigned IPA
+        run: |
+          set -euo pipefail
+          bash scripts/build-ios.sh iphoneos 2>&1 | tee build-iphoneos.log
+          test -s dist/OldNewiOS-unsigned.ipa
+          test -s dist/OldNewiOS-unsigned.ipa.sha256
+      - name: Upload IPA and build manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldNewiOS-iOS27-${{ github.run_number }}-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldNewiOS-build-logs-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            build-*.log
+            build/runtime/Cargo.lock
+          if-no-files-found: ignore
+          retention-days: 14

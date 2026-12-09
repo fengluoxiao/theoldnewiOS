@@ -448,5 +448,46 @@
       ],
       "duration": 0.35
     }
+  ],
+  "FruitNinjaFree2.3.2.ipa": [
+    {
+      "seconds": 180,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.86
+      ]
+    },
+    {
+      "seconds": 230,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.86
+      ]
+    },
+    {
+      "seconds": 265,
+      "kind": "swipe",
+      "start": [
+        0.38,
+        0.83
+      ],
+      "end": [
+        0.7,
+        0.4
+      ],
+      "duration": 0.4
+    }
+  ],
+  "SubwaySurf1.41.0.ipa": [
+    {
+      "seconds": 125,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.7
+      ]
+    }
   ]
 }

@@ -679,6 +679,13 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
     before='        #[cfg(debug_assertions)]\n        {\n            self.trace[self.trace_pos] = (pc, insn);';assert source.count(before)==1
     source=source.replace(before,before.replace('        #[cfg(debug_assertions)]\n',''))
     path.write_text(source)
+    if (RUNTIME/'src/libc/dispatch/oldnewios_semaphore.rs').exists():
+        shutil.copy2(ROOT/'dispatch_semaphore_probe.rs',RUNTIME/'src/oldnewios_ci_semaphore.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_semaphore;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_bitmap::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_semaphore::run(env);'))
     path=RUNTIME/'src/cpu.rs';source=path.read_text()
     before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
     path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
@@ -824,6 +831,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
         markers.append('[CI-PTHREAD-ATTR-TEST]')
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_semaphore.rs').exists():
+        markers.append('[CI-DISPATCH-SEMAPHORE-TEST]')
     if not (RUNTIME/'src'/module).exists():
         raise SystemExit(suite+' selftest unavailable in this source revision; no API pass')
     device=prepare_device()

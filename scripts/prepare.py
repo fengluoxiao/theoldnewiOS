@@ -104,6 +104,8 @@ def prepare():
     patch_present_resolution(destination, replace_once)
     from patch_thread_storage import apply as patch_thread_storage
     patch_thread_storage(destination, replace_once)
+    from patch_dispatch_semaphores import apply as patch_dispatch_semaphores
+    patch_dispatch_semaphores(destination, replace_once)
     from patch_pthread_attributes import apply as patch_pthread_attributes
     patch_pthread_attributes(destination, replace_once)
     from patch_native_services import apply as patch_native_services

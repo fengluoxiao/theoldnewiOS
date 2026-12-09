@@ -27,7 +27,9 @@
     "sha256": "f440251eab8380d35819424b35fcfdc39c7e629a142131d03ea2764d0caa1658",
     "md5": "bd1348abec6f61aa42b6586507b60d50",
     "aspect": 0.6666666666666666,
-    "observation": 90
+    "observation": 180,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   },
   {
     "fixture": "FruitNinjaFree2.3.2.ipa",
@@ -36,7 +38,7 @@
     "sha256": "c664093b82c82491497040938a8164034063299e569f1de6e0beabf81fd45ca3",
     "md5": "036f211e2758e436980cc634eeec1b3d",
     "aspect": 1.5,
-    "observation": 240,
+    "observation": 330,
     "trace_gl_errors": true,
     "trace_audio_route": true,
     "trace_gpu_state": true
@@ -262,7 +264,7 @@
     "url": "https://archive.org/download/iOSObscura/iOS%206/com.kiloo.subwaysurfers/Subway%20Surf-%28com.kiloo.subwaysurfers%29-1.41.0-%28iOS_6.0%29-1b0db7a3e26077b11974142064cfa63f.ipa",
     "sha256": "dc9ae1c4b5b7a13d701317317fb032e88b2c42633f9ced6a2b00f481c17845fe",
     "aspect": 0.6666666666666666,
-    "observation": 120,
+    "observation": 180,
     "trace_gpu_state": true,
     "trace_gl_errors": true
   },
