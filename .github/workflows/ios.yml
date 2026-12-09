@@ -10,6 +10,10 @@ on:
         description: Compile and execute the native iOS27 regressions
         type: boolean
         default: true
+      probe_api_only:
+        description: Validate native APIs while the separate full game batch continues
+        type: boolean
+        default: false
 permissions:
   contents: read
 defaults:
@@ -95,6 +99,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Build native input driver for the real score-upload alert
+        if: ${{ !inputs.probe_api_only }}
         id: alertdriver
         timeout-minutes: 3
         continue-on-error: true
@@ -104,7 +109,7 @@ jobs:
           codesign --force --sign - native-alert-driver.dylib
       - name: Observe newer Unity display connection with real Foundation maps
         id: temple1
-        if: steps.health.outcome == 'success'
+        if: ${{ steps.health.outcome == 'success' && !inputs.probe_api_only }}
         continue-on-error: true
         working-directory: build/native-probes
         env:
@@ -123,7 +128,7 @@ jobs:
           if-no-files-found: warn
       - name: Observe Cut age confirmation and gameplay with other Unity and native engine regressions
         id: initial
-        if: steps.health.outcome == 'success'
+        if: ${{ steps.health.outcome == 'success' && !inputs.probe_api_only }}
         continue-on-error: true
         working-directory: build/native-probes
         env:
