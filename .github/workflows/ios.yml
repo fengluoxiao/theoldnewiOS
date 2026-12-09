@@ -77,6 +77,14 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
+      - name: Publish native API receipts before lengthy game observations
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-api-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/native-probes/simulator-reports/
+          retention-days: 7
+          if-no-files-found: error
       - name: Build native input driver for the real score-upload alert
         id: alertdriver
         timeout-minutes: 3
@@ -112,6 +120,7 @@ jobs:
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
           OLDNEWIOS_PROBE_CASES: '["CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa", "CutTheRopeHolidayGift.ipa", "CutTheRope2.0.ipa", "CutTheRope2.3.ipa", "CutTheRopeFreeHD2.4.4.ipa", "CutTheRopeFree2.7.1.ipa", "CutTheRopeExperimentsHD1.7.3.ipa", "CutTheRopeExperimentsHD1.7.6.ipa"]'
+          SIMCTL_CHILD_TOUCHHLE_TRACE_POTATOGOLD_RENDER: '1'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"

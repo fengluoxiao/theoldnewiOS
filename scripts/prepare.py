@@ -62,6 +62,8 @@ def prepare():
     patch_scalar_math(destination, replace_once)
     from patch_number_bridge import apply as patch_number_bridge
     patch_number_bridge(destination, replace_once)
+    from patch_dispatch_queue_context import apply as patch_dispatch_queue_context
+    patch_dispatch_queue_context(destination, replace_once)
     from patch_invocation import apply as patch_invocation
     patch_invocation(destination, replace_once)
     from patch_audio_timeline import apply as patch_audio_timeline
