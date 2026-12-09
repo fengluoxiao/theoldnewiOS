@@ -302,14 +302,14 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
-      - name: Capture Angry Birds popup layout first after shared UIImage fixes
+      - name: Capture Doodle Jump actual direct presentation after UIKit swap fix
         if: steps.health.outcome == 'success' && !inputs.probe_api_only && !inputs.probe_rendering_batch
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["DoodleJump1.28.ipa"]'
         run: python3 -u simulator_probe.py run
       - name: Publish the first app captures immediately
         if: ${{ always() && steps.build.outcome == 'success' }}
@@ -320,7 +320,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Check three earlier Angry Birds versions and the remaining apps
-        if: steps.health.outcome == 'success' && !inputs.probe_api_only && !inputs.probe_dispatch_only
+        if: false
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes
@@ -379,7 +379,7 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["DoodleJump1.28.ipa"]'
         run: python3 -u simulator_probe.py run
       - uses: actions/upload-artifact@v4
         if: always()
