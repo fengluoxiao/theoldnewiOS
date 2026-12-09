@@ -37,14 +37,19 @@ def fetch(run_id):
     assert run_id.isdigit()
     run=api('/actions/runs/'+run_id)
     artifacts=api('/actions/runs/'+run_id+'/artifacts')['artifacts']
-    name=f"native-public-apps-{run['run_number']}-{run['run_attempt']}"
-    artifact=next(item for item in artifacts if item['name']==name)
+    names=[f"native-public-apps-{run['run_number']}-{run['run_attempt']}",
+           f"native-compiled-host-{run['run_number']}-{run['run_attempt']}"]
+    artifact=next(item for name in names for item in artifacts if item['name']==name)
     archive=api('/actions/artifacts/'+str(artifact['id'])+'/zip',raw=True)
     assert 'sha256:'+hashlib.sha256(archive).hexdigest()==artifact['digest']
     with zipfile.ZipFile(io.BytesIO(archive)) as outer:
         assert outer.testzip() is None
-        manifest=json.loads(outer.read('dist/build-manifest.json'))
-        host=outer.read('dist/OldNewiOS-simulator.zip')
+        def member(basename):
+            matches=[name for name in outer.namelist() if name==basename or name=='dist/'+basename]
+            assert len(matches)==1, (basename,matches)
+            return outer.read(matches[0])
+        manifest=json.loads(member('build-manifest.json'))
+        host=member('OldNewiOS-simulator.zip')
     source=manifest['commit']
     assert source==run['head_sha'] and len(source)==40
     assert manifest['sdk']=='iphonesimulator' and str(manifest['sdk_version']).startswith('27.')

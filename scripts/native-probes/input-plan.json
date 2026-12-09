@@ -478,6 +478,71 @@
         0.4
       ],
       "duration": 0.4
+    },
+    {
+      "seconds": 345,
+      "kind": "swipe",
+      "start": [
+        0.25,
+        0.7
+      ],
+      "end": [
+        0.52,
+        0.4
+      ],
+      "duration": 0.4
+    },
+    {
+      "seconds": 405,
+      "kind": "swipe",
+      "start": [
+        0.25,
+        0.7
+      ],
+      "end": [
+        0.52,
+        0.4
+      ],
+      "duration": 0.4
+    },
+    {
+      "seconds": 465,
+      "kind": "swipe",
+      "start": [
+        0.2,
+        0.75
+      ],
+      "end": [
+        0.8,
+        0.35
+      ],
+      "duration": 0.4
+    },
+    {
+      "seconds": 495,
+      "kind": "swipe",
+      "start": [
+        0.8,
+        0.75
+      ],
+      "end": [
+        0.2,
+        0.35
+      ],
+      "duration": 0.4
+    },
+    {
+      "seconds": 525,
+      "kind": "swipe",
+      "start": [
+        0.25,
+        0.75
+      ],
+      "end": [
+        0.75,
+        0.35
+      ],
+      "duration": 0.4
     }
   ],
   "SubwaySurf1.41.0.ipa": [
