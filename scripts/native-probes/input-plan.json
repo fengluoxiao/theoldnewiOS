@@ -317,55 +317,91 @@
   ],
   "DoodleJump1.28.ipa": [
     {
-      "seconds": 60,
+      "seconds": 70,
       "kind": "click",
       "start": [
-        0.5,
-        0.16
-      ]
-    },
-    {
-      "seconds": 100,
-      "kind": "click",
-      "start": [
-        0.5,
-        0.16
+        0.33,
+        0.31
       ]
     }
   ],
   "DoodleJump2.9.ipa": [
     {
-      "seconds": 60,
+      "seconds": 70,
       "kind": "click",
       "start": [
-        0.5,
-        0.16
-      ]
-    },
-    {
-      "seconds": 100,
-      "kind": "click",
-      "start": [
-        0.5,
-        0.16
+        0.33,
+        0.31
       ]
     }
   ],
   "DoodleJump3.8.ipa": [
     {
-      "seconds": 60,
+      "seconds": 70,
       "kind": "click",
       "start": [
-        0.5,
-        0.16
+        0.33,
+        0.31
       ]
-    },
+    }
+  ],
+  "DoodleJump1.23.ipa": [
     {
-      "seconds": 100,
+      "seconds": 70,
       "kind": "click",
       "start": [
-        0.5,
-        0.16
+        0.33,
+        0.31
+      ]
+    }
+  ],
+  "DoodleJump3.14.3.ipa": [
+    {
+      "seconds": 70,
+      "kind": "click",
+      "start": [
+        0.33,
+        0.31
+      ]
+    }
+  ],
+  "DoodleJumpFree2.0.1.ipa": [
+    {
+      "seconds": 70,
+      "kind": "click",
+      "start": [
+        0.33,
+        0.31
+      ]
+    }
+  ],
+  "DoodleJumpFree2.4.ipa": [
+    {
+      "seconds": 70,
+      "kind": "click",
+      "start": [
+        0.33,
+        0.31
+      ]
+    }
+  ],
+  "DoodleJump3.11.2-alt.ipa": [
+    {
+      "seconds": 70,
+      "kind": "click",
+      "start": [
+        0.33,
+        0.31
+      ]
+    }
+  ],
+  "DoodleJump3.15.2.ipa": [
+    {
+      "seconds": 70,
+      "kind": "click",
+      "start": [
+        0.33,
+        0.31
       ]
     }
   ]
