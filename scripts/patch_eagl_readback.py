@@ -80,4 +80,21 @@ unsafe fn read_renderbuffer(gles: &mut dyn GLES, pixel_buffer: Vec<u8>) -> Optio
             gles.PixelStorei(gles2::UNPACK_ALIGNMENT, old_unpack);
 ''')
     source = source[:start] + fragment + source[end:]
+    start = source.index('unsafe fn present_renderbuffer(env:')
+    fragment = source[start:]
+    before = '    if gles.is_es2() {'
+    assert fragment.count(before) == 1
+    fragment = fragment.replace(before, '''    let present_bindings = oldnewios_readback::PresentBindings::capture(gles);
+''' + before)
+    before = '''        env.window.as_ref().unwrap().swap_window();
+        return;'''
+    assert fragment.count(before) == 1
+    fragment = fragment.replace(before, '''        env.window.as_ref().unwrap().swap_window();
+        let mut gles_boxed = gles_ctx.make_current(env.window.as_mut().unwrap());
+        present_bindings.restore(gles_boxed.as_mut());
+        return;''')
+    before = '    gles.BindFramebufferOES(gles11::FRAMEBUFFER_OES, old_framebuffer);'
+    assert fragment.count(before) == 1
+    fragment = fragment.replace(before, before + '\n    present_bindings.restore(gles);')
+    source = source[:start] + fragment
     path.write_text(source, encoding='utf-8', newline='\n')

@@ -395,6 +395,7 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(path.read_text()+'\n'+(ROOT/'readback_probe.rs').read_text())
         path=RUNTIME/'src/frameworks/opengles.rs'
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_readback(env: &mut crate::Environment) { eagl::ci_verify_readback(env); }\n')
+        path.write_text(path.read_text()+'\npub(crate) fn ci_verify_present_swap(env: &mut crate::Environment) { eagl::ci_verify_present_swap(env); }\n')
         shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_glkit;\n')
         path=RUNTIME/'src/frameworks/gl_kit.rs';source=path.read_text()
@@ -613,6 +614,7 @@ def synthetic_selftest(suite):
             '[CI-READBACK-TEST] native iOS27 selected renderbuffer, odd-width packing, state restoration and incomplete-target rejection passed',
             '[CI-READBACK-SPLIT-TEST] native iOS27 distinct read/draw framebuffers preserve both bindings and read the requested renderbuffer passed',
             '[CI-ES2-PRESENT-STATE-TEST] native iOS27 actual shader-present pixels, distinct read/draw bindings and odd-width pack/unpack8 preservation passed',
+            '[CI-PRESENT-SWAP-TEST] native iOS27 ES1 and ES2 three actual UIKit swaps preserve selected renderbuffer, draw/read framebuffers and guest pixels passed',
             '[CI-EAGL-FORMAT-TEST] native iOS27 RGB565 and RGBA8 component widths, pixels and matching MSAA resolve passed']),
         'filesystem': ('oldnewios_ci_bundle.rs','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY',[
             '[CI-HOST-IMP-TEST] native iOS27 direct calls, stable saved implementations, replacement, exchange, stack arguments and struct returns passed',

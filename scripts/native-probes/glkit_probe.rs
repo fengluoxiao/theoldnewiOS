@@ -71,6 +71,7 @@ pub fn run(env:&mut Environment) {
     assert_eq!((width,height),(96,32));verify_pixel(env);
     ()=msg![env;view deleteDrawable];()=msg![env;view display];verify_pixel(env);
     crate::frameworks::opengles::ci_verify_readback(env);
+    crate::frameworks::opengles::ci_verify_present_swap(env);
     // Verify the real format, component widths and pixels, with and without
     // MSAA. A clear-only RGBA8 test cannot detect a forced-format mismatch.
     for (format,internal) in [(1i32,0x8d62),(0,0x8058)] {

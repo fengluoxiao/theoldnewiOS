@@ -168,3 +168,77 @@ pub(crate) fn ci_verify_readback(env: &mut Environment) {
     eprintln!("[CI-READBACK-TEST] native iOS27 selected renderbuffer, odd-width packing, state restoration and incomplete-target rejection passed");
     eprintln!("[CI-READBACK-SPLIT-TEST] native iOS27 distinct read/draw framebuffers preserve both bindings and read the requested renderbuffer passed");
 }
+
+/// Exercise the complete native presenter, including SDL's UIKit swap.
+/// Inner shader-state tests alone cannot see SDL rebinding its renderbuffer.
+pub(crate) fn ci_verify_present_swap(env: &mut Environment) {
+    let previous: id = msg_class![env; EAGLContext currentContext];
+    for api in [1u32, 2] {
+        let context: id = msg_class![env; EAGLContext alloc];
+        let context: id = msg![env; context initWithAPI:api];
+        assert_ne!(context, nil);
+        let active: bool = msg_class![env; EAGLContext setCurrentContext:context];
+        assert!(active);
+        let (saved, framebuffers, buffers, split) = {
+            let mut gles = super::sync_context(&mut env.framework_state.opengles,
+                &mut env.objc, env.window.as_mut().unwrap(), env.current_thread).unwrap();
+            unsafe {
+                let g = gles.as_mut();
+                let saved = oldnewios_readback::PresentBindings::capture(g);
+                let split = oldnewios_readback::has_split_bindings(g);
+                let mut framebuffers = [0; 2];
+                let mut buffers = [0; 2];
+                g.GenFramebuffersOES(2, framebuffers.as_mut_ptr());
+                g.GenRenderbuffersOES(2, buffers.as_mut_ptr());
+                g.Disable(gles11::SCISSOR_TEST);
+                g.ColorMask(1, 1, 1, 1);
+                for index in 0..2 {
+                    g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, framebuffers[index]);
+                    g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, buffers[index]);
+                    g.RenderbufferStorageOES(gles11::RENDERBUFFER_OES, 0x8058, 4, 4);
+                    g.FramebufferRenderbufferOES(gles11::FRAMEBUFFER_OES,
+                        gles11::COLOR_ATTACHMENT0_OES, gles11::RENDERBUFFER_OES, buffers[index]);
+                    assert_eq!(g.CheckFramebufferStatusOES(gles11::FRAMEBUFFER_OES), 0x8cd5);
+                    if index == 0 { g.ClearColor(0.2, 0.6, 0.9, 1.0); }
+                    else { g.ClearColor(0.0, 1.0, 0.0, 1.0); }
+                    g.Clear(gles11::COLOR_BUFFER_BIT);
+                }
+                g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, buffers[0]);
+                g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, framebuffers[0]);
+                if split { g.BindFramebufferOES(0x8ca8, framebuffers[1]); }
+                (saved, framebuffers, buffers, split)
+            }
+        };
+        for frame in 0..3 {
+            unsafe { present_renderbuffer(env, context); }
+            let mut gles = super::sync_context(&mut env.framework_state.opengles,
+                &mut env.objc, env.window.as_mut().unwrap(), env.current_thread).unwrap();
+            unsafe {
+                let g = gles.as_mut();
+                assert_eq!(get_int(g, gles11::RENDERBUFFER_BINDING_OES) as GLuint,
+                    buffers[0], "ES{api} frame{frame}: selected renderbuffer after actual UIKit swap");
+                assert_eq!(get_int(g, gles11::FRAMEBUFFER_BINDING_OES) as GLuint, framebuffers[0]);
+                if split { assert_eq!(get_int(g, 0x8caa) as GLuint, framebuffers[1]); }
+                let (pixels, width, height) = read_renderbuffer(g, Vec::new()).unwrap();
+                assert_eq!((width, height), (4, 4));
+                for pixel in pixels.chunks_exact(4) {
+                    assert!((45..=57).contains(&pixel[0]) && (147..=159).contains(&pixel[1])
+                        && pixel[2] >= 220 && pixel[3] == 255, "ES{api} retained source {pixel:?}");
+                }
+            }
+        }
+        {
+            let mut gles = super::sync_context(&mut env.framework_state.opengles,
+                &mut env.objc, env.window.as_mut().unwrap(), env.current_thread).unwrap();
+            unsafe {
+                let g = gles.as_mut();
+                saved.restore(g);
+                g.DeleteFramebuffersOES(2, framebuffers.as_ptr());
+                g.DeleteRenderbuffersOES(2, buffers.as_ptr());
+            }
+        }
+        let _: bool = msg_class![env; EAGLContext setCurrentContext:previous];
+        release(env, context);
+    }
+    eprintln!("[CI-PRESENT-SWAP-TEST] native iOS27 ES1 and ES2 three actual UIKit swaps preserve selected renderbuffer, draw/read framebuffers and guest pixels passed");
+}

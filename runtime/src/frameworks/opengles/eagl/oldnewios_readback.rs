@@ -4,6 +4,30 @@
 //! Read the renderbuffer selected for presentation, preserving guest GL state.
 use super::*;
 
+/// SDL's UIKit swap binds its own drawable renderbuffer. Preserve the guest's
+/// selection across that native boundary, including independent READ/DRAW FBOs.
+pub(super) struct PresentBindings {
+    renderbuffer: GLuint,
+    draw: GLuint,
+    read: Option<GLuint>,
+}
+impl PresentBindings {
+    pub(super) unsafe fn capture(gles: &mut dyn GLES) -> Self {
+        Self {
+            renderbuffer: get_int(gles, gles11::RENDERBUFFER_BINDING_OES) as GLuint,
+            draw: get_int(gles, gles11::FRAMEBUFFER_BINDING_OES) as GLuint,
+            read: has_split_bindings(gles).then(|| get_int(gles, 0x8caa) as GLuint),
+        }
+    }
+    pub(super) unsafe fn restore(&self, gles: &mut dyn GLES) {
+        gles.BindRenderbufferOES(gles11::RENDERBUFFER_OES, self.renderbuffer);
+        gles.BindFramebufferOES(gles11::FRAMEBUFFER_OES, self.draw);
+        if let Some(read) = self.read {
+            gles.BindFramebufferOES(0x8ca8, read);
+        }
+    }
+}
+
 pub(super) unsafe fn has_split_bindings(gles: &mut dyn GLES) -> bool {
     let version = gles.GetString(gles11::VERSION);
     if !version.is_null()
