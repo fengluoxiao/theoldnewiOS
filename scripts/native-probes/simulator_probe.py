@@ -80,6 +80,11 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    from audio_route_instrument import instrument as instrument_audio_route
+    instrument_audio_route(RUNTIME)
+    from asset_io_instrument import instrument as instrument_asset_io
+    instrument_asset_io(ROOT, RUNTIME)
+
     if (ROOT/"gpu_instrument.py").exists():
         from gpu_instrument import instrument as instrument_gpu
         instrument_gpu(ROOT, RUNTIME)
@@ -857,6 +862,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    if record.get('trace_audio_route',False):
+        env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     if record.get('trace_gpu_state',False):
         env['SIMCTL_CHILD_OLDNEWIOS_GPU_STATE_TRACE']='1'
     # Actual application runs do not warm up classes, queues or thread storage
