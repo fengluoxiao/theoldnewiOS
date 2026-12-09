@@ -342,5 +342,45 @@
     "observation": 150,
     "trace_gl_errors": true,
     "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRopeFreeHD2.4.4.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope_2.4.4_ios_5.0/Cut_the_Rope_2.4.4_ios_5.0.ipa",
+    "size": 129821680,
+    "sha256": "88b5535f6f53ea9d3b891b63e51cdb25e0cd5eeb675fd82669d14787a91cbbeb",
+    "aspect": 1.3333333333333333,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRopeFree2.7.1.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope_2.7.1_ios_6.0/Cut_the_Rope_2.7.1_ios_6.0.ipa",
+    "size": 49227047,
+    "sha256": "920ac630b97449fdf0c2eb68b2849249425fb248007d60396b6dcde5b2283893",
+    "aspect": 1.5,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRopeExperimentsHD1.7.3.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope__Experiments_HD_1.7.3_ios_5.0/Cut_the_Rope__Experiments_HD_1.7.3_ios_5.0.ipa",
+    "size": 96831637,
+    "sha256": "264ca80df70f05bb2337dd75cbd294b72b4a3e190f15870506f00c725fb16bf9",
+    "aspect": 1.3333333333333333,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRopeExperimentsHD1.7.6.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope__Experiments_HD_1.7.6_ios_6.0/Cut_the_Rope__Experiments_HD_1.7.6_ios_6.0.ipa",
+    "size": 71612532,
+    "sha256": "a820563e5e8e273943315e944b56b2a8b44e95fcb740f054898203cb8b6a16ef",
+    "aspect": 1.3333333333333333,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   }
 ]

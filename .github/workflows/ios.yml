@@ -1,4 +1,4 @@
-name: Observe original Cut the Rope 2.x on unchanged iOS27 host
+name: Compare Cut the Rope family across minimum iOS4,5,6 on unchanged iOS27 host
 on:
   workflow_dispatch:
     inputs:
@@ -16,7 +16,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     env:
-      OLDNEWIOS_PROBE_CASES: '["CutTheRope2.0.ipa", "CutTheRope2.3.ipa"]'
+      OLDNEWIOS_PROBE_CASES: '["CutTheRope2.0.ipa", "CutTheRope2.3.ipa", "CutTheRopeFreeHD2.4.4.ipa", "CutTheRopeFree2.7.1.ipa", "CutTheRopeExperimentsHD1.7.3.ipa", "CutTheRopeExperimentsHD1.7.6.ipa"]'
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
     steps:
       - uses: actions/checkout@v4
