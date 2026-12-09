@@ -1,7 +1,7 @@
 {
   "AngryBirds5.1.0.ipa": [
     {
-      "seconds": 60,
+      "seconds": 120,
       "kind": "click",
       "start": [
         0.62,
@@ -9,7 +9,7 @@
       ]
     },
     {
-      "seconds": 82,
+      "seconds": 150,
       "kind": "click",
       "start": [
         0.18,
@@ -17,7 +17,7 @@
       ]
     },
     {
-      "seconds": 104,
+      "seconds": 180,
       "kind": "click",
       "start": [
         0.18,
