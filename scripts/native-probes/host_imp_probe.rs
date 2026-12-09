@@ -4,6 +4,7 @@ use crate::{Environment, abi::{CallFromHost, GuestFunction},
     objc::{self, id, msg, msg_class, objc_classes, release, SEL}};
 
 pub const CLASSES: objc::ClassExports = objc_classes! {
+(env, this, _cmd);
 @implementation OldNewiOSHostIMPProbe: NSObject
 - (u32)first { 0x11 }
 - (u32)second { 0x22 }
