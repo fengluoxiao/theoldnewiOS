@@ -71,7 +71,27 @@ pub(crate) fn run(env: &mut Environment) {
     let forward_equal: bool = msg![env; decimal isEqual:equal];
     let reverse_equal: bool = msg![env; equal isEqual:decimal];
     assert!(forward_equal && reverse_equal);
+    let forward_hash: u32 = msg![env; decimal hash];
+    let reverse_hash: u32 = msg![env; equal hash];
+    assert_eq!(
+        forward_hash, reverse_hash,
+        "equal numeric subclasses must share a hash"
+    );
+    let _: () = msg![env; decimal getValue:output];
+    let primitive_value: f64 = env.mem.read(output.cast());
+    assert_eq!(primitive_value, 12.75);
+    let dictionary: id = msg_class![env; NSMutableDictionary dictionary];
+    let _: () = msg![env; dictionary setObject:wide forKey:equal];
+    let found: id = msg![env; dictionary objectForKey:decimal];
+    assert_eq!(
+        found, wide,
+        "dictionary lookup must cross NSNumber subclass representations"
+    );
     let boolean: id = msg_class![env; NSNumber numberWithBool:true];
+    let one: id = msg_class![env; NSNumber numberWithInt:(1i32)];
+    let bool_hash: u32 = msg![env; boolean hash];
+    let int_hash: u32 = msg![env; one hash];
+    assert_eq!(bool_hash, int_hash);
     let array: id = msg_class![env; NSMutableArray array];
     for value in [decimal, wide, boolean] {
         let _: () = msg![env; array addObject:value];

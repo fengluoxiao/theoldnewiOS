@@ -41,6 +41,21 @@ pub(super) fn number_snapshot(env: &mut Environment, number: id) -> NSNumberHost
                  '    let num = number_snapshot(env, this);\n    let num2: id = match type_ {')
     replace_once(path, '- (CFNumberType)cfNumberType {\n    match env.objc.borrow::<NSNumberHostObject>(this) {',
                  '- (CFNumberType)cfNumberType {\n    match number_snapshot(env, this) {')
+    replace_once(path, '    match env.objc.borrow::<NSNumberHostObject>(this) {\n        NSNumberHostObject::Bool(v)              => env.mem.write(buffer.cast::<i8>(), *v as i8),',
+                 '    let snapshot = number_snapshot(env, this);\n    match &snapshot {\n        NSNumberHostObject::Bool(v)              => env.mem.write(buffer.cast::<i8>(), *v as i8),')
+    replace_once(path, '    let desc = match env.objc.borrow(this) {',
+                 '    let snapshot = number_snapshot(env, this);\n    let desc = match &snapshot {')
+    source = path.read_text(encoding='utf-8')
+    start = source.index('- (NSUInteger)hash {', source.index('@implementation NSNumber'))
+    end = source.index('\n}', start) + 2
+    source = source[:start] + '''- (NSUInteger)hash {
+    // Equal numeric values must hash alike across integer/float/subclass
+    // storage. Loss of integer precision may collide; that is permitted.
+    let value = number_snapshot(env, this).as_double();
+    let canonical = if value.is_nan() { f64::NAN.to_bits() } else { value.to_bits() };
+    super::hash_helper(&canonical)
+}''' + source[end:]
+    path.write_text(source, encoding='utf-8', newline='\n')
 
     path = root / 'src/frameworks/foundation/ns_json_serialization.rs'
     replace_once(path, '    let host = env.objc.borrow::<NSNumberHostObject>(num);\n    match host {',
