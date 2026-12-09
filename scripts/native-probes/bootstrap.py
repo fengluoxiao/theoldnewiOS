@@ -31,6 +31,11 @@ def prepare():
     if not source.exists():source.symlink_to(REPO,target_is_directory=True)
     records=json.loads((WORK/'public-manifest.json').read_text())
     assert len({item['fixture'] for item in records})==len(records)
+    if 'OLDNEWIOS_FETCH_FIXTURES' in os.environ:
+        requested=json.loads(os.environ['OLDNEWIOS_FETCH_FIXTURES'])
+        assert requested and len(requested)==len(set(requested))
+        assert set(requested)<=set(record['fixture'] for record in records)
+        records=[record for record in records if record['fixture'] in requested]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(download,records))
     devices=subprocess.check_output(['xcrun','simctl','list','devices','available','--json'],text=True)
     (WORK/'devices.json').write_text(devices)

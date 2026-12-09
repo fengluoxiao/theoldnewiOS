@@ -322,6 +322,7 @@ jobs:
     env:
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
       OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+      OLDNEWIOS_FETCH_FIXTURES: '["AngryBirds5.1.0.ipa"]'
     steps:
       - uses: actions/checkout@v4
       - name: Require Xcode27 and verify unchanged compiled runtime provenance
