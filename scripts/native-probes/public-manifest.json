@@ -16,7 +16,7 @@
     "sha256": "6e7fa2bead5cb0265970db2dcef0244b6201774e6b8681d6bd7bf1f70e5d3abd",
     "md5": "aa5da90497456475060840e75816ab03",
     "aspect": 0.6666666666666666,
-    "observation": 90,
+    "observation": 210,
     "trace_gl_errors": true
   },
   {
@@ -85,5 +85,77 @@
     "url": "https://archive.org/download/angry-birds-1.1.0_202208/Angry%20Birds-v1.5.3-%28Clutch-1.3%29.ipa",
     "aspect": 1.5,
     "observation": 75
+  },
+  {
+    "fixture": "AngryBirds7.9.6.ipa",
+    "sha256": "9932a7f467762ff5240ce0af3cf2adc938e5cfb98f2728ecafa00a34be8224ad",
+    "url": "https://archive.org/download/iOSObscura/iOS%208/com.clickgamer.AngryBirds/Angry%20Birds-%28com.clickgamer.AngryBirds%29-7.9.6.49807-%28iOS_8.0%29-07804d785b89ab021e4570ea08d0885a.ipa",
+    "size": 97692849,
+    "aspect": 1.5,
+    "observation": 180,
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ],
+    "matrix": "expanded-angry"
+  },
+  {
+    "fixture": "AngryBirds2.0.2.ipa",
+    "sha256": "1990fd939a1261e2e96e80eb6d5b0712a237363945aa3bbb780150dbcf637716",
+    "url": "https://archive.org/download/Angry_Birds_2.0.2_ios_3.0/Angry_Birds_2.0.2_ios_3.0.ipa",
+    "size": 11740093,
+    "aspect": 1.5,
+    "observation": 180,
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ],
+    "matrix": "expanded-angry"
+  },
+  {
+    "fixture": "AngryBirds3.0.0.ipa",
+    "sha256": "3780905c2746f91311450f24829c7cdcd44d2af011d9815465d1c85ed131416a",
+    "url": "https://archive.org/download/Angry_Birds_3.0.0_ios_4.3/Angry_Birds_3.0.0_ios_4.3.ipa",
+    "size": 31186738,
+    "aspect": 1.5,
+    "observation": 180,
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ],
+    "matrix": "expanded-angry"
+  },
+  {
+    "fixture": "AngryBirds4.3.2.ipa",
+    "sha256": "16877b8c373c86440dcbbfd6308279db0031318d114e3940594c06114f4bdd44",
+    "url": "https://archive.org/download/Angry_Birds_4.3.2_ios_4.3/Angry_Birds_4.3.2_ios_4.3.ipa",
+    "size": 52541310,
+    "aspect": 1.5,
+    "observation": 180,
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ],
+    "matrix": "expanded-angry"
+  },
+  {
+    "fixture": "AngryBirds5.2.0.ipa",
+    "sha256": "2e91351d1b3ee3ade2af5462a3bc25e32d545d8c410c2b8fedc62d5866bfb23c",
+    "url": "https://archive.org/download/Angry_Birds_5.2.0_ios_6.0/Angry_Birds_5.2.0_ios_6.0.ipa",
+    "size": 52975240,
+    "aspect": 1.5,
+    "observation": 180,
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ],
+    "matrix": "expanded-angry"
+  },
+  {
+    "fixture": "AngryBirds6.0.1.ipa",
+    "sha256": "9fd9eac3877c2582e68e95a11cb79493850cf80e86cd718ca9028fe69790ebb8",
+    "url": "https://archive.org/download/Angry_Birds_6.0.1_ios_6.0/Angry_Birds_6.0.1_ios_6.0.ipa",
+    "size": 59866142,
+    "aspect": 1.5,
+    "observation": 180,
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ],
+    "matrix": "expanded-angry"
   }
 ]

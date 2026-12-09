@@ -38,5 +38,35 @@
     "fixture": "AngryBirds1.5.3.ipa",
     "sha256": "14491d45d3d5579b7fb9a00b349016a7954adf69ade8d508190f17113c37dd26",
     "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds7.9.6.ipa",
+    "sha256": "9932a7f467762ff5240ce0af3cf2adc938e5cfb98f2728ecafa00a34be8224ad",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds2.0.2.ipa",
+    "sha256": "1990fd939a1261e2e96e80eb6d5b0712a237363945aa3bbb780150dbcf637716",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds3.0.0.ipa",
+    "sha256": "3780905c2746f91311450f24829c7cdcd44d2af011d9815465d1c85ed131416a",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds4.3.2.ipa",
+    "sha256": "16877b8c373c86440dcbbfd6308279db0031318d114e3940594c06114f4bdd44",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds5.2.0.ipa",
+    "sha256": "2e91351d1b3ee3ade2af5462a3bc25e32d545d8c410c2b8fedc62d5866bfb23c",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds6.0.1.ipa",
+    "sha256": "9fd9eac3877c2582e68e95a11cb79493850cf80e86cd718ca9028fe69790ebb8",
+    "aspect": 1.5
   }
 ]

@@ -32,6 +32,10 @@ on:
         description: With probe_public_apps, capture the recursion diagnostic fixture and native APIs
         type: boolean
         default: false
+      probe_version_matrix:
+        description: Check original Angry Birds major versions and Temple Run 2 MENU navigation
+        type: boolean
+        default: false
       source_run:
         description: Reuse a public native host after CI-only changes (no recompilation)
         type: string
@@ -231,6 +235,7 @@ jobs:
     env:
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
       OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
+      OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Prepare native iOS27 tools and pinned runtime
@@ -297,7 +302,7 @@ jobs:
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_version_matrix && '["AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","TempleRun2.1.15.1.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]' }}
         run: python3 -u simulator_probe.py run
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}

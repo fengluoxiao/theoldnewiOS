@@ -152,5 +152,123 @@
         0.38
       ]
     }
+  ],
+  "AngryBirds7.9.6.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
+  ],
+  "AngryBirds2.0.2.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
+  ],
+  "AngryBirds3.0.0.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
+  ],
+  "AngryBirds4.3.2.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
+  ],
+  "AngryBirds5.2.0.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
+  ],
+  "AngryBirds6.0.1.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
+  ],
+  "TempleRun2.1.15.1.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.97
+      ]
+    }
   ]
 }

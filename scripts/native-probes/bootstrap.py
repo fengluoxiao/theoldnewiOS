@@ -9,6 +9,14 @@ REPO=Path(__file__).resolve().parents[2]
 TEMPLATES=Path(__file__).resolve().parent
 WORK=REPO/'build/native-probes'
 
+def application_records():
+    records=json.loads((WORK/'public-manifest.json').read_text())
+    expanded=os.environ.get('OLDNEWIOS_VERSION_MATRIX')=='1'
+    if expanded:
+        return [r for r in records if r.get('matrix')=='expanded-angry'
+                or r['fixture'] in {'AngryBirds5.1.0.ipa','TempleRun2.1.15.1.ipa'}]
+    return [r for r in records if r.get('matrix')!='expanded-angry']
+
 def download(record):
     name=record['fixture']
     folder=WORK/('fixtures' if name in ['Jetpack Joyride.ipa','AngryBirds5.1.0.ipa'] else 'fixtures-new')
@@ -39,6 +47,13 @@ def prepare():
     elif os.environ.get('OLDNEWIOS_DISPATCH_ONLY')=='1':
         records=[item for item in records if item['fixture'] in {'FruitNinjaFree2.3.2.ipa','TalkingTom2.7.ipa'}]
         if len(records)!=2:raise SystemExit('Missing recursion diagnostic fixture or API metadata')
+    else:
+        records=application_records()
+        # The synthetic API process always uses the same metadata fixture,
+        # independently of which actual games this batch observes.
+        if not any(r['fixture']=='FruitNinjaFree2.3.2.ipa' for r in records):
+            records+=[r for r in json.loads((WORK/'public-manifest.json').read_text())
+                      if r['fixture']=='FruitNinjaFree2.3.2.ipa']
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(download,records))
     devices=subprocess.check_output(['xcrun','simctl','list','devices','available','--json'],text=True)
     (WORK/'devices.json').write_text(devices)
@@ -52,7 +67,7 @@ def aggregate():
         record=json.loads(path.read_text())
         if 'app' in record:results.append(record)
         if record.get('synthetic_api_test'):api_results.append(record)
-    wanted={item['fixture'] for item in json.loads((WORK/'public-manifest.json').read_text())}
+    wanted={item['fixture'] for item in application_records()}
     api_only=os.environ.get('OLDNEWIOS_API_ONLY')=='1'
     if api_only:wanted=set()
     elif os.environ.get('OLDNEWIOS_DISPATCH_ONLY')=='1':wanted={'TalkingTom2.7.ipa'}

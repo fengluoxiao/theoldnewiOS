@@ -14,3 +14,5 @@
 - 最新补充：用户确认水果忍者在 9880215 仍停在 Loading，不能称已修复。新一批 8 个原始 IPA（Doodle Jump、Office Mobile、Chrome 25/47、Apple Store、Fruit Ninja Free、Subway Surf、Temple Run 2）也必须保留为通用能力与原生回归目标。
 
 - 2026-12-09 最新真机反馈：Angry Birds 5.1.0 在重装整个 OldNewiOS 后可以运行；旧包闪退保留为历史，不再把所有真机启动都判失败。重装同时清存档和宿主设置，根因未定，安装提交与关卡稳定性未确认。不得自动清除用户数据。
+
+- 2026-12-09 最新真机反馈：Angry Birds 5.1.0 能运行但有遮罩阻挡；神庙逃亡 2 已能运行但没有重力感应。用户要求原版愤怒的小鸟各主版本回归，补最低 iOS6/7 样本；按真实 bundle ID/架构/MinimumOSVersion 核验，不把 Seasons 或 Angry Birds 2 冒充原版。遮罩、长启动黑屏与通用传感器仍需验证。
