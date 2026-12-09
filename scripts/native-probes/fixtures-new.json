@@ -93,5 +93,90 @@
     "fixture": "DoodleJump3.8.ipa",
     "sha256": "3d83f7711722088f97e08915ed0b682fe0ba6ef9030d480beddf5b571b2893cb",
     "aspect": 0.6666666666666666
+  },
+  {
+    "fixture": "DoodleJump1.23.ipa",
+    "url": "https://archive.org/download/doodle-jump-iphone-paid/034%20Doodle%20Jump%201.23%20%282882531%29.ipa",
+    "sha256": "a405d0923568cfd649db77641034b339d1f1f8cd49ce1fca4764cc3851ac5ab9",
+    "bundle": "com.yourcompany.DoodleJump",
+    "version": "1.23",
+    "aspect": 0.6666666666666666,
+    "observation": 120,
+    "launch_options": [
+      "--ios-es2-direct-present",
+      "--no-force-composition"
+    ]
+  },
+  {
+    "fixture": "DoodleJump3.14.3.ipa",
+    "url": "https://archive.org/download/doodle-jump-iphone-paid/088%20Doodle%20Jump%203.14.3%20%28812339567%29.ipa",
+    "sha256": "c336a09d48bbfb369c6f9e809120afcc040d68efeab46da9f3062a74b173a01c",
+    "bundle": "com.yourcompany.DoodleJump",
+    "version": "3.14.3",
+    "aspect": 0.6666666666666666,
+    "observation": 120,
+    "launch_options": [
+      "--ios-es2-direct-present",
+      "--no-force-composition"
+    ]
+  },
+  {
+    "fixture": "DoodleJumpFree2.0.1.ipa",
+    "url": "https://archive.org/download/Doodle_Jump___Insanely_Good__2.0.1_ios_5.1.1/Doodle_Jump___Insanely_Good__2.0.1_ios_5.1.1.ipa",
+    "sha256": "d40d45a03b67fd8c6902ea764e677dccc954b623ebf9f9f55c4bd0577adc3b57",
+    "bundle": "com.limasky.doodlejumpfree",
+    "version": "2.0.1",
+    "aspect": 0.6666666666666666,
+    "observation": 120,
+    "launch_options": [
+      "--ios-es2-direct-present",
+      "--no-force-composition"
+    ]
+  },
+  {
+    "fixture": "DoodleJumpFree2.4.ipa",
+    "url": "https://archive.org/download/com.limasky.doodlejumpfree-ios6.0-clutch-2.0.4/com.limasky.doodlejumpfree-iOS6.0-%28Clutch-2.0.4%29.ipa",
+    "sha256": "feb6e180c3e1d3c16d64076b75fb029b8e0d49629778efb39215d723e85078a7",
+    "bundle": "com.limasky.doodlejumpfree",
+    "version": "2.4",
+    "aspect": 0.6666666666666666,
+    "observation": 120,
+    "launch_options": [
+      "--ios-es2-direct-present",
+      "--no-force-composition"
+    ]
+  },
+  {
+    "fixture": "SubwaySurf1.41.0.ipa",
+    "url": "https://archive.org/download/iOSObscura/iOS%206/com.kiloo.subwaysurfers/Subway%20Surf-%28com.kiloo.subwaysurfers%29-1.41.0-%28iOS_6.0%29-1b0db7a3e26077b11974142064cfa63f.ipa",
+    "sha256": "dc9ae1c4b5b7a13d701317317fb032e88b2c42633f9ced6a2b00f481c17845fe",
+    "aspect": 0.6666666666666666,
+    "observation": 120
+  },
+  {
+    "fixture": "DoodleJump3.11.2-alt.ipa",
+    "url": "https://archive.org/download/doodle-jump-ios/Doodle%20Jump%203.11.2.ipa",
+    "sha256": "1f41edc064d586dfc5d275283ca6feb8588a7f0e36d71cabe957e65ed151791f",
+    "bundle": "com.yourcompany.DoodleJump",
+    "version": "3.11.2",
+    "aspect": 0.6666666666666666,
+    "observation": 120,
+    "launch_options": [
+      "--ios-es2-direct-present",
+      "--no-force-composition"
+    ]
+  },
+  {
+    "fixture": "DoodleJump3.15.2.ipa",
+    "url": "https://archive.org/download/doodle-jump-iphone-paid/091%20Doodle%20Jump%203.15.2%20%285%29%20%28814775624%29.ipa",
+    "sha256": "0621ea61533c9a350f47163de77dbbaf8d645afdd55e9c1a7327087c88cfa913",
+    "bundle": "com.yourcompany.DoodleJump",
+    "version": "3.15.2",
+    "aspect": 0.6666666666666666,
+    "observation": 120,
+    "launch_options": [
+      "--ios-es2-direct-present",
+      "--no-force-composition"
+    ]
   }
 ]
