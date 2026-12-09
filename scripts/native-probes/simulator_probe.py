@@ -822,6 +822,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-RUNLOOP-TIMER-TEST] native iOS27 callback-created short timer, earlier fire-date mutation and cancellation refresh the live wait deadline passed')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
+        markers.append('[CI-PTHREAD-ATTR-TEST]')
     if not (RUNTIME/'src'/module).exists():
         raise SystemExit(suite+' selftest unavailable in this source revision; no API pass')
     device=prepare_device()
@@ -856,6 +858,8 @@ def synthetic_selftest(suite):
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN=token)
     env['SIMCTL_CHILD_'+variable]='1'
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
+        env['SIMCTL_CHILD_OLDNEWIOS_SHARED_SELFTEST']='1'
     folder=REPORTS/('synthetic-'+suite);folder.mkdir(exist_ok=True)
     for name in ['touchhle-host.log','touchHLE_log.txt']:
         (documents/name).unlink(missing_ok=True)
