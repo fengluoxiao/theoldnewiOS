@@ -78,6 +78,8 @@ def prepare():
     patch_es1_present_cache(destination, replace_once)
     from patch_nib_root_outlets import apply as patch_nib_root_outlets
     patch_nib_root_outlets(destination, replace_once)
+    from patch_present_pacing import apply as patch_present_pacing
+    patch_present_pacing(destination, replace_once)
     from patch_thread_storage import apply as patch_thread_storage
     patch_thread_storage(destination, replace_once)
     from patch_native_services import apply as patch_native_services

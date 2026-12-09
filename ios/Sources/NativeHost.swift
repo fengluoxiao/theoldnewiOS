@@ -569,12 +569,14 @@ private final class GameControlsViewController: UIViewController {
         configuration.baseForegroundColor = .systemYellow
         indicator.configuration = configuration
         indicator.isUserInteractionEnabled = false
-        indicator.accessibilityLabel = "Frame rate"
+        indicator.accessibilityLabel = "Presented frame rate"
         indicator.translatesAutoresizingMaskIntoConstraints = false
         return indicator
     }()
 
     private var fpsTimer: Timer?
+    private var fpsSampleTime = ProcessInfo.processInfo.systemUptime
+    private var fpsSampleFrames: UInt32 = 0
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         allowedOrientations
@@ -651,8 +653,15 @@ private final class GameControlsViewController: UIViewController {
     }
 
     @objc private func updateFPS() {
-        let fps = EmulatorCore.running?.currentFPS() ?? 0
         let frames = EmulatorCore.running?.presentedFrames() ?? 0
+        let now = ProcessInfo.processInfo.systemUptime
+        let interval = now - fpsSampleTime
+        // Count completed native swaps. Guest EAGL submission and UIKit
+        // composition counters can both publish rates for invisible frames.
+        let completed = frames >= fpsSampleFrames ? frames - fpsSampleFrames : 0
+        let fps = interval > 0 ? Double(completed) / interval : 0
+        fpsSampleTime = now
+        fpsSampleFrames = frames
         launchStatus.isHidden = frames > 0
         if frames > 0 && !loggedFirstFrame {
             loggedFirstFrame = true
