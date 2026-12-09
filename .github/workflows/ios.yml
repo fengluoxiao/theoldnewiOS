@@ -302,14 +302,15 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
-      - name: Capture Angry Birds popup layout first after shared UIImage fixes
+      - name: Observe original user Subway1.59.1 asset loading first
         if: steps.health.outcome == 'success' && !inputs.probe_api_only && !inputs.probe_rendering_batch
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
+          SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
+          OLDNEWIOS_PROBE_CASES: '["SubwaySurf1.59.1.ipa"]'
         run: python3 -u simulator_probe.py run
       - name: Publish the first app captures immediately
         if: ${{ always() && steps.build.outcome == 'success' }}
@@ -319,14 +320,15 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Check three earlier Angry Birds versions and the remaining apps
+      - name: Compare four other original Subway versions on the same runtime
         if: steps.health.outcome == 'success' && !inputs.probe_api_only && !inputs.probe_dispatch_only
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_rendering_batch && '["TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","DoodleJump1.28.ipa","DoodleJump2.9.ipa","DoodleJump3.8.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa"]' || inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]' }}
+          SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
+          OLDNEWIOS_PROBE_CASES: '["SubwaySurf1.8.0.ipa","SubwaySurf1.29.0.ipa","SubwaySurf1.41.0.ipa","SubwaySurf1.59.0.ipa"]'
         run: ${{ inputs.probe_rendering_batch && 'python3 -u parallel_probe.py' || 'python3 -u simulator_probe.py run' }}
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
@@ -379,7 +381,7 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["SubwaySurf1.59.1.ipa"]'
         run: python3 -u simulator_probe.py run
       - uses: actions/upload-artifact@v4
         if: always()

@@ -80,6 +80,9 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    if (ROOT/'asset_io_instrument.py').exists():
+        from asset_io_instrument import instrument as instrument_asset_io
+        instrument_asset_io(ROOT, RUNTIME)
     if (ROOT/"gpu_instrument.py").exists():
         from gpu_instrument import instrument as instrument_gpu
         instrument_gpu(ROOT, RUNTIME)
