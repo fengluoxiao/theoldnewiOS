@@ -70,6 +70,20 @@ fn keyboard(env: &mut Environment, visible: bool) {
     }
 }
 
+/// Hardware-keyboard responders can supply an empty custom inputView to
+/// suppress the software keyboard. Do not replace it with the native IME.
+fn show_system_keyboard(env: &mut Environment, responder: id) {
+    let mut visible = true;
+    if responds(env, responder, "inputView") {
+        let input: id = msg![env; responder inputView];
+        if input != nil && responds(env, input, "bounds") {
+            let bounds: crate::frameworks::core_graphics::CGRect = msg![env; input bounds];
+            if bounds.size.height == 0.0 { visible = false; }
+        }
+    }
+    keyboard(env, visible);
+}
+
 /// The responder owns focus; a veto by its predecessor must be respected.
 pub(crate) fn claim(env: &mut Environment, this: id) -> bool {
     if !msg![env; this canBecomeFirstResponder] {
@@ -88,7 +102,7 @@ pub(crate) fn claim(env: &mut Environment, this: id) -> bool {
     }
     env.framework_state.uikit.ui_responder.first_responder = this;
     if responds(env, this, "insertText:") && responds(env, this, "deleteBackward") {
-        keyboard(env, true);
+        show_system_keyboard(env, this);
     }
     true
 }
@@ -131,7 +145,7 @@ pub(crate) fn begin(env: &mut Environment, this: id, kind: Kind) -> bool {
         return false;
     }
     if env.framework_state.uikit.ui_responder.first_responder == this {
-        keyboard(env, true);
+        show_system_keyboard(env, this);
         return true;
     }
     let d = delegate(env, this);
