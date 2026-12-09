@@ -492,23 +492,36 @@
   ],
   "CutTheRopeTimeTravelHD1.2.1.ipa": [
     {
-      "seconds": 45,
-      "kind": "click",
+      "seconds": 65,
+      "kind": "swipe",
       "start": [
         0.5,
-        0.82
-      ]
+        0.6
+      ],
+      "end": [
+        0.5,
+        0.42
+      ],
+      "duration": 0.65
     },
     {
       "seconds": 75,
       "kind": "click",
       "start": [
         0.5,
-        0.82
+        0.8
       ]
     },
     {
-      "seconds": 100,
+      "seconds": 90,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.8
+      ]
+    },
+    {
+      "seconds": 105,
       "kind": "click",
       "start": [
         0.5,
@@ -524,7 +537,7 @@
       ]
     },
     {
-      "seconds": 150,
+      "seconds": 145,
       "kind": "click",
       "start": [
         0.2,
@@ -534,23 +547,36 @@
   ],
   "CutTheRopeTimeTravelHD1.5.0.ipa": [
     {
-      "seconds": 45,
+      "seconds": 205,
+      "kind": "swipe",
+      "start": [
+        0.5,
+        0.6
+      ],
+      "end": [
+        0.5,
+        0.42
+      ],
+      "duration": 0.65
+    },
+    {
+      "seconds": 215,
       "kind": "click",
       "start": [
         0.5,
-        0.82
+        0.8
       ]
     },
     {
-      "seconds": 75,
+      "seconds": 230,
       "kind": "click",
       "start": [
         0.5,
-        0.82
+        0.8
       ]
     },
     {
-      "seconds": 100,
+      "seconds": 245,
       "kind": "click",
       "start": [
         0.5,
@@ -558,7 +584,7 @@
       ]
     },
     {
-      "seconds": 125,
+      "seconds": 265,
       "kind": "click",
       "start": [
         0.2,
@@ -566,7 +592,7 @@
       ]
     },
     {
-      "seconds": 150,
+      "seconds": 285,
       "kind": "click",
       "start": [
         0.2,
@@ -628,11 +654,32 @@
   ],
   "CutTheRopeHolidayGift.ipa": [
     {
+      "seconds": 65,
+      "kind": "swipe",
+      "start": [
+        0.5,
+        0.6
+      ],
+      "end": [
+        0.5,
+        0.42
+      ],
+      "duration": 0.65
+    },
+    {
       "seconds": 75,
       "kind": "click",
       "start": [
         0.5,
-        0.82
+        0.8
+      ]
+    },
+    {
+      "seconds": 90,
+      "kind": "click",
+      "start": [
+        0.5,
+        0.8
       ]
     },
     {
@@ -640,15 +687,23 @@
       "kind": "click",
       "start": [
         0.5,
-        0.82
+        0.6
       ]
     },
     {
-      "seconds": 135,
+      "seconds": 125,
       "kind": "click",
       "start": [
-        0.5,
-        0.6
+        0.2,
+        0.5
+      ]
+    },
+    {
+      "seconds": 145,
+      "kind": "click",
+      "start": [
+        0.2,
+        0.3
       ]
     }
   ]

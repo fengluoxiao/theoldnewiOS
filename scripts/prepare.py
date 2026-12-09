@@ -62,6 +62,8 @@ def prepare():
     patch_scalar_math(destination, replace_once)
     from patch_number_bridge import apply as patch_number_bridge
     patch_number_bridge(destination, replace_once)
+    from patch_calendar_range import apply as patch_calendar_range
+    patch_calendar_range(destination, replace_once)
     from patch_map_table import apply as patch_map_table
     patch_map_table(destination, replace_once)
     from patch_dispatch_queue_context import apply as patch_dispatch_queue_context
