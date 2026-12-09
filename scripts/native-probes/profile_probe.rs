@@ -89,7 +89,17 @@ pub fn run(env: &mut Environment) {
     assert_eq!(HANDLER.load(SeqCst), 0);
     // Callbacks must run after registration returns, through the real run loop.
     let run_loop: id = msg_class![env;NSRunLoop mainRunLoop];
-    ns_run_loop::run_run_loop_single_iteration(env, run_loop);
+    // NSTimer deliberately clamps zero delays to 100 microseconds. A first
+    // iteration may precede that deadline; require eventual deferred delivery.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while COMPLETION.load(SeqCst) == 0 || HANDLER.load(SeqCst) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "deferred GameKit authentication timed out"
+        );
+        ns_run_loop::run_run_loop_single_iteration(env, run_loop);
+        env.sleep(std::time::Duration::from_millis(2));
+    }
     assert_eq!(COMPLETION.load(SeqCst), 1);
     assert_eq!(HANDLER.load(SeqCst), 1);
     () = msg![env;player setAuthenticateHandler:nil];

@@ -126,6 +126,7 @@ def instrument():
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     showingGameSettings = true
                     print("[CI-PROFILE-UI] opened per-game settings from library state")
+                    fflush(nil)
                 }
             }
 ''')
