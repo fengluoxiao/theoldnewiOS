@@ -41,3 +41,43 @@ unsafe fn read_renderbuffer(gles: &mut dyn GLES, pixel_buffer: Vec<u8>) -> Optio
                 if !alloc_ok {''')
     replace_once(path, 'failed to allocate renderbuffer storage (tried RGBA8 and RGBA4)',
         'failed to allocate requested drawable storage (RGBA4 fallback is limited to RGBA8)')
+
+    # The shader presenter shares the app's native context. Its temporary
+    # FRAMEBUFFER bindings change READ as well as DRAW on APPLE multisample
+    # contexts; restoring only the aliased DRAW binding corrupts app state.
+    source = path.read_text(encoding='utf-8')
+    start = source.index('unsafe fn present_renderbuffer_es2(')
+    end = source.index('\nthread_local!', start)
+    fragment = source[start:end]
+    before = '    gles.GetIntegerv(gles2::FRAMEBUFFER_BINDING, &mut old_framebuffer);'
+    assert fragment.count(before) == 1
+    fragment = fragment.replace(before, before + '''
+    let old_read_framebuffer = if oldnewios_readback::has_split_bindings(gles) {
+        Some(get_int(gles, 0x8caa) as GLuint)
+    } else { None };
+''')
+    before = 'gles.BindFramebuffer(gles2::FRAMEBUFFER, old_framebuffer as GLuint);'
+    assert fragment.count(before) == 2
+    fragment = fragment.replace(before, before + '''
+        if let Some(read) = old_read_framebuffer {
+            gles.BindFramebuffer(0x8ca8, read);
+        }''')
+    before = '            pixels.resize(byte_count, 0);'
+    assert fragment.count(before) == 1
+    fragment = fragment.replace(before, before + '''
+            // The private RGBA vector is tightly packed, regardless of the
+            // guest's pack/unpack alignment (e.g. odd-width rows with 8).
+            let old_pack = get_int(gles, gles2::PACK_ALIGNMENT);
+            let old_unpack = get_int(gles, gles2::UNPACK_ALIGNMENT);
+            gles.PixelStorei(gles2::PACK_ALIGNMENT, 1);
+            gles.PixelStorei(gles2::UNPACK_ALIGNMENT, 1);
+''')
+    before = '''                pixels.as_ptr().cast(),
+            );'''
+    assert fragment.count(before) == 1
+    fragment = fragment.replace(before, before + '''
+            gles.PixelStorei(gles2::PACK_ALIGNMENT, old_pack);
+            gles.PixelStorei(gles2::UNPACK_ALIGNMENT, old_unpack);
+''')
+    source = source[:start] + fragment + source[end:]
+    path.write_text(source, encoding='utf-8', newline='\n')
