@@ -85,6 +85,8 @@ pub(super) fn bind(env:&mut Environment,view:id)->bool {
         let complete=gl(env,|g|unsafe {
             g.GetRenderbufferParameterivOES(RB,0x8d42,&mut objects.width);
             g.GetRenderbufferParameterivOES(RB,0x8d43,&mut objects.height);
+            let mut color_internal_format=0;
+            g.GetRenderbufferParameterivOES(RB,0x8d44,&mut color_internal_format);
             g.FramebufferRenderbufferOES(FB,COLOR,RB,objects.color);
             let samples=if multisample==1 && g.is_es2() {4}else{1};
             if samples==4 {
@@ -92,7 +94,7 @@ pub(super) fn bind(env:&mut Environment,view:id)->bool {
                 g.BindFramebufferOES(FB,objects.draw_fb);
                 g.GenRenderbuffersOES(1,&mut objects.multisample_color);
                 g.BindRenderbufferOES(RB,objects.multisample_color);
-                g.RenderbufferStorageMultisampleAPPLE(RB,samples,0x8058,objects.width,objects.height);
+                g.RenderbufferStorageMultisampleAPPLE(RB,samples,color_internal_format as u32,objects.width,objects.height);
                 g.FramebufferRenderbufferOES(FB,COLOR,RB,objects.multisample_color);
             }
             if depth_format!=0 || stencil_format!=0 {
