@@ -62,6 +62,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
       - name: Test guest inline and pthread thread-specific storage
         run: cargo +stable test --manifest-path tests/thread-storage-harness/Cargo.toml --locked
+      - name: Test separate guest coroutine recursion limits
+        run: cargo +stable test --manifest-path tests/dispatch-depth-harness/Cargo.toml --locked
       - name: Test ARM32 Blocks stack promotion, captures and byref lifetime
         run: cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
       - name: Test ARC return ownership and zero-argument autorelease pools
@@ -260,14 +262,14 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
-      - name: Capture Fruit Ninja Free first on the recovered iOS27 device
+      - name: Capture Talking Tom first after the generic dispatch fix
         if: steps.health.outcome == 'success'
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["TalkingTom2.7.ipa"]'
         run: python3 -u simulator_probe.py run
       - name: Publish the first app captures immediately
         if: ${{ always() && steps.build.outcome == 'success' }}
@@ -284,7 +286,7 @@ jobs:
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]'
         run: python3 -u simulator_probe.py run
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
