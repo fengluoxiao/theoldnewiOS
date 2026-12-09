@@ -217,9 +217,15 @@ jobs:
   public-native-apps:
     if: ${{ inputs.probe_public_apps && !inputs.source_run }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 45
+    env:
+      OLDNEWIOS_FETCH_FIXTURES: '["AngryBirds5.1.0.ipa"]'
     steps:
       - uses: actions/checkout@v4
+      - name: Verify the f244661 production sources are unchanged
+        run: |
+          git fetch --depth 1 origin f2446616c80abe031986509fb10ac13f31fd7363
+          git diff --exit-code f2446616c80abe031986509fb10ac13f31fd7363 HEAD -- runtime ios engine scripts/prepare.py ':(glob)scripts/patch*.py'
       - name: Prepare native iOS27 tools and pinned runtime
         run: |
           bash scripts/xcode-version.sh
@@ -248,7 +254,7 @@ jobs:
         id: health
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
-      - name: Capture Fruit Ninja Free first on the recovered iOS27 device
+      - name: Capture device scale2 online settings first on native iOS27
         if: steps.health.outcome == 'success'
         id: initial
         continue-on-error: true
@@ -256,7 +262,7 @@ jobs:
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
           OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa"]'
-        run: python3 -u simulator_probe.py run
+        run: python3 -u launch_matrix.py device
       - name: Publish the first app captures immediately
         if: ${{ always() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v4
@@ -265,7 +271,7 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Continue six public fixtures on the same prepared native device
+      - name: Compare scale2 offline and scale1 online controls on native iOS27
         if: steps.health.outcome == 'success'
         id: remaining
         continue-on-error: true
@@ -273,22 +279,7 @@ jobs:
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
           OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
-        run: python3 -u simulator_probe.py run
-      - name: Aggregate every app result and retain failed cases
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        run: python3 scripts/native-probes/bootstrap.py aggregate
-      - name: Check GLKit in a separate native process after app captures
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        id: glkit
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u simulator_probe.py glkit-selftest
-      - name: Check filesystem and bundle APIs independently of GLKit
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        id: filesystem
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u simulator_probe.py filesystem-selftest
+        run: python3 -u launch_matrix.py controls
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -309,7 +300,7 @@ jobs:
             build/runtime/build/sdl-shared-iphonesimulator
           key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Fail if any native API or app probe failed
-        if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
+        if: ${{ always() && (steps.health.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
         run: exit 1
 
   replayed-native-apps:

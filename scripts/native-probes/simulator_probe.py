@@ -92,7 +92,12 @@ def instrument():
                     print("[CI-PROBE] fixture missing from native library")
                     return
                 }
-                self.launch(game, scaleHack: 1, orientation: 0, networkAccess: false, analogTilt: true)
+                let variables = ProcessInfo.processInfo.environment
+                let scale = Int(variables["OLDNEWIOS_PROBE_SCALE"] ?? "1") ?? 1
+                guard (1...4).contains(scale) else { return }
+                self.launch(game, scaleHack: scale, orientation: 0,
+                    networkAccess: variables["OLDNEWIOS_PROBE_NETWORK"] == "1",
+                    analogTilt: variables["OLDNEWIOS_PROBE_ANALOG_TILT"] != "0")
             }
         }
 '''
@@ -620,7 +625,8 @@ def ensure_fixtures(cases):
 
 
 def run_case(device, filename, aspect, observation, selection, core_commit,
-             preserve_sandbox=False, report_name=None, actions_override=None):
+             preserve_sandbox=False, report_name=None, actions_override=None,
+             native_settings=None):
     stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
     documents=data/'Documents'
@@ -661,6 +667,13 @@ def run_case(device, filename, aspect, observation, selection, core_commit,
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    if native_settings is not None:
+        assert set(native_settings)=={'scale','network','analog_tilt'}
+        assert type(native_settings['scale']) is int and 1<=native_settings['scale']<=4
+        assert type(native_settings['network']) is bool and type(native_settings['analog_tilt']) is bool
+        env.update(SIMCTL_CHILD_OLDNEWIOS_PROBE_SCALE=str(native_settings['scale']),
+                   SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK=str(int(native_settings['network'])),
+                   SIMCTL_CHILD_OLDNEWIOS_PROBE_ANALOG_TILT=str(int(native_settings['analog_tilt'])))
     # Actual application runs do not warm up classes, queues or thread storage
     # with synthetic API checks before guest initialization.
     if filename=='Fruit Ninja.ipa':
@@ -750,11 +763,17 @@ def run_case(device, filename, aspect, observation, selection, core_commit,
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
     receipt.update(app=filename,core_commit=core_commit,
                    sandbox_preserved=preserve_sandbox,
+                   native_settings=native_settings,
                    diagnostic_gl_errors=trace_gl,
                    launch_options=launch_options,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
+    if native_settings is not None:
+        actual=re.search(r'entering emulator: scale_hack=(\d+) orientation=\S+ network=(\d+) analog_tilt=(\d+)',log)
+        expected=(native_settings['scale'],int(native_settings['network']),int(native_settings['analog_tilt']))
+        receipt['native_settings_verified']=actual is not None and tuple(map(int,actual.groups()))==expected
+        receipt['execution_receipt_passed'] &= receipt['native_settings_verified']
     (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
     stop_host()
     return receipt
