@@ -4,6 +4,23 @@
 //! Read the renderbuffer selected for presentation, preserving guest GL state.
 use super::*;
 
+pub(super) unsafe fn has_split_bindings(gles: &mut dyn GLES) -> bool {
+    let version = gles.GetString(gles11::VERSION);
+    if !version.is_null()
+        && std::ffi::CStr::from_ptr(version.cast())
+            .to_bytes()
+            .starts_with(b"OpenGL ES 3")
+    {
+        return true;
+    }
+    let extensions = gles.GetString(gles11::EXTENSIONS);
+    !extensions.is_null()
+        && std::ffi::CStr::from_ptr(extensions.cast())
+            .to_bytes()
+            .split(|byte| *byte == b' ')
+            .any(|extension| extension == b"GL_APPLE_framebuffer_multisample")
+}
+
 pub(super) unsafe fn read(gles: &mut dyn GLES, mut pixels: Vec<u8>) -> Option<(Vec<u8>, u32, u32)> {
     let renderbuffer = get_int(gles, gles11::RENDERBUFFER_BINDING_OES) as GLuint;
     let (width, height) = get_renderbuffer_size(gles);
@@ -16,18 +33,27 @@ pub(super) unsafe fn read(gles: &mut dyn GLES, mut pixels: Vec<u8>) -> Option<(V
     // A failed native ReadPixels must never expose uninitialized Rust memory.
     pixels.clear();
     pixels.resize(size, 0);
-    let previous = get_int(gles, gles11::FRAMEBUFFER_BINDING_OES) as GLuint;
+    // APPLE multisample and ES3 maintain separate read/draw bindings.
+    // GL_FRAMEBUFFER aliases DRAW for queries but changes BOTH on binding.
+    // Only touch READ: a game's multisample source must survive presentation.
+    let split = has_split_bindings(gles);
+    let (target, binding) = if split {
+        (0x8ca8, 0x8caa)
+    } else {
+        (gles11::FRAMEBUFFER_OES, gles11::FRAMEBUFFER_BINDING_OES)
+    };
+    let previous = get_int(gles, binding) as GLuint;
     let mut attachment_type = 0;
     let mut attachment_name = 0;
     if previous != 0 {
         gles.GetFramebufferAttachmentParameterivOES(
-            gles11::FRAMEBUFFER_OES,
+            target,
             gles11::COLOR_ATTACHMENT0_OES,
             0x8cd0,
             &mut attachment_type,
         );
         gles.GetFramebufferAttachmentParameterivOES(
-            gles11::FRAMEBUFFER_OES,
+            target,
             gles11::COLOR_ATTACHMENT0_OES,
             0x8cd1,
             &mut attachment_name,
@@ -41,15 +67,15 @@ pub(super) unsafe fn read(gles: &mut dyn GLES, mut pixels: Vec<u8>) -> Option<(V
     let mut temporary = 0;
     if !reuse {
         gles.GenFramebuffersOES(1, &mut temporary);
-        gles.BindFramebufferOES(gles11::FRAMEBUFFER_OES, temporary);
+        gles.BindFramebufferOES(target, temporary);
         gles.FramebufferRenderbufferOES(
-            gles11::FRAMEBUFFER_OES,
+            target,
             gles11::COLOR_ATTACHMENT0_OES,
             gles11::RENDERBUFFER_OES,
             renderbuffer,
         );
     }
-    let complete = gles.CheckFramebufferStatusOES(gles11::FRAMEBUFFER_OES) == 0x8cd5;
+    let complete = gles.CheckFramebufferStatusOES(target) == 0x8cd5;
     if complete {
         // RGBA rows must be tightly packed even when the guest selected an
         // alignment of 8. Otherwise odd-width rows can overrun width*height*4.
@@ -75,6 +101,6 @@ pub(super) unsafe fn read(gles: &mut dyn GLES, mut pixels: Vec<u8>) -> Option<(V
     if temporary != 0 {
         gles.DeleteFramebuffersOES(1, &temporary);
     }
-    gles.BindFramebufferOES(gles11::FRAMEBUFFER_OES, previous);
+    gles.BindFramebufferOES(target, previous);
     complete.then_some((pixels, width as u32, height as u32))
 }

@@ -13,6 +13,12 @@ pub(crate) fn ci_verify_readback(env: &mut Environment) {
         let old_fb = get_int(g, gles11::FRAMEBUFFER_BINDING_OES) as GLuint;
         let old_rb = get_int(g, gles11::RENDERBUFFER_BINDING_OES) as GLuint;
         let old_pack = get_int(g, gles11::PACK_ALIGNMENT);
+        let split = oldnewios_readback::has_split_bindings(g);
+        let old_read = if split {
+            get_int(g, 0x8caa) as GLuint
+        } else {
+            old_fb
+        };
         let scissor = g.IsEnabled(gles11::SCISSOR_TEST) != 0;
         let mut old_mask = [0u8; 4];
         g.GetBooleanv(gles11::COLOR_WRITEMASK, old_mask.as_mut_ptr());
@@ -68,6 +74,33 @@ pub(crate) fn ci_verify_readback(env: &mut Environment) {
             );
             assert_eq!(get_int(g, gles11::PACK_ALIGNMENT), 8);
         }
+        assert!(
+            split,
+            "iOS27 native probe must exercise separate APPLE read/draw framebuffer bindings"
+        );
+        for (read, draw) in [
+            (framebuffers[1], framebuffers[0]),
+            (framebuffers[0], framebuffers[1]),
+        ] {
+            g.BindFramebufferOES(0x8ca8, read);
+            g.BindFramebufferOES(0x8ca9, draw);
+            let (pixels, width, height) = read_renderbuffer(g, Vec::new()).unwrap();
+            assert_eq!((width, height, pixels.len()), (3, 2, 24));
+            for pixel in pixels.chunks_exact(4) {
+                assert!(
+                    (45..=57).contains(&pixel[0])
+                        && (147..=159).contains(&pixel[1])
+                        && pixel[2] >= 220
+                        && pixel[3] == 255,
+                    "split readback pixel {:?}",
+                    pixel
+                );
+            }
+            assert_eq!(get_int(g, 0x8caa) as GLuint, read);
+            assert_eq!(get_int(g, 0x8ca6) as GLuint, draw);
+            assert_eq!(get_int(g, gles11::PACK_ALIGNMENT), 8);
+        }
+        g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, framebuffers[0]);
         // A depth-only renderbuffer cannot be read as a color attachment.
         g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, buffers[2]);
         g.RenderbufferStorageOES(gles11::RENDERBUFFER_OES, 0x81a5, 3, 2);
@@ -78,6 +111,9 @@ pub(crate) fn ci_verify_readback(env: &mut Environment) {
         );
         assert_eq!(get_int(g, gles11::PACK_ALIGNMENT), 8);
         g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, old_fb);
+        if split {
+            g.BindFramebufferOES(0x8ca8, old_read);
+        }
         g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, old_rb);
         g.PixelStorei(gles11::PACK_ALIGNMENT, old_pack);
         g.ColorMask(old_mask[0], old_mask[1], old_mask[2], old_mask[3]);
@@ -89,4 +125,5 @@ pub(crate) fn ci_verify_readback(env: &mut Environment) {
         g.DeleteRenderbuffersOES(3, buffers.as_ptr());
     }
     eprintln!("[CI-READBACK-TEST] native iOS27 selected renderbuffer, odd-width packing, state restoration and incomplete-target rejection passed");
+    eprintln!("[CI-READBACK-SPLIT-TEST] native iOS27 distinct read/draw framebuffers preserve both bindings and read the requested renderbuffer passed");
 }
