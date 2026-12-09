@@ -31,6 +31,11 @@ def prepare():
     if not source.exists():source.symlink_to(REPO,target_is_directory=True)
     records=json.loads((WORK/'public-manifest.json').read_text())
     assert len({item['fixture'] for item in records})==len(records)
+    if os.environ.get('OLDNEWIOS_API_ONLY')=='1':
+        # Synthetic suites use this bundle for framework metadata only, and
+        # return before its guest entry point. No game observation is claimed.
+        records=[item for item in records if item['fixture']=='FruitNinjaFree2.3.2.ipa']
+        if len(records)!=1:raise SystemExit('Missing synthetic API metadata fixture')
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(download,records))
     devices=subprocess.check_output(['xcrun','simctl','list','devices','available','--json'],text=True)
     (WORK/'devices.json').write_text(devices)
@@ -45,10 +50,16 @@ def aggregate():
         if 'app' in record:results.append(record)
         if record.get('synthetic_api_test'):api_results.append(record)
     wanted={item['fixture'] for item in json.loads((WORK/'public-manifest.json').read_text())}
+    api_only=os.environ.get('OLDNEWIOS_API_ONLY')=='1'
+    if api_only:wanted=set()
     observed=[item['app'] for item in results]
     failed_apis=[item['suite'] for item in api_results if not item.get('passed',False)]
     failed_apps=[item['app'] for item in results if not item.get('execution_receipt_passed',False)]
+    required_apis={'glkit','filesystem'} if api_only or api_results else set()
+    observed_apis=[item['suite'] for item in api_results]
+    missing_apis=sorted(required_apis-set(observed_apis))
     receipt=dict(results=results,api_results=api_results,failed_apis=failed_apis,failed_apps=failed_apps,
+                 api_only=api_only,missing_apis=missing_apis,
                  expected=sorted(wanted),missing=sorted(wanted-set(observed)),
                  duplicate_count=len(observed)-len(set(observed)),
                  visual_review='Screenshots must be reviewed; a running compositor is not proof of game rendering.')
@@ -56,6 +67,8 @@ def aggregate():
     print(json.dumps(receipt,indent=2),flush=True)
     if set(observed)!=wanted or len(observed)!=len(wanted):
         raise SystemExit('Missing or duplicate app results')
+    if missing_apis or len(observed_apis)!=len(set(observed_apis)):
+        raise SystemExit('Missing or duplicate native API results')
     if failed_apis or failed_apps:
         raise SystemExit('Failed native probes: '+', '.join(failed_apis+failed_apps))
 

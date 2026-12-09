@@ -24,6 +24,10 @@ on:
         description: Run public SHA-pinned app fixtures on native iOS27 simulators without packaging
         type: boolean
         default: false
+      probe_api_only:
+        description: With probe_public_apps, check native APIs without repeating game observations
+        type: boolean
+        default: false
       source_run:
         description: Reuse a public native host after CI-only changes (no recompilation)
         type: string
@@ -220,6 +224,8 @@ jobs:
     if: ${{ inputs.probe_public_apps && !inputs.source_run }}
     runs-on: xcode-27
     timeout-minutes: 60
+    env:
+      OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Prepare native iOS27 tools and pinned runtime
@@ -263,7 +269,7 @@ jobs:
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
       - name: Capture Talking Tom first after the generic dispatch fix
-        if: steps.health.outcome == 'success'
+        if: steps.health.outcome == 'success' && !inputs.probe_api_only
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
@@ -280,7 +286,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Continue six public fixtures on the same prepared native device
-        if: steps.health.outcome == 'success'
+        if: steps.health.outcome == 'success' && !inputs.probe_api_only
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes
