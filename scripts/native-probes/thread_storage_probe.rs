@@ -8,6 +8,7 @@ fn call(env: &mut Environment, name: &str, words: &[u32]) -> u32 {
 }
 pub fn run(env: &mut Environment) {
     let regs = *env.cpu.regs(); let cpsr = env.cpu.cpsr();
+    verify_attributes(env);
     let out: MutPtr<u32> = env.mem.alloc(4).cast();
     assert_eq!(call(env, "_pthread_key_create", &[out.to_bits(), 0]), 0);
     let key: u32 = env.mem.read(out); assert!((256..768).contains(&key));
@@ -34,4 +35,42 @@ pub fn run(env: &mut Environment) {
     env.mem.free(out.cast()); env.mem.free(code);
     env.cpu.regs_mut().copy_from_slice(&regs); env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-TSD-TEST] native iOS27 MRC/pthread bidirectional storage, pthread_self, deletion and key reuse passed");
+}
+
+fn verify_attributes(env: &mut Environment) {
+    let attr=env.mem.alloc(40);
+    let independent=env.mem.alloc(40);
+    let output=env.mem.alloc(16).cast::<u32>();
+    assert_eq!(call(env,"_pthread_attr_init",&[attr.to_bits()]),0);
+    assert_eq!(call(env,"_pthread_attr_init",&[independent.to_bits()]),0);
+    for i in 0..4 { env.mem.write(output+i,0x12345678u32); }
+    let parameter=(output+1).to_bits();
+    assert_eq!(call(env,"_pthread_attr_getschedparam",&[attr.to_bits(),parameter]),0);
+    assert_eq!(env.mem.read(output+1),0u32);
+    assert_eq!(env.mem.read(output+2),0u32,"all eight Darwin sched_param output bytes initialized");
+    assert_eq!(call(env,"_pthread_attr_getschedpolicy",&[attr.to_bits(),parameter]),0);
+    assert_eq!(env.mem.read(output+1),1u32);
+    assert_eq!(call(env,"_pthread_attr_setschedpolicy",&[attr.to_bits(),2]),0);
+    env.mem.write(output+1,18u32);
+    assert_eq!(call(env,"_pthread_attr_setschedparam",&[attr.to_bits(),parameter]),0);
+    env.mem.write(output+1,0xffffffffu32);env.mem.write(output+2,0xffffffffu32);
+    assert_eq!(call(env,"_pthread_attr_getschedparam",&[attr.to_bits(),parameter]),0);
+    assert_eq!(env.mem.read(output+1),18u32);assert_eq!(env.mem.read(output+2),0u32);
+    assert_eq!(call(env,"_pthread_attr_getschedpolicy",&[attr.to_bits(),parameter]),0);
+    assert_eq!(env.mem.read(output+1),2u32);
+    assert_eq!(call(env,"_pthread_attr_getschedparam",&[independent.to_bits(),parameter]),0);
+    assert_eq!(env.mem.read(output+1),0u32,"attributes remain independent");
+    assert_eq!(call(env,"_pthread_attr_getschedparam",&[0,parameter]),22);
+    assert_eq!(call(env,"_pthread_attr_getschedparam",&[attr.to_bits(),0]),22);
+    assert_eq!(call(env,"_pthread_attr_getschedpolicy",&[0,parameter]),22);
+    assert_eq!(call(env,"_pthread_attr_getschedpolicy",&[attr.to_bits(),0]),22);
+    assert_eq!(call(env,"_pthread_attr_destroy",&[attr.to_bits()]),0);
+    env.mem.write(output+1,0xabcdef01u32);
+    assert_eq!(call(env,"_pthread_attr_getschedparam",&[attr.to_bits(),parameter]),22);
+    assert_eq!(env.mem.read(output+1),0xabcdef01u32,"invalid attribute must not write output");
+    assert_eq!(env.mem.read(output),0x12345678u32);
+    assert_eq!(env.mem.read(output+3),0x12345678u32,"output guard intact");
+    assert_eq!(call(env,"_pthread_attr_destroy",&[independent.to_bits()]),0);
+    env.mem.free(attr);env.mem.free(independent);env.mem.free(output.cast());
+    eprintln!("[CI-PTHREAD-ATTR-TEST] native iOS27 scheduling attribute roundtrip, independent objects, Darwin eight-byte output, invalid/null inputs and guard boundaries passed");
 }
