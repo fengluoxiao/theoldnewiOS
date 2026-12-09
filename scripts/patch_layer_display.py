@@ -28,7 +28,7 @@ def apply(root, replace_once):
     // No-op: the layer is presented via EAGLContext presentRenderBuffer:.
 }''', '''- (())display {
     env.objc.borrow_mut::<CALayerHostObject>(this).needs_display = false;
-    let delegate = env.objc.borrow::<CALayerHostObject>(this).delegate;
+    let delegate: id = msg![env; this delegate];
     if delegate == nil { return; }
     let class = crate::objc::ObjC::read_isa(delegate, &env.mem);
     if env.objc.class_has_method_named(class, "displayLayer:") {
