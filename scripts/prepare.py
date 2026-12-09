@@ -60,6 +60,8 @@ def prepare():
     patch_printf(destination, replace_once)
     from patch_scalar_math import apply as patch_scalar_math
     patch_scalar_math(destination, replace_once)
+    from patch_number_bridge import apply as patch_number_bridge
+    patch_number_bridge(destination, replace_once)
     from patch_invocation import apply as patch_invocation
     patch_invocation(destination, replace_once)
     from patch_audio_timeline import apply as patch_audio_timeline

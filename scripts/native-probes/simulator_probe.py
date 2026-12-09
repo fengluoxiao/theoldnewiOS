@@ -702,6 +702,13 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::fs::ci_check_ipa_metadata();'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_math::run(env);'))
+    if (ROOT/'number_bridge_probe.rs').exists() and 'fn CFNumberGetType(' in (RUNTIME/'src/frameworks/core_foundation/cf_number.rs').read_text(encoding='utf-8'):
+        shutil.copy2(ROOT/'number_bridge_probe.rs',RUNTIME/'src/oldnewios_ci_number.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_number;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_math::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_number::run(env);'))
     path=RUNTIME/'src/cpu.rs';source=path.read_text()
     before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
     path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
@@ -853,6 +860,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-IPA-METADATA-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_math.rs').exists():
         markers.append('[CI-SCALAR-MATH-TEST]')
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_number.rs').exists():
+        markers.append('[CI-NUMBER-BRIDGE-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
