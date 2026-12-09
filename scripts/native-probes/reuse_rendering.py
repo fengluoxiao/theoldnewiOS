@@ -14,7 +14,7 @@ import sys
 REPO = Path(__file__).resolve().parents[2]
 TEMPLATES = Path(__file__).resolve().parent
 WORK = REPO / 'build/native-probes'
-DOODLE = ['DoodleJump1.28.ipa']
+DOODLE = ['DoodleJump1.23.ipa']
 OTHER = []
 
 
@@ -37,6 +37,7 @@ def prepare(run_id):
             record['launch_options'] = ['--force-composition', '--no-ios-es2-direct-present']
             plans[record['fixture']] = [dict(seconds=70, kind='click', start=[.33, .31])]
     (WORK / 'public-manifest.json').write_text(json.dumps(records, indent=2) + '\n')
+    (WORK / 'fixtures-new.json').write_text(json.dumps(records, indent=2) + '\n')
     (WORK / 'input-plan.json').write_text(json.dumps(plans, indent=2) + '\n')
     from bootstrap import download
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:

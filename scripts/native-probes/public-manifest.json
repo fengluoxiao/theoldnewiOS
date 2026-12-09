@@ -215,5 +215,12 @@
     "aspect": 0.6666666666666666,
     "observation": 150,
     "matrix": "doodle-versions"
+  },
+  {
+    "fixture": "DoodleJump1.23.ipa",
+    "url": "https://archive.org/download/doodle-jump-iphone-paid/034%20Doodle%20Jump%201.23%20%282882531%29.ipa",
+    "sha256": "a405d0923568cfd649db77641034b339d1f1f8cd49ce1fca4764cc3851ac5ab9",
+    "aspect": 0.6666666666666666,
+    "observation": 120
   }
 ]

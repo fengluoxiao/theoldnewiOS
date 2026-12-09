@@ -68,7 +68,7 @@ static void tick(void) {
 // scheduling, GL state or guest return values are changed.
 static BOOL (*native_present)(id,SEL,NSUInteger);
 static os_unfair_lock timing_lock=OS_UNFAIR_LOCK_INIT;
-static uint64_t present_calls[4], present_ns[4];
+static uint64_t present_calls[4], present_ns[4], previous_frame_ns[4];
 static uint64_t monotonic_ns(void) {
     struct timespec time; clock_gettime(CLOCK_MONOTONIC,&time);
     return (uint64_t)time.tv_sec*1000000000ull+(uint64_t)time.tv_nsec;
@@ -76,11 +76,17 @@ static uint64_t monotonic_ns(void) {
 static BOOL timed_present(id context,SEL selector,NSUInteger target) {
     uint64_t start=monotonic_ns();
     BOOL result=native_present(context,selector,target);
-    uint64_t elapsed=monotonic_ns()-start;
+    uint64_t now=monotonic_ns();
+    uint64_t elapsed=now-start;
     NSUInteger api=((NSUInteger (*)(id,SEL))objc_msgSend)(context,sel_registerName("API"));
     if (api>3) api=0;
     os_unfair_lock_lock(&timing_lock);
     uint64_t count=++present_calls[api]; present_ns[api]+=elapsed;
+    if (previous_frame_ns[api]) fprintf(stderr,
+        "[CI-NATIVE-FRAME] api=%lu number=%llu t_ns=%llu delta_ms=%.6f present_ms=%.6f\n",
+        (unsigned long)api,(unsigned long long)count,(unsigned long long)now,
+        (now-previous_frame_ns[api])/1e6,elapsed/1e6);
+    previous_frame_ns[api]=now;
     if (count==1) {
         GLint width=0,height=0;
         glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES,GL_RENDERBUFFER_WIDTH_OES,&width);

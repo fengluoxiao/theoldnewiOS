@@ -1,4 +1,4 @@
-name: Compare native presentation backing resolution without rebuilding core
+name: Measure original Doodle1.23 frame intervals on an attested native host
 on:
   workflow_dispatch:
     inputs:
@@ -31,7 +31,7 @@ jobs:
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
           xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework OpenGLES -o native-alert-driver.dylib
           codesign --force --sign - native-alert-driver.dylib
-      - name: Compare Doodle Jump direct presentation
+      - name: Observe original Doodle1.23 frame pacing
         id: direct
         continue-on-error: true
         env:
