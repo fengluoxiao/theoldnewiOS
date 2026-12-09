@@ -36,6 +36,9 @@ def prepare():
         # return before its guest entry point. No game observation is claimed.
         records=[item for item in records if item['fixture']=='FruitNinjaFree2.3.2.ipa']
         if len(records)!=1:raise SystemExit('Missing synthetic API metadata fixture')
+    elif os.environ.get('OLDNEWIOS_DISPATCH_ONLY')=='1':
+        records=[item for item in records if item['fixture'] in {'FruitNinjaFree2.3.2.ipa','TalkingTom2.7.ipa'}]
+        if len(records)!=2:raise SystemExit('Missing recursion diagnostic fixture or API metadata')
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:list(pool.map(download,records))
     devices=subprocess.check_output(['xcrun','simctl','list','devices','available','--json'],text=True)
     (WORK/'devices.json').write_text(devices)
@@ -52,6 +55,7 @@ def aggregate():
     wanted={item['fixture'] for item in json.loads((WORK/'public-manifest.json').read_text())}
     api_only=os.environ.get('OLDNEWIOS_API_ONLY')=='1'
     if api_only:wanted=set()
+    elif os.environ.get('OLDNEWIOS_DISPATCH_ONLY')=='1':wanted={'TalkingTom2.7.ipa'}
     observed=[item['app'] for item in results]
     failed_apis=[item['suite'] for item in api_results if not item.get('passed',False)]
     failed_apps=[item['app'] for item in results if not item.get('execution_receipt_passed',False)]

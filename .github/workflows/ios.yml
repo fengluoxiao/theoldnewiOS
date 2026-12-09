@@ -28,6 +28,10 @@ on:
         description: With probe_public_apps, check native APIs without repeating game observations
         type: boolean
         default: false
+      probe_dispatch_only:
+        description: With probe_public_apps, capture the recursion diagnostic fixture and native APIs
+        type: boolean
+        default: false
       source_run:
         description: Reuse a public native host after CI-only changes (no recompilation)
         type: string
@@ -226,6 +230,7 @@ jobs:
     timeout-minutes: 60
     env:
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
+      OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Prepare native iOS27 tools and pinned runtime
@@ -286,7 +291,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Continue six public fixtures on the same prepared native device
-        if: steps.health.outcome == 'success' && !inputs.probe_api_only
+        if: steps.health.outcome == 'success' && !inputs.probe_api_only && !inputs.probe_dispatch_only
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes

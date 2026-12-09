@@ -80,6 +80,16 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    # Observe every dispatch with an RAII frame, isolated by runtime owner and
+    # guest coroutine. Dump only the first overflow, without bypassing calls.
+    shutil.copy2(ROOT/'dispatch_chain_probe.rs',RUNTIME/'src/oldnewios_ci_dispatch.rs')
+    path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_dispatch;\n')
+    path=RUNTIME/'src/objc/messages.rs';source=path.read_text()
+    before='    let depth = _guard.depth();';assert source.count(before)==1
+    path.write_text(source.replace(before,before+'''
+    let _ci_dispatch_guard=crate::oldnewios_ci_dispatch::enter(env,
+        std::rc::Rc::as_ptr(&env.objc.dispatch_depths) as usize,receiver,selector,depth);
+'''))
     path=RUNTIME/'platform/ios/Sources/NativeHost.swift'
     source=path.read_text()
     before='        migrateLegacyNetworkSetting(in: documents)\n        reload()'
