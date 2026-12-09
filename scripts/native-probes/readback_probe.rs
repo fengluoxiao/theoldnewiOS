@@ -272,6 +272,40 @@ pub(crate) fn ci_verify_present_swap(env: &mut Environment) {
                 }
             }
             eprintln!("[CI-ES1-PRESENT-TEXTURE-TEST] native iOS27 actual copied texture pixels after reuse, frame color change and drawable resize passed");
+            // The preceding resize left the selected resolve drawable 5x3.
+            let mut gl = super::sync_context(&mut env.framework_state.opengles,
+                &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
+            unsafe {
+                let g=gl.as_mut();
+                let bindings=oldnewios_readback::PresentBindings::capture(g);
+                let (mut sample_fb,mut sample_rb)=(0,0);
+                g.GenFramebuffersOES(1,&mut sample_fb);g.GenRenderbuffersOES(1,&mut sample_rb);
+                g.BindFramebufferOES(gles11::FRAMEBUFFER_OES,sample_fb);
+                g.BindRenderbufferOES(gles11::RENDERBUFFER_OES,sample_rb);
+                g.RenderbufferStorageMultisampleAPPLE(gles11::RENDERBUFFER_OES,4,0x8058,5,3);
+                let mut samples=0;
+                g.GetRenderbufferParameterivOES(gles11::RENDERBUFFER_OES,0x8cab,&mut samples);
+                assert_eq!(samples,4,"ES1 must allocate real multisample storage");
+                g.FramebufferRenderbufferOES(gles11::FRAMEBUFFER_OES,gles11::COLOR_ATTACHMENT0_OES,
+                    gles11::RENDERBUFFER_OES,sample_rb);
+                assert_eq!(g.CheckFramebufferStatusOES(gles11::FRAMEBUFFER_OES),0x8cd5);
+                g.Disable(gles11::SCISSOR_TEST);g.ColorMask(1,1,1,1);
+                g.ClearColor(0.2,0.6,0.9,1.0);g.Clear(gles11::COLOR_BUFFER_BIT);
+                g.BindFramebufferOES(0x8ca8,sample_fb);
+                g.BindFramebufferOES(0x8ca9,framebuffers[0]);
+                g.ResolveMultisampleFramebufferAPPLE();
+                assert_eq!(g.GetError(),0,"native ES1 APPLE allocation/resolve");
+                g.BindRenderbufferOES(gles11::RENDERBUFFER_OES,buffers[0]);
+                let (pixels,width,height)=read_renderbuffer(g,Vec::new()).unwrap();
+                assert_eq!((width,height),(5,3));
+                for pixel in pixels.chunks_exact(4) {
+                    assert!((45..=57).contains(&pixel[0]) && (147..=159).contains(&pixel[1])
+                        && pixel[2]>=220 && pixel[3]==255,"ES1 resolved pixels {pixel:?}");
+                }
+                g.DeleteFramebuffersOES(1,&sample_fb);g.DeleteRenderbuffersOES(1,&sample_rb);
+                bindings.restore(g);
+            }
+            eprintln!("[CI-ES1-MSAA-TEST] native iOS27 real four-sample ES1 storage and APPLE resolve into the selected drawable produce expected pixels passed");
         }
         {
             let mut gles = super::sync_context(&mut env.framework_state.opengles,

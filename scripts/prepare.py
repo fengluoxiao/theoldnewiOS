@@ -78,6 +78,8 @@ def prepare():
     patch_framebuffer_attachments(destination, replace_once)
     from patch_es1_present_cache import apply as patch_es1_present_cache
     patch_es1_present_cache(destination, replace_once)
+    from patch_es1_multisample import apply as patch_es1_multisample
+    patch_es1_multisample(destination, replace_once)
     from patch_es2_context_cache import apply as patch_es2_context_cache
     patch_es2_context_cache(destination, replace_once)
     from patch_direct_orientation import apply as patch_direct_orientation
