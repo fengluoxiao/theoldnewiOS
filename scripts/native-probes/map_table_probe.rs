@@ -60,6 +60,14 @@ pub(crate) fn run(env: &mut Environment) {
     let count: u32 = msg![env; copy count];
     assert_eq!(count, 2);
     release(env, copy);
+    let opaque = make(env, 0x202, 0x202);
+    let raw_key: id = crate::mem::Ptr::from_bits(0x12340);
+    let raw_value: id = crate::mem::Ptr::from_bits(0x56780);
+    let _: () = msg![env; opaque setObject:raw_value forKey:raw_key];
+    let found: id = msg![env; opaque objectForKey:raw_key];
+    assert_eq!(found, raw_value);
+    let _: () = msg![env; opaque removeAllObjects];
+    release(env, opaque);
     let state = env.mem.alloc_and_write(
         crate::frameworks::foundation::ns_enumerator::NSFastEnumerationState {
             state: 0,

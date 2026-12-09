@@ -28,12 +28,12 @@ enum Stored {
 impl Stored {
     fn create(env: &mut Environment, object: id, options: u32) -> Self {
         match options & 0xff {
-            WEAK => {
+            WEAK | 1 => {
                 let slot = env.mem.alloc_and_write(nil);
                 weak::objc_initWeak(env, slot, object);
                 Self::Weak(slot)
             }
-            1 => Self::Unowned(object),
+            2 => Self::Unowned(object),
             0 => {
                 let owned = if options & COPY_IN != 0 {
                     msg![env; object copy]
@@ -163,7 +163,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (id)init { msg![env; this initWithKeyOptions:0u32 valueOptions:0u32 capacity:0u32] }
 - (id)initWithKeyOptions:(NSUInteger)key valueOptions:(NSUInteger)value capacity:(NSUInteger)_capacity {
     for options in [key,value] {
-        assert!(matches!(options & 0xff, 0 | 1 | 5), "Unsupported NSMapTable memory options {options:#x}");
+        assert!(matches!(options & 0xff, 0 | 1 | 2 | 5), "Unsupported NSMapTable memory options {options:#x}");
         assert!(matches!(options & 0xff00, 0 | 0x200), "Unsupported NSMapTable personality {options:#x}");
     }
     let _: () = msg![env; this removeAllObjects];
