@@ -191,8 +191,12 @@
     "url": "https://archive.org/download/Doodle_Jump___BE_WARNED__Insanely_Addictive__1.28_ios_3.0/Doodle_Jump___BE_WARNED__Insanely_Addictive__1.28_ios_3.0.ipa",
     "size": 19929846,
     "aspect": 0.6666666666666666,
-    "observation": 150,
-    "matrix": "doodle-versions"
+    "observation": 120,
+    "matrix": "doodle-versions",
+    "launch_options": [
+      "--ios-es2-direct-present",
+      "--no-force-composition"
+    ]
   },
   {
     "fixture": "DoodleJump2.9.ipa",
