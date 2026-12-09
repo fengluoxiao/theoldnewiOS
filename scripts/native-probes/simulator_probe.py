@@ -287,7 +287,12 @@ fn record(tag: &'static str, elapsed: u128) {
         shutil.copy2(ROOT/'fs_error_probe.rs',RUNTIME/'src/oldnewios_ci_fs.rs')
         shutil.copy2(ROOT/'bundle_resource_probe.rs',RUNTIME/'src/oldnewios_ci_bundle.rs')
         shutil.copy2(ROOT/'sqlite_capability_probe.rs',RUNTIME/'src/oldnewios_ci_sqlite.rs')
+        shutil.copy2(ROOT/'host_imp_probe.rs',RUNTIME/'src/oldnewios_ci_imp.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\nmod oldnewios_ci_bundle;\nmod oldnewios_ci_sqlite;\n')
+        path.write_text(path.read_text()+'\nmod oldnewios_ci_imp;\n')
+        path=RUNTIME/'src/frameworks/foundation.rs';source=path.read_text()
+        before='    class_exports: &[';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_imp::CLASSES,'))
         path=RUNTIME/'src/fs.rs';path.write_text(path.read_text()+'''
 pub(crate) fn ci_remove_backing_file(fs: &Fs, path: &GuestPath) {
     let Some(FsNode::File { location: FileLocation::Path(path), .. }) = fs.lookup_node(path) else { panic!("CI fixture backing file missing") };
@@ -304,6 +309,7 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
                     if std::env::var_os("OLDNEWIOS_AUDIO_SELFTEST").is_some() { crate::oldnewios_ci_fs::run(env); }
                     if std::env::var_os("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").is_some() {
                         crate::oldnewios_ci_fs::run(env);
+                        crate::oldnewios_ci_imp::run(env);
                         crate::oldnewios_ci_bundle::run(env);
                         crate::oldnewios_ci_sqlite::run(env);
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
@@ -510,6 +516,7 @@ def synthetic_selftest(suite):
             '[CI-READBACK-SPLIT-TEST] native iOS27 distinct read/draw framebuffers preserve both bindings and read the requested renderbuffer passed',
             '[CI-EAGL-FORMAT-TEST] native iOS27 RGB565 and RGBA8 component widths, pixels and matching MSAA resolve passed']),
         'filesystem': ('oldnewios_ci_bundle.rs','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY',[
+            '[CI-HOST-IMP-TEST] native iOS27 direct calls, stable saved implementations, replacement, exchange, stack arguments and struct returns passed',
             '[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed',
             '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed',
             '[CI-SQLITE-CAPABILITY-TEST] native iOS27 initialization, compile options and thread mode agree with actual SQL engine queries',
