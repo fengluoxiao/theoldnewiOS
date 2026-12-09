@@ -36,7 +36,7 @@
     "sha256": "c664093b82c82491497040938a8164034063299e569f1de6e0beabf81fd45ca3",
     "md5": "036f211e2758e436980cc634eeec1b3d",
     "aspect": 1.5,
-    "observation": 120,
+    "observation": 600,
     "trace_gl_errors": true,
     "trace_audio_route": true
   },

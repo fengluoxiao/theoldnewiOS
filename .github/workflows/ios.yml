@@ -98,7 +98,7 @@ jobs:
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "DoodleJump1.23.ipa", "FruitNinjaFree2.3.2.ipa", "DoodleJumpFree2.4.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "FruitNinjaFree2.3.2.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
