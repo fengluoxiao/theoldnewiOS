@@ -249,6 +249,7 @@ jobs:
           rustup default stable
           rustup target add aarch64-apple-ios-sim
           cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
+          cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked --test neon_widening_reductions
           python3 scripts/prepare.py
       - name: Fetch only public SHA-pinned fixtures and add CI observers
         run: python3 scripts/native-probes/bootstrap.py prepare
@@ -262,6 +263,14 @@ jobs:
       - name: Build the native iOS27 probe host once
         id: build
         run: bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
+      - name: Save the compiled native cache before lengthy game observations
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/runtime/build/rust-ios-native
+            build/runtime/build/sdl-shared-iphonesimulator
+          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Recover one iOS27 device before application observations
         id: health
         continue-on-error: true
@@ -318,14 +327,6 @@ jobs:
             dist/build-manifest.json
           retention-days: 7
           if-no-files-found: warn
-      - name: Preserve successful host compilation even when a game fails
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            build/runtime/build/rust-ios-native
-            build/runtime/build/sdl-shared-iphonesimulator
-          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Fail if any native API or app probe failed
         if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
         run: exit 1
