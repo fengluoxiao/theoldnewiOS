@@ -317,19 +317,11 @@
   ],
   "DoodleJump1.28.ipa": [
     {
-      "seconds": 60,
+      "seconds": 70,
       "kind": "click",
       "start": [
-        0.5,
-        0.16
-      ]
-    },
-    {
-      "seconds": 100,
-      "kind": "click",
-      "start": [
-        0.5,
-        0.16
+        0.33,
+        0.31
       ]
     }
   ],

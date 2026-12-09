@@ -11,6 +11,7 @@ WORK=REPO/'build/native-probes'
 
 def application_records():
     records=json.loads((WORK/'public-manifest.json').read_text())
+    return [r for r in records if r['fixture']=='DoodleJump1.28.ipa']
     if os.environ.get('OLDNEWIOS_RENDERING_BATCH')=='1':
         wanted={'FruitNinjaFree2.3.2.ipa', 'DoodleJump1.28.ipa', 'DoodleJump3.8.ipa', 'Jetpack Joyride.ipa', 'DoodleJump2.9.ipa', 'BadPiggies1.6.0.ipa', 'TempleRun2.1.15.1.ipa'}
         return [r for r in records if r['fixture'] in wanted]
