@@ -116,6 +116,8 @@ def prepare():
     patch_mach_exceptions(destination, replace_once)
     from patch_glkit import apply as patch_glkit
     patch_glkit(destination, replace_once)
+    from patch_layer_display import apply as patch_layer_display
+    patch_layer_display(destination, replace_once)
     from patch_layer_scale import apply as patch_layer_scale
     patch_layer_scale(destination, replace_once)
     from patch_operations import apply as patch_operations
