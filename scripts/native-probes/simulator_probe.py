@@ -299,9 +299,11 @@ fn record(tag: &'static str, elapsed: u128) {
         shutil.copy2(ROOT/'sqlite_capability_probe.rs',RUNTIME/'src/oldnewios_ci_sqlite.rs')
         shutil.copy2(ROOT/'host_imp_probe.rs',RUNTIME/'src/oldnewios_ci_imp.rs')
         shutil.copy2(ROOT/'image_probe.rs',RUNTIME/'src/oldnewios_ci_image.rs')
+        shutil.copy2(ROOT/'motion_probe.rs',RUNTIME/'src/oldnewios_ci_motion.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_fs;\nmod oldnewios_ci_bundle;\nmod oldnewios_ci_sqlite;\n')
         path.write_text(path.read_text()+'\nmod oldnewios_ci_imp;\n')
         path.write_text(path.read_text()+'\nmod oldnewios_ci_image;\n')
+        path.write_text(path.read_text()+'\nmod oldnewios_ci_motion;\n')
         path=RUNTIME/'src/frameworks/foundation.rs';source=path.read_text()
         before='    class_exports: &[';assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_imp::CLASSES,'))
@@ -325,6 +327,7 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
                         crate::oldnewios_ci_bundle::run(env);
                         crate::oldnewios_ci_sqlite::run(env);
                         crate::oldnewios_ci_image::run(env);
+                        crate::oldnewios_ci_motion::run(env);
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
                     }
 '''))
@@ -534,7 +537,8 @@ def synthetic_selftest(suite):
             '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed',
             '[CI-SQLITE-CAPABILITY-TEST] native iOS27 initialization, compile options and thread mode agree with actual SQL engine queries',
             '[CI-SQLITE-PARAMETER-TEST] native iOS27 sparse, repeated, named and anonymous parameters; stable guest names; SQL bindings verified',
-            '[CI-IMAGE-TEST] native iOS27 suffix lookup, scale, point sizes, orientation metadata, cap scale, nil failures and cache lifetime passed']),
+            '[CI-IMAGE-TEST] native iOS27 suffix lookup, scale, point sizes, orientation metadata, cap scale, nil failures and cache lifetime passed',
+            '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
     if not (RUNTIME/'src'/module).exists():

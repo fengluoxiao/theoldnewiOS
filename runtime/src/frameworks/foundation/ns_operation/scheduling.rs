@@ -146,23 +146,28 @@ fn worker(env: &mut Environment, data: MutVoidPtr) -> MutVoidPtr {
         .ns_operation
         .current
         .insert(thread, queue);
-    let pool: id = msg_class![env;NSAutoreleasePool new];
     loop {
+        let pool: id = msg_class![env;NSAutoreleasePool new];
         drain(env, queue);
         let array = env
             .objc
             .borrow::<NSOperationQueueHostObject>(queue)
             .operations;
         let count: usize = msg![env;array count];
-        if count == 0 {
+        release(env, pool);
+        let streaming = env
+            .objc
+            .borrow::<NSOperationQueueHostObject>(queue)
+            .stream_clients
+            != 0;
+        if count == 0 && !streaming {
             break;
         }
-        env.sleep(Duration::from_millis(2));
+        env.sleep(Duration::from_millis(if count == 0 { 16 } else { 2 }));
     }
     env.objc
         .borrow_mut::<NSOperationQueueHostObject>(queue)
         .worker_running = false;
-    release(env, pool);
     // Pool cleanup may submit new operations to the same queue.
     let count: usize = msg![env;queue operationCount];
     if count != 0 {

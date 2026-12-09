@@ -13,6 +13,18 @@ pub use scheduling::State;
 pub(crate) fn pump(env: &mut Environment) {
     scheduling::pump_main(env);
 }
+// Continuous producers keep one queue worker while subscribed, rather than
+// allocating a coroutine for every sensor sample. The producer owns the queue.
+pub(crate) fn retain_stream(env: &mut Environment, queue: id) {
+    env.objc
+        .borrow_mut::<NSOperationQueueHostObject>(queue)
+        .stream_clients += 1;
+}
+pub(crate) fn release_stream(env: &mut Environment, queue: id) {
+    let h = env.objc.borrow_mut::<NSOperationQueueHostObject>(queue);
+    assert!(h.stream_clients > 0);
+    h.stream_clients -= 1;
+}
 
 use crate::objc::{
     autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject,
@@ -62,6 +74,7 @@ struct NSOperationQueueHostObject {
     max_concurrent_operations: i32,
     started: HashSet<id>,
     worker_running: bool,
+    stream_clients: usize,
     main: bool,
     pumping: bool,
     name: id,
