@@ -7,12 +7,22 @@ from pathlib import Path
 import hashlib, json, plistlib, zipfile
 from archive_entries import local_entries
 
+def fixture_record(root,name):
+    records=[]
+    for filename in ['fixtures-new.json','public-manifest.json']:
+        path=root/filename
+        if path.exists():
+            records.extend(item for item in json.loads(path.read_text(encoding='utf-8')) if item['fixture']==name)
+    if not records:raise RuntimeError('No SHA-pinned fixture metadata for '+name)
+    if len({item['sha256'] for item in records})!=1:
+        raise RuntimeError('Conflicting original fixture hashes for '+name)
+    return records[0]
+
 def install(root, name, destination):
-    manifest=json.loads((root/'fixtures-new.json').read_text(encoding='utf-8'))
-    record=next(item for item in manifest if item['fixture']==name)
+    record=fixture_record(root,name)
     original=root/'fixtures-new'/name
     raw=original.read_bytes()
-    assert hashlib.sha256(raw).hexdigest()==record['sha256']
+    assert hashlib.sha256(raw).hexdigest()==record['sha256'], 'Original fixture SHA256 mismatch: '+name
     if zipfile.is_zipfile(original):
         with zipfile.ZipFile(original) as archive:
             files={entry.filename:archive.read(entry) for entry in archive.infolist() if not entry.is_dir()}

@@ -4,7 +4,7 @@ No changes to guest code or compatibility behavior. These prepared-tree edits
 are never committed to the runtime or included in the user-facing device IPA.
 """
 from pathlib import Path
-import hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request, zipfile, uuid
+import hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, traceback, urllib.request, zipfile, uuid
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT / 'source/build/runtime'
@@ -1218,7 +1218,9 @@ def run():
         except Exception as error:
             folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
             receipt=dict(app=filename,core_commit=core_commit,execution_receipt_passed=False,
-                         harness_error=str(error),stderr=error_text(error,'stderr'),stdout=error_text(error,'stdout'))
+                         harness_error=str(error),harness_error_type=type(error).__name__,
+                         harness_traceback=traceback.format_exc(),
+                         stderr=error_text(error,'stderr'),stdout=error_text(error,'stdout'))
             (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
             print(filename,'probe failed; continuing the rest of the batch:',receipt,flush=True)
         finally:
