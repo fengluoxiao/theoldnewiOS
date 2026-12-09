@@ -32,6 +32,7 @@ pub struct State {
     subscriptions: Vec<Weak<RefCell<Subscription>>>,
     pumping: bool,
 }
+#[derive(Default)]
 struct Delivery {
     subscription: Weak<RefCell<Subscription>>,
     token: u64,
