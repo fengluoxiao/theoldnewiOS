@@ -337,13 +337,13 @@ jobs:
         id: health
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
-      - name: Capture Fruit Ninja Free first on the recovered iOS27 device
+      - name: Capture language-matched Angry Birds first on native iOS27
         if: steps.health.outcome == 'success'
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
         run: python3 -u simulator_probe.py run
       - uses: actions/upload-artifact@v4
         if: always()
@@ -358,7 +358,7 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","AngryBirds5.1.0.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
         run: python3 -u simulator_probe.py run
       - name: Aggregate actual application receipts
         if: always() && steps.health.outcome == 'success'
