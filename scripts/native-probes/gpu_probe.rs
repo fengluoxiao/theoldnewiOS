@@ -1,0 +1,215 @@
+//! CI-only native ES2 draw-state observation. Never skip or rewrite a draw.
+//! Snapshots are deliberately bounded and are not performance measurements.
+use super::{gles2_raw as gl, GLES};
+use crate::mem::{ConstVoidPtr, Mem};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{LazyLock, Mutex},
+    time::Instant,
+};
+static ENABLED: LazyLock<bool> =
+    LazyLock::new(|| std::env::var_os("OLDNEWIOS_GPU_STATE_TRACE").is_some());
+#[derive(Default)]
+struct State {
+    frames: HashMap<u32, (u32, u32)>,
+    programs: HashSet<(u32, u32)>,
+    buffers: HashMap<(u32, u32), Vec<u8>>,
+    start: Option<Instant>,
+    snapshots: u32,
+}
+static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
+pub fn frame(context: u32) {
+    if !*ENABLED {
+        return;
+    }
+    let mut state = STATE.lock().unwrap();
+    let frame = state.frames.entry(context).or_default();
+    frame.0 += 1;
+    frame.1 = 0;
+}
+unsafe fn integer(name: u32) -> i32 {
+    let mut value = 0;
+    gl::GetIntegerv(name, &mut value);
+    value
+}
+pub unsafe fn upload(
+    gles: &mut dyn GLES,
+    context: u32,
+    target: u32,
+    offset: i32,
+    size: i32,
+    data: ConstVoidPtr,
+    mem: &Mem,
+    replace: bool,
+) {
+    if !*ENABLED || !gles.is_es2() || !matches!(target, 0x8892 | 0x8893) || size < 0 || offset < 0 {
+        return;
+    }
+    let buffer = integer(if target == 0x8892 { 0x8894 } else { 0x8895 }) as u32;
+    if buffer == 0 {
+        return;
+    }
+    let mut state = STATE.lock().unwrap();
+    if state.buffers.len() >= 256 && !state.buffers.contains_key(&(context, buffer)) {
+        return;
+    }
+    let bytes = state.buffers.entry((context, buffer)).or_default();
+    if replace {
+        bytes.clear();
+        bytes.resize((size as usize).min(4096), 0);
+    }
+    let offset = offset as usize;
+    if data.is_null() || offset >= bytes.len() {
+        return;
+    }
+    let length = (size as usize).min(bytes.len() - offset);
+    if let Some(input) = mem.get_bytes_fallible(data.cast(), length as u32) {
+        bytes[offset..offset + length].copy_from_slice(input);
+    }
+}
+pub unsafe fn draw(
+    gles: &mut dyn GLES,
+    mem: &Mem,
+    context: u32,
+    mode: u32,
+    count: i32,
+    index_type: u32,
+) {
+    if !*ENABLED || !gles.is_es2() {
+        return;
+    }
+    let (frame, draw, first, seconds) = {
+        let mut state = STATE.lock().unwrap();
+        let now = Instant::now();
+        let start = *state.start.get_or_insert(now);
+        let frame = state.frames.entry(context).or_default();
+        if !(frame.0 < 2 || frame.0 % 120 == 0) || frame.1 >= 48 {
+            return;
+        }
+        frame.1 += 1;
+        let (frame, draw) = (frame.0, frame.1);
+        if state.snapshots >= 2400 {
+            return;
+        }
+        state.snapshots += 1;
+        let program = integer(0x8b8d) as u32;
+        (
+            frame,
+            draw,
+            state.programs.insert((context, program)),
+            now.duration_since(start).as_secs_f64(),
+        )
+    };
+    let program = integer(0x8b8d) as u32;
+    let mut viewport = [0; 4];
+    let mut scissor = [0; 4];
+    let mut mask = [0u8; 4];
+    gl::GetIntegerv(0x0ba2, viewport.as_mut_ptr());
+    gl::GetIntegerv(0x0c10, scissor.as_mut_ptr());
+    gl::GetBooleanv(0x0c23, mask.as_mut_ptr());
+    eprintln!("[CI-GPU] t={seconds:.2} ctx={context:x} frame={frame} draw={draw} mode={mode:x} count={count} index={index_type:x} program={program} fbo={} viewport={viewport:?} scissor_on={} scissor={scissor:?} color_mask={mask:?} blend_on={} blend_rgb={:x}/{:x} blend_alpha={:x}/{:x} blend_eq={:x}/{:x} depth_on={} depth_func={:x} cull_on={} cull_face={:x}",
+        integer(0x8ca6),gl::IsEnabled(0x0c11),gl::IsEnabled(0x0be2),integer(0x80c9),integer(0x80c8),integer(0x80cb),integer(0x80ca),integer(0x8009),integer(0x883d),gl::IsEnabled(0x0b71),integer(0x0b74),gl::IsEnabled(0x0b44),integer(0x0b45));
+    if program == 0 {
+        return;
+    }
+    let mut attributes = 0;
+    gl::GetProgramiv(program, 0x8b89, &mut attributes);
+    for index in 0..attributes.clamp(0, 16) as u32 {
+        let mut name = [0u8; 256];
+        let (mut length, mut size, mut kind) = (0, 0, 0);
+        gl::GetActiveAttrib(
+            program,
+            index,
+            255,
+            &mut length,
+            &mut size,
+            &mut kind,
+            name.as_mut_ptr().cast(),
+        );
+        let location = gl::GetAttribLocation(program, name.as_ptr().cast());
+        if location < 0 {
+            continue;
+        }
+        let mut values = [0; 5];
+        for (slot, property) in [0x8622, 0x8623, 0x8625, 0x886a, 0x889f]
+            .into_iter()
+            .enumerate()
+        {
+            gl::GetVertexAttribiv(location as u32, property, &mut values[slot]);
+        }
+        let mut pointer = std::ptr::null_mut();
+        gl::GetVertexAttribPointerv(location as u32, 0x8645, &mut pointer);
+        let mut stride = 0;
+        gl::GetVertexAttribiv(location as u32, 0x8624, &mut stride);
+        let bytes = if values[4] != 0 {
+            let state = STATE.lock().unwrap();
+            let offset = pointer as usize;
+            state
+                .buffers
+                .get(&(context, values[4] as u32))
+                .and_then(|b| b.get(offset..(offset + 64).min(b.len())))
+                .unwrap_or(&[])
+                .to_vec()
+        } else if mem.is_host_ptr_in_guest_mem(pointer) {
+            let guest = mem.host_ptr_to_guest_ptr(pointer).cast::<u8>();
+            mem.get_bytes_fallible(guest.cast(), 64).unwrap_or(&[]).to_vec()
+        } else {
+            Vec::new()
+        };
+        let text = String::from_utf8_lossy(&name[..(length as usize).min(255)]);
+        eprintln!("[CI-GPU-ATTR] ctx={context:x} frame={frame} draw={draw} program={program} name={text:?} location={location} shader_type={kind:x} enabled/size/type/normalized/vbo={values:x?} stride={stride} pointer={pointer:?} first_bytes={bytes:02x?}");
+    }
+    let mut uniforms = 0;
+    gl::GetProgramiv(program, 0x8b86, &mut uniforms);
+    let active_texture = integer(0x84e0);
+    for index in 0..uniforms.clamp(0, 48) as u32 {
+        let mut name = [0u8; 256];
+        let (mut length, mut size, mut kind) = (0, 0, 0);
+        gl::GetActiveUniform(
+            program,
+            index,
+            255,
+            &mut length,
+            &mut size,
+            &mut kind,
+            name.as_mut_ptr().cast(),
+        );
+        let location = gl::GetUniformLocation(program, name.as_ptr().cast());
+        if location < 0 {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&name[..(length as usize).min(255)]);
+        if kind == 0x8b5e {
+            let mut unit = 0;
+            gl::GetUniformiv(program, location, &mut unit);
+            if unit >= 0 && unit < integer(0x8b4d) {
+                gl::ActiveTexture(0x84c0 + unit as u32);
+                let texture = integer(0x8069);
+                let mut settings = [0; 4];
+                for (i, p) in [0x2801, 0x2800, 0x2802, 0x2803].into_iter().enumerate() {
+                    gl::GetTexParameteriv(0x0de1, p, &mut settings[i]);
+                }
+                eprintln!("[CI-GPU-SAMPLER] ctx={context:x} frame={frame} draw={draw} program={program} name={text:?} unit={unit} tex2d={texture} min/mag/wrap_s/wrap_t={settings:x?}");
+            }
+        } else if kind == 0x1406 || matches!(kind,0x8b50..=0x8b52|0x8b5a..=0x8b5c) {
+            let mut values = [0.0f32; 16];
+            gl::GetUniformfv(program, location, values.as_mut_ptr());
+            eprintln!("[CI-GPU-UNIFORM] ctx={context:x} frame={frame} draw={draw} program={program} name={text:?} kind={kind:x} size={size} values={values:?}");
+        }
+    }
+    gl::ActiveTexture(active_texture as u32);
+    if first {
+        let mut shaders = [0u32; 8];
+        let mut count = 0;
+        gl::GetAttachedShaders(program, 8, &mut count, shaders.as_mut_ptr());
+        for shader in shaders.into_iter().take(count.clamp(0, 8) as usize) {
+            let mut source = vec![0u8; 8193];
+            let mut length = 0;
+            gl::GetShaderSource(shader, 8192, &mut length, source.as_mut_ptr().cast());
+            eprintln!(
+                "[CI-GPU-SHADER] ctx={context:x} program={program} shader={shader} source={:?}",
+                String::from_utf8_lossy(&source[..(length as usize).min(8192)])
+            );
+        }
+    }
+}

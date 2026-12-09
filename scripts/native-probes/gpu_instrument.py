@@ -1,0 +1,33 @@
+"""Install bounded ES2 observers in a CI prepared tree, never the device IPA."""
+import shutil
+
+def instrument(templates, runtime):
+    shutil.copy2(templates/'gpu_probe.rs',runtime/'src/gles/oldnewios_ci_gpu.rs')
+    path=runtime/'src/gles.rs'
+    path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) mod oldnewios_ci_gpu;\n',encoding='utf-8')
+    path=runtime/'src/frameworks/opengles/eagl.rs';source=path.read_text(encoding='utf-8')
+    before='- (bool)presentRenderbuffer:(NSUInteger)target {'
+    assert source.count(before)==1
+    source=source.replace(before,before+'\n    crate::gles::oldnewios_ci_gpu::frame(this.to_bits());')
+    path.write_text(source,encoding='utf-8')
+    path=runtime/'src/frameworks/opengles/gles_guest.rs';source=path.read_text(encoding='utf-8')
+    functions={
+        'glDrawArrays':'crate::gles::oldnewios_ci_gpu::draw(gles,mem,ci_context,mode,count,0);',
+        'glDrawElements':'crate::gles::oldnewios_ci_gpu::draw(gles,mem,ci_context,mode,count,type_);',
+        'glBufferData':'crate::gles::oldnewios_ci_gpu::upload(gles,ci_context,target,0,size,data.cast(),mem,true);',
+        'glBufferSubData':'crate::gles::oldnewios_ci_gpu::upload(gles,ci_context,target,offset,size,data.cast(),mem,false);',
+    }
+    for name,call in functions.items():
+        start=source.index('fn '+name+'(')
+        end=source.find('\nfn ',start+1)
+        if end<0:end=len(source)
+        fragment=source[start:end]
+        before='    with_ctx_and_mem(env, |gles, mem| unsafe {'
+        assert fragment.count(before)==1,name
+        after='''    let ci_context=env.framework_state.opengles.current_ctx_for_thread(env.current_thread)
+        .unwrap_or(crate::objc::nil).to_bits();
+    with_ctx_and_mem(env, |gles, mem| unsafe {
+        '''+call
+        fragment=fragment.replace(before,after)
+        source=source[:start]+fragment+source[end:]
+    path.write_text(source,encoding='utf-8')

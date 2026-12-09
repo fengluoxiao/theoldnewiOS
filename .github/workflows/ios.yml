@@ -279,6 +279,12 @@ jobs:
         id: health
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
+      - name: Verify per-game settings UI and native GameKit launch contracts
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        id: profiles
+        continue-on-error: true
+        working-directory: build/native-probes
+        run: python3 -u simulator_probe.py profiles-selftest
       - name: Check GLKit and drawable formats in a separate native process
         if: ${{ always() && steps.build.outcome == 'success' }}
         id: glkit
@@ -332,7 +338,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Fail if any native API or app probe failed
-        if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
+        if: ${{ always() && (steps.profiles.outcome == 'failure' || steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure') }}
         run: exit 1
 
   replayed-native-apps:

@@ -80,6 +80,9 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    if (ROOT/"gpu_instrument.py").exists():
+        from gpu_instrument import instrument as instrument_gpu
+        instrument_gpu(ROOT, RUNTIME)
     # Observe every dispatch with an RAII frame, isolated by runtime owner and
     # guest coroutine. Dump only the first overflow, without bypassing calls.
     shutil.copy2(ROOT/'dispatch_chain_probe.rs',RUNTIME/'src/oldnewios_ci_dispatch.rs')
@@ -102,11 +105,41 @@ def instrument():
                     print("[CI-PROBE] fixture missing from native library")
                     return
                 }
+                if let mode = ProcessInfo.processInfo.environment["OLDNEWIOS_PROFILE_SELFTEST"] {
+                    var profile = GameLaunchProfile()
+                    profile.orientation = mode == "local-left" ? 1 : mode == "local-right" ? 2 : 4
+                    profile.screen = .widescreen
+                    profile.networkAccess = false
+                    profile.frameLimit = .thirty
+                    profile.gameCenter = mode == "default" ? .automatic : .localPlayer
+                    GameProfileStore().save(profile, for: name)
+                }
                 self.launch(game, scaleHack: 1, orientation: 0, networkAccess: false, analogTilt: true)
             }
         }
 '''
-    path.write_text(source.replace(before,after))
+    source=source.replace(before,after)
+    before='            coreOverride = CoreSelection.override(forBundleIdentifier: game.bundleIdentifier)'
+    assert source.count(before)==1
+    source=source.replace(before,before+'''
+            if ProcessInfo.processInfo.environment["OLDNEWIOS_PROFILE_UI"] == game.url.lastPathComponent {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    showingGameSettings = true
+                    print("[CI-PROFILE-UI] opened per-game settings from library state")
+                }
+            }
+''')
+    path.write_text(source)
+    shutil.copy2(ROOT/'profile_probe.rs',RUNTIME/'src/oldnewios_ci_profile.rs')
+    path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_profile;\n')
+    path=RUNTIME/'src/environment.rs';source=path.read_text()
+    before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+    path.write_text(source.replace(before,before+'''
+                    if std::env::var_os("OLDNEWIOS_PROFILE_SELFTEST").is_some() {
+                        crate::oldnewios_ci_profile::run(env);
+                        loop { env.sleep(std::time::Duration::from_millis(50)); }
+                    }
+'''))
     # Compare Foundation's answer with the VFS directly. Record observations
     # only: do not bypass an API result or alter resource lookup behavior.
     path=RUNTIME/'src/frameworks/foundation/ns_bundle.rs';source=path.read_text()
@@ -524,6 +557,44 @@ pub(super) fn ci_observe_operation(env:&mut crate::Environment,queue:id,op:id,ph
 '''
     path.write_text(source)
 
+def profiles_selftest():
+    device=prepare_device()
+    stop_host()
+    data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
+    documents=data/'Documents';documents.mkdir(exist_ok=True)
+    apps=documents/'touchHLE_apps';apps.mkdir(exist_ok=True)
+    from materialize_fixture import install
+    name=install(ROOT,'FruitNinjaFree2.3.2.ipa',apps)
+    folder=REPORTS/'profiles';folder.mkdir(exist_ok=True)
+    outcomes=[]
+    # Inspect the real SwiftUI settings sheet in the iOS27 host.
+    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROFILE_UI=name)
+    remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
+    time.sleep(6)
+    call('xcrun','simctl','io',device,'screenshot',str(folder/'game-settings.png'))
+    log=(documents/'touchhle-host.log').read_text(errors='replace')
+    (folder/'ui-host.log').write_text(log)
+    outcomes.append(dict(case='settings-sheet',passed='[CI-PROFILE-UI]' in log))
+    stop_host()
+    marker='[CI-PROFILE-TEST] native iOS27 persisted settings reach device'
+    for mode in ['default','local-left','local-right']:
+        (documents/'touchhle-host.log').unlink(missing_ok=True)
+        env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=name,SIMCTL_CHILD_OLDNEWIOS_PROFILE_SELFTEST=mode)
+        remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
+        log=''
+        for _ in range(60):
+            time.sleep(1)
+            path=documents/'touchhle-host.log'
+            if path.exists():log=path.read_text(errors='replace')
+            if marker in log or native_receipt(log,True)['fatal_diagnostic']:break
+        (folder/(mode+'.log')).write_text(log)
+        outcomes.append(dict(case=mode,passed=marker in log and not native_receipt(log,True)['fatal_diagnostic']))
+        print(mode,log[-10000:],flush=True)
+        stop_host()
+    (folder/'profile-results.json').write_text(json.dumps(dict(cases=outcomes,core_commit=compiled_commit()),indent=2)+'\n')
+    if not all(item['passed'] for item in outcomes):raise SystemExit('Native per-game profile checks failed')
+
+
 def synthetic_selftest(suite):
     settings={
         'glkit': ('oldnewios_ci_glkit.rs','OLDNEWIOS_GLKIT_SELFTEST_ONLY',[
@@ -728,6 +799,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    if record.get('trace_gpu_state',False):
+        env['SIMCTL_CHILD_OLDNEWIOS_GPU_STATE_TRACE']='1'
     # Actual application runs do not warm up classes, queues or thread storage
     # with synthetic API checks before guest initialization.
     if filename=='Fruit Ninja.ipa':
@@ -853,5 +926,5 @@ def run():
         raise SystemExit('Native iOS27 execution regression: inspect each app result, logs and screenshots')
 
 if __name__=='__main__':
-    {'select':select,'instrument':instrument,'glkit-selftest':lambda:synthetic_selftest('glkit'),
+    {'select':select,'instrument':instrument,'profiles-selftest':profiles_selftest,'glkit-selftest':lambda:synthetic_selftest('glkit'),
      'filesystem-selftest':lambda:synthetic_selftest('filesystem'),'run':run}[sys.argv[1]]()
