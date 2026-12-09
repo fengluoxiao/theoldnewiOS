@@ -70,6 +70,8 @@ def prepare():
     patch_web_load(destination, replace_once)
     from patch_fs_errors import apply as patch_fs_errors
     patch_fs_errors(destination, replace_once)
+    from patch_ipa_metadata import apply as patch_ipa_metadata
+    patch_ipa_metadata(destination, replace_once)
     from patch_bundle_resources import apply as patch_bundle_resources
     patch_bundle_resources(destination, replace_once)
     from patch_ui_images import apply as patch_ui_images

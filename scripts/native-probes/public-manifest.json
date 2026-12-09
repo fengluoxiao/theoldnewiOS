@@ -322,5 +322,25 @@
     "observation": 150,
     "trace_gl_errors": true,
     "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRopeTimeTravelHD1.2.1.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope__Time_Travel_HD_1.2.1_ios_4.3/Cut_the_Rope__Time_Travel_HD_1.2.1_ios_4.3.ipa",
+    "size": 94337975,
+    "sha256": "971050e3f31bb6ba6b2ea350a84accbaca1a1aac45abd76a490206ea0693e3ef",
+    "aspect": 1.3333333333333333,
+    "observation": 180,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRopeTimeTravelHD1.5.0.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope__Time_Travel_HD_1.5.0_ios_6.0/Cut_the_Rope__Time_Travel_HD_1.5.0_ios_6.0.ipa",
+    "size": 95746303,
+    "sha256": "1bdd80d45a85824668573a21a57fa6b2e4f13cba3d59860e14d22995048275fd",
+    "aspect": 1.3333333333333333,
+    "observation": 180,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   }
 ]

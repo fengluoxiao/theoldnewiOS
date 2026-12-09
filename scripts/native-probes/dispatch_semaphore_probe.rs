@@ -25,7 +25,8 @@ fn wait(env: &mut Environment, sem: u32, timeout: u64) -> u32 {
     call(
         env,
         "_dispatch_semaphore_wait",
-        &[sem, 0xdeadbeef, timeout as u32, (timeout >> 32) as u32],
+        // Darwin ARM32 aligns 64-bit arguments to four bytes: r1/r2 here.
+        &[sem, timeout as u32, (timeout >> 32) as u32, 0xdeadbeef],
     )
 }
 fn deadline(env: &mut Environment, nanos: i64) -> u64 {

@@ -1,4 +1,4 @@
-name: Check shared dispatch synchronization and package iOS27 candidate
+name: Avoid ZIP metadata inflation and compare Time Travel on iOS27
 on:
   workflow_dispatch:
 permissions:
@@ -12,7 +12,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     env:
-      OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "TempleRun1.6.1.ipa", "BadPiggies1.6.0.ipa"]'
+      OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "TempleRun1.6.1.ipa", "BadPiggies1.6.0.ipa", "CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa"]'
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
       OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
       OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
@@ -104,14 +104,14 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Observe Bad Piggies, both Temple games and both Subway versions
+      - name: Observe Bad Piggies, Temple and Subway controls, and Time Travel old-new comparison
         id: initial
         if: steps.health.outcome == 'success'
         continue-on-error: true
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa", "CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"

@@ -686,6 +686,15 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_bitmap::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_semaphore::run(env);'))
+    if 'fn cache_metadata(&self)' in (RUNTIME/'src/fs/bundle.rs').read_text(encoding='utf-8'):
+        path=RUNTIME/'src/fs/bundle.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'ipa_metadata_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/fs.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) fn ci_check_ipa_metadata() { bundle::ci_check_ipa_metadata(); }\n',encoding='utf-8')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_semaphore::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::fs::ci_check_ipa_metadata();'))
     path=RUNTIME/'src/cpu.rs';source=path.read_text()
     before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
     path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
@@ -833,6 +842,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-PTHREAD-ATTR-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_semaphore.rs').exists():
         markers.append('[CI-DISPATCH-SEMAPHORE-TEST]')
+    if suite=='filesystem' and (ROOT/'ipa_metadata_probe.rs').exists() and (RUNTIME/'src/fs/bundle.rs').exists() and 'fn cache_metadata(&self)' in (RUNTIME/'src/fs/bundle.rs').read_text(encoding='utf-8'):
+        markers.append('[CI-IPA-METADATA-TEST]')
     if not (RUNTIME/'src'/module).exists():
         raise SystemExit(suite+' selftest unavailable in this source revision; no API pass')
     device=prepare_device()
@@ -997,7 +1008,12 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         if target.exists(): shutil.rmtree(target)
     apps=documents/'touchHLE_apps';apps.mkdir()
     launch_name=filename
-    if selection in ['new-batch','fruit-and-new-batch','compatibility-batch'] and filename not in ['Fruit Ninja.ipa','AngryBirds5.1.0.ipa','Jetpack Joyride.ipa']:
+    record=next(item for item in json.loads((ROOT/'public-manifest.json').read_text()) if item['fixture']==filename)
+    if record.get('install_original_ipa',False):
+        original=ROOT/'fixtures-new'/filename
+        assert zipfile.is_zipfile(original), 'Direct IPA observation requires an intact original ZIP'
+        shutil.copy2(original,apps/filename)
+    elif selection in ['new-batch','fruit-and-new-batch','compatibility-batch'] and filename not in ['Fruit Ninja.ipa','AngryBirds5.1.0.ipa','Jetpack Joyride.ipa']:
         from materialize_fixture import install
         launch_name=install(ROOT,filename,apps)
     else:
@@ -1126,6 +1142,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     receipt['visual_evidence_available']=any(attempt['captured'] for attempt in capture_attempts)
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
     receipt.update(app=filename,core_commit=core_commit,
+                   installation_mode="original-ipa" if record.get("install_original_ipa",False) else "original-payload-directory",
                    diagnostic_gl_errors=trace_gl,
                    launch_options=launch_options,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
