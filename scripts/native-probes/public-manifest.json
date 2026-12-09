@@ -4,7 +4,10 @@
     "sha256": "e149aa90263ddf83b5e13708886a335b565c9ff2572bf56e8a727272548702a4",
     "url": "https://archive.org/download/Angry_Birds_5.1.0_ios_6.0/Angry_Birds_5.1.0_ios_6.0.ipa",
     "aspect": 1.5,
-    "observation": 240
+    "observation": 240,
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ]
   },
   {
     "fixture": "TempleRun2.1.15.1.ipa",

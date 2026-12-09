@@ -4,7 +4,7 @@ No changes to guest code or compatibility behavior. These prepared-tree edits
 are never committed to the runtime or included in the user-facing device IPA.
 """
 from pathlib import Path
-import hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request
+import hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request, zipfile
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT / 'source/build/runtime'
@@ -638,14 +638,23 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         shutil.copy2(ROOT/'fixtures'/filename,apps/filename)
     record=next(item for item in json.loads((ROOT/'public-manifest.json').read_text()) if item['fixture']==filename)
     trace_gl=record.get('trace_gl_errors',False)
+    launch_options=list(record.get('launch_options',[]))
+    assert all(isinstance(option,str) and option.startswith('--')
+        and not any(character.isspace() for character in option) for option in launch_options)
+    if trace_gl:launch_options.append('--trace-gl-errors')
     options=documents/'touchHLE_options.txt'
-    if trace_gl:
+    if launch_options:
         # This is an explicit diagnostic run: preserve its mode in result.json.
         # The existing tracer attributes errors to calls and preserves guest errors.
         bundle=apps/launch_name
-        assert bundle.is_dir()
-        identifier=plistlib.loads((bundle/'Info.plist').read_bytes())['CFBundleIdentifier']
-        options.write_text(identifier+': --trace-gl-errors\n')
+        if bundle.is_dir():info=plistlib.loads((bundle/'Info.plist').read_bytes())
+        else:
+            with zipfile.ZipFile(bundle) as archive:
+                info_name=next(name for name in archive.namelist() if name.startswith('Payload/')
+                    and name.count('/')==2 and name.endswith('/Info.plist'))
+                info=plistlib.loads(archive.read(info_name))
+        identifier=info['CFBundleIdentifier']
+        options.write_text(identifier+': '+' '.join(launch_options)+'\n')
     else:
         options.unlink(missing_ok=True)
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
@@ -737,6 +746,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
     receipt.update(app=filename,core_commit=core_commit,
                    diagnostic_gl_errors=trace_gl,
+                   launch_options=launch_options,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
