@@ -322,5 +322,25 @@
     "observation": 150,
     "trace_gl_errors": true,
     "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRope2.0.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope_2.0_ios_4.3/Cut_the_Rope_2.0_ios_4.3.ipa",
+    "size": 23922308,
+    "sha256": "743d042cfe22911a0cc1ba7284ad1349c904ec779264b37566127d2013119f06",
+    "aspect": 1.5,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRope2.3.ipa",
+    "url": "https://archive.org/download/Cut_the_Rope_2.3_ios_4.3/Cut_the_Rope_2.3_ios_4.3.ipa",
+    "size": 28134921,
+    "sha256": "fcf8cd16b2c67ea79c5641ca704c122097d46252554744fa8349c25db5c8d0e3",
+    "aspect": 1.5,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   }
 ]

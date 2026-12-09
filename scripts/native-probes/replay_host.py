@@ -38,7 +38,11 @@ def fetch(run_id):
     run=api('/actions/runs/'+run_id)
     artifacts=api('/actions/runs/'+run_id+'/artifacts')['artifacts']
     name=f"native-public-apps-{run['run_number']}-{run['run_attempt']}"
-    artifact=next(item for item in artifacts if item['name']==name)
+    # The exact compiled host is available before lengthy game observations.
+    # Its manifest/digest/source checks below remain identical to the full report.
+    compiled=f"native-compiled-host-{run['run_number']}-{run['run_attempt']}"
+    artifact=next((item for item in artifacts if item['name']==compiled),None)
+    if artifact is None:artifact=next(item for item in artifacts if item['name']==name)
     archive=api('/actions/artifacts/'+str(artifact['id'])+'/zip',raw=True)
     assert 'sha256:'+hashlib.sha256(archive).hexdigest()==artifact['digest']
     with zipfile.ZipFile(io.BytesIO(archive)) as outer:
