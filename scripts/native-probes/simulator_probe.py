@@ -394,6 +394,18 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_SHARED_SELFTEST").is_some() { crate::oldnewios_ci_tsd::run(env); }'))
 
     if (RUNTIME/'src/frameworks/gl_kit/drawable.rs').exists():
+        if (RUNTIME/'src/frameworks/foundation/ns_run_loop/oldnewios_deadlines.rs').exists():
+            path=RUNTIME/'src/frameworks/foundation/ns_run_loop.rs'
+            source=path.read_text(encoding='utf-8')
+            before='@end\n\n};';assert source.count(before)==1
+            source=source.replace(before,'''@end
+@implementation OldNewiOSTimerDeadlineProbe: NSObject
+- (())replaceTimer:(id)timer { ci_timer_replace(env, this, timer); }
+- (())childDidFire:(id)_timer {}
+@end
+
+};''')
+            path.write_text(source+'\n'+(ROOT/'timer_deadline_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
         if (RUNTIME/'src/frameworks/uikit/ui_view/ui_window/oldnewios_nib_root.rs').exists():
             shutil.copy2(ROOT/'nib_root_probe.rs',RUNTIME/'src/oldnewios_ci_nibroot.rs')
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_nibroot;\n')
@@ -403,6 +415,11 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_readback(env: &mut crate::Environment) { eagl::ci_verify_readback(env); }\n')
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_present_swap(env: &mut crate::Environment) { eagl::ci_verify_present_swap(env); }\n')
         shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
+        if (RUNTIME/'src/frameworks/foundation/ns_run_loop/oldnewios_deadlines.rs').exists():
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+            source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+                'pub fn run(env:&mut Environment) {\n    crate::frameworks::foundation::ns_run_loop::ci_verify_timer_deadlines(env);')
+            path.write_text(source,encoding='utf-8')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_glkit;\n')
         path=RUNTIME/'src/frameworks/gl_kit.rs';source=path.read_text()
         before='@end\n\n};';assert source.count(before)==1
@@ -637,6 +654,8 @@ def synthetic_selftest(suite):
             '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
+    if suite=='glkit' and (RUNTIME/'src/frameworks/foundation/ns_run_loop/oldnewios_deadlines.rs').exists():
+        markers.append('[CI-RUNLOOP-TIMER-TEST] native iOS27 callback-created short timer, earlier fire-date mutation and cancellation refresh the live wait deadline passed')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if not (RUNTIME/'src'/module).exists():
