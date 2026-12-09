@@ -16,7 +16,26 @@ use std::{collections::HashMap, time::Duration};
 #[derive(Default)]
 pub struct State {
     main_queue: id,
+    dispatch_main_queue: id,
     current: HashMap<ThreadId, id>,
+}
+pub(super) fn enqueue_dispatch_main(env: &mut Environment, operation: id) {
+    let mut queue = env
+        .framework_state
+        .foundation
+        .ns_operation
+        .dispatch_main_queue;
+    if queue == nil {
+        queue = msg_class![env; NSOperationQueue new];
+        let host = env.objc.borrow_mut::<NSOperationQueueHostObject>(queue);
+        host.main = true;
+        host.max_concurrent_operations = 1;
+        env.framework_state
+            .foundation
+            .ns_operation
+            .dispatch_main_queue = queue;
+    }
+    enqueue(env, queue, operation);
 }
 pub(super) fn main_queue(env: &mut Environment) -> id {
     let existing = env.framework_state.foundation.ns_operation.main_queue;
@@ -259,16 +278,30 @@ pub(crate) fn pump_main(env: &mut Environment) {
         return;
     }
     let queue = env.framework_state.foundation.ns_operation.main_queue;
-    if queue == nil {
+    let dispatch = env
+        .framework_state
+        .foundation
+        .ns_operation
+        .dispatch_main_queue;
+    if queue == nil && dispatch == nil {
         return;
     }
+    // Dispatch jobs have private ownership so cancellation/suspension of
+    // NSOperationQueue.mainQueue cannot consume GCD callbacks. On the main
+    // thread currentQueue still exposes the public Foundation main queue.
+    let visible = main_queue(env);
     let previous = env
         .framework_state
         .foundation
         .ns_operation
         .current
-        .insert(0, queue);
-    drain(env, queue);
+        .insert(0, visible);
+    if queue != nil {
+        drain(env, queue);
+    }
+    if dispatch != nil {
+        drain(env, dispatch);
+    }
     let state = &mut env.framework_state.foundation.ns_operation;
     state.current.remove(&0);
     if let Some(previous) = previous {

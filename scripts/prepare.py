@@ -138,6 +138,8 @@ def prepare():
     patch_layer_scale(destination, replace_once)
     from patch_operations import apply as patch_operations
     patch_operations(destination, replace_once)
+    from patch_dispatch_main import apply as patch_dispatch_main
+    patch_dispatch_main(destination, replace_once)
     from patch_arc import apply as patch_arc
     patch_arc(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth

@@ -13,6 +13,9 @@ pub use scheduling::State;
 pub(crate) fn pump(env: &mut Environment) {
     scheduling::pump_main(env);
 }
+pub(crate) fn enqueue_dispatch_main(env: &mut Environment, operation: id) {
+    scheduling::enqueue_dispatch_main(env, operation);
+}
 // Continuous producers keep one queue worker while subscribed, rather than
 // allocating a coroutine for every sensor sample. The producer owns the queue.
 pub(crate) fn retain_stream(env: &mut Environment, queue: id) {
