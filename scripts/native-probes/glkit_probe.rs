@@ -16,19 +16,9 @@ fn verify_pixel(env:&mut Environment) {
             "GLKit draw/resolve pixel mismatch: {:?}",pixel);
 }
 fn verify_color_storage(env:&mut Environment,expected_format:i32,expected_bits:[i32;4]) {
-    let mut gl=crate::frameworks::opengles::sync_context(&mut env.framework_state.opengles,
-        &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
-    unsafe {
-        assert_eq!(gl.GetError(),0,"EAGL color allocation or MSAA resolve error");
-        let mut actual=0;
-        gl.GetRenderbufferParameterivOES(0x8d41,0x8d44,&mut actual);
-        assert_eq!(actual,expected_format,"actual native EAGL internal format");
-        for (parameter,bits) in [0x8d50,0x8d51,0x8d52,0x8d53].into_iter().zip(expected_bits) {
-            gl.GetRenderbufferParameterivOES(0x8d41,parameter,&mut actual);
-            assert_eq!(actual,bits,"actual native EAGL component width {parameter:#x}");
-        }
-        assert_eq!(gl.GetError(),0,"EAGL color format queries");
-    }
+    let (format,bits)=crate::frameworks::gl_kit::ci_color_storage(env);
+    assert_eq!(format,expected_format,"actual native EAGL internal format");
+    assert_eq!(bits,expected_bits,"actual native EAGL component widths");
 }
 pub fn run(env:&mut Environment) {
     let regs=*env.cpu.regs();let cpsr=env.cpu.cpsr();

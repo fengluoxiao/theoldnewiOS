@@ -355,6 +355,20 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path=RUNTIME/'src/frameworks/gl_kit.rs'
         path.write_text(path.read_text()+'''
 static CI_RESOLVED_PIXEL:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+pub(crate) fn ci_color_storage(env:&mut Environment)->(i32,[i32;4]) {
+    let mut gl=crate::frameworks::opengles::sync_context(&mut env.framework_state.opengles,
+        &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
+    let mut format=0;let mut bits=[0;4];
+    unsafe {
+        assert_eq!(gl.GetError(),0,"EAGL color allocation or MSAA resolve error");
+        gl.GetRenderbufferParameterivOES(0x8d41,0x8d44,&mut format);
+        for (parameter,value) in [0x8d50,0x8d51,0x8d52,0x8d53].into_iter().zip(bits.iter_mut()) {
+            gl.GetRenderbufferParameterivOES(0x8d41,parameter,value);
+        }
+        assert_eq!(gl.GetError(),0,"EAGL color format queries");
+    }
+    (format,bits)
+}
 pub(crate) fn ci_clear(env:&mut Environment) {
     let mut gl=crate::frameworks::opengles::sync_context(&mut env.framework_state.opengles,
         &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
