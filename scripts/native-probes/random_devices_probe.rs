@@ -23,11 +23,12 @@ pub(crate) fn run(env: &mut Environment) {
         let path = env.mem.alloc_and_write_cstr(name.as_bytes());
         let fd = posix_io::open_direct(env, path.cast_const(), posix_io::O_RDONLY);
         assert!(fd >= 3, "native entropy device must open on iOS27");
-        let bytes = env.mem.alloc_and_write([0xa5u8; 34]);
+        let bytes = env.mem.alloc(34);
+        env.mem.bytes_at_mut(bytes.cast(), 34).fill(0xa5);
         let payload = (bytes.cast::<u8>() + 1).cast();
         assert_eq!(posix_io::read(env, fd, payload, 16), 16);
         assert_eq!(posix_io::read(env, fd, payload, 32), 32);
-        let result: [u8; 34] = env.mem.read(bytes);
+        let result = env.mem.bytes_at(bytes.cast(), 34);
         assert_eq!(result[0], 0xa5);
         assert_eq!(result[33], 0xa5);
         // ARM32 Darwin stat.st_mode is a 16-bit field at byte offset four.
