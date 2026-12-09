@@ -244,7 +244,7 @@ fn record(tag: &'static str, elapsed: u128) {
         ('src/cpu.rs','    pub fn run_or_step(&mut self, mem: &mut Mem, mut ticks: Option<&mut u64>) -> CpuState {','cpu',256),
         ('src/frameworks/opengles/eagl.rs','- (bool)presentRenderbuffer:(NSUInteger)target {','eagl_present',1),
         ('src/frameworks/opengles/eagl.rs','unsafe fn present_renderbuffer(env: &mut Environment, context: id) {','gpu_direct_present',1),
-        ('src/frameworks/opengles/eagl.rs','unsafe fn read_renderbuffer(gles: &mut dyn GLES, mut pixel_buffer: Vec<u8>) -> (Vec<u8>, u32, u32) {','gpu_readback',1),
+        ('src/frameworks/opengles/eagl.rs','unsafe fn read_renderbuffer(gles: &mut dyn GLES, pixel_buffer: Vec<u8>) -> Option<(Vec<u8>, u32, u32)> {','gpu_readback',1),
         ('src/frameworks/core_animation/composition.rs','pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<Instant> {','uikit_composite',1),
         ('src/window.rs','    pub fn poll_for_events(&mut self, options: &Options) {','native_event_pump',256),
     ]:
@@ -325,6 +325,10 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path.write_text(source.replace(before,before+'\n                    if std::env::var_os("OLDNEWIOS_SHARED_SELFTEST").is_some() { crate::oldnewios_ci_tsd::run(env); }'))
 
     if (RUNTIME/'src/frameworks/gl_kit/drawable.rs').exists():
+        path=RUNTIME/'src/frameworks/opengles/eagl.rs'
+        path.write_text(path.read_text()+'\n'+(ROOT/'readback_probe.rs').read_text())
+        path=RUNTIME/'src/frameworks/opengles.rs'
+        path.write_text(path.read_text()+'\npub(crate) fn ci_verify_readback(env: &mut crate::Environment) { eagl::ci_verify_readback(env); }\n')
         shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_glkit;\n')
         path=RUNTIME/'src/frameworks/gl_kit.rs';source=path.read_text()
@@ -474,7 +478,8 @@ pub(super) fn ci_observe_operation(env:&mut crate::Environment,queue:id,op:id,ph
 def synthetic_selftest(suite):
     settings={
         'glkit': ('oldnewios_ci_glkit.rs','OLDNEWIOS_GLKIT_SELFTEST_ONLY',[
-            '[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed']),
+            '[CI-GLKIT-TEST] iOS27 framebuffer pixels, update/draw order, pause/resume, scale/resize, depth/stencil, MSAA resolve and drawable recreation passed',
+            '[CI-READBACK-TEST] native iOS27 selected renderbuffer, odd-width packing, state restoration and incomplete-target rejection passed']),
         'filesystem': ('oldnewios_ci_bundle.rs','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY',[
             '[CI-FS-DIRECTORY-TEST] native iOS27 stale-directory recovery, nonrecursive failure, Foundation NSError and file-collision preservation passed',
             '[CI-BUNDLE-TEST] native iOS27 root precedence, Data resource paths, extensions, localization, nested names and URL lookup passed',

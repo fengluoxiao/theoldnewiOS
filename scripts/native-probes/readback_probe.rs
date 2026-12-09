@@ -1,0 +1,92 @@
+// CI-only native GL verification. App/game success is not inferred here.
+pub(crate) fn ci_verify_readback(env: &mut Environment) {
+    let window = env.window.as_mut().unwrap();
+    let mut gles = super::sync_context(
+        &mut env.framework_state.opengles,
+        &mut env.objc,
+        window,
+        env.current_thread,
+    )
+    .unwrap();
+    unsafe {
+        let g = gles.as_mut();
+        let old_fb = get_int(g, gles11::FRAMEBUFFER_BINDING_OES) as GLuint;
+        let old_rb = get_int(g, gles11::RENDERBUFFER_BINDING_OES) as GLuint;
+        let old_pack = get_int(g, gles11::PACK_ALIGNMENT);
+        let scissor = g.IsEnabled(gles11::SCISSOR_TEST) != 0;
+        let mut old_mask = [0u8; 4];
+        g.GetBooleanv(gles11::COLOR_WRITEMASK, old_mask.as_mut_ptr());
+        let mut old_clear = [0.0f32; 4];
+        g.GetFloatv(gles11::COLOR_CLEAR_VALUE, old_clear.as_mut_ptr());
+        g.Disable(gles11::SCISSOR_TEST);
+        g.ColorMask(1, 1, 1, 1);
+        let mut framebuffers = [0; 2];
+        let mut buffers = [0; 3];
+        g.GenFramebuffersOES(2, framebuffers.as_mut_ptr());
+        g.GenRenderbuffersOES(3, buffers.as_mut_ptr());
+        for (index, width, height, color) in [
+            (0usize, 3, 2, [0.2, 0.6, 0.9, 1.0]),
+            (1, 5, 3, [0.0, 1.0, 0.0, 1.0]),
+        ] {
+            g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, framebuffers[index]);
+            g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, buffers[index]);
+            g.RenderbufferStorageOES(gles11::RENDERBUFFER_OES, 0x8058, width, height);
+            g.FramebufferRenderbufferOES(
+                gles11::FRAMEBUFFER_OES,
+                gles11::COLOR_ATTACHMENT0_OES,
+                gles11::RENDERBUFFER_OES,
+                buffers[index],
+            );
+            assert_eq!(g.CheckFramebufferStatusOES(gles11::FRAMEBUFFER_OES), 0x8cd5);
+            g.ClearColor(color[0], color[1], color[2], color[3]);
+            g.Clear(gles11::COLOR_BUFFER_BIT);
+        }
+        // Keep a different, larger, green FBO bound while presenting blue RB0.
+        g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, buffers[0]);
+        g.PixelStorei(gles11::PACK_ALIGNMENT, 8);
+        for active in [framebuffers[1], framebuffers[0]] {
+            g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, active);
+            let (pixels, width, height) = read_renderbuffer(g, Vec::new()).unwrap();
+            assert_eq!((width, height, pixels.len()), (3, 2, 24));
+            for pixel in pixels.chunks_exact(4) {
+                assert!(
+                    (45..=57).contains(&pixel[0])
+                        && (147..=159).contains(&pixel[1])
+                        && pixel[2] >= 220
+                        && pixel[3] == 255,
+                    "readback pixel {:?}",
+                    pixel
+                );
+            }
+            assert_eq!(
+                get_int(g, gles11::FRAMEBUFFER_BINDING_OES) as GLuint,
+                active
+            );
+            assert_eq!(
+                get_int(g, gles11::RENDERBUFFER_BINDING_OES) as GLuint,
+                buffers[0]
+            );
+            assert_eq!(get_int(g, gles11::PACK_ALIGNMENT), 8);
+        }
+        // A depth-only renderbuffer cannot be read as a color attachment.
+        g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, buffers[2]);
+        g.RenderbufferStorageOES(gles11::RENDERBUFFER_OES, 0x81a5, 3, 2);
+        assert!(read_renderbuffer(g, vec![0xff; 24]).is_none());
+        assert_eq!(
+            get_int(g, gles11::FRAMEBUFFER_BINDING_OES) as GLuint,
+            framebuffers[0]
+        );
+        assert_eq!(get_int(g, gles11::PACK_ALIGNMENT), 8);
+        g.BindFramebufferOES(gles11::FRAMEBUFFER_OES, old_fb);
+        g.BindRenderbufferOES(gles11::RENDERBUFFER_OES, old_rb);
+        g.PixelStorei(gles11::PACK_ALIGNMENT, old_pack);
+        g.ColorMask(old_mask[0], old_mask[1], old_mask[2], old_mask[3]);
+        g.ClearColor(old_clear[0], old_clear[1], old_clear[2], old_clear[3]);
+        if scissor {
+            g.Enable(gles11::SCISSOR_TEST);
+        }
+        g.DeleteFramebuffersOES(2, framebuffers.as_ptr());
+        g.DeleteRenderbuffersOES(3, buffers.as_ptr());
+    }
+    eprintln!("[CI-READBACK-TEST] native iOS27 selected renderbuffer, odd-width packing, state restoration and incomplete-target rejection passed");
+}
