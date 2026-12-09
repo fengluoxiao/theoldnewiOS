@@ -1,4 +1,4 @@
-name: Check shared touch semantics, native audio routes and four game failures on iOS27
+name: Check gesture control cancellation and Temple Run pair on iOS27
 on:
   workflow_dispatch:
 permissions:
@@ -98,7 +98,7 @@ jobs:
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "FruitNinjaFree2.3.2.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"

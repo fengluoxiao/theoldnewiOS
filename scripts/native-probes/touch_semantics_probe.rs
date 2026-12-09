@@ -1,6 +1,8 @@
 // CI-only: exercise the ordinary guest UIKit event and target/action paths.
 static CI_TAPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static CI_SWIPES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static CI_CONTROL_UP: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static CI_CONTROL_CANCEL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 pub(crate) fn ci_verify_touch_semantics(env: &mut Environment) {
     use crate::frameworks::core_graphics::CGSize;
     use std::sync::atomic::Ordering::SeqCst;
@@ -58,7 +60,7 @@ pub(crate) fn ci_verify_touch_semantics(env: &mut Environment) {
         () = msg![env; overlay removeFromSuperview];
         release(env,overlay);
     }
-    // A swipe still receives touchesEnded, but must not qualify as a tap.
+    // A swipe must not qualify as a tap.
     let touch = down(env);
     handle_event(env, Event::TouchesMove(HashMap::from([(finger,(180.0,100.0))])));
     handle_event(env, Event::TouchesUp(HashMap::from([(finger,(180.0,100.0))])));
@@ -88,6 +90,45 @@ pub(crate) fn ci_verify_touch_semantics(env: &mut Environment) {
     assert_eq!(count,0);
     assert_eq!(CI_TAPS.load(SeqCst),1);
     release(env,touch);
+    let control:id=msg_class![env; UIControl alloc];
+    let control:id=msg![env; control initWithFrame:rect];
+    ()=msg![env; parent addSubview:control];
+    let up=env.objc.register_host_selector("didControlUp".into(),&mut env.mem);
+    let cancel=env.objc.register_host_selector("didControlCancel".into(),&mut env.mem);
+    ()=msg![env; control addTarget:target action:up forControlEvents:(1u32<<6)];
+    ()=msg![env; control addTarget:target action:cancel forControlEvents:(1u32<<8)];
+    CI_CONTROL_UP.store(0,SeqCst);CI_CONTROL_CANCEL.store(0,SeqCst);
+    for (is_swipe, cancels, expected_up, expected_cancel) in [
+        (false,true,0,1),(false,false,1,1),(true,true,1,2),(true,false,2,2)
+    ] {
+        ()=msg![env; tap setEnabled:(!is_swipe)];
+        ()=msg![env; tap setCancelsTouchesInView:cancels];
+        ()=msg![env; swipe setCancelsTouchesInView:cancels];
+        handle_event(env,Event::TouchesDown(HashMap::from([(finger,(80.0,100.0))])));
+        let touch=env.framework_state.uikit.ui_touch.current_touches[&finger];
+        retain(env,touch);
+        assert_eq!(env.objc.borrow::<UITouchHostObject>(touch).view,control);
+        let tracking:bool=msg![env; control tracking];assert!(tracking);
+        let x=if is_swipe {180.0} else {80.0};
+        if is_swipe {handle_event(env,Event::TouchesMove(HashMap::from([(finger,(x,100.0))])));}
+        handle_event(env,Event::TouchesUp(HashMap::from([(finger,(x,100.0))])));
+        assert_eq!(CI_CONTROL_UP.load(SeqCst),expected_up,"gesture cancellation must precede button up-inside");
+        assert_eq!(CI_CONTROL_CANCEL.load(SeqCst),expected_cancel);
+        let tracking:bool=msg![env; control tracking];assert!(!tracking);
+        let highlighted:bool=msg![env; control isHighlighted];assert!(!highlighted);
+        let phase:UITouchPhase=msg![env; touch phase];
+        assert_eq!(phase,if cancels {UITouchPhaseCancelled} else {UITouchPhaseEnded});
+        let winner=if is_swipe {swipe} else {tap};
+        let state:i32=msg![env; winner state];assert_eq!(state,3,"winner remains recognized after cancelling its view");
+        release(env,touch);
+    }
+    handle_event(env,Event::TouchesDown(HashMap::from([(finger,(80.0,100.0))])));
+    handle_event(env,Event::TouchCancelled(finger));
+    assert_eq!(CI_CONTROL_CANCEL.load(SeqCst),3);
+    assert_eq!(CI_CONTROL_UP.load(SeqCst),2);
+    let tracking:bool=msg![env; control tracking];assert!(!tracking);
+    ()=msg![env; control removeFromSuperview];release(env,control);
+    eprintln!("[CI-CONTROL-CANCEL-TEST] native iOS27 recognized tap/swipe cancel control tracking before up-inside, explicit opt-out preserves clicks and native cancellation clears tracking passed");
     () = msg![env; window setHidden:true];
     release(env,tap);release(env,swipe);release(env,target);
     release(env,child);release(env,parent);release(env,window);release(env,pool);

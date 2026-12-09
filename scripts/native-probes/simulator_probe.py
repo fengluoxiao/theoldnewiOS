@@ -431,6 +431,8 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
 @implementation OldNewIOSTouchProbe: NSObject
 - (())didTap { CI_TAPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
 - (())didSwipe { CI_SWIPES.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+- (())didControlUp { CI_CONTROL_UP.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+- (())didControlCancel { CI_CONTROL_CANCEL.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
 @end
 
 };''')
@@ -755,6 +757,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-INPUT-VIEW-TEST] native iOS27 empty custom inputView suppresses SDL keyboard while ordinary fields keep native IME and guest editing passed')
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():
         markers.append('[CI-TOUCH-SEMANTICS-TEST] native iOS27 child-to-ancestor tap/swipe dispatch, irreversible tap slop, release-only movement and cancellation passed')
+        markers.append('[CI-CONTROL-CANCEL-TEST] native iOS27 recognized tap/swipe cancel control tracking before up-inside, explicit opt-out preserves clicks and native cancellation clears tracking passed')
     if suite=='glkit' and (ROOT/'audio_route_probe.rs').exists():
         markers.append('[CI-AUDIO-ROUTE-TEST] native iOS27 actual AVAudioSession ports match owned ARM32 route dictionaries and undersized output preserves guards passed')
     if suite=='glkit' and (ROOT/'present_arbitration_probe.rs').exists():
