@@ -621,6 +621,7 @@ def synthetic_selftest(suite):
             '[CI-READBACK-SPLIT-TEST] native iOS27 distinct read/draw framebuffers preserve both bindings and read the requested renderbuffer passed',
             '[CI-ES2-PRESENT-STATE-TEST] native iOS27 actual shader-present pixels, distinct read/draw bindings and odd-width pack/unpack8 preservation passed',
             '[CI-PRESENT-SWAP-TEST] native iOS27 ES1 and ES2 three actual UIKit swaps preserve selected renderbuffer, draw/read framebuffers and guest pixels passed',
+            '[CI-ES2-CONTEXT-CACHE-TEST] native iOS27 independent and shared contexts preserve actual shader output across switching and sibling destruction passed',
             '[CI-ES1-PRESENT-TEXTURE-TEST] native iOS27 actual copied texture pixels after reuse, frame color change and drawable resize passed',
             '[CI-NIB-ROOT-TEST] native iOS27 root-before-view outlets, nested NIB completion, final view hit-testing and pending-root cancellation passed',
             '[CI-ASPRINTF-ABI] native iOS27 exported varargs string, split register/stack u64, double, signed integer, terminator and output guards passed',

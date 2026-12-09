@@ -13,6 +13,11 @@ pub(super) struct Es1PresentTexture {
 }
 impl Es1PresentTexture {
     pub(super) fn name(&self) -> GLuint { self.name }
+    pub(super) unsafe fn destroy(&mut self, gles: &mut dyn GLES) {
+        if self.name != 0 { gles.DeleteTextures(1, &self.name); }
+        self.name = 0;
+        self.size = (0, 0);
+    }
     pub(super) unsafe fn bind(&mut self, gles: &mut dyn GLES, width: GLsizei, height: GLsizei) -> GLuint {
         let fresh = self.name == 0;
         if fresh {

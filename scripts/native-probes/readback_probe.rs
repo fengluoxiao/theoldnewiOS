@@ -1,5 +1,7 @@
 // CI-only native GL verification. App/game success is not inferred here.
 pub(crate) fn ci_verify_readback(env: &mut Environment) {
+    let context: id = msg_class![env; EAGLContext currentContext];
+    let cache = env.objc.borrow::<EAGLContextHostObject>(context).es2_present_cache.clone();
     let window = env.window.as_mut().unwrap();
     let mut gles = super::sync_context(
         &mut env.framework_state.opengles,
@@ -116,6 +118,7 @@ pub(crate) fn ci_verify_readback(env: &mut Environment) {
             g.BindFramebufferOES(0x8ca9, draw);
             present_renderbuffer_es2(
                 g,
+                &mut cache.borrow_mut(),
                 framebuffers[2],
                 (0, 0, 3, 2),
                 crate::matrix::Matrix::<2>::identity(),
@@ -284,4 +287,32 @@ pub(crate) fn ci_verify_present_swap(env: &mut Environment) {
         release(env, context);
     }
     eprintln!("[CI-PRESENT-SWAP-TEST] native iOS27 ES1 and ES2 three actual UIKit swaps preserve selected renderbuffer, draw/read framebuffers and guest pixels passed");
+    ci_verify_es2_context_cache(env);
+}
+
+fn ci_verify_es2_context_cache(env: &mut Environment) {
+    let previous: id = msg_class![env; EAGLContext currentContext];
+    let a: id = msg_class![env; EAGLContext alloc];
+    let a: id = msg![env; a initWithAPI:2u32];
+    let b: id = msg_class![env; EAGLContext alloc];
+    let b: id = msg![env; b initWithAPI:2u32];
+    let group: id = msg![env; a sharegroup];
+    let c: id = msg_class![env; EAGLContext alloc];
+    let c: id = msg![env; c initWithAPI:2u32 sharegroup:group];
+    for context in [a, b, a, c, b, c] {
+        assert_ne!(context, nil);
+        let active: bool = msg_class![env; EAGLContext setCurrentContext:context];
+        assert!(active);
+        // Reads the shader destination pixels, not only the guest source.
+        ci_verify_readback(env);
+    }
+    let _: bool = msg_class![env; EAGLContext setCurrentContext:c];
+    release(env, a);
+    ci_verify_readback(env);
+    let _: bool = msg_class![env; EAGLContext setCurrentContext:b];
+    release(env, c);
+    ci_verify_readback(env);
+    let _: bool = msg_class![env; EAGLContext setCurrentContext:previous];
+    release(env, b);
+    eprintln!("[CI-ES2-CONTEXT-CACHE-TEST] native iOS27 independent and shared contexts preserve actual shader output across switching and sibling destruction passed");
 }

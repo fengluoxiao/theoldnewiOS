@@ -76,6 +76,8 @@ def prepare():
     patch_eagl_readback(destination, replace_once)
     from patch_es1_present_cache import apply as patch_es1_present_cache
     patch_es1_present_cache(destination, replace_once)
+    from patch_es2_context_cache import apply as patch_es2_context_cache
+    patch_es2_context_cache(destination, replace_once)
     from patch_nib_root_outlets import apply as patch_nib_root_outlets
     patch_nib_root_outlets(destination, replace_once)
     from patch_present_pacing import apply as patch_present_pacing
