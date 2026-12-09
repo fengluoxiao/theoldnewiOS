@@ -4,6 +4,30 @@
 //! Read the renderbuffer selected for presentation, preserving guest GL state.
 use super::*;
 
+/// ES1 presentation storage belongs to its native EAGL context. Retain one
+/// texture and redefine storage only when the drawable size changes.
+#[derive(Default)]
+pub(super) struct Es1PresentTexture {
+    name: GLuint,
+    size: (GLsizei, GLsizei),
+}
+impl Es1PresentTexture {
+    pub(super) fn name(&self) -> GLuint { self.name }
+    pub(super) unsafe fn bind(&mut self, gles: &mut dyn GLES, width: GLsizei, height: GLsizei) -> GLuint {
+        let fresh = self.name == 0;
+        if fresh {
+            gles.GenTextures(1, &mut self.name);
+        }
+        gles.BindTexture(gles11::TEXTURE_2D, self.name);
+        if fresh || self.size != (width, height) {
+            gles.TexImage2D(gles11::TEXTURE_2D, 0, gles11::RGB as GLint,
+                width, height, 0, gles11::RGB, gles11::UNSIGNED_BYTE, std::ptr::null());
+            self.size = (width, height);
+        }
+        self.name
+    }
+}
+
 /// SDL's UIKit swap binds its own drawable renderbuffer. Preserve the guest's
 /// selection across that native boundary, including independent READ/DRAW FBOs.
 pub(super) struct PresentBindings {

@@ -227,6 +227,49 @@ pub(crate) fn ci_verify_present_swap(env: &mut Environment) {
                 }
             }
         }
+        if api == 1 {
+            // Verify the private copied texture's actual pixels after reuse
+            // and a size change. No stale/undefined storage may be sampled.
+            for (width, height, color) in [(4,4,[0.2,0.6,0.9,1.0]), (5,3,[1.0,0.0,0.0,1.0])] {
+                {
+                    let mut gl = super::sync_context(&mut env.framework_state.opengles,
+                        &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
+                    unsafe {
+                        let g=gl.as_mut();
+                        g.BindRenderbufferOES(gles11::RENDERBUFFER_OES,buffers[0]);
+                        g.RenderbufferStorageOES(gles11::RENDERBUFFER_OES,0x8058,width,height);
+                        g.BindFramebufferOES(gles11::FRAMEBUFFER_OES,framebuffers[0]);
+                        g.ClearColor(color[0],color[1],color[2],color[3]);
+                        g.Clear(gles11::COLOR_BUFFER_BIT);
+                    }
+                }
+                unsafe { present_renderbuffer(env,context); }
+                let texture=env.objc.borrow::<EAGLContextHostObject>(context)
+                    .es1_present_texture.borrow().name();
+                assert_ne!(texture,0);
+                let mut gl = super::sync_context(&mut env.framework_state.opengles,
+                    &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
+                unsafe {
+                    let g=gl.as_mut();
+                    let bindings=oldnewios_readback::PresentBindings::capture(g);
+                    let target=if split {0x8ca8} else {gles11::FRAMEBUFFER_OES};
+                    let mut check=0;
+                    g.GenFramebuffersOES(1,&mut check);g.BindFramebufferOES(target,check);
+                    g.FramebufferTexture2DOES(target,gles11::COLOR_ATTACHMENT0_OES,gles11::TEXTURE_2D,texture,0);
+                    assert_eq!(g.CheckFramebufferStatusOES(target),0x8cd5);
+                    let mut pixel=[0u8;4];
+                    g.ReadPixels(1,1,1,1,gles11::RGBA,gles11::UNSIGNED_BYTE,pixel.as_mut_ptr().cast());
+                    for channel in 0..3 {
+                        let expected=(color[channel]*255.0f32).round() as i32;
+                        assert!((i32::from(pixel[channel])-expected).abs()<=6,
+                            "ES1 copied texture {width}x{height} color={color:?} pixel={pixel:?}");
+                    }
+                    assert_eq!(g.GetError(),0);
+                    g.DeleteFramebuffersOES(1,&check);bindings.restore(g);
+                }
+            }
+            eprintln!("[CI-ES1-PRESENT-TEXTURE-TEST] native iOS27 actual copied texture pixels after reuse, frame color change and drawable resize passed");
+        }
         {
             let mut gles = super::sync_context(&mut env.framework_state.opengles,
                 &mut env.objc, env.window.as_mut().unwrap(), env.current_thread).unwrap();

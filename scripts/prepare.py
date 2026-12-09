@@ -74,6 +74,8 @@ def prepare():
     patch_sqlite_capabilities(destination, replace_once)
     from patch_eagl_readback import apply as patch_eagl_readback
     patch_eagl_readback(destination, replace_once)
+    from patch_es1_present_cache import apply as patch_es1_present_cache
+    patch_es1_present_cache(destination, replace_once)
     from patch_thread_storage import apply as patch_thread_storage
     patch_thread_storage(destination, replace_once)
     from patch_native_services import apply as patch_native_services
