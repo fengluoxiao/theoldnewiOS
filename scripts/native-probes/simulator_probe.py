@@ -355,19 +355,8 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path=RUNTIME/'src/frameworks/gl_kit.rs'
         path.write_text(path.read_text()+'''
 static CI_RESOLVED_PIXEL:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
-pub(crate) fn ci_color_storage(env:&mut Environment)->(i32,[i32;4]) {
-    let mut gl=crate::frameworks::opengles::sync_context(&mut env.framework_state.opengles,
-        &mut env.objc,env.window.as_mut().unwrap(),env.current_thread).unwrap();
-    let mut format=0;let mut bits=[0;4];
-    unsafe {
-        assert_eq!(gl.GetError(),0,"EAGL color allocation or MSAA resolve error");
-        gl.GetRenderbufferParameterivOES(0x8d41,0x8d44,&mut format);
-        for (parameter,value) in [0x8d50,0x8d51,0x8d52,0x8d53].into_iter().zip(bits.iter_mut()) {
-            gl.GetRenderbufferParameterivOES(0x8d41,parameter,value);
-        }
-        assert_eq!(gl.GetError(),0,"EAGL color format queries");
-    }
-    (format,bits)
+pub(crate) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32),Option<(i32,[i32;4],i32)>) {
+    drawable::ci_color_storage(env,view)
 }
 pub(crate) fn ci_clear(env:&mut Environment) {
     let mut gl=crate::frameworks::opengles::sync_context(&mut env.framework_state.opengles,
@@ -394,7 +383,31 @@ pub(crate) fn ci_capture_resolved_pixel(env:&mut Environment) {
         # are undefined after presentRenderbuffer, and MSAA buffers cannot be read.
         path=RUNTIME/'src/frameworks/gl_kit/drawable.rs';source=path.read_text()
         before='        msg![env;context presentRenderbuffer:RB]';assert source.count(before)==1
-        path.write_text(source.replace(before,'        if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() { super::ci_capture_resolved_pixel(env); }\n'+before))
+        path.write_text(source.replace(before,'        if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() { super::ci_capture_resolved_pixel(env); }\n'+before)+'''
+pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32),Option<(i32,[i32;4],i32)>) {
+    let d=&env.objc.borrow::<GLKViewHostObject>(view).drawable;
+    let (color,multisample_color)=(d.color,d.multisample_color);
+    gl(env,|g|unsafe {
+        assert_eq!(g.GetError(),0,"EAGL color allocation or MSAA resolve error");
+        let mut previous=0;g.GetIntegerv(0x8ca7,&mut previous);
+        let mut storage=|buffer| {
+            g.BindRenderbufferOES(RB,buffer);
+            let mut format=0;let mut bits=[0;4];let mut samples=0;
+            g.GetRenderbufferParameterivOES(RB,0x8d44,&mut format);
+            for (parameter,value) in [0x8d50,0x8d51,0x8d52,0x8d53].into_iter().zip(bits.iter_mut()) {
+                g.GetRenderbufferParameterivOES(RB,parameter,value);
+            }
+            g.GetRenderbufferParameterivOES(RB,0x8cab,&mut samples);
+            (format,bits,samples)
+        };
+        let resolve=storage(color);
+        let draw=if multisample_color!=0 {Some(storage(multisample_color))}else{None};
+        g.BindRenderbufferOES(RB,previous as u32);
+        assert_eq!(g.GetError(),0,"EAGL resolve and MSAA color storage queries");
+        (resolve,draw)
+    }).unwrap()
+}
+''')
 
     # Capture the first corrupt cleanup arguments before the final return
     # address/stack is damaged. This only observes the normal guest execution.
@@ -544,7 +557,8 @@ def synthetic_selftest(suite):
         (folder/'result.json').write_text(json.dumps({'synthetic_api_test':True,'suite':suite,'passed':passed,
             'checks':checks,'seconds':time.monotonic()-started,
             'game_execution':False,'core_commit':compiled_commit()},indent=2)+'\n')
-        assert passed,'Synthetic '+suite+' API test failed; game success was not tested'
+        if not passed:
+            raise SystemExit('Synthetic '+suite+' API test failed; game success was not tested')
     finally:
         stop_host()
 

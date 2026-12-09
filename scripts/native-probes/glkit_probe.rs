@@ -15,10 +15,29 @@ fn verify_pixel(env:&mut Environment) {
     assert!((45..=57).contains(&pixel[0]) && (147..=159).contains(&pixel[1]) && pixel[2]>=220 && pixel[3]==255,
             "GLKit draw/resolve pixel mismatch: {:?}",pixel);
 }
-fn verify_color_storage(env:&mut Environment,expected_format:i32,expected_bits:[i32;4]) {
-    let (format,bits)=crate::frameworks::gl_kit::ci_color_storage(env);
-    assert_eq!(format,expected_format,"actual native EAGL internal format");
-    assert_eq!(bits,expected_bits,"actual native EAGL component widths");
+fn verify_color_storage(env:&mut Environment,view:id,requested:i32,multisample:bool) {
+    let (resolve,draw)=crate::frameworks::gl_kit::ci_color_storage(env,view);
+    let (format,bits,samples)=resolve;
+    eprintln!("[CI-EAGL-STORAGE] requested={:#x} resolve={:?} multisample={:?}",requested,resolve,draw);
+    // GLES permits implementation-selected component precision. The native
+    // simulator reports RGB8 for an RGB565 allocation; accept only that exact
+    // opaque RGB promotion, with its actual component widths verified. Never
+    // accept RGBA8 as evidence that the RGB565 request was honored.
+    // https://registry.khronos.org/OpenGL-Refpages/es2.0/xhtml/glRenderbufferStorage.xml
+    let valid=match requested {
+        0x8d62 => (format==0x8d62 && bits==[5,6,5,0]) || (format==0x8051 && bits==[8,8,8,0]),
+        0x8058 => format==0x8058 && bits==[8,8,8,8],
+        _ => false,
+    };
+    assert!(valid,"EAGL requested {:#x}, actual format {:#x}, component widths {:?}",requested,format,bits);
+    assert_eq!(samples,0,"resolve buffer must be single sampled");
+    if multisample {
+        let (draw_format,draw_bits,draw_samples)=draw.expect("missing multisample color buffer");
+        assert_eq!((draw_format,draw_bits),(format,bits),"MSAA and resolve storage must match exactly");
+        assert!(draw_samples>=4,"requested four samples, actual {}",draw_samples);
+    } else {
+        assert!(draw.is_none(),"unexpected multisample color buffer");
+    }
 }
 pub fn run(env:&mut Environment) {
     let regs=*env.cpu.regs();let cpsr=env.cpu.cpsr();
@@ -54,12 +73,12 @@ pub fn run(env:&mut Environment) {
     crate::frameworks::opengles::ci_verify_readback(env);
     // Verify the real format, component widths and pixels, with and without
     // MSAA. A clear-only RGBA8 test cannot detect a forced-format mismatch.
-    for (format,internal,bits) in [(1i32,0x8d62,[5,6,5,0]),(0,0x8058,[8,8,8,8])] {
+    for (format,internal) in [(1i32,0x8d62),(0,0x8058)] {
         ()=msg![env;view setDrawableColorFormat:format];
         for samples in [0i32,1] {
             ()=msg![env;view setDrawableMultisample:samples];
             ()=msg![env;view display];verify_pixel(env);
-            verify_color_storage(env,internal,bits);
+            verify_color_storage(env,view,internal,samples==1);
         }
     }
     ()=msg![env;window setHidden:true];()=msg![env;window setRootViewController:(crate::objc::nil)];

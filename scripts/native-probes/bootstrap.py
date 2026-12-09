@@ -39,17 +39,24 @@ def prepare():
         subprocess.run([sys.executable,'simulator_probe.py','instrument'],cwd=WORK,check=True)
 
 def aggregate():
-    results=[]
+    results=[];api_results=[]
     for path in (WORK/'simulator-reports').rglob('result.json'):
         record=json.loads(path.read_text())
         if 'app' in record:results.append(record)
+        if record.get('synthetic_api_test'):api_results.append(record)
     wanted={item['fixture'] for item in json.loads((WORK/'public-manifest.json').read_text())}
     observed=[item['app'] for item in results]
-    receipt=dict(results=results,expected=sorted(wanted),missing=sorted(wanted-set(observed)),
+    failed_apis=[item['suite'] for item in api_results if not item.get('passed',False)]
+    failed_apps=[item['app'] for item in results if not item.get('execution_receipt_passed',False)]
+    receipt=dict(results=results,api_results=api_results,failed_apis=failed_apis,failed_apps=failed_apps,
+                 expected=sorted(wanted),missing=sorted(wanted-set(observed)),
                  duplicate_count=len(observed)-len(set(observed)),
                  visual_review='Screenshots must be reviewed; a running compositor is not proof of game rendering.')
     (WORK/'simulator-reports/all-results.json').write_text(json.dumps(receipt,indent=2)+'\n')
     print(json.dumps(receipt,indent=2),flush=True)
-    assert set(observed)==wanted and len(observed)==len(wanted),'Missing or duplicate app results'
+    if set(observed)!=wanted or len(observed)!=len(wanted):
+        raise SystemExit('Missing or duplicate app results')
+    if failed_apis or failed_apps:
+        raise SystemExit('Failed native probes: '+', '.join(failed_apis+failed_apps))
 
 if __name__=='__main__':{'prepare':prepare,'aggregate':aggregate}[sys.argv[1]]()
