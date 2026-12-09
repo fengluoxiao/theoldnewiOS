@@ -248,6 +248,18 @@ jobs:
         id: health
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
+      - name: Check GLKit and drawable formats in a separate native process
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        id: glkit
+        continue-on-error: true
+        working-directory: build/native-probes
+        run: python3 -u simulator_probe.py glkit-selftest
+      - name: Check filesystem and bundle APIs independently of GLKit
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        id: filesystem
+        continue-on-error: true
+        working-directory: build/native-probes
+        run: python3 -u simulator_probe.py filesystem-selftest
       - name: Capture Fruit Ninja Free first on the recovered iOS27 device
         if: steps.health.outcome == 'success'
         id: initial
@@ -277,18 +289,6 @@ jobs:
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
         run: python3 scripts/native-probes/bootstrap.py aggregate
-      - name: Check GLKit in a separate native process after app captures
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        id: glkit
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u simulator_probe.py glkit-selftest
-      - name: Check filesystem and bundle APIs independently of GLKit
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        id: filesystem
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u simulator_probe.py filesystem-selftest
       - uses: actions/upload-artifact@v4
         if: always()
         with:
