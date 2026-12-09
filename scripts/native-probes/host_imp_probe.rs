@@ -5,6 +5,9 @@ use crate::{
     objc::{self, id, msg, msg_class, objc_classes, release, SEL},
     Environment,
 };
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::SeqCst};
+static ROTATION_ORIENTATION: AtomicU32 = AtomicU32::new(0);
+static ROTATION_DURATION: AtomicU64 = AtomicU64::new(0);
 
 pub const CLASSES: objc::ClassExports = objc_classes! {
 (env, this, _cmd);
@@ -23,6 +26,12 @@ pub const CLASSES: objc::ClassExports = objc_classes! {
 @end
 @implementation OldNewiOSHostIMPChildProbe: OldNewiOSHostIMPProbe
 @end
+@implementation OldNewiOSRotationIMPProbe: UIViewController
+- (())replacementRotate:(i32)orientation duration:(f64)duration {
+    ROTATION_ORIENTATION.store(orientation as u32,SeqCst);
+    ROTATION_DURATION.store(duration.to_bits(),SeqCst);
+}
+@end
 };
 
 fn invoke(
@@ -38,6 +47,7 @@ fn invoke(
 pub fn run(env: &mut Environment) {
     let registers = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
+    verify_rotation_hooks(env);
     let object: id = msg_class![env;OldNewiOSHostIMPProbe new];
     let class = env
         .objc
@@ -201,4 +211,30 @@ pub fn run(env: &mut Environment) {
     env.cpu.regs_mut().copy_from_slice(&registers);
     env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-HOST-IMP-TEST] native iOS27 direct calls, stable saved implementations, replacement, exchange, stack arguments and struct returns passed");
+}
+
+fn verify_rotation_hooks(env: &mut Environment) {
+    let object:id=msg_class![env;OldNewiOSRotationIMPProbe new];
+    let class=env.objc.get_known_class("OldNewiOSRotationIMPProbe",&mut env.mem);
+    let base=env.objc.get_known_class("UIViewController",&mut env.mem);
+    for name in ["willRotateToInterfaceOrientation:duration:","willAnimateRotationToInterfaceOrientation:duration:","didRotateFromInterfaceOrientation:"] {
+        let selector=env.objc.lookup_selector(name).unwrap();
+        let inherited=objc::class_getInstanceMethod(env,class,selector);
+        assert!(!inherited.is_null(),"UIKit base rotation callback must be discoverable");
+        assert_eq!(inherited,objc::class_getInstanceMethod(env,base,selector));
+        assert!(!objc::method_getImplementation(env,inherited).is_null());
+    }
+    let selector=env.objc.lookup_selector("willRotateToInterfaceOrientation:duration:").unwrap();
+    let replacement=env.objc.lookup_selector("replacementRotate:duration:").unwrap();
+    let method=objc::class_getInstanceMethod(env,class,selector);
+    let alternate=objc::class_getMethodImplementation(env,class,replacement);
+    let original=objc::method_setImplementation(env,method,alternate);
+    ()=msg![env;object willRotateToInterfaceOrientation:3i32 duration:0.375f64];
+    assert_eq!(ROTATION_ORIENTATION.load(SeqCst),3);
+    assert_eq!(ROTATION_DURATION.load(SeqCst),0.375f64.to_bits());
+    objc::method_setImplementation(env,method,original);
+    ()=msg![env;object willAnimateRotationToInterfaceOrientation:3i32 duration:0.375f64];
+    ()=msg![env;object didRotateFromInterfaceOrientation:4i32];
+    release(env,object);
+    eprintln!("[CI-ROTATION-IMP-TEST] native iOS27 inherited rotation Method entries, runtime replacement and split ARM32 duration arguments passed");
 }

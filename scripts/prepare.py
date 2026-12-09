@@ -52,10 +52,14 @@ def prepare():
     patch_table(destination, replace_once)
     from patch_modal import apply as patch_modal
     patch_modal(destination, replace_once)
+    from patch_rotation_hooks import apply as patch_rotation_hooks
+    patch_rotation_hooks(destination, replace_once)
     from patch_text_input import apply as patch_text_input
     patch_text_input(destination, replace_once)
     from patch_printf import apply as patch_printf
     patch_printf(destination, replace_once)
+    from patch_scalar_math import apply as patch_scalar_math
+    patch_scalar_math(destination, replace_once)
     from patch_invocation import apply as patch_invocation
     patch_invocation(destination, replace_once)
     from patch_audio_timeline import apply as patch_audio_timeline

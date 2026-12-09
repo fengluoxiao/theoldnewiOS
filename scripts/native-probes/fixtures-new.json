@@ -218,5 +218,15 @@
     "observation": 180,
     "trace_gl_errors": true,
     "trace_gpu_state": true
+  },
+  {
+    "fixture": "CutTheRopeHolidayGift.ipa",
+    "url": "https://archive.org/download/com.chillingo.cuttheropexmas-ios4.3-clutch-2.0.4/com.chillingo.cuttheropexmas-iOS4.3-%28Clutch-2.0.4%29.ipa",
+    "size": 88315576,
+    "sha256": "4ea06d0acae2399033c240298cf6fddb9aa8f488b984fd489dcfef19d2d892c0",
+    "aspect": 1.5,
+    "observation": 150,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   }
 ]

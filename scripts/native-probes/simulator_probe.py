@@ -695,6 +695,13 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_semaphore::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::fs::ci_check_ipa_metadata();'))
+    if (ROOT/'scalar_math_probe.rs').exists() and 'fn llroundl(' in (RUNTIME/'src/libc/math.rs').read_text(encoding='utf-8'):
+        shutil.copy2(ROOT/'scalar_math_probe.rs',RUNTIME/'src/oldnewios_ci_math.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_math;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::fs::ci_check_ipa_metadata();'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_math::run(env);'))
     path=RUNTIME/'src/cpu.rs';source=path.read_text()
     before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
     path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
@@ -844,6 +851,10 @@ def synthetic_selftest(suite):
         markers.append('[CI-DISPATCH-SEMAPHORE-TEST]')
     if suite=='filesystem' and (ROOT/'ipa_metadata_probe.rs').exists() and (RUNTIME/'src/fs/bundle.rs').exists() and 'fn cache_metadata(&self)' in (RUNTIME/'src/fs/bundle.rs').read_text(encoding='utf-8'):
         markers.append('[CI-IPA-METADATA-TEST]')
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_math.rs').exists():
+        markers.append('[CI-SCALAR-MATH-TEST]')
+    if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
+        markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
         raise SystemExit(suite+' selftest unavailable in this source revision; no API pass')
     device=prepare_device()
