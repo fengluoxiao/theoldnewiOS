@@ -24,3 +24,27 @@ fn imp_to_guest_ptr(env: &mut crate::Environment, _cls: Class, _sel: SEL, imp: I
 
 ''' + source[end:]
     path.write_text(source, encoding='utf-8', newline='\n')
+
+    # NSObject's convenience selectors must expose the same actual IMP as the
+    # C runtime API. Returning objc_msgSend loses struct-return ABI and makes
+    # cached pointers change meaning after a method is replaced.
+    path = root / 'src/frameworks/foundation/ns_object.rs'
+    source = path.read_text(encoding='utf-8')
+    for signature, body in [
+        ('+ (u32)instanceMethodForSelector:(SEL)_selector {',
+         '    crate::objc::class_getMethodImplementation(env, this, _selector).to_bits()'),
+        ('- (u32)methodForSelector:(SEL)selector {',
+         '    let class = crate::objc::ObjC::read_isa(this, &env.mem);\n'
+         '    crate::objc::class_getMethodImplementation(env, class, selector).to_bits()'),
+    ]:
+        start = source.index(signature)
+        end = source.index('\n}', start) + 2
+        source = source[:start] + signature + '\n' + body + '\n}' + source[end:]
+    marker = '+ (u32)instanceMethodForSelector:(SEL)_selector {'
+    source = source.replace(marker, ''' + (u32)methodForSelector:(SEL)selector {
+    let meta_class = crate::objc::ObjC::read_isa(this, &env.mem);
+    crate::objc::class_getMethodImplementation(env, meta_class, selector).to_bits()
+}
+
+'''.lstrip() + marker)
+    path.write_text(source, encoding='utf-8', newline='\n')
