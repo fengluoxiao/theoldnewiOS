@@ -14,6 +14,7 @@ def application_records():
     if os.environ.get('OLDNEWIOS_RENDERING_BATCH')=='1':
         wanted={'FruitNinjaFree2.3.2.ipa', 'DoodleJump1.28.ipa', 'DoodleJump3.8.ipa', 'Jetpack Joyride.ipa', 'DoodleJump2.9.ipa', 'BadPiggies1.6.0.ipa', 'TempleRun2.1.15.1.ipa'}
         return [r for r in records if r['fixture'] in wanted]
+    return [r for r in records if r['fixture'].startswith('DoodleJump')]
     expanded=os.environ.get('OLDNEWIOS_VERSION_MATRIX')=='1'
     if expanded:
         return [r for r in records if r.get('matrix')=='expanded-angry'

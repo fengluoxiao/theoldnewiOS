@@ -192,7 +192,11 @@
     "size": 19929846,
     "aspect": 0.6666666666666666,
     "observation": 150,
-    "matrix": "doodle-versions"
+    "matrix": "doodle-versions",
+    "launch_options": [
+      "--force-composition"
+    ],
+    "trace_gl_errors": true
   },
   {
     "fixture": "DoodleJump2.9.ipa",
@@ -201,7 +205,11 @@
     "size": 19369091,
     "aspect": 0.6666666666666666,
     "observation": 150,
-    "matrix": "doodle-versions"
+    "matrix": "doodle-versions",
+    "launch_options": [
+      "--force-composition"
+    ],
+    "trace_gl_errors": true
   },
   {
     "fixture": "DoodleJump3.8.ipa",
@@ -210,6 +218,10 @@
     "size": 30257186,
     "aspect": 0.6666666666666666,
     "observation": 150,
-    "matrix": "doodle-versions"
+    "matrix": "doodle-versions",
+    "launch_options": [
+      "--force-composition"
+    ],
+    "trace_gl_errors": true
   }
 ]

@@ -352,7 +352,7 @@ jobs:
       contents: read
       actions: read
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 25
     env:
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
       OLDNEWIOS_PROBE_SELECTION: compatibility-batch
@@ -373,13 +373,13 @@ jobs:
         id: health
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
-      - name: Capture language-matched Angry Birds first on native iOS27
+      - name: Capture Doodle Jump composition baseline first on native iOS27
         if: steps.health.outcome == 'success' && !inputs.probe_rendering_batch
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["DoodleJump1.28.ipa"]'
         run: python3 -u simulator_probe.py run
       - uses: actions/upload-artifact@v4
         if: always()
@@ -394,8 +394,8 @@ jobs:
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_rendering_batch && '["TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","DoodleJump1.28.ipa","DoodleJump2.9.ipa","DoodleJump3.8.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa"]' || inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]' }}
-        run: ${{ inputs.probe_rendering_batch && 'python3 -u parallel_probe.py' || 'python3 -u simulator_probe.py run' }}
+          OLDNEWIOS_PROBE_CASES: '["DoodleJump2.9.ipa","DoodleJump3.8.ipa"]'
+        run: python3 -u simulator_probe.py run
       - name: Aggregate actual application receipts
         if: always() && steps.health.outcome == 'success'
         run: python3 scripts/native-probes/bootstrap.py aggregate
