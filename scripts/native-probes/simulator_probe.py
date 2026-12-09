@@ -330,13 +330,6 @@ fn record(tag: &'static str, elapsed: u128) {
     if (RUNTIME/'src/frameworks/core_graphics/cg_bitmap_context/oldnewios_pixels.rs').exists():
         shutil.copy2(ROOT/'bitmap_probe.rs',RUNTIME/'src/oldnewios_ci_bitmap.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_bitmap;\n')
-        path=RUNTIME/'src/environment.rs';source=path.read_text()
-        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
-        path.write_text(source.replace(before,before+'''
-                    if std::env::var_os("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").is_some() {
-                        crate::oldnewios_ci_bitmap::run(env);
-                    }
-'''))
 
     if (RUNTIME/'src/fs/oldnewios_io.rs').exists():
         shutil.copy2(ROOT/'fs_error_probe.rs',RUNTIME/'src/oldnewios_ci_fs.rs')
@@ -376,6 +369,12 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
                     }
 '''))
+
+    if (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_motion::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_bitmap::run(env);'))
 
     if (RUNTIME/'src/frameworks/core_media/oldnewios_time.rs').exists():
         shutil.copy2(ROOT/'shared_abi_probe.rs',RUNTIME/'src/oldnewios_ci_shared.rs')
