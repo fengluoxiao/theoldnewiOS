@@ -37,7 +37,7 @@ def run(phase):
     core=probe.compiled_commit()
     cases=([('state-fresh51','AngryBirds5.1.0.ipa',False,90),
             ('state-warm51','AngryBirds5.1.0.ipa',True,90)] if phase=='fresh-warm' else
-           [('state-legacy10','AngryBirds1.0.ipa',False,90),
+           [('state-legacy10','AngryBirds1.0.ipa',False,190),
             ('state-upgrade51','AngryBirds5.1.0.ipa',True,120)])
     outcomes=[]
     for label,fixture,preserve,seconds in cases:
@@ -45,9 +45,19 @@ def run(phase):
         record=next(record for record in records if record['fixture']==fixture)
         assert hashlib.sha256(original.read_bytes()).hexdigest()==record['sha256']
         before=inventory(device)
+        if label=='state-upgrade51':
+            assert any(entry['path'].endswith(('/Documents/settings.lua','/Documents/highscores.lua'))
+                       for entry in before), 'No legacy save written: this cannot establish upgrade compatibility'
+        actions=[]
+        if label=='state-legacy10':
+            # Normal touch actions only: change and restore audio, then enter
+            # the first level. The post-run inventory must prove real writes.
+            actions=[dict(seconds=t,kind='click',start=point) for t,point in [
+                (50,[0.12,0.72]),(60,[0.12,0.72]),(80,[0.5,0.56]),
+                (100,[0.07,0.36]),(120,[0.5,0.5]),(140,[0.77,0.78])]]
         try:
             result=probe.run_case(device,fixture,1.5,seconds,'state-replay',core,
-                preserve_sandbox=preserve,report_name=label,actions_override=[])
+                preserve_sandbox=preserve,report_name=label,actions_override=actions)
         finally:probe.stop_host()
         after=inventory(device)
         (probe.REPORTS/label/'save-inventory.json').write_text(json.dumps(

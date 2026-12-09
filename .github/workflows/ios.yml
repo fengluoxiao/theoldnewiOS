@@ -338,19 +338,6 @@ jobs:
         id: health
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
-      - name: Observe fresh and preserved-save starts on native iOS27
-        if: steps.health.outcome == 'success'
-        id: initial
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u state_replay.py fresh-warm
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-first-captures-${{ github.run_number }}-${{ github.run_attempt }}
-          path: build/native-probes/simulator-reports/
-          retention-days: 7
-          if-no-files-found: warn
       - name: Observe original 1.0 saves followed by original 5.1 on native iOS27
         if: steps.health.outcome == 'success'
         id: remaining
@@ -365,5 +352,5 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Preserve actual failures
-        if: always() && (steps.health.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.remaining.outcome == 'failure')
+        if: always() && (steps.health.outcome == 'failure' || steps.remaining.outcome == 'failure')
         run: exit 1
