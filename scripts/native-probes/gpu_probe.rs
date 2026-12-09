@@ -18,8 +18,17 @@ struct State {
     buffer_order: VecDeque<(u32,u32)>,
     start: Option<Instant>,
     snapshots: u32,
+    caller_traces: u32,
 }
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
+pub fn want_call_stack() -> bool {
+    if !*ENABLED {return false;}
+    let mut state=STATE.lock().unwrap();
+    if state.caller_traces>=12 || !state.start.is_some_and(|start|start.elapsed().as_secs()>=135) {
+        return false;
+    }
+    state.caller_traces+=1;true
+}
 pub fn frame(context: u32) {
     if !*ENABLED {
         return;

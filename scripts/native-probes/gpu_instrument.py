@@ -26,7 +26,14 @@ def instrument(templates, runtime):
         assert fragment.count(before)==1,name
         after='''    let ci_context=env.framework_state.opengles.current_ctx_for_thread(env.current_thread)
         .unwrap_or(crate::objc::nil).to_bits();
-    with_ctx_and_mem(env, |gles, mem| unsafe {
+'''
+        if name in ['glDrawArrays','glDrawElements']:
+            after+='''    if crate::gles::oldnewios_ci_gpu::want_call_stack() {
+        eprintln!("[CI-GPU-CALLER] context={ci_context:x} registers={:08x?}",env.cpu.regs());
+        env.stack_trace_current();
+    }
+'''
+        after+='''    with_ctx_and_mem(env, |gles, mem| unsafe {
         '''+call
         fragment=fragment.replace(before,after)
         if name in ['glDrawArrays','glDrawElements']:
