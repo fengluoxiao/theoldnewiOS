@@ -1,0 +1,151 @@
+//! Public NSMapTable contracts, including actual zeroing weak object lifetimes.
+use crate::frameworks::foundation::ns_string::from_rust_string;
+use crate::{
+    mem::MutPtr,
+    objc::{id, msg, msg_class, nil, release, weak},
+    Environment,
+};
+
+fn make(env: &mut Environment, key: u32, value: u32) -> id {
+    let map: id = msg_class![env; NSMapTable alloc];
+    msg![env; map initWithKeyOptions:key valueOptions:value capacity:4u32]
+}
+fn observer(env: &mut Environment, object: id) -> MutPtr<id> {
+    let slot = env.mem.alloc_and_write(nil);
+    weak::objc_initWeak(env, slot, object);
+    slot
+}
+fn free_observer(env: &mut Environment, slot: MutPtr<id>) {
+    weak::objc_destroyWeak(env, slot);
+    env.mem.free(slot.cast());
+}
+pub(crate) fn run(env: &mut Environment) {
+    let regs = *env.cpu.regs();
+    let cpsr = env.cpu.cpsr();
+    let key_a = from_rust_string(env, "equal map keys".into());
+    let key_b = from_rust_string(env, "equal map keys".into());
+    assert_ne!(key_a, key_b);
+    let first: id = msg_class![env; NSObject new];
+    let second: id = msg_class![env; NSObject new];
+    let map = make(env, 0, 0);
+    let _: () = msg![env; map setObject:first forKey:key_a];
+    let found: id = msg![env; map objectForKey:key_b];
+    assert_eq!(found, first);
+    let _: () = msg![env; map setObject:second forKey:key_b];
+    let count: u32 = msg![env; map count];
+    assert_eq!(count, 1);
+    let found: id = msg![env; map objectForKey:key_a];
+    assert_eq!(found, second);
+    let _: () = msg![env; map setObject:nil forKey:key_a];
+    let count: u32 = msg![env; map count];
+    assert_eq!(count, 0);
+
+    let identity = make(env, 0x200, 0);
+    let _: () = msg![env; identity setObject:first forKey:key_a];
+    let found: id = msg![env; identity objectForKey:key_b];
+    assert_eq!(found, nil);
+    let _: () = msg![env; identity setObject:second forKey:key_b];
+    let count: u32 = msg![env; identity count];
+    assert_eq!(count, 2);
+    let enumerator: id = msg![env; identity keyEnumerator];
+    let item: id = msg![env; enumerator nextObject];
+    assert_ne!(item, nil);
+    let all: id = msg![env; enumerator allObjects];
+    let count: u32 = msg![env; all count];
+    assert_eq!(count, 1);
+    let empty: id = msg![env; enumerator allObjects];
+    let count: u32 = msg![env; empty count];
+    assert_eq!(count, 0);
+    let copy: id = msg![env; identity copy];
+    let count: u32 = msg![env; copy count];
+    assert_eq!(count, 2);
+    release(env, copy);
+    let state = env.mem.alloc_and_write(
+        crate::frameworks::foundation::ns_enumerator::NSFastEnumerationState {
+            state: 0,
+            items_ptr: crate::mem::Ptr::null(),
+            mutations_ptr: crate::mem::Ptr::null(),
+            extra: [0; 5],
+        },
+    );
+    let buffer = env.mem.alloc(8).cast::<id>();
+    let count: u32 =
+        msg![env; identity countByEnumeratingWithState:state objects:buffer count:1u32];
+    assert_eq!(count, 1);
+    let enumeration: crate::frameworks::foundation::ns_enumerator::NSFastEnumerationState =
+        env.mem.read(state);
+    let counter = enumeration.mutations_ptr.cast::<u32>();
+    let before: u32 = env.mem.read(counter);
+    let _: () = msg![env; identity removeObjectForKey:key_a];
+    let after: u32 = env.mem.read(counter);
+    assert_ne!(
+        before, after,
+        "fast enumeration must expose a real mutation counter"
+    );
+    env.mem.free(state.cast());
+    env.mem.free(buffer.cast());
+
+    let lifetime = make(env, 0x200, 0);
+    let key: id = msg_class![env; NSObject new];
+    let value: id = msg_class![env; NSObject new];
+    let key_slot = observer(env, key);
+    let value_slot = observer(env, value);
+    let _: () = msg![env; lifetime setObject:value forKey:key];
+    release(env, key);
+    release(env, value);
+    assert_ne!(env.mem.read(key_slot), nil);
+    assert_ne!(env.mem.read(value_slot), nil);
+    let _: () = msg![env; lifetime removeAllObjects];
+    assert_eq!(env.mem.read(key_slot), nil);
+    assert_eq!(env.mem.read(value_slot), nil);
+    free_observer(env, key_slot);
+    free_observer(env, value_slot);
+    release(env, lifetime);
+
+    for (key_options, value_options) in [(5u32, 0u32), (0u32, 5u32), (5u32, 5u32)] {
+        let table = make(env, key_options, value_options);
+        let key: id = msg_class![env; NSObject new];
+        let value: id = msg_class![env; NSObject new];
+        let key_slot = observer(env, key);
+        let value_slot = observer(env, value);
+        let _: () = msg![env; table setObject:value forKey:key];
+        if key_options == 5 {
+            release(env, key);
+        }
+        if value_options == 5 {
+            release(env, value);
+        }
+        let count: u32 = msg![env; table count];
+        assert_eq!(count, 0);
+        if key_options != 5 {
+            release(env, key);
+        }
+        if value_options != 5 {
+            release(env, value);
+        }
+        assert_eq!(env.mem.read(key_slot), nil);
+        assert_eq!(env.mem.read(value_slot), nil);
+        free_observer(env, key_slot);
+        free_observer(env, value_slot);
+        release(env, table);
+    }
+    let original = from_rust_string(env, "copied key".into());
+    let mutable: id = msg_class![env; NSMutableString stringWithString:original];
+    let copy_keys = make(env, 1 << 16, 0);
+    let _: () = msg![env; copy_keys setObject:first forKey:mutable];
+    let suffix = from_rust_string(env, " changed".into());
+    let _: () = msg![env; mutable appendString:suffix];
+    let found: id = msg![env; copy_keys objectForKey:original];
+    assert_eq!(found, first);
+    let dictionary: id = msg![env; copy_keys dictionaryRepresentation];
+    let found: id = msg![env; dictionary objectForKey:original];
+    assert_eq!(found, first);
+    for owned in [
+        map, identity, copy_keys, key_a, key_b, original, suffix, first, second,
+    ] {
+        release(env, owned);
+    }
+    env.cpu.regs_mut().copy_from_slice(&regs);
+    env.cpu.set_cpsr(cpsr);
+    eprintln!("[CI-MAP-TABLE-TEST] native iOS27 value/identity keys, replacement/removal, copy-in, enumeration/copy, dictionary representation, strong lifetime and all three zeroing-weak ownership combinations passed");
+}

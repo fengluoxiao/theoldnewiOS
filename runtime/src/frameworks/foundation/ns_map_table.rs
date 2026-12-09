@@ -1,0 +1,238 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+//! Foundation object maps, with independent key/value ownership and identity.
+use super::{
+    ns_array,
+    ns_enumerator::{fast_enumeration_helper, NSFastEnumerationState},
+    NSUInteger,
+};
+use crate::{
+    mem::MutPtr,
+    objc::{
+        autorelease, id, msg, msg_class, nil, objc_classes, release, retain, weak, ClassExports,
+        HostObject, NSZonePtr,
+    },
+    Environment,
+};
+
+const WEAK: u32 = 5;
+const IDENTITY: u32 = 2 << 8;
+const COPY_IN: u32 = 1 << 16;
+#[derive(Clone, Copy)]
+enum Stored {
+    Object(id),
+    Unowned(id),
+    Weak(MutPtr<id>),
+}
+impl Stored {
+    fn create(env: &mut Environment, object: id, options: u32) -> Self {
+        match options & 0xff {
+            WEAK => {
+                let slot = env.mem.alloc_and_write(nil);
+                weak::objc_initWeak(env, slot, object);
+                Self::Weak(slot)
+            }
+            1 => Self::Unowned(object),
+            0 => {
+                let owned = if options & COPY_IN != 0 {
+                    msg![env; object copy]
+                } else {
+                    retain(env, object)
+                };
+                Self::Object(owned)
+            }
+            mode => panic!("Unsupported NSMapTable memory mode {mode}"),
+        }
+    }
+    fn raw(self, env: &Environment) -> id {
+        match self {
+            Self::Object(o) | Self::Unowned(o) => o,
+            Self::Weak(slot) => env.mem.read(slot),
+        }
+    }
+    fn snapshot(self, env: &mut Environment) -> id {
+        match self {
+            Self::Object(o) => {
+                retain(env, o);
+                autorelease(env, o)
+            }
+            Self::Unowned(o) => o,
+            Self::Weak(slot) => weak::objc_loadWeak(env, slot),
+        }
+    }
+    fn destroy(self, env: &mut Environment) {
+        match self {
+            Self::Object(o) => release(env, o),
+            Self::Unowned(_) => (),
+            Self::Weak(slot) => {
+                weak::objc_destroyWeak(env, slot);
+                env.mem.free(slot.cast());
+            }
+        }
+    }
+}
+#[derive(Default)]
+struct MapTable {
+    entries: Vec<(Stored, Stored)>,
+    key_options: u32,
+    value_options: u32,
+    mutations: MutPtr<u32>,
+}
+impl HostObject for MapTable {}
+fn changed(env: &mut Environment, table: id) {
+    let counter = env.objc.borrow::<MapTable>(table).mutations;
+    if !counter.is_null() {
+        let value: u32 = env.mem.read(counter);
+        env.mem.write(counter, value.wrapping_add(1));
+    }
+}
+
+fn purge(env: &mut Environment, table: id) {
+    let entries = env.objc.borrow::<MapTable>(table).entries.clone();
+    let mut removed = Vec::new();
+    let mut live = Vec::new();
+    for (key, value) in entries {
+        if key.raw(env) == nil || value.raw(env) == nil {
+            removed.push((key, value));
+        } else {
+            live.push((key, value));
+        }
+    }
+    env.objc.borrow_mut::<MapTable>(table).entries = live;
+    if !removed.is_empty() {
+        changed(env, table);
+    }
+    for (key, value) in removed {
+        key.destroy(env);
+        value.destroy(env);
+    }
+}
+fn pairs(env: &mut Environment, table: id) -> Vec<(id, id)> {
+    purge(env, table);
+    let entries = env.objc.borrow::<MapTable>(table).entries.clone();
+    entries
+        .into_iter()
+        .map(|(key, value)| (key.snapshot(env), value.snapshot(env)))
+        .collect()
+}
+fn find(env: &mut Environment, table: id, key: id) -> Option<usize> {
+    if key == nil {
+        return None;
+    }
+    purge(env, table);
+    let identity = env.objc.borrow::<MapTable>(table).key_options & 0xff00 == IDENTITY;
+    let entries = env.objc.borrow::<MapTable>(table).entries.clone();
+    entries.into_iter().position(|(candidate, _)| {
+        let candidate = if identity {
+            candidate.raw(env)
+        } else {
+            candidate.snapshot(env)
+        };
+        candidate == key || (!identity && msg![env; candidate isEqual:key])
+    })
+}
+fn objects(env: &mut Environment, table: id, keys: bool) -> id {
+    let values = pairs(env, table)
+        .into_iter()
+        .map(|(k, v)| if keys { k } else { v })
+        .collect::<Vec<_>>();
+    for &value in &values {
+        retain(env, value);
+    }
+    let array = ns_array::from_vec(env, values);
+    autorelease(env, array)
+}
+pub const CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation NSMapTable: NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {
+    let mutations=env.mem.alloc_and_write(0u32);
+    let host=Box::new(MapTable{mutations,..Default::default()});
+    env.objc.alloc_object(this,host,&mut env.mem)
+}
++ (id)mapTableWithKeyOptions:(NSUInteger)key valueOptions:(NSUInteger)value {
+    let new: id = msg![env; this alloc];
+    let new: id = msg![env; new initWithKeyOptions:key valueOptions:value capacity:0u32];
+    autorelease(env,new)
+}
++ (id)strongToStrongObjectsMapTable { msg![env; this mapTableWithKeyOptions:0u32 valueOptions:0u32] }
++ (id)weakToStrongObjectsMapTable { msg![env; this mapTableWithKeyOptions:5u32 valueOptions:0u32] }
++ (id)strongToWeakObjectsMapTable { msg![env; this mapTableWithKeyOptions:0u32 valueOptions:5u32] }
++ (id)weakToWeakObjectsMapTable { msg![env; this mapTableWithKeyOptions:5u32 valueOptions:5u32] }
+- (id)init { msg![env; this initWithKeyOptions:0u32 valueOptions:0u32 capacity:0u32] }
+- (id)initWithKeyOptions:(NSUInteger)key valueOptions:(NSUInteger)value capacity:(NSUInteger)_capacity {
+    for options in [key,value] {
+        assert!(matches!(options & 0xff, 0 | 1 | 5), "Unsupported NSMapTable memory options {options:#x}");
+        assert!(matches!(options & 0xff00, 0 | 0x200), "Unsupported NSMapTable personality {options:#x}");
+    }
+    let _: () = msg![env; this removeAllObjects];
+    let host=env.objc.borrow_mut::<MapTable>(this);host.key_options=key;host.value_options=value;
+    this
+}
+- (())dealloc {
+    let _: () = msg![env; this removeAllObjects];
+    let counter=env.objc.borrow::<MapTable>(this).mutations;
+    env.mem.free(counter.cast());
+    env.objc.dealloc_object(this,&mut env.mem)
+}
+- (NSUInteger)count { purge(env,this);env.objc.borrow::<MapTable>(this).entries.len() as u32 }
+- (id)objectForKey:(id)key {
+    let Some(index)=find(env,this,key) else {return nil;};
+    let value=env.objc.borrow::<MapTable>(this).entries[index].1;
+    value.snapshot(env)
+}
+- (())setObject:(id)value forKey:(id)key {
+    if key==nil {return;}
+    if value==nil { let _: ()=msg![env; this removeObjectForKey:key];return; }
+    let index=find(env,this,key);
+    let (key_options,value_options)={let host=env.objc.borrow::<MapTable>(this);(host.key_options,host.value_options)};
+    let new_value=Stored::create(env,value,value_options);
+    changed(env,this);
+    if let Some(index)=index {
+        let old=std::mem::replace(&mut env.objc.borrow_mut::<MapTable>(this).entries[index].1,new_value);
+        old.destroy(env);
+    } else {
+        let new_key=Stored::create(env,key,key_options);
+        env.objc.borrow_mut::<MapTable>(this).entries.push((new_key,new_value));
+    }
+}
+- (())removeObjectForKey:(id)key {
+    if let Some(index)=find(env,this,key) {
+        let (key,value)=env.objc.borrow_mut::<MapTable>(this).entries.remove(index);
+        changed(env,this);
+        key.destroy(env);value.destroy(env);
+    }
+}
+- (())removeAllObjects {
+    let entries=std::mem::take(&mut env.objc.borrow_mut::<MapTable>(this).entries);
+    if !entries.is_empty() {changed(env,this);}
+    for (key,value) in entries {key.destroy(env);value.destroy(env);}
+}
+- (id)keyEnumerator { let array=objects(env,this,true);msg![env; array objectEnumerator] }
+- (id)objectEnumerator { let array=objects(env,this,false);msg![env; array objectEnumerator] }
+- (id)dictionaryRepresentation {
+    let result: id=msg_class![env; NSDictionary dictionary];
+    let mut host=super::ns_dictionary::DictionaryHostObject::default();
+    for (key,value) in pairs(env,this) {host.insert(env,key,value,false);}
+    *env.objc.borrow_mut::<super::ns_dictionary::DictionaryHostObject>(result)=host;
+    result
+}
+- (id)copyWithZone:(NSZonePtr)_zone {
+    let (key_options,value_options)={let host=env.objc.borrow::<MapTable>(this);(host.key_options,host.value_options)};
+    let copy: id=msg_class![env; NSMapTable alloc];
+    let copy: id=msg![env; copy initWithKeyOptions:key_options valueOptions:value_options capacity:0u32];
+    for (key,value) in pairs(env,this) {let _: ()=msg![env; copy setObject:value forKey:key];}
+    copy
+}
+- (NSUInteger)countByEnumeratingWithState:(MutPtr<NSFastEnumerationState>)state objects:(MutPtr<id>)stackbuf count:(NSUInteger)len {
+    let keys=objects(env,this,true);
+    let count: u32=msg![env; keys count];
+    let result=fast_enumeration_helper(env,this,|env,index| if index<count {msg![env; keys objectAtIndex:index]} else {nil},state,stackbuf,len);
+    let counter=env.objc.borrow::<MapTable>(this).mutations;
+    let mut enumeration: NSFastEnumerationState=env.mem.read(state);
+    enumeration.mutations_ptr=counter.cast();env.mem.write(state,enumeration);
+    result
+}
+@end
+};
