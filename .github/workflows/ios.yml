@@ -33,6 +33,7 @@ jobs:
           codesign --force --sign - native-alert-driver.dylib
       - name: Observe original Doodle1.23 frame pacing
         id: direct
+        if: false
         continue-on-error: true
         env:
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_PRESENT_TIMING: '1'

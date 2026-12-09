@@ -61,7 +61,7 @@ def observe(phase):
         for record in records:
             if record['fixture'] in cases:
                 record['launch_options'] = ['--ios-es2-direct-present', '--no-force-composition']
-                if phase=='uncapped':record['launch_options'].append('--no-fps-limit')
+                if phase=='uncapped':record['launch_options'].append('--fps-limit=off')
         path.write_text(json.dumps(records, indent=2) + '\n')
     env = dict(os.environ, OLDNEWIOS_REPORT_LANE=phase,
                OLDNEWIOS_PROBE_SELECTION='compatibility-batch',
