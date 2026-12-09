@@ -4,7 +4,7 @@ No changes to guest code or compatibility behavior. These prepared-tree edits
 are never committed to the runtime or included in the user-facing device IPA.
 """
 from pathlib import Path
-import hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request, zipfile
+import hashlib, json, os, plistlib, re, shutil, signal, subprocess, sys, time, urllib.request, zipfile, uuid
 
 ROOT = Path(__file__).resolve().parent
 RUNTIME = ROOT / 'source/build/runtime'
@@ -38,6 +38,17 @@ def remember_host(launch,folder=REPORTS):
     match=re.search(r':\s*(\d+)\s*$',launch)
     assert match,'simctl launch did not return a host PID'
     (folder/'host-process.json').write_text(json.dumps({'pid':int(match.group(1))})+'\n')
+
+
+def fresh_launch(device,env):
+    # A simulator launch can return an already running application. Force a
+    # real relaunch, especially after a synthetic suite parks before guest entry.
+    launch_env=dict(env)
+    for name in ['OLDNEWIOS_GLKIT_SELFTEST_ONLY','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY']:
+        launch_env['SIMCTL_CHILD_'+name]='0'
+    for name in ['OLDNEWIOS_GLKIT_SELFTEST_ONLY','OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY']:
+        if env.get('SIMCTL_CHILD_'+name)=='1':launch_env['SIMCTL_CHILD_'+name]='1'
+    return call('xcrun','simctl','launch','--terminate-running-process',device,IDENTIFIER,env=launch_env)
 
 
 def error_text(error,field):
@@ -88,6 +99,17 @@ def instrument():
     if (ROOT/"gpu_instrument.py").exists():
         from gpu_instrument import instrument as instrument_gpu
         instrument_gpu(ROOT, RUNTIME)
+    path=RUNTIME/'src/environment.rs';source=path.read_text()
+    before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;'
+    assert source.count(before)==1
+    path.write_text(source.replace(before,before+'''
+                    if let Ok(token)=std::env::var("OLDNEWIOS_OBSERVATION_TOKEN") {
+                        eprintln!("[CI-LAUNCH-IDENTITY] token={} app={} glkit={} filesystem={}",token,
+                            std::env::var("OLDNEWIOS_PROBE_APP").unwrap_or_default(),
+                            std::env::var("OLDNEWIOS_GLKIT_SELFTEST_ONLY").unwrap_or_default(),
+                            std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").unwrap_or_default());
+                    }
+'''))
     # Observe every dispatch with an RAII frame, isolated by runtime owner and
     # guest coroutine. Dump only the first overflow, without bypassing calls.
     shutil.copy2(ROOT/'dispatch_chain_probe.rs',RUNTIME/'src/oldnewios_ci_dispatch.rs')
@@ -388,7 +410,7 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
         path.write_text(source.replace(before,before+'''
                     if std::env::var_os("OLDNEWIOS_AUDIO_SELFTEST").is_some() { crate::oldnewios_ci_fs::run(env); }
-                    if std::env::var_os("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").is_some() {
+                    if std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").as_deref()==Ok("1") {
                         crate::oldnewios_ci_fs::run(env);
                         crate::oldnewios_ci_imp::run(env);
                         crate::oldnewios_ci_bundle::run(env);
@@ -525,7 +547,7 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
         path.write_text(source.replace(before,before+'''
-                    if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() {
+                    if std::env::var("OLDNEWIOS_GLKIT_SELFTEST_ONLY").as_deref()==Ok("1") {
                         crate::oldnewios_ci_glkit::run(env);
                         // A synthetic check must not return and free the primary
                         // stack or start guest code. simctl terminates this process.
@@ -564,7 +586,7 @@ pub(crate) fn ci_capture_resolved_pixel(env:&mut Environment) {
         # are undefined after presentRenderbuffer, and MSAA buffers cannot be read.
         path=RUNTIME/'src/frameworks/gl_kit/drawable.rs';source=path.read_text()
         before='        msg![env;context presentRenderbuffer:RB]';assert source.count(before)==1
-        path.write_text(source.replace(before,'        if std::env::var_os("OLDNEWIOS_GLKIT_SELFTEST_ONLY").is_some() { super::ci_capture_resolved_pixel(env); }\n'+before)+'''
+        path.write_text(source.replace(before,'        if std::env::var("OLDNEWIOS_GLKIT_SELFTEST_ONLY").as_deref()==Ok("1") { super::ci_capture_resolved_pixel(env); }\n'+before)+'''
 pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32),Option<(i32,[i32;4],i32)>) {
     let d=&env.objc.borrow::<GLKViewHostObject>(view).drawable;
     let (color,multisample_color)=(d.color,d.multisample_color);
@@ -717,7 +739,7 @@ def profiles_selftest():
     outcomes=[]
     # Inspect the real SwiftUI settings sheet in the iOS27 host.
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROFILE_UI=name)
-    remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
+    remember_host(fresh_launch(device,env))
     time.sleep(6)
     call('xcrun','simctl','io',device,'screenshot',str(folder/'game-settings.png'))
     log=(documents/'touchhle-host.log').read_text(errors='replace')
@@ -728,7 +750,7 @@ def profiles_selftest():
     for mode in ['default','local-left','local-right']:
         (documents/'touchhle-host.log').unlink(missing_ok=True)
         env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=name,SIMCTL_CHILD_OLDNEWIOS_PROFILE_SELFTEST=mode)
-        remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
+        remember_host(fresh_launch(device,env))
         log=''
         for _ in range(60):
             time.sleep(1)
@@ -820,7 +842,7 @@ def synthetic_selftest(suite):
     folder=REPORTS/('synthetic-'+suite);folder.mkdir(exist_ok=True)
     for name in ['touchhle-host.log','touchHLE_log.txt']:
         (documents/name).unlink(missing_ok=True)
-    remember_host(call('xcrun','simctl','launch',device,IDENTIFIER,env=env))
+    remember_host(fresh_launch(device,env))
     log=''
     started=time.monotonic()
     try:
@@ -935,6 +957,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
     documents=data/'Documents'
     documents.mkdir(exist_ok=True)
+    for name in ['touchhle-host.log','touchHLE_log.txt']:
+        (documents/name).unlink(missing_ok=True)
     for relative in ['touchHLE_apps','touchHLE_sandbox']:
         target=(documents/relative).resolve()
         assert target.is_relative_to(data)
@@ -967,7 +991,9 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         options.write_text(identifier+': '+' '.join(launch_options)+'\n')
     else:
         options.unlink(missing_ok=True)
-    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
+    run_token=uuid.uuid4().hex
+    env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN=run_token,
+             SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
     if record.get('trace_audio_route',False):
@@ -990,7 +1016,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         actions=[{'seconds':t,'start':[0.5,y]} for t,y in [(60,0.94),(420,0.94),(440,0.42),(540,0.94),(550,0.42)]]
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_INPUT']=json.dumps(actions)
     folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
-    launch=call('xcrun','simctl','launch',device,IDENTIFIER,env=env)
+    launch=fresh_launch(device,env)
     remember_host(launch)
     (folder/'launch.txt').write_text(launch+'\n')
     print(filename,launch,flush=True)
@@ -1057,6 +1083,13 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         if (RUNTIME/'src/oldnewios_ci_fs.rs').exists():
             expected.append('[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed')
     receipt=native_receipt(log,alive,expected)
+    identity=f'[CI-LAUNCH-IDENTITY] token={run_token} app={launch_name} glkit=0 filesystem=0'
+    receipt['fresh_launch_identity']=identity in log
+    receipt['observation_token']=run_token
+    receipt['synthetic_suite_contamination']=any(tag in log for tag in ['[CI-GLKIT-TEST]','[CI-HOST-IMP-TEST]'])
+    if not receipt['fresh_launch_identity'] or receipt['synthetic_suite_contamination']:
+        receipt['execution_receipt_passed']=False
+        receipt['harness_error']='Actual game launch identity missing or synthetic process/log reused; no game verdict'
     receipt['capture_attempts']=capture_attempts
     receipt['visual_evidence_available']=any(attempt['captured'] for attempt in capture_attempts)
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
