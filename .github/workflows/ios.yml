@@ -334,6 +334,7 @@ jobs:
     timeout-minutes: 45
     env:
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
+      OLDNEWIOS_MENU_ONLY: '1'
       OLDNEWIOS_PROBE_SELECTION: compatibility-batch
     steps:
       - uses: actions/checkout@v4
@@ -350,13 +351,13 @@ jobs:
         id: health
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
-      - name: Capture language-matched Angry Birds first on native iOS27
+      - name: Capture Temple Run 2 before and after tapping its observed MENU button
         if: steps.health.outcome == 'success'
         id: initial
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: '["AngryBirds5.1.0.ipa"]'
+          OLDNEWIOS_PROBE_CASES: '["TempleRun2.1.15.1.ipa"]'
         run: python3 -u simulator_probe.py run
       - uses: actions/upload-artifact@v4
         if: always()
@@ -365,8 +366,8 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Continue six fixtures on the same native device to isolate capture-service stalls
-        if: steps.health.outcome == 'success'
+      - name: Keep this run restricted to the reported MENU failure
+        if: false
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes

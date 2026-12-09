@@ -56,6 +56,7 @@ def aggregate():
     api_only=os.environ.get('OLDNEWIOS_API_ONLY')=='1'
     if api_only:wanted=set()
     elif os.environ.get('OLDNEWIOS_DISPATCH_ONLY')=='1':wanted={'TalkingTom2.7.ipa'}
+    elif os.environ.get('OLDNEWIOS_MENU_ONLY')=='1':wanted={'TempleRun2.1.15.1.ipa'}
     observed=[item['app'] for item in results]
     failed_apis=[item['suite'] for item in api_results if not item.get('passed',False)]
     failed_apps=[item['app'] for item in results if not item.get('execution_receipt_passed',False)]

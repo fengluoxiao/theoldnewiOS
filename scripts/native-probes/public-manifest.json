@@ -1,32 +1,13 @@
 [
   {
-    "fixture": "AngryBirds5.1.0.ipa",
-    "sha256": "e149aa90263ddf83b5e13708886a335b565c9ff2572bf56e8a727272548702a4",
-    "url": "https://archive.org/download/Angry_Birds_5.1.0_ios_6.0/Angry_Birds_5.1.0_ios_6.0.ipa",
-    "aspect": 1.5,
-    "observation": 240,
-    "launch_options": [
-      "--preferred-languages=zh-Hans,com"
-    ]
-  },
-  {
     "fixture": "TempleRun2.1.15.1.ipa",
     "url": "https://archive.org/download/iOSObscura/iOS%204/com.imangi.templerun2/Temple%20Run%202-%28com.imangi.templerun2%29-1.15.1-%28iOS_4.3%29-aa5da90497456475060840e75816ab03.ipa",
     "size": 46604584,
     "sha256": "6e7fa2bead5cb0265970db2dcef0244b6201774e6b8681d6bd7bf1f70e5d3abd",
     "md5": "aa5da90497456475060840e75816ab03",
     "aspect": 0.6666666666666666,
-    "observation": 90,
+    "observation": 210,
     "trace_gl_errors": true
-  },
-  {
-    "fixture": "BadPiggies1.6.0.ipa",
-    "url": "https://archive.org/download/iOSObscura/iOS%205/com.rovio.BadPiggies/Bad%20Piggies-%28com.rovio.BadPiggies%29-1.6.0-%28iOS_5.0%29-bd1348abec6f61aa42b6586507b60d50.ipa",
-    "size": 45656115,
-    "sha256": "f440251eab8380d35819424b35fcfdc39c7e629a142131d03ea2764d0caa1658",
-    "md5": "bd1348abec6f61aa42b6586507b60d50",
-    "aspect": 0.6666666666666666,
-    "observation": 90
   },
   {
     "fixture": "FruitNinjaFree2.3.2.ipa",
@@ -37,53 +18,5 @@
     "aspect": 1.5,
     "observation": 180,
     "trace_gl_errors": true
-  },
-  {
-    "fixture": "TalkingTom2.7.ipa",
-    "url": "https://archive.org/download/iOSObscura/iOS%206/com.outfit7.talkingtom/Talking%20Tom-%28com.outfit7.talkingtom%29-2.7-%28iOS_6.0%29-3b43150e877120faa87f55bc75654b56.ipa",
-    "size": 23834775,
-    "sha256": "314d2ee23fda8a98f9ec5a6439c7f67ce832277350d7c418c972defaaf871ea8",
-    "md5": "3b43150e877120faa87f55bc75654b56",
-    "aspect": 0.6666666666666666,
-    "observation": 90
-  },
-  {
-    "fixture": "SubwaySurf1.59.1.ipa",
-    "url": "https://archive.org/download/iOSObscura/iOS%207/com.kiloo.subwaysurfers/Subway%20Surf-%28com.kiloo.subwaysurfers%29-1.59.1-%28iOS_7.0%29-32bbab0c734d94ec11ba72be3eeea964.ipa",
-    "size": 54509871,
-    "sha256": "788625e10ed620416070c76fa379d801cf4c851b9082ea34fd66a710fa02cb9d",
-    "md5": "32bbab0c734d94ec11ba72be3eeea964",
-    "aspect": 0.6666666666666666,
-    "observation": 90
-  },
-  {
-    "fixture": "Jetpack Joyride.ipa",
-    "url": "https://archive.org/download/iOSObscura/iPhoneOS%203/com.halfbrick.jetpack/Jetpack-%28com.halfbrick.jetpack%29-1.3.5-%28iOS_3.1.3%29-7ac45e2e61ad96e5b73c8691d9d9160e.ipa",
-    "size": 21849217,
-    "sha256": "a7720c0b8daa5489e5f2a2db6495042b7650c48ad1c84dec1849d4cef3554f4d",
-    "md5": "7ac45e2e61ad96e5b73c8691d9d9160e",
-    "aspect": 1.5,
-    "observation": 330
-  },
-  {
-    "fixture": "AngryBirds1.2.0.ipa",
-    "sha256": "b56f28f22a7cafa41f933e148707d1f2195aa0ecf2dd42e002ac191140761d85",
-    "url": "https://archive.org/download/Angry_Birds_1.2.0_ios_3.0/Angry_Birds_1.2.0_ios_3.0.ipa",
-    "aspect": 1.5,
-    "observation": 75
-  },
-  {
-    "fixture": "AngryBirds1.4.0.ipa",
-    "sha256": "4152fc868d60d49b0ce1f010d24693f190f328165fb34b9d9f48928f07778b17",
-    "url": "https://archive.org/download/Angry_Birds_1.4.0_ios_3.0_1757319711/Angry_Birds_1.4.0_ios_3.0.ipa",
-    "aspect": 1.5,
-    "observation": 75
-  },
-  {
-    "fixture": "AngryBirds1.5.3.ipa",
-    "sha256": "14491d45d3d5579b7fb9a00b349016a7954adf69ade8d508190f17113c37dd26",
-    "url": "https://archive.org/download/angry-birds-1.1.0_202208/Angry%20Birds-v1.5.3-%28Clutch-1.3%29.ipa",
-    "aspect": 1.5,
-    "observation": 75
   }
 ]
