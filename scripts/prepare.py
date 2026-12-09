@@ -40,6 +40,8 @@ def prepare():
     patch_touch(destination, replace_once)
     from patch_touch_slop import apply as patch_touch_slop
     patch_touch_slop(destination, replace_once)
+    from patch_decorative_hit_testing import apply as patch_decorative_hit_testing
+    patch_decorative_hit_testing(destination, replace_once)
     from patch_keyboard import apply as patch_keyboard
     patch_keyboard(destination, replace_once)
     from patch_layout import apply as patch_layout
