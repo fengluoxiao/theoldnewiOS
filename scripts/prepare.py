@@ -68,6 +68,8 @@ def prepare():
     patch_bundle_resources(destination, replace_once)
     from patch_ui_images import apply as patch_ui_images
     patch_ui_images(destination, replace_once)
+    from patch_buttons import apply as patch_buttons
+    patch_buttons(destination, replace_once)
     from patch_sqlite_capabilities import apply as patch_sqlite_capabilities
     patch_sqlite_capabilities(destination, replace_once)
     from patch_eagl_readback import apply as patch_eagl_readback

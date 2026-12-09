@@ -15,8 +15,27 @@ impl InterpreterCpu {
         let mut output = [0u64; 2];
         let output_registers;
 
-        if insn & 0x0080_0050 == 0x0080_0000 && matches!(op, 0..=3 | 8 | 10 | 12) && size < 3 {
-            // VADDL/VADDW/VSUBL/VSUBW and VMULL/VMLAL/VMLSL.
+        if u == 1 && insn & 0x00b3_0b10 == 0x00b0_0200 {
+            // VPADDL/VPADAL: pair adjacent signed/unsigned source lanes into
+            // double-width lanes, optionally accumulating modulo that width.
+            let size = (insn >> 18) & 3;
+            if size == 3 || (q != 0 && (rd | rm) & 1 != 0) { return None; }
+            let width = 8 << size;
+            output_registers = if q != 0 { 2 } else { 1 };
+            let source = [self.get_dreg(rm), if q != 0 { self.get_dreg(rm + 1) } else { 0 }];
+            let old = [self.get_dreg(rd), if q != 0 { self.get_dreg(rd + 1) } else { 0 }];
+            let unsigned = insn & 0x80 != 0;
+            for lane in 0..64 * output_registers / (width * 2) {
+                let mut sum = 0i128;
+                for index in [lane * 2, lane * 2 + 1] {
+                    let value = vector_lane(&source, index, width);
+                    sum += if unsigned { i128::from(value) } else { i128::from(sign_extend_lane(value, width)) };
+                }
+                let previous = if insn & 0x400 != 0 { vector_lane(&old, lane, width * 2) } else { 0 };
+                set_vector_lane(&mut output, lane, width * 2, previous.wrapping_add(sum as u64));
+            }
+        } else if insn & 0x0080_0050 == 0x0080_0000 && matches!(op, 0..=3 | 5 | 7 | 8 | 10 | 12) && size < 3 {
+            // VADDL/VADDW/VSUBL/VSUBW, VABDL/VABAL and VMULL/VMLAL/VMLSL.
             let wide_add = op <= 3 && op & 1 != 0;
             if rd & 1 != 0 || (wide_add && rn & 1 != 0) {
                 return None;
@@ -45,6 +64,8 @@ impl InterpreterCpu {
                 let value = match op {
                     0 | 1 => (a + b) as u64,
                     2 | 3 => (a - b) as u64,
+                    5 => vector_lane(&old, lane, width * 2).wrapping_add((a - b).unsigned_abs() as u64),
+                    7 => (a - b).unsigned_abs() as u64,
                     8 => vector_lane(&old, lane, width * 2).wrapping_add((a * b) as u64),
                     10 => vector_lane(&old, lane, width * 2).wrapping_sub((a * b) as u64),
                     12 => (a * b) as u64,

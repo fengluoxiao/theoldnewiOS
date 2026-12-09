@@ -1,7 +1,7 @@
 //! Native iOS27 UIImage API checks. Synthetic resources never enter a game run.
 use crate::{
     frameworks::{
-        core_graphics::{cg_image::CGImageRef, CGSize},
+        core_graphics::{cg_image::CGImageRef, CGPoint, CGRect, CGSize},
         foundation::ns_string,
     },
     objc::{id, msg, msg_class, nil, release},
@@ -53,6 +53,54 @@ pub fn run(env: &mut Environment) {
     // Eviction must not invalidate earlier autoreleased returns.
     let size: CGSize = msg![env; image size];
     assert_eq!((size.width, size.height), (3.0, 2.0));
+    let button: id = msg_class![env; UIButton buttonWithType:(0i32)];
+    () = msg![env; button setBackgroundImage:image forState:(0u32)];
+    () = msg![env; button sizeToFit];
+    let frame: CGRect = msg![env; button frame];
+    assert_eq!((frame.size.width, frame.size.height), (3.0, 2.0));
+    let title = ns_string::get_static_str(env, "Confirm");
+    () = msg![env; button setTitle:title forState:(0u32)];
+    let fitted: CGSize = msg![env; button sizeThatFits:(CGSize { width:1000.0,height:1000.0 })];
+    assert!(fitted.width > 3.0 && fitted.height > 2.0);
+    () = msg![env; button setImage:image forState:(0u32)];
+    let bounds = CGRect {
+        origin: CGPoint { x: 10.0, y: 20.0 },
+        size: CGSize {
+            width: 200.0,
+            height: 80.0,
+        },
+    };
+    let image_rect: CGRect = msg![env; button imageRectForContentRect:bounds];
+    let title_rect: CGRect = msg![env; button titleRectForContentRect:bounds];
+    assert_eq!((image_rect.size.width, image_rect.size.height), (3.0, 2.0));
+    assert!(
+        title_rect.size.width > 0.0
+            && title_rect.origin.x >= image_rect.origin.x + image_rect.size.width
+    );
+    // Insets use the guest's four-float UIEdgeInsets ABI, represented here
+    // by CGRect with the same four-word layout.
+    let edge = CGRect {
+        origin: CGPoint { x: 1.0, y: 2.0 },
+        size: CGSize {
+            width: 3.0,
+            height: 4.0,
+        },
+    };
+    () = msg![env; button setContentEdgeInsets:edge];
+    let content: CGRect = msg![env; button contentRectForBounds:bounds];
+    assert_eq!(
+        (
+            content.origin.x,
+            content.origin.y,
+            content.size.width,
+            content.size.height
+        ),
+        (12.0, 21.0, 194.0, 76.0)
+    );
+    () = msg![env; button setSelected:true];
+    let selected: id = msg![env; button currentImage];
+    assert!(selected == image);
+    eprintln!("[CI-BUTTON-TEST] native iOS27 natural image/title size, sizeToFit, nonoverlapping content rectangles, insets and state fallback passed");
     release(env, pool);
     eprintln!("[CI-IMAGE-TEST] native iOS27 suffix lookup, scale, point sizes, orientation metadata, cap scale, nil failures and cache lifetime passed");
 }
