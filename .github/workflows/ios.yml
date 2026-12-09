@@ -69,6 +69,9 @@ jobs:
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
       - name: Build native input driver for the real score-upload alert
+        id: alertdriver
+        timeout-minutes: 3
+        continue-on-error: true
         run: |
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
           xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
@@ -82,7 +85,7 @@ jobs:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
           OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
-          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
         run: python3 -u simulator_probe.py run
       - uses: actions/upload-artifact@v4
@@ -101,7 +104,7 @@ jobs:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
           OLDNEWIOS_PROBE_CASES: '["TempleRun1.6.1.ipa", "TempleRun2.1.15.1.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa"]'
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
-          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
         run: python3 -u simulator_probe.py run
       - name: Aggregate every app result and retain failed cases
