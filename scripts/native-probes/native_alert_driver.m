@@ -2,8 +2,12 @@
 #import <UIKit/UIKit.h>
 #include <stdio.h>
 #include <stdlib.h>
-#import <AVFoundation/AVFoundation.h>
-#import <dlfcn.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include <time.h>
+#import <os/lock.h>
+#import <OpenGLES/ES1/gl.h>
+#import <OpenGLES/ES1/glext.h>
 static BOOL finished=NO;
 static NSUInteger attempts=0;
 static NSString *normalize(NSString *text) {
@@ -60,26 +64,51 @@ static void tick(void) {
     }
     if (!finished) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
 }
-static void describe_audio_route(void) {
-    @autoreleasepool {
-        AVAudioSession *session=AVAudioSession.sharedInstance;
-        NSMutableArray *types=[NSMutableArray new];
-        for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) [types addObject:port.portType];
-        fprintf(stderr,"[CI-NATIVE-AUDIO-ROUTE] outputs=%s rate=%.1f channels=%lu\n",types.description.UTF8String,session.sampleRate,(unsigned long)session.outputNumberOfChannels);
-        const char *names[]={"kAudioSession_AudioRouteKey_Inputs","kAudioSession_AudioRouteKey_Outputs","kAudioSession_AudioRouteKey_Type","kAudioSessionOutputRoute_Headphones"};
-        for (NSUInteger i=0;i<4;i++) {
-            CFStringRef *address=(CFStringRef *)dlsym(RTLD_DEFAULT,names[i]);
-            char value[256]={0};
-            if (address && *address && CFGetTypeID(*address)==CFStringGetTypeID()) CFStringGetCString(*address,value,sizeof(value),kCFStringEncodingUTF8);
-            fprintf(stderr,"[CI-NATIVE-AUDIO-CONSTANT] name=%s found=%d value=%s\n",names[i],address!=NULL,value);
-        }
+// CI-only timing around the real Apple EAGL implementation. No drawing,
+// scheduling, GL state or guest return values are changed.
+static BOOL (*native_present)(id,SEL,NSUInteger);
+static os_unfair_lock timing_lock=OS_UNFAIR_LOCK_INIT;
+static uint64_t present_calls[4], present_ns[4], previous_frame_ns[4];
+static uint64_t monotonic_ns(void) {
+    struct timespec time; clock_gettime(CLOCK_MONOTONIC,&time);
+    return (uint64_t)time.tv_sec*1000000000ull+(uint64_t)time.tv_nsec;
+}
+static BOOL timed_present(id context,SEL selector,NSUInteger target) {
+    uint64_t start=monotonic_ns();
+    BOOL result=native_present(context,selector,target);
+    uint64_t now=monotonic_ns();
+    uint64_t elapsed=now-start;
+    NSUInteger api=((NSUInteger (*)(id,SEL))objc_msgSend)(context,sel_registerName("API"));
+    if (api>3) api=0;
+    os_unfair_lock_lock(&timing_lock);
+    uint64_t count=++present_calls[api]; present_ns[api]+=elapsed;
+    if (previous_frame_ns[api]) fprintf(stderr,
+        "[CI-NATIVE-FRAME] api=%lu number=%llu t_ns=%llu delta_ms=%.6f present_ms=%.6f\n",
+        (unsigned long)api,(unsigned long long)count,(unsigned long long)now,
+        (now-previous_frame_ns[api])/1e6,elapsed/1e6);
+    previous_frame_ns[api]=now;
+    if (count==1) {
+        GLint width=0,height=0;
+        glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES,GL_RENDERBUFFER_WIDTH_OES,&width);
+        glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES,GL_RENDERBUFFER_HEIGHT_OES,&height);
+        fprintf(stderr,"[CI-NATIVE-PRESENT-SIZE] api=%lu width=%d height=%d highdpi_disabled=%s\n",(unsigned long)api,width,height,getenv("SDL_VIDEO_HIGHDPI_DISABLED")?:"0");
     }
+    if (count==1 || count%120==0) fprintf(stderr,
+        "[CI-NATIVE-PRESENT-PERF] api=%lu calls=%llu total_ms=%.3f mean_ms=%.3f last_ms=%.3f result=%d\n",
+        (unsigned long)api,(unsigned long long)count,present_ns[api]/1e6,
+        present_ns[api]/1e6/count,elapsed/1e6,result);
+    os_unfair_lock_unlock(&timing_lock);
+    return result;
+}
+static void install_present_timing(void) {
+    Class context=NSClassFromString(@"EAGLContext");
+    Method method=class_getInstanceMethod(context,sel_registerName("presentRenderbuffer:"));
+    if (!method) {fprintf(stderr,"[CI-NATIVE-PRESENT-PERF] native method unavailable\n");return;}
+    native_present=(BOOL (*)(id,SEL,NSUInteger))method_setImplementation(method,(IMP)timed_present);
+    fprintf(stderr,"[CI-NATIVE-PRESENT-PERF] native EAGL timing installed\n");
 }
 __attribute__((constructor)) static void initialize_probe(void) {
-    if (getenv("OLDNEWIOS_AUDIO_ROUTE_TRACE")) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_audio_route();});
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_audio_route();});
-    }
+    if (getenv("OLDNEWIOS_NATIVE_PRESENT_TIMING")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{install_present_timing();});
     if (!getenv("OLDNEWIOS_NATIVE_ALERT_CHOICE")) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
 }

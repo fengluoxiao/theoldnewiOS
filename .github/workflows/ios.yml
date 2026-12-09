@@ -1,103 +1,63 @@
-name: Check shared frame pacing, Doodle versions, Fruit audio and Unity resources on iOS27
+name: Compare in-game Doodle frame intervals with current native runtime
 on:
   workflow_dispatch:
+    inputs:
+      source_run:
+        description: Public attested native host run to reuse without core compilation
+        required: true
+        type: string
 permissions:
   contents: read
 defaults:
   run:
     shell: bash
 jobs:
-  public-native-apps:
-
+  rendering:
     runs-on: xcode-27
-    timeout-minutes: 60
-    env:
-      OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
-      OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
-      OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
-      OLDNEWIOS_RENDERING_BATCH: ${{ inputs.probe_rendering_batch && '1' || '0' }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Prepare native iOS27 tools and pinned runtime
+        with:
+          persist-credentials: false
+      - name: Verify Xcode27 and reuse the unchanged compiled host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
         run: |
           bash scripts/xcode-version.sh
-          git submodule update --init --depth 1 engine
-          git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
-          brew list cmake >/dev/null 2>&1 || brew install cmake
-          brew list ninja >/dev/null 2>&1 || brew install ninja
-          rustup toolchain install stable --profile minimal
-          rustup default stable
-          rustup target add aarch64-apple-ios-sim
-          cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
-          cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked --test neon_widening_reductions
-          python3 scripts/prepare.py
-      - name: Fetch only public SHA-pinned fixtures and add CI observers
-        run: python3 scripts/native-probes/bootstrap.py prepare
-      - uses: actions/cache@v4
-        with:
-          path: |
-            build/runtime/build/rust-ios-native
-            build/runtime/build/sdl-shared-iphonesimulator
-          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-
-      - name: Build the native iOS27 probe host once
-        id: build
-        run: bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
-      - name: Save the compiled native cache before lengthy game observations
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            build/runtime/build/rust-ios-native
-            build/runtime/build/sdl-shared-iphonesimulator
-          key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
-      - name: Recover one iOS27 device before application observations
-        id: health
-        continue-on-error: true
-        run: python3 -u scripts/native-probes/replay_host.py recover
-      - name: Check GLKit and drawable formats in a separate native process
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        id: glkit
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u simulator_probe.py glkit-selftest
-      - name: Check filesystem and bundle APIs independently of GLKit
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        id: filesystem
-        continue-on-error: true
-        working-directory: build/native-probes
-        run: python3 -u simulator_probe.py filesystem-selftest
-      - name: Build native input driver for the real score-upload alert
+          python3 -u scripts/native-probes/reuse_rendering.py prepare "$SOURCE_RUN"
+      - name: Compile the CI-only native accessibility input driver
         run: |
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
+          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework OpenGLES -o native-alert-driver.dylib
           codesign --force --sign - native-alert-driver.dylib
-      - name: Observe the verified original app batch on two iOS27 devices
-        id: initial
-        if: steps.health.outcome == 'success'
+      - name: Observe original Doodle1.23 frame pacing
+        id: direct
         continue-on-error: true
-        working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: '["DoodleJump1.23.ipa", "DoodleJump1.28.ipa", "DoodleJump2.9.ipa", "DoodleJump3.8.ipa", "DoodleJump3.14.3.ipa", "DoodleJumpFree2.0.1.ipa", "DoodleJumpFree2.4.ipa", "FruitNinjaFree2.3.2.ipa", "SubwaySurf1.41.0.ipa", "SubwaySurf1.59.1.ipa", "DoodleJump3.11.2-alt.ipa", "DoodleJump3.15.2.ipa"]'
-          SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
+          SIMCTL_CHILD_OLDNEWIOS_NATIVE_PRESENT_TIMING: '1'
+          SIMCTL_CHILD_SDL_VIDEO_HIGHDPI_DISABLED: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
-        run: python3 -u parallel_probe.py
-      - name: Aggregate every app result and retain failed cases
-        if: ${{ always() && steps.build.outcome == 'success' }}
-        run: python3 scripts/native-probes/bootstrap.py aggregate
+        run: python3 -u scripts/native-probes/reuse_rendering.py direct
+      - name: Compare normal in-game timing with only the ordinary frame limiter disabled
+        id: uncapped
+        continue-on-error: true
+        env:
+          SIMCTL_CHILD_OLDNEWIOS_NATIVE_PRESENT_TIMING: '1'
+          SIMCTL_CHILD_SDL_VIDEO_HIGHDPI_DISABLED: '1'
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
+          SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
+        run: python3 -u scripts/native-probes/reuse_rendering.py uncapped
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-public-apps-${{ github.run_number }}-${{ github.run_attempt }}
+          name: reused-rendering-final-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
-            build-simulator.log
             build/native-probes/simulator-reports/
-            dist/OldNewiOS-simulator.zip
-            dist/build-manifest.json
+            build/native-probes/host-provenance.json
           retention-days: 7
           if-no-files-found: warn
-      - name: Fail if any native API or app probe failed
-        if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure') }}
+      - name: Preserve execution failures for review
+        if: always() && (steps.direct.outcome == 'failure' || steps.uncapped.outcome == 'failure')
         run: exit 1

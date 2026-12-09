@@ -853,7 +853,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     print(filename,launch,flush=True)
     started=time.monotonic()
     pid=re.search(r':\s*(\d+)\s*$',launch)
-    captures={t for t in [5,30,65,95,120,180,300,425,455,565,600,observation] if t <= observation}
+    captures={t for t in [5,30,65,120,180,300,425,455,565,600,observation] if t <= observation}
     captures.update(action['seconds']+delay for action in actions for delay in [2,6] if action['seconds']+delay<=observation)
     capture_attempts=[]
     for seconds in sorted(captures):
