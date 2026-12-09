@@ -295,8 +295,11 @@ fn record(tag: &'static str, elapsed: u128) {
         path=RUNTIME/relative;source=path.read_text();assert source.count(before)==1
         path.write_text(source.replace(before,before+f'\n    let _ci_perf = crate::oldnewios_ci_perf::measure("{tag}", {weight});'))
     path=RUNTIME/'src/frameworks/opengles/eagl.rs';source=path.read_text()
-    assert source.count('env.sleep(sleep_for);')==4
-    path.write_text(source.replace('env.sleep(sleep_for);','crate::oldnewios_ci_perf::record_wait(sleep_for); env.sleep(sleep_for);'))
+    sleep_variables = ['sleep_for', 'remaining']
+    assert sum(source.count('env.sleep('+name+');') for name in sleep_variables)==4
+    for name in sleep_variables:
+        source=source.replace('env.sleep('+name+');', 'crate::oldnewios_ci_perf::record_wait('+name+'); env.sleep('+name+');')
+    path.write_text(source)
     # Compile the CI-only ABI checks into this host, never into a device IPA.
     if (RUNTIME/'src/objc/oldnewios_signature.rs').exists():
         shutil.copy2(ROOT/'invocation_probe.rs',RUNTIME/'src/oldnewios_ci_invocation.rs')
