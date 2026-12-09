@@ -1,4 +1,4 @@
-name: Measure actual native EAGL swap cost without rebuilding core
+name: Compare native presentation backing resolution without rebuilding core
 on:
   workflow_dispatch:
     inputs:
@@ -29,13 +29,14 @@ jobs:
       - name: Compile the CI-only native accessibility input driver
         run: |
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
-          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -o native-alert-driver.dylib
+          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework OpenGLES -o native-alert-driver.dylib
           codesign --force --sign - native-alert-driver.dylib
       - name: Compare Doodle Jump direct presentation
         id: direct
         continue-on-error: true
         env:
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_PRESENT_TIMING: '1'
+          SIMCTL_CHILD_SDL_VIDEO_HIGHDPI_DISABLED: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ github.workspace }}/native-alert-driver.dylib
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
         run: python3 -u scripts/native-probes/reuse_rendering.py direct

@@ -6,6 +6,8 @@
 #import <objc/message.h>
 #include <time.h>
 #import <os/lock.h>
+#import <OpenGLES/ES1/gl.h>
+#import <OpenGLES/ES1/glext.h>
 static BOOL finished=NO;
 static NSUInteger attempts=0;
 static NSString *normalize(NSString *text) {
@@ -79,6 +81,12 @@ static BOOL timed_present(id context,SEL selector,NSUInteger target) {
     if (api>3) api=0;
     os_unfair_lock_lock(&timing_lock);
     uint64_t count=++present_calls[api]; present_ns[api]+=elapsed;
+    if (count==1) {
+        GLint width=0,height=0;
+        glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES,GL_RENDERBUFFER_WIDTH_OES,&width);
+        glGetRenderbufferParameterivOES(GL_RENDERBUFFER_OES,GL_RENDERBUFFER_HEIGHT_OES,&height);
+        fprintf(stderr,"[CI-NATIVE-PRESENT-SIZE] api=%lu width=%d height=%d highdpi_disabled=%s\n",(unsigned long)api,width,height,getenv("SDL_VIDEO_HIGHDPI_DISABLED")?:"0");
+    }
     if (count==1 || count%120==0) fprintf(stderr,
         "[CI-NATIVE-PRESENT-PERF] api=%lu calls=%llu total_ms=%.3f mean_ms=%.3f last_ms=%.3f result=%d\n",
         (unsigned long)api,(unsigned long long)count,present_ns[api]/1e6,
