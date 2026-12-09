@@ -302,7 +302,7 @@ jobs:
         working-directory: build/native-probes
         env:
           OLDNEWIOS_PROBE_SELECTION: compatibility-batch
-          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_version_matrix && '["AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","TempleRun2.1.15.1.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]' }}
+          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","TalkingTom2.7.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","FruitNinjaFree2.3.2.ipa","SubwaySurf1.59.1.ipa"]' }}
         run: python3 -u simulator_probe.py run
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
@@ -340,6 +340,7 @@ jobs:
     env:
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
       OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+      OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - name: Require Xcode27 and verify unchanged compiled runtime provenance
@@ -370,13 +371,13 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Continue six fixtures on the same native device to isolate capture-service stalls
+      - name: Continue the selected original-version or general compatibility matrix
         if: steps.health.outcome == 'success'
         id: remaining
         continue-on-error: true
         working-directory: build/native-probes
         env:
-          OLDNEWIOS_PROBE_CASES: '["Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]'
+          OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_version_matrix && '["TempleRun2.1.15.1.ipa","AngryBirds2.0.2.ipa","AngryBirds3.0.0.ipa","AngryBirds4.3.2.ipa","AngryBirds5.2.0.ipa","AngryBirds6.0.1.ipa","AngryBirds7.9.6.ipa","AngryBirds8.0.3.ipa","AngryBirdsSeasons6.6.2.ipa"]' || '["AngryBirds1.2.0.ipa","AngryBirds1.4.0.ipa","AngryBirds1.5.3.ipa","Jetpack Joyride.ipa","FruitNinjaFree2.3.2.ipa","TempleRun2.1.15.1.ipa","BadPiggies1.6.0.ipa","TalkingTom2.7.ipa","SubwaySurf1.59.1.ipa"]' }}
         run: python3 -u simulator_probe.py run
       - name: Aggregate actual application receipts
         if: always() && steps.health.outcome == 'success'

@@ -68,5 +68,15 @@
     "fixture": "AngryBirds6.0.1.ipa",
     "sha256": "9fd9eac3877c2582e68e95a11cb79493850cf80e86cd718ca9028fe69790ebb8",
     "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirds8.0.3.ipa",
+    "sha256": "f400df10afffe4c8f6235970f0237e0835bfa7bb264c951883866efed863d8b3",
+    "aspect": 1.5
+  },
+  {
+    "fixture": "AngryBirdsSeasons6.6.2.ipa",
+    "sha256": "3644731e8d0fcd949ffd37d5bdab9be4564a0994ad7306f8117431a9f4289b00",
+    "aspect": 1.5
   }
 ]

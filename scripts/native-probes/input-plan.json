@@ -270,5 +270,41 @@
         0.97
       ]
     }
+  ],
+  "AngryBirds8.0.3.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
+  ],
+  "AngryBirdsSeasons6.6.2.ipa": [
+    {
+      "seconds": 120,
+      "kind": "click",
+      "start": [
+        0.62,
+        0.55
+      ]
+    },
+    {
+      "seconds": 150,
+      "kind": "click",
+      "start": [
+        0.18,
+        0.4
+      ]
+    }
   ]
 }

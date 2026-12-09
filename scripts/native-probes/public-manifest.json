@@ -157,5 +157,31 @@
       "--preferred-languages=zh-Hans,com"
     ],
     "matrix": "expanded-angry"
+  },
+  {
+    "fixture": "AngryBirds8.0.3.ipa",
+    "sha256": "f400df10afffe4c8f6235970f0237e0835bfa7bb264c951883866efed863d8b3",
+    "url": "https://archive.org/download/Angry_Birds_8.0.3_ios_8.0/Angry_Birds_8.0.3_ios_8.0.ipa",
+    "size": 97902077,
+    "aspect": 1.5,
+    "observation": 180,
+    "matrix": "expanded-angry",
+    "family": "original",
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ]
+  },
+  {
+    "fixture": "AngryBirdsSeasons6.6.2.ipa",
+    "sha256": "3644731e8d0fcd949ffd37d5bdab9be4564a0994ad7306f8117431a9f4289b00",
+    "url": "https://archive.org/download/Angry_Birds_6.6.2_ios_7.0/Angry_Birds_6.6.2_ios_7.0.ipa",
+    "size": 96921084,
+    "aspect": 1.5,
+    "observation": 180,
+    "matrix": "expanded-angry",
+    "family": "seasons",
+    "launch_options": [
+      "--preferred-languages=zh-Hans,com"
+    ]
   }
 ]
