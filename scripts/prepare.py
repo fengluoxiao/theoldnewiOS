@@ -38,6 +38,8 @@ def prepare():
     shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
     from patch_touch import apply as patch_touch
     patch_touch(destination, replace_once)
+    from patch_touch_slop import apply as patch_touch_slop
+    patch_touch_slop(destination, replace_once)
     from patch_keyboard import apply as patch_keyboard
     patch_keyboard(destination, replace_once)
     from patch_layout import apply as patch_layout
@@ -104,6 +106,8 @@ def prepare():
     patch_motion(destination, replace_once)
     from patch_microphone import apply as patch_microphone
     patch_microphone(destination, replace_once)
+    from patch_audio_route import apply as patch_audio_route
+    patch_audio_route(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
     patch_mach_exceptions(destination, replace_once)
     from patch_glkit import apply as patch_glkit
