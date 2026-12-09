@@ -37,7 +37,8 @@
     "md5": "036f211e2758e436980cc634eeec1b3d",
     "aspect": 1.5,
     "observation": 120,
-    "trace_gl_errors": true
+    "trace_gl_errors": true,
+    "trace_audio_route": true
   },
   {
     "fixture": "TalkingTom2.7.ipa",

@@ -2,6 +2,8 @@
 #import <UIKit/UIKit.h>
 #include <stdio.h>
 #include <stdlib.h>
+#import <AVFoundation/AVFoundation.h>
+#import <dlfcn.h>
 static BOOL finished=NO;
 static NSUInteger attempts=0;
 static NSString *normalize(NSString *text) {
@@ -58,7 +60,26 @@ static void tick(void) {
     }
     if (!finished) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
 }
+static void describe_audio_route(void) {
+    @autoreleasepool {
+        AVAudioSession *session=AVAudioSession.sharedInstance;
+        NSMutableArray *types=[NSMutableArray new];
+        for (AVAudioSessionPortDescription *port in session.currentRoute.outputs) [types addObject:port.portType];
+        fprintf(stderr,"[CI-NATIVE-AUDIO-ROUTE] outputs=%s rate=%.1f channels=%lu\n",types.description.UTF8String,session.sampleRate,(unsigned long)session.outputNumberOfChannels);
+        const char *names[]={"kAudioSession_AudioRouteKey_Inputs","kAudioSession_AudioRouteKey_Outputs","kAudioSession_AudioRouteKey_Type","kAudioSessionOutputRoute_Headphones"};
+        for (NSUInteger i=0;i<4;i++) {
+            CFStringRef *address=(CFStringRef *)dlsym(RTLD_DEFAULT,names[i]);
+            char value[256]={0};
+            if (address && *address && CFGetTypeID(*address)==CFStringGetTypeID()) CFStringGetCString(*address,value,sizeof(value),kCFStringEncodingUTF8);
+            fprintf(stderr,"[CI-NATIVE-AUDIO-CONSTANT] name=%s found=%d value=%s\n",names[i],address!=NULL,value);
+        }
+    }
+}
 __attribute__((constructor)) static void initialize_probe(void) {
+    if (getenv("OLDNEWIOS_AUDIO_ROUTE_TRACE")) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_audio_route();});
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_audio_route();});
+    }
     if (!getenv("OLDNEWIOS_NATIVE_ALERT_CHOICE")) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
 }

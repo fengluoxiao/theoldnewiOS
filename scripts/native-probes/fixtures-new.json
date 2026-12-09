@@ -2,7 +2,8 @@
   {
     "fixture": "FruitNinjaFree2.3.2.ipa",
     "sha256": "c664093b82c82491497040938a8164034063299e569f1de6e0beabf81fd45ca3",
-    "aspect": 1.5
+    "aspect": 1.5,
+    "trace_audio_route": true
   },
   {
     "fixture": "SubwaySurf1.59.1.ipa",
