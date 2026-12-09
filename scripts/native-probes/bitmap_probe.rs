@@ -49,7 +49,8 @@ pub fn run(env: &mut Environment) {
         (8, 0x4001, 4, vec![255, 0, 0, 255]),
         (8, 0x2002, 4, vec![0, 0, 255, 255]),
     ] {
-        let row = 3 * bpp + 2;
+        // Native Quartz 32-bit contexts require a word-aligned row stride.
+        let row = 4 * bpp;
         env.mem.bytes_at_mut(buffer.cast(), 48).fill(0xa5);
         let context: CGContextRef =
             bitmap::CGBitmapContextCreate(env, buffer, 3, 2, bits, row, space, info);
@@ -73,7 +74,9 @@ pub fn run(env: &mut Environment) {
                 assert_eq!(&actual[offset..offset + bpp as usize], expected.as_slice());
             }
             let offset = (y * row + 3 * bpp) as usize;
-            assert_eq!(&actual[offset..offset + 2], &[0xa5; 2]);
+            assert!(actual[offset..offset + bpp as usize]
+                .iter()
+                .all(|&byte| byte == 0xa5));
         }
         assert!(actual[(row * 2) as usize..]
             .iter()
