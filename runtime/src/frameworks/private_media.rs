@@ -52,8 +52,10 @@ pub const RADIO_UI: HostDylib = HostDylib {
     constant_exports: &[RADIO_UI_NOTIFICATIONS],
     function_exports: &[],
 };
-const STORE_KIT_UI_NOTIFICATIONS: ConstantExports =
-    notifications!["SKUIApplicationPageDidUpdateNotification"];
+const STORE_KIT_UI_NOTIFICATIONS: ConstantExports = notifications![
+    "SKUIApplicationPageDidUpdateNotification",
+    "SKUIApplicationPageDidDisplayNotification"
+];
 pub const STORE_KIT_UI: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/StoreKitUI.framework/StoreKitUI",
     aliases: &[],
@@ -65,6 +67,12 @@ pub const MEDIA_PLAYER_NOTIFICATIONS: ConstantExports = notifications![
     "MPCloudServiceStatusControllerCloudLibraryEnabledDidChangeNotification",
     "MPCloudServiceStatusControllerSubscriptionStatusDidChangeNotification",
     "MPAVControllerDidReloadWithPlaybackContextNotification",
+    "MPAVControllerWillReloadWithPlaybackContextNotification",
+    "MPAVControllerContentsChangedNotification",
     "MPAVControllerItemChangedNotification",
+    "MPAVControllerItemWillChangeNotification",
+    "MPAVControllerPlaybackErrorNotification",
+    "MPAVControllerRateDidChangeNotification",
+    "MPPlayerPlaybackLeaseControllerDidPausePlaybackForLeaseEndNotification",
     "MPMediaLibraryAvailableMediaLibrariesDidChangeNotification",
 ];
