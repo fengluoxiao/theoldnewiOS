@@ -12,7 +12,10 @@ custom = env.get('OLDNEWIOS_CUSTOM_CASES', '')
 if custom:
     cases = json.loads(custom)
     assert isinstance(cases, list) and len(cases) == len(set(cases))
-    selected = cases if phase == 'all' else cases[:3] if phase == 'first' else cases[3:]
+    # Long profiling observations publish the first original immediately;
+    # the rest keep running in the same job without another build.
+    early = 1 if env.get('OLDNEWIOS_EXTERNAL_SAMPLE') == '1' else 3
+    selected = cases if phase == 'all' else cases[:early] if phase == 'first' else cases[early:]
     if not selected:
         print('No remaining cases in this observation stage.', flush=True)
         raise SystemExit(0)

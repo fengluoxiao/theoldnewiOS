@@ -110,6 +110,8 @@ def prepare():
     patch_dynamic_data(destination, replace_once)
     from patch_dynamic_guest_exports import apply as patch_dynamic_guest_exports
     patch_dynamic_guest_exports(destination, replace_once)
+    from patch_native_integer_builtins import apply as patch_native_integer_builtins
+    patch_native_integer_builtins(destination, replace_once)
     from patch_gles_extensions import apply as patch_gles_extensions
     patch_gles_extensions(destination, replace_once)
     from patch_compressed_subimages import apply as patch_compressed_subimages

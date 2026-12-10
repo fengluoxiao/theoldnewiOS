@@ -794,7 +794,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory', 'native_integer']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         shutil.copy2(ROOT/'neon_fixed_vectors.rs',RUNTIME/'src/oldnewios_ci_neon_fixed_vectors.rs')
@@ -820,7 +820,7 @@ pub(crate) fn ci_color_drawing_state(env:&Environment,context:CGContextRef)->((C
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_dynamic_data::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);\n                        crate::oldnewios_ci_once_completion::run(env);\n                        crate::oldnewios_ci_neon_fixed::run(env);\n                        crate::oldnewios_ci_signed_half::run(env);\n                        crate::oldnewios_ci_color_drawing::run(env);\n                        crate::oldnewios_ci_bulk_memory::run(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);\n                        crate::oldnewios_ci_once_completion::run(env);\n                        crate::oldnewios_ci_neon_fixed::run(env);\n                        crate::oldnewios_ci_signed_half::run(env);\n                        crate::oldnewios_ci_color_drawing::run(env);\n                        crate::oldnewios_ci_bulk_memory::run(env);\n                        crate::oldnewios_ci_native_integer::run(env);'))
         path=RUNTIME/'src/dyld.rs'
         path.write_text(path.read_text()+'''
 pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr {
@@ -831,6 +831,12 @@ pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr 
     let address = env.mem.read(slot);
     env.mem.free(slot.cast());
     address
+}
+pub(crate) fn ci_prepare_integer_import(env: &mut Environment, index: usize) {
+    let image = &env.bins[index];
+    env.dyld.setup_lazy_linking(image, &mut env.mem);
+    env.dyld.do_non_lazy_linking(image, &env.bins, &mut env.mem, &mut env.objc);
+    env.cpu.invalidate_cache_range(image.text_base, 4096);
 }
 ''')
         # Bounded histories expose both acquisitions of a failed mutex without
@@ -1057,6 +1063,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-SIGNED-HALF-TEST]')
         markers.append('[CI-COLOR-DRAWING-TEST]')
         markers.append('[CI-BULK-MEMORY-TEST]')
+        markers.append('[CI-NATIVE-INTEGER-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
