@@ -1154,7 +1154,11 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     else:
         shutil.copy2(ROOT/'fixtures'/filename,apps/filename)
     record=next(item for item in json.loads((ROOT/'public-manifest.json').read_text()) if item['fixture']==filename)
-    trace_gl=record.get('trace_gl_errors',False)
+    # The pinned tracer calls glGetError after every GL export, consuming an
+    # error before the application can observe it. Ordinary app observations
+    # must preserve the default error path. Keep explicit diagnostic runs
+    # labelled separately until that tracer has a per-context error buffer.
+    trace_gl=record.get('trace_gl_errors',False) and os.environ.get('OLDNEWIOS_DIAGNOSTIC_GL_ERRORS')=='1'
     launch_options=list(record.get('launch_options',[]))
     assert all(isinstance(option,str) and option.startswith('--')
         and not any(character.isspace() for character in option) for option in launch_options)
