@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <ImageIO/ImageIO.h>
+#import <objc/message.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,17 @@ static void failPicker(ONCameraPicker *session, NSString *reason) {
     session.event = encodeEvent(@{@"error":reason});
 }
 static UIViewController *cameraPresenter(void) {
+    Class host = NSClassFromString(@"TouchHLENativeHost");
+    SEL selector = NSSelectorFromString(@"cameraPresentationController");
+    if ([host respondsToSelector:selector]) {
+        UIViewController *controller = ((UIViewController *(*)(id, SEL))objc_msgSend)(host, selector);
+        if (controller.view.window && !controller.view.window.hidden) {
+            while (controller.presentedViewController &&
+                   !controller.presentedViewController.isBeingDismissed)
+                controller = controller.presentedViewController;
+            return controller;
+        }
+    }
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class] ||
             scene.activationState != UISceneActivationStateForegroundActive) continue;
@@ -52,6 +64,7 @@ static UIViewController *cameraPresenter(void) {
     return nil;
 }
 static void showPicker(ONCameraPicker *session) {
+    @try {
     if (session.closed || session.picker) return;
     if (![UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera] ||
         ![UIImagePickerController isCameraDeviceAvailable:session.device]) {
@@ -89,6 +102,9 @@ static void showPicker(ONCameraPicker *session) {
     picker.delegate = session;
     session.picker = picker;
     [presenter presentViewController:picker animated:YES completion:nil];
+    } @catch (NSException *exception) {
+        failPicker(session, [NSString stringWithFormat:@"%@: %@", exception.name, exception.reason]);
+    }
 }
 static void addImage(NSMutableDictionary *record, NSString *key, UIImage *image) {
     if (!image) return;
@@ -132,11 +148,16 @@ static void addImage(NSMutableDictionary *record, NSString *key, UIImage *image)
 int32_t oldnewios_camera_picker_capability(int32_t query, int32_t device) {
     __block int32_t result = 0;
     void (^check)(void) = ^{
+        @try {
         if (query == 0) result = [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera];
         else if (device == 0 || device == 1) {
             if (query == 1) result = [UIImagePickerController isCameraDeviceAvailable:device];
             else if (query == 2) result = [UIImagePickerController isFlashAvailableForCameraDevice:device];
             else if (query == 3) result = [[UIImagePickerController availableCaptureModesForCameraDevice:device] containsObject:@0];
+        }
+        } @catch (NSException *exception) {
+            NSLog(@"[CAMERA-CAPABILITY-ERROR] %@: %@", exception.name, exception.reason);
+            result = 0;
         }
     };
     if (NSThread.isMainThread) check(); else dispatch_sync(dispatch_get_main_queue(), check);
@@ -171,6 +192,7 @@ void oldnewios_camera_picker_command(uint64_t token, int32_t command, int32_t va
     if (!session) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (session.closed) return;
+        @try {
         UIImagePickerController *picker = session.picker;
         if (command == 0 && picker && !picker.isBeingPresented) [picker takePicture];
         else if (command == 1 && (value == 0 || value == 1) &&
@@ -181,6 +203,9 @@ void oldnewios_camera_picker_command(uint64_t token, int32_t command, int32_t va
             if (picker && [UIImagePickerController isFlashAvailableForCameraDevice:session.device]) picker.cameraFlashMode = value;
         } else if (command == 3) { session.editing = value != 0; if (picker) picker.allowsEditing = value != 0; }
         else if (command == 4) { session.controls = value != 0; if (picker) picker.showsCameraControls = value != 0; }
+        } @catch (NSException *exception) {
+            failPicker(session, [NSString stringWithFormat:@"%@: %@", exception.name, exception.reason]);
+        }
     });
 }
 void *oldnewios_camera_picker_poll(uint64_t token, uint32_t *length) {

@@ -6,11 +6,13 @@ pub(crate) fn ci_verify_devices(env:&mut Environment) {
         fn oldnewios_ci_native_capture_authorization(audio:u32)->i32;
     }
     let pool:id=msg_class![env;NSAutoreleasePool new];
+    eprintln!("[CI-CAMERA-DEVICES-BEGIN] native enumeration next");
     let devices:id=msg_class![env;AVCaptureDevice devices];
     let count:u32=msg![env;devices count];
     assert_eq!(count,unsafe {oldnewios_ci_native_capture_count()},"no synthesized devices when the native host has none");
     let values=snapshot().expect("actual iOS AVFoundation inventory");
     let records=values.as_array().unwrap();assert_eq!(records.len(),count as usize);
+    eprintln!("[CI-CAMERA-DEVICES-INVENTORY] {} devices",count);
     for (index,value) in records.iter().enumerate() {
         let record=value.as_dictionary().unwrap();
         let device:id=msg![env;devices objectAtIndex:(index as u32)];

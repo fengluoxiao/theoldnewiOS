@@ -716,6 +716,13 @@ final class TouchHLENativeHost: NSObject {
         shared.presentLibrary()
     }
 
+    // Native camera UI must sit above the pass-through game controls window.
+    // Presenting on SDL's key window would leave the controls above the camera.
+    @MainActor
+    @objc class func cameraPresentationController() -> UIViewController? {
+        shared.gameControlsWindow?.rootViewController ?? shared.window?.rootViewController
+    }
+
     @MainActor
     static func restoreHostWindow() {
         guard let window = shared.window else { return }

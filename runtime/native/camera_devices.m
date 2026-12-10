@@ -9,7 +9,7 @@
 void *oldnewios_camera_devices_copy(uint32_t *length) {
     if (!length) return NULL;
     *length = 0;
-    @autoreleasepool {
+    @autoreleasepool { @try {
         NSMutableArray *records = [NSMutableArray new];
         NSArray<AVMediaType> *mediaTypes = @[AVMediaTypeVideo, AVMediaTypeAudio, AVMediaTypeMuxed];
         for (AVCaptureDevice *device in AVCaptureDevice.devices) {
@@ -31,7 +31,10 @@ void *oldnewios_camera_devices_copy(uint32_t *length) {
         if (!bytes) return NULL;
         memcpy(bytes, data.bytes, data.length); *length = (uint32_t)data.length;
         return bytes;
-    }
+    } @catch (NSException *exception) {
+        NSLog(@"[CAMERA-DISCOVERY-ERROR] %@: %@", exception.name, exception.reason);
+        return NULL;
+    } }
 }
 void oldnewios_camera_devices_free(void *bytes) { free(bytes); }
 static AVMediaType capture_type(uint32_t kind) {

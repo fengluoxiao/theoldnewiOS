@@ -67,6 +67,11 @@ def apply(root, replace_once):
     release(env, old);
     retain(env, delegate);
 ''', '')
+    for field in ['media_types', 'camera_overlay_view']:
+        replace_once(path, f'''    release(env, old);
+    retain(env, {field if field == 'media_types' else 'view'});''',
+                     f'''    retain(env, {field if field == 'media_types' else 'view'});
+    release(env, old);''')
     for line, command, value in [
         ('camera_device = device;', 1, 'device'), ('camera_flash_mode = mode;', 2, 'mode'),
         ('allows_editing = allows;', 3, 'allows as i32'), ('shows_camera_controls = shows;', 4, 'shows as i32')]:
