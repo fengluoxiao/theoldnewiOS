@@ -518,12 +518,21 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
             path.write_text(path.read_text()+'\n'+(ROOT/'gles_extensions_probe.rs').read_text())
             path=RUNTIME/'src/frameworks/opengles.rs'
             path.write_text(path.read_text()+'\npub(crate) fn ci_verify_native_extensions(env: &mut crate::Environment) { gles_guest::ci_verify_native_extensions(env); }\n')
+        if 'fn native_context_string(' in (RUNTIME/'src/frameworks/opengles/gles_guest.rs').read_text(encoding='utf-8'):
+            path=RUNTIME/'src/frameworks/opengles/gles_guest.rs'
+            path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'gles_profile_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+            path=RUNTIME/'src/frameworks/opengles.rs'
+            path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) fn ci_verify_native_profile(env: &mut crate::Environment) { gles_guest::ci_verify_native_profile(env); }\n',encoding='utf-8')
         path=RUNTIME/'src/frameworks/opengles/eagl.rs'
         path.write_text(path.read_text()+'\n'+(ROOT/'readback_probe.rs').read_text())
         path=RUNTIME/'src/frameworks/opengles.rs'
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_readback(env: &mut crate::Environment) { eagl::ci_verify_readback(env); }\n')
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_present_swap(env: &mut crate::Environment) { eagl::ci_verify_present_swap(env); }\n')
         shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
+        if 'ci_verify_native_profile' in (RUNTIME/'src/frameworks/opengles.rs').read_text(encoding='utf-8'):
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs';source=path.read_text(encoding='utf-8')
+            before='pub fn run(env:&mut Environment) {';assert source.count(before)==1
+            path.write_text(source.replace(before,before+'\n    crate::frameworks::opengles::ci_verify_native_profile(env);'),encoding='utf-8')
         if 'ci_verify_native_extensions' in (RUNTIME/'src/frameworks/opengles.rs').read_text(encoding='utf-8'):
             path=RUNTIME/'src/oldnewios_ci_glkit.rs';source=path.read_text(encoding='utf-8')
             before='pub fn run(env:&mut Environment) {';assert source.count(before)==1
@@ -1001,6 +1010,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-RANDOM-DEVICES-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_socket_options.rs').exists():
         markers.append('[CI-SOCKET-OPTIONS-TEST]')
+    if suite=='glkit' and 'ci_verify_native_profile' in (RUNTIME/'src/frameworks/opengles.rs').read_text(encoding='utf-8'):
+        markers.append('[CI-GLES-PROFILE-TEST]')
     if suite=='glkit' and 'ci_verify_native_extensions' in (RUNTIME/'src/frameworks/opengles.rs').read_text():
         markers.append('[CI-GLES-EXTENSIONS-TEST]')
     if suite=='filesystem' and (ROOT/'connection_queue_probe.rs').exists():

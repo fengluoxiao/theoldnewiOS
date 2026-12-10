@@ -102,6 +102,8 @@ def prepare():
     patch_dynamic_data(destination, replace_once)
     from patch_gles_extensions import apply as patch_gles_extensions
     patch_gles_extensions(destination, replace_once)
+    from patch_gles3_strings import apply as patch_gles3_strings
+    patch_gles3_strings(destination, replace_once)
     from patch_host_call_symbols import apply as patch_host_call_symbols
     patch_host_call_symbols(destination, replace_once)
     from patch_ipa_metadata import apply as patch_ipa_metadata
