@@ -19,6 +19,7 @@ pub(crate) fn ci_verify_touch_semantics(env: &mut Environment) {
     let child: id = msg_class![env; UIView alloc];
     let child: id = msg![env; child initWithFrame:rect];
     () = msg![env; parent addSubview:child];
+    ci_verify_many_touches(env, window, child);
     let target: id = msg_class![env; OldNewIOSTouchProbe new];
     let tap_action = env.objc.register_host_selector("didTap".into(), &mut env.mem);
     let swipe_action = env.objc.register_host_selector("didSwipe".into(), &mut env.mem);
@@ -133,4 +134,40 @@ pub(crate) fn ci_verify_touch_semantics(env: &mut Environment) {
     release(env,tap);release(env,swipe);release(env,target);
     release(env,child);release(env,parent);release(env,window);release(env,pool);
     eprintln!("[CI-TOUCH-SEMANTICS-TEST] native iOS27 child-to-ancestor tap/swipe dispatch, irreversible tap slop, release-only movement and cancellation passed");
+}
+
+fn ci_verify_many_touches(env: &mut Environment, window: id, view: id) {
+    let pool: id = msg_class![env; NSAutoreleasePool new];
+    let refs = env.objc.get_refcount(view);
+    () = msg![env; view setMultipleTouchEnabled:true];
+    // 32 is a synthetic stress sample, never a runtime cap or a claim that
+    // a particular physical display supports 32 simultaneous fingers.
+    let points: HashMap<_, _> = (0..32).map(|n| (FingerId::Touch(0x9000 + n), (30.0 + n as f32, 90.0))).collect();
+    handle_event(env, Event::TouchesDown(points.clone()));
+    let identities = env.framework_state.uikit.ui_touch.current_touches.clone();
+    assert_eq!(identities.len(), 32);
+    let unique: HashSet<_> = identities.values().copied().collect(); assert_eq!(unique.len(), 32);
+    let set: id = msg_class![env; NSMutableSet new]; autorelease(env, set);
+    for &touch in identities.values() { () = msg![env; set addObject:touch]; }
+    let event = ui_event::new_event(env, set); autorelease(env, event);
+    for enabled in [true, false] {
+        () = msg![env; view setMultipleTouchEnabled:enabled];
+        // The admission property may affect future fingers; querying an
+        // existing event must not discard fingers that were already admitted.
+        let all: id = msg![env; event allTouches];
+        let selected: id = msg![env; event touchesForView:view];
+        let in_window: id = msg![env; event touchesForWindow:window];
+        for value in [all, selected, in_window] { let count: NSUInteger = msg![env; value count]; assert_eq!(count, 32); }
+    }
+    let moved: HashMap<_, _> = points.iter().map(|(&finger, &(x,y))| (finger,(x+10.0,y+5.0))).collect();
+    handle_event(env, Event::TouchesMove(moved));
+    assert_eq!(env.framework_state.uikit.ui_touch.current_touches, identities);
+    for n in 0..16 { handle_event(env, Event::TouchCancelled(FingerId::Touch(0x9000+n))); }
+    assert_eq!(env.framework_state.uikit.ui_touch.current_touches.len(), 16);
+    let remaining = points.into_iter().filter(|(finger, _)| env.framework_state.uikit.ui_touch.current_touches.contains_key(finger)).collect();
+    handle_event(env, Event::TouchesUp(remaining));
+    assert!(env.framework_state.uikit.ui_touch.current_touches.is_empty());
+    release(env, pool);
+    assert_eq!(env.objc.get_refcount(view), refs, "event queries leaked touches/views");
+    eprintln!("[CI-MULTITOUCH-TEST] native iOS27 synthetic32 distinct guest touches, all/view/window queries, property change, stable moves, partial cancellation and complete lifetime cleanup passed; physical host finger limit unmeasured");
 }

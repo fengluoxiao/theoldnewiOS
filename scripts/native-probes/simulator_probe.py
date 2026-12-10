@@ -782,7 +782,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
@@ -799,7 +799,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_dynamic_data::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);\n                        crate::oldnewios_ci_once_completion::run(env);'))
         path=RUNTIME/'src/dyld.rs'
         path.write_text(path.read_text()+'''
 pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr {
@@ -976,6 +976,7 @@ def synthetic_selftest(suite):
     if suite=='glkit' and (ROOT/'input_view_probe.rs').exists():
         markers.append('[CI-INPUT-VIEW-TEST] native iOS27 empty custom inputView suppresses SDL keyboard while ordinary fields keep native IME and guest editing passed')
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():
+        markers.append('[CI-MULTITOUCH-TEST]')
         markers.append('[CI-TOUCH-SEMANTICS-TEST] native iOS27 child-to-ancestor tap/swipe dispatch, irreversible tap slop, release-only movement and cancellation passed')
         markers.append('[CI-CONTROL-CANCEL-TEST] native iOS27 recognized tap/swipe cancel control tracking before up-inside, explicit opt-out preserves clicks and native cancellation clears tracking passed')
     if suite=='glkit' and (ROOT/'audio_route_probe.rs').exists():
@@ -1025,6 +1026,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-DYNAMIC-GUEST-TEST]')
         markers.append('[CI-DYNAMIC-HANDLE-TEST]')
         markers.append('[CI-MMAP-RANGES-TEST]')
+        markers.append('[CI-ONCE-COMPLETION-TEST]')
+        markers.append('[CI-APPLICATION-URL-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():

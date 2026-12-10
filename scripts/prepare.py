@@ -38,6 +38,8 @@ def prepare():
     shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
     from patch_touch import apply as patch_touch
     patch_touch(destination, replace_once)
+    from patch_touch_queries import apply as patch_touch_queries
+    patch_touch_queries(destination, replace_once)
     from patch_touch_slop import apply as patch_touch_slop
     patch_touch_slop(destination, replace_once)
     from patch_gesture_cancellation import apply as patch_gesture_cancellation
@@ -68,6 +70,10 @@ def prepare():
     patch_map_table(destination, replace_once)
     from patch_dispatch_queue_context import apply as patch_dispatch_queue_context
     patch_dispatch_queue_context(destination, replace_once)
+    from patch_once_completion import apply as patch_once_completion
+    patch_once_completion(destination, replace_once)
+    from patch_application_urls import apply as patch_application_urls
+    patch_application_urls(destination, replace_once)
     from patch_invocation import apply as patch_invocation
     patch_invocation(destination, replace_once)
     from patch_connection_request import apply as patch_connection_request
@@ -366,7 +372,12 @@ def prepare():
 #[cfg(target_os = "ios")]
 pub fn host_frame_count() -> u32 { HOST_FRAME_COUNT.load(Ordering::Acquire) }
 #[cfg(target_os = "ios")]
-pub(crate) fn report_host_frame() { HOST_FRAME_COUNT.fetch_add(1, Ordering::Release); }
+pub(crate) fn report_host_frame() {
+    HOST_FRAME_COUNT.fetch_add(1, Ordering::Release);
+    oldnewios_frame_times::presented();
+}
+#[cfg(target_os = "ios")]
+mod oldnewios_frame_times;
 ''')
     replace_once(destination / 'src/window.rs',
         '    pub fn swap_window(&self) {\n        self.window.gl_swap_window();\n    }',
