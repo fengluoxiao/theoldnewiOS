@@ -546,5 +546,20 @@
     "aspect": 1.5,
     "observation": 180,
     "trace_gl_errors": true
+  },
+  {
+    "fixture": "MinecraftStoryMode1.4.ipa",
+    "url": "https://archive.org/download/telltale-games-ios-archive/Telltale%20Games/Minecraft%20Story%20Mode%20-%20Season%201/MCSM-1.4.0.ipa",
+    "size": 910658807,
+    "sha256": "d9f14496b469741919bb34e9e6550853fbec77e828d9cb85daed6567edd06d0a",
+    "bundle_id": "com.telltalegames.MC100",
+    "version": "1.4.1",
+    "short_version": "1.4",
+    "min_ios": "7.1",
+    "aspect": 1.5,
+    "observation": 180,
+    "install_original_ipa": true,
+    "network_access": true,
+    "trace_gpu_state": true
   }
 ]
