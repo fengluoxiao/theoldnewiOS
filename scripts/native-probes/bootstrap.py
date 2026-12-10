@@ -21,14 +21,8 @@ def download(record):
     folder=WORK/('fixtures' if name in ['Jetpack Joyride.ipa','AngryBirds5.1.0.ipa'] else 'fixtures-new')
     folder.mkdir(exist_ok=True)
     target=folder/name
-    if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest()==record['sha256']:return
-    assert record['url'].startswith('https://archive.org/download/')
-    partial=target.with_suffix('.partial');digest=hashlib.sha256()
-    with urllib.request.urlopen(record['url'],timeout=120) as response,partial.open('wb') as output:
-        while data:=response.read(1024*1024):output.write(data);digest.update(data)
-    assert digest.hexdigest()==record['sha256'],f'Public fixture differs from pinned original: {name}'
-    partial.replace(target)
-    print(name,'public original SHA256 verified',record['sha256'],flush=True)
+    from public_download import download as fetch_original
+    fetch_original(record,target)
 
 def prepare():
     WORK.mkdir(parents=True,exist_ok=True)
