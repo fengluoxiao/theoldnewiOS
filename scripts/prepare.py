@@ -74,6 +74,8 @@ def prepare():
     patch_connection_request(destination, replace_once)
     from patch_dictionary_exports import apply as patch_dictionary_exports
     patch_dictionary_exports(destination, replace_once)
+    from patch_malloc_statistics import apply as patch_malloc_statistics
+    patch_malloc_statistics(destination, replace_once)
     from patch_guest_classes import apply as patch_guest_classes
     patch_guest_classes(destination, replace_once)
     from patch_audio_timeline import apply as patch_audio_timeline

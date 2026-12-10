@@ -764,16 +764,16 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
         before='    class_exports: &[';assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,'))
+        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,\n        crate::oldnewios_ci_dictionary_exports::CLASSES,'))
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_socket_options::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_connection_queue::run(env);\n                        crate::oldnewios_ci_dictionary_exports::run(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_connection_queue::run(env);\n                        crate::oldnewios_ci_dictionary_exports::run(env);\n                        crate::oldnewios_ci_malloc_statistics::run(env);'))
         # Bounded histories expose both acquisitions of a failed mutex without
         # changing its lock type, return value, or scheduling behavior.
         path=RUNTIME/'src/libc/pthread/mutex.rs';source=path.read_text()
@@ -974,6 +974,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-SOCKET-OPTIONS-TEST]')
     if suite=='filesystem' and (ROOT/'connection_queue_probe.rs').exists():
         markers.extend(['[CI-CONNECTION-QUEUE-TEST]', '[CI-DICTIONARY-EXPORTS-TEST]'])
+        markers.append('[CI-MALLOC-STATISTICS-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():

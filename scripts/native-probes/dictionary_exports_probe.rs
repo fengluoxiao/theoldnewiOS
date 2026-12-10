@@ -2,8 +2,30 @@
 use crate::frameworks::foundation::ns_string::from_rust_string;
 use crate::{
     mem::MutPtr,
-    objc::{id, msg, msg_class, nil, release},
+    objc::{id, msg, msg_class, nil, objc_classes, release, ClassExports, HostObject, NSZonePtr},
     Environment,
+};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+static SOURCE: AtomicU32 = AtomicU32::new(0);
+#[derive(Default)]
+struct PrimitiveSource;
+impl HostObject for PrimitiveSource {}
+pub const CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation OldNewiOSDictionarySource: NSDictionary
++ (id)allocWithZone:(NSZonePtr)_zone {
+    env.objc.alloc_object(this,Box::new(PrimitiveSource),&mut env.mem)
+}
+- (u32)count {
+    let source=id::from_bits(SOURCE.load(SeqCst));msg![env; source count]
+}
+- (id)keyEnumerator {
+    let source=id::from_bits(SOURCE.load(SeqCst));msg![env; source keyEnumerator]
+}
+- (id)objectForKey:(id)key {
+    let source=id::from_bits(SOURCE.load(SeqCst));msg![env; source objectForKey:key]
+}
+@end
 };
 pub(crate) fn run(env: &mut Environment) {
     let regs = *env.cpu.regs();
@@ -55,6 +77,37 @@ pub(crate) fn run(env: &mut Environment) {
     }
     let empty: id = msg_class![env; NSDictionary dictionary];
     () = msg![env; empty getObjects:null andKeys:null];
+    let source: id = msg_class![env; NSMutableDictionary new];
+    let value: id = msg_class![env; NSMutableArray new];
+    let key = keys[0];
+    let first = values[0];
+    let second = values[1];
+    () = msg![env; value addObject:first];
+    () = msg![env; source setObject:value forKey:key];
+    SOURCE.store(source.to_bits(), SeqCst);
+    let primitive: id = msg_class![env; OldNewiOSDictionarySource alloc];
+    let primitive: id = msg![env; primitive init];
+    for class in ["NSDictionary", "NSMutableDictionary"] {
+        let class = env.objc.get_known_class(class, &mut env.mem);
+        for copy_items in [false, true] {
+            let copy: id = msg![env; class alloc];
+            let copy: id = msg![env; copy initWithDictionary:primitive copyItems:copy_items];
+            assert_ne!(copy, nil);
+            let found: id = msg![env; copy objectForKey:key];
+            assert_eq!(found == value, !copy_items);
+            let count: u32 = msg![env; found count];
+            assert_eq!(count, 1);
+            () = msg![env; value addObject:second];
+            let count: u32 = msg![env; found count];
+            assert_eq!(count, if copy_items { 1 } else { 2 });
+            () = msg![env; value removeLastObject];
+            release(env, copy);
+        }
+    }
+    release(env, primitive);
+    SOURCE.store(0, SeqCst);
+    release(env, value);
+    release(env, source);
     for object in keys
         .into_iter()
         .chain(values)
@@ -67,5 +120,5 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, pool);
     *env.cpu.regs_mut() = regs;
     env.cpu.set_cpsr(cpsr);
-    eprintln!("[CI-DICTIONARY-EXPORTS-TEST] passed mutable/immutable pairing; zero/short/oversize counts; optional arrays; sentinel bounds");
+    eprintln!("[CI-DICTIONARY-EXPORTS-TEST] passed mutable/immutable pairing; zero/short/oversize counts; optional arrays; sentinel bounds; independent copyItems values and shallow-copy identity");
 }
