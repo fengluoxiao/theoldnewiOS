@@ -533,5 +533,18 @@
     "observation": 180,
     "trace_gl_errors": true,
     "trace_gpu_state": true
+  },
+  {
+    "fixture": "InfinityBlade1.4.3.ipa",
+    "url": "https://archive.org/download/infinity_blade_1.4.3_ios_6.0/Infinity_Blade_1.4.3_ios_6.0.ipa",
+    "size": 610558492,
+    "sha256": "42c204a602db8d5fb47dae412ed9e740d9cb35f30cd07f4342221855a5d31f31",
+    "bundle_id": "com.chairentertainment.birthright",
+    "version": "7982.136",
+    "short_version": "1.4.3",
+    "min_ios": "6.0",
+    "aspect": 1.5,
+    "observation": 180,
+    "trace_gl_errors": true
   }
 ]
