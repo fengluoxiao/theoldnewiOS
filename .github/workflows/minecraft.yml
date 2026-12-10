@@ -1,0 +1,68 @@
+name: Observe original Minecraft PE versions on the unchanged iOS27 host
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Attested compiled iOS27 host run with unchanged production code
+        required: true
+        type: string
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  minecraft-versions:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      OLDNEWIOS_PROBE_CASES: '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]'
+      OLDNEWIOS_REUSE_COMPILED_HOST: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify iOS27 tools and prepare original public fixtures
+        run: |
+          bash scripts/xcode-version.sh
+          python3 -u scripts/native-probes/bootstrap.py prepare
+      - name: Verify and restore the exact unchanged interpreter and native host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+        run: python3 -u scripts/native-probes/replay_host.py fetch "$SOURCE_RUN"
+      - name: Boot a fresh iOS27 simulator
+        run: python3 -u scripts/native-probes/replay_host.py recover
+      - name: Build native input driver for ordinary UIKit alerts
+        id: alertdriver
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
+          codesign --force --sign - native-alert-driver.dylib
+      - name: Observe original versions and attempt ordinary world-menu input
+        id: apps
+        continue-on-error: true
+        working-directory: build/native-probes
+        env:
+          OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+          SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
+          SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
+        run: python3 -u simulator_probe.py run
+      - name: Retain exact results including failed starts
+        if: always()
+        run: python3 scripts/native-probes/bootstrap.py aggregate
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-minecraft-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            build/native-probes/simulator-reports/
+            build/native-probes/host-provenance.json
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Preserve application observation failures
+        if: always() && steps.apps.outcome == 'failure'
+        run: exit 1
