@@ -1,7 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
-//! Main-queue callbacks execute on guest thread zero through the run loop.
+//! Queue callbacks own copied work and execute on their actual guest workers.
 use crate::{
     abi::{CallFromHost, GuestFunction},
     libc::blocks,
@@ -35,6 +35,7 @@ impl Work {
 #[derive(Default)]
 struct MainJob {
     work: Option<Work>,
+    queue: MutVoidPtr,
 }
 impl HostObject for MainJob {}
 
@@ -45,10 +46,15 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     env.objc.alloc_object(this,Box::<MainJob>::default(),&mut env.mem)
 }
 - (id)execute:(id)_argument {
-    assert_eq!(env.current_thread,0,"Main dispatch callbacks require the guest main thread");
+    let queue=env.objc.borrow::<MainJob>(this).queue;
+    if queue.to_bits()==super::MAIN_QUEUE_PTR {
+        assert_eq!(env.current_thread,0,"Main dispatch callbacks require the guest main thread");
+    } else {
+        assert_ne!(env.current_thread,0,"Background dispatch requires a guest worker");
+    }
     let work=env.objc.borrow_mut::<MainJob>(this).work.take();
     if let Some(work)=work {
-        super::with_queue(env,MutVoidPtr::from_bits(super::MAIN_QUEUE_PTR),|env| work.invoke(env));
+        super::with_queue(env,queue,|env| work.invoke(env));
     }
     nil
 }
@@ -60,28 +66,53 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 @end
 };
 
-fn submit(env: &mut Environment, work: Work, synchronous: bool) {
+fn submit(env: &mut Environment, queue: MutVoidPtr, work: Work, synchronous: bool) {
     let job: id = msg_class![env; _OldNewiOSMainDispatchJob new];
     env.objc.borrow_mut::<MainJob>(job).work = Some(work);
+    env.objc.borrow_mut::<MainJob>(job).queue = queue;
     let selector = env
         .objc
         .register_host_selector("execute:".into(), &mut env.mem);
     let operation: id = msg_class![env; NSInvocationOperation alloc];
     let operation: id = msg![env; operation initWithTarget:job selector:selector object:nil];
     release(env, job);
-    crate::frameworks::foundation::ns_operation::enqueue_dispatch_main(env, operation);
+    if queue.to_bits()==super::MAIN_QUEUE_PTR {
+        crate::frameworks::foundation::ns_operation::enqueue_dispatch_main(env, operation);
+    } else {
+        let handle=queue.to_bits();
+        let concurrent=handle==super::GLOBAL_QUEUE_PTR || super::get_state(env).concurrent_queues.contains(&handle);
+        let existing=super::get_state(env).worker_queues.get(&handle).copied();
+        let destination=if concurrent {
+            // Each concurrent item needs an independent guest coroutine: a
+            // synchronous operation on one worker can sleep or wait for another
+            // item on this same logical concurrent queue.
+            msg_class![env;NSOperationQueue new]
+        } else if let Some(queue)=existing { queue } else {
+            let destination:id=msg_class![env;NSOperationQueue new];
+            ()=msg![env;destination setMaxConcurrentOperationCount:1i32];
+            // This +new reference belongs to the dispatch state for its full
+            // runtime lifetime, preserving FIFO across idle-worker restarts.
+            super::get_state(env).worker_queues.insert(handle,destination);
+            destination
+        };
+        ()=msg![env;destination addOperation:operation];
+        if concurrent { release(env,destination); }
+    }
     if synchronous {
         let _: () = msg![env; operation waitUntilFinished];
     }
     release(env, operation);
 }
 pub(super) fn block(env: &mut Environment, block: MutVoidPtr, synchronous: bool) {
+    block_on(env, MutVoidPtr::from_bits(super::MAIN_QUEUE_PTR), block, synchronous);
+}
+pub(super) fn block_on(env: &mut Environment, queue: MutVoidPtr, block: MutVoidPtr, synchronous: bool) {
     if !block.is_null() {
         // The caller's stack and captured objects may disappear before a
         // deferred callback. NSInvocationOperation owns this job until done
         // or cancelled; either path releases its independently copied block.
         let owned = blocks::copy(env, block.cast_const());
-        submit(env, Work::Block(owned), synchronous);
+        submit(env, queue, Work::Block(owned), synchronous);
     }
 }
 pub(super) fn function(
@@ -90,7 +121,10 @@ pub(super) fn function(
     function: GuestFunction,
     synchronous: bool,
 ) {
+    function_on(env, MutVoidPtr::from_bits(super::MAIN_QUEUE_PTR), context, function, synchronous);
+}
+pub(super) fn function_on(env: &mut Environment, queue: MutVoidPtr, context: MutVoidPtr, function: GuestFunction, synchronous: bool) {
     if function != GuestFunction::null_ptr() {
-        submit(env, Work::Function(function, context), synchronous);
+        submit(env, queue, Work::Function(function, context), synchronous);
     }
 }

@@ -48,7 +48,7 @@ fn inner(env: &mut Environment, expected: MutVoidPtr) {
     CHECKS.fetch_add(1, SeqCst);
 }
 fn block_inner(env: &mut Environment, block: MutVoidPtr) {
-    let expected: u32 = env.mem.read(block.cast::<u32>() + 4);
+    let expected: u32 = env.mem.read(block.cast::<u32>() + 5);
     assert_eq!(current(env), expected);
     CHECKS.fetch_add(1, SeqCst);
 }
@@ -62,6 +62,7 @@ fn worker_callback(env: &mut Environment, _context: MutVoidPtr) {
     assert_eq!(current(env), QUEUE_B.load(SeqCst));
     call(env, "_dispatch_semaphore_signal", &[SEM.load(SeqCst)]);
 }
+fn drained(_env: &mut Environment, _context: MutVoidPtr) {}
 fn worker(env: &mut Environment, _context: MutVoidPtr) -> MutVoidPtr {
     assert_eq!(
         current(env),
@@ -153,8 +154,11 @@ pub(crate) fn run(env: &mut Environment) {
     let block_entry = env
         .dyld
         .create_guest_function(&mut env.mem, "__CI_QueueBlock", host);
-    let block = env.mem.alloc(20).cast::<u32>();
-    for (i, value) in [0, 0, 0, block_entry.addr_with_thumb_bit(), a]
+    let descriptor = env.mem.alloc(8).cast::<u32>();
+    env.mem.write(descriptor, 0u32);env.mem.write(descriptor + 1, 24u32);
+    let global_class=env.objc.get_known_class("__NSGlobalBlock", &mut env.mem);
+    let block = env.mem.alloc(24).cast::<u32>();
+    for (i, value) in [global_class.to_bits(), 1 << 28, 0, block_entry.addr_with_thumb_bit(), descriptor.to_bits(), a]
         .into_iter()
         .enumerate()
     {
@@ -184,9 +188,15 @@ pub(crate) fn run(env: &mut Environment) {
         "_dispatch_apply_f",
         &[2, a, a, entry.addr_with_thumb_bit()],
     );
+    // Wait for previous asynchronous work on the serial queue before counting
+    // or freeing the global block. Async need not execute before returning.
+    let host: HostFunction = &(drained as fn(&mut Environment, MutVoidPtr));
+    let drain=env.dyld.create_guest_function(&mut env.mem,"__CI_QueueDrain",host);
+    call(env,"_dispatch_sync_f",&[a,0,drain.addr_with_thumb_bit()]);
     assert_eq!(CHECKS.load(SeqCst), 13);
     call(env, "_dispatch_release", &[SEM.load(SeqCst)]);
     env.mem.free(block.cast());
+    env.mem.free(descriptor.cast());
     env.mem.free(label.cast());
     env.cpu.regs_mut().copy_from_slice(&regs);
     env.cpu.set_cpsr(cpsr);

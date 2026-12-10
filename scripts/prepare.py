@@ -100,6 +100,8 @@ def prepare():
     patch_ifaddrs(destination, replace_once)
     from patch_dynamic_data import apply as patch_dynamic_data
     patch_dynamic_data(destination, replace_once)
+    from patch_gles_extensions import apply as patch_gles_extensions
+    patch_gles_extensions(destination, replace_once)
     from patch_host_call_symbols import apply as patch_host_call_symbols
     patch_host_call_symbols(destination, replace_once)
     from patch_ipa_metadata import apply as patch_ipa_metadata
@@ -162,6 +164,8 @@ def prepare():
     patch_operations(destination, replace_once)
     from patch_dispatch_main import apply as patch_dispatch_main
     patch_dispatch_main(destination, replace_once)
+    from patch_dispatch_workers import apply as patch_dispatch_workers
+    patch_dispatch_workers(destination, replace_once)
     from patch_arc import apply as patch_arc
     patch_arc(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth

@@ -1,4 +1,4 @@
-//! Exercise real NSCoding objects, shared references, back edges and nil.
+// Exercise real NSCoding objects, shared references, back edges and nil.
 pub(crate) fn ci_verify_archive_graph(env: &mut Environment) {
     fn record(items: &[(&str, Value)]) -> Value {
         Value::Dictionary(items.iter().map(|(k, v)| (k.to_string(), v.clone())).collect())

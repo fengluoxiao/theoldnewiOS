@@ -513,12 +513,21 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         if (RUNTIME/'src/frameworks/uikit/ui_view/ui_window/oldnewios_nib_root.rs').exists():
             shutil.copy2(ROOT/'nib_root_probe.rs',RUNTIME/'src/oldnewios_ci_nibroot.rs')
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_nibroot;\n')
+        if 'fn glCopyTextureLevelsAPPLE(' in (RUNTIME/'src/frameworks/opengles/gles_guest.rs').read_text():
+            path=RUNTIME/'src/frameworks/opengles/gles_guest.rs'
+            path.write_text(path.read_text()+'\n'+(ROOT/'gles_extensions_probe.rs').read_text())
+            path=RUNTIME/'src/frameworks/opengles.rs'
+            path.write_text(path.read_text()+'\npub(crate) fn ci_verify_native_extensions(env: &mut crate::Environment) { gles_guest::ci_verify_native_extensions(env); }\n')
         path=RUNTIME/'src/frameworks/opengles/eagl.rs'
         path.write_text(path.read_text()+'\n'+(ROOT/'readback_probe.rs').read_text())
         path=RUNTIME/'src/frameworks/opengles.rs'
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_readback(env: &mut crate::Environment) { eagl::ci_verify_readback(env); }\n')
         path.write_text(path.read_text()+'\npub(crate) fn ci_verify_present_swap(env: &mut crate::Environment) { eagl::ci_verify_present_swap(env); }\n')
         shutil.copy2(ROOT/'glkit_probe.rs',RUNTIME/'src/oldnewios_ci_glkit.rs')
+        if 'ci_verify_native_extensions' in (RUNTIME/'src/frameworks/opengles.rs').read_text(encoding='utf-8'):
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs';source=path.read_text(encoding='utf-8')
+            before='pub fn run(env:&mut Environment) {';assert source.count(before)==1
+            path.write_text(source.replace(before,before+'\n    crate::frameworks::opengles::ci_verify_native_extensions(env);'),encoding='utf-8')
         if (ROOT/'input_view_probe.rs').exists():
             path=RUNTIME/'src/oldnewios_ci_glkit.rs'
             source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
@@ -764,7 +773,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
@@ -781,7 +790,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_dynamic_data::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);'))
         path=RUNTIME/'src/dyld.rs'
         path.write_text(path.read_text()+'''
 pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr {
@@ -992,12 +1001,15 @@ def synthetic_selftest(suite):
         markers.append('[CI-RANDOM-DEVICES-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_socket_options.rs').exists():
         markers.append('[CI-SOCKET-OPTIONS-TEST]')
+    if suite=='glkit' and 'ci_verify_native_extensions' in (RUNTIME/'src/frameworks/opengles.rs').read_text():
+        markers.append('[CI-GLES-EXTENSIONS-TEST]')
     if suite=='filesystem' and (ROOT/'connection_queue_probe.rs').exists():
         markers.extend(['[CI-CONNECTION-QUEUE-TEST]', '[CI-DICTIONARY-EXPORTS-TEST]'])
         markers.append('[CI-MALLOC-STATISTICS-TEST]')
         markers.append('[CI-IFADDRS-TEST]')
         markers.append('[CI-DYNAMIC-DATA-TEST]')
         markers.append('[CI-ARCHIVE-GRAPH-TEST]')
+        markers.append('[CI-DISPATCH-WORKERS-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
