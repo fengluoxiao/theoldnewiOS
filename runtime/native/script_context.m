@@ -146,7 +146,17 @@ void *oldnewios_script_context_create(void) {
     }
 }
 void oldnewios_script_context_destroy(void *handle) {
-    if(handle){ONApplicationScript *s=CFBridgingRelease(handle);s.closed=YES;for(id key in s.timers)dispatch_source_cancel(s.timers[key]);[s.timers removeAllObjects];[s.session invalidateAndCancel];[s.requests removeAllObjects];s.js=nil;}
+    if(handle){
+        // Rust destruction can originate on a guest coroutine stack. Invalidate
+        // callbacks immediately, then release every JSValue/VM on the real
+        // main run loop, just like asynchronous native framework callbacks.
+        ONApplicationScript *s=CFBridgingRelease(handle);s.closed=YES;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            for(id key in s.timers)dispatch_source_cancel(s.timers[key]);
+            [s.timers removeAllObjects];[s.session invalidateAndCancel];
+            [s.requests removeAllObjects];s.js=nil;
+        });
+    }
 }
 void oldnewios_script_context_configure(void *handle,const uint8_t *bytes,uint32_t length){
     ONApplicationScript *s=(__bridge ONApplicationScript *)handle;

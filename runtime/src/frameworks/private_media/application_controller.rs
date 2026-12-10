@@ -47,20 +47,26 @@ struct Script(
     std::cell::Cell<(u32, u32)>,
 );
 impl Script {
-    fn new() -> Result<Self, String> {
+    fn new(env: &mut Environment) -> Result<Self, String> {
         #[cfg(target_os = "ios")]
         {
-            let p = unsafe { oldnewios_script_context_create() };
+            // JavaScriptCore validates pthread stack bounds. Guest coroutines
+            // have different stacks; every JS entry must use the native parent.
+            let p = env.on_parent_stack_in_coroutine(|_, _| unsafe {
+                oldnewios_script_context_create() as usize
+            }) as *mut c_void;
             if p.is_null() {
                 Err("Native script context could not be created".into())
             } else {
                 let script = Self(p, Default::default(), Default::default());
                 script.evaluate(
+                    env,
                     include_bytes!("dom/xmldom.js"),
                     "oldnewios://standards-xml-dom",
                     false,
                 )?;
                 script.evaluate(
+                    env,
                     include_bytes!("document_runtime.js"),
                     "oldnewios://document-runtime",
                     false,
@@ -73,29 +79,35 @@ impl Script {
             Err("Script execution requires the native iOS host".into())
         }
     }
-    fn configure(&self, value: &plist::Value) -> Result<(), String> {
+    fn configure(&self, env: &mut Environment, value: &plist::Value) -> Result<(), String> {
         let mut bytes = Vec::new();
         value
             .to_writer_binary(&mut bytes)
             .map_err(|e| e.to_string())?;
         #[cfg(target_os = "ios")]
-        unsafe {
-            oldnewios_script_context_configure(
-                self.0,
-                bytes.as_ptr(),
-                bytes
-                    .len()
-                    .try_into()
-                    .map_err(|_| "Script configuration is too large")?,
-            );
+        {
+            let handle = self.0 as usize;
+            let length = bytes
+                .len()
+                .try_into()
+                .map_err(|_| "Script configuration is too large")?;
+            env.on_parent_stack_in_coroutine(move |_, _| unsafe {
+                oldnewios_script_context_configure(handle as *mut c_void, bytes.as_ptr(), length);
+            });
         }
         Ok(())
     }
-    fn document(&self) -> Option<std::rc::Rc<plist::Value>> {
+    fn document(&self, env: &mut Environment) -> Option<std::rc::Rc<plist::Value>> {
         #[cfg(target_os = "ios")]
         unsafe {
-            let mut length = 0;
-            let bytes = oldnewios_script_context_document_copy(self.0, &mut length);
+            let handle = self.0 as usize;
+            let (bytes, length) = env.on_parent_stack_in_coroutine(move |_, _| {
+                let mut length = 0;
+                let bytes =
+                    oldnewios_script_context_document_copy(handle as *mut c_void, &mut length);
+                (bytes as usize, length)
+            });
+            let bytes = bytes as *mut c_void;
             if bytes.is_null() {
                 return self.1.borrow().clone();
             }
@@ -120,43 +132,59 @@ impl Script {
         #[cfg(not(target_os = "ios"))]
         None
     }
-    fn viewport(&self, width: f32, height: f32) {
+    fn viewport(&self, env: &mut Environment, width: f32, height: f32) {
         let size = (width.to_bits(), height.to_bits());
         if self.2.replace(size) == size {
             return;
         }
         #[cfg(target_os = "ios")]
-        unsafe {
-            oldnewios_script_context_viewport(self.0, width as f64, height as f64);
+        {
+            let handle = self.0 as usize;
+            env.on_parent_stack_in_coroutine(move |_, _| unsafe {
+                oldnewios_script_context_viewport(
+                    handle as *mut c_void,
+                    width as f64,
+                    height as f64,
+                );
+            });
         }
     }
-    fn event(&self, node: u32, event: &str, value: Option<&str>) {
+    fn event(&self, env: &mut Environment, node: u32, event: &str, value: Option<&str>) {
         #[cfg(target_os = "ios")]
         if let Ok(event) = CString::new(event) {
-            unsafe {
+            let handle = self.0 as usize;
+            env.on_parent_stack_in_coroutine(move |_, _| unsafe {
                 oldnewios_script_context_document_event(
-                    self.0,
+                    handle as *mut c_void,
                     node,
                     event.as_ptr(),
                     value.map_or(std::ptr::null(), |s| s.as_ptr()),
                     value.map_or(0, |s| s.len() as u32),
                 );
-            }
+            });
         }
     }
-    fn evaluate(&self, bytes: &[u8], url: &str, launch: bool) -> Result<(), String> {
+    fn evaluate(
+        &self,
+        env: &mut Environment,
+        bytes: &[u8],
+        url: &str,
+        launch: bool,
+    ) -> Result<(), String> {
         #[cfg(target_os = "ios")]
         {
             let url = CString::new(url).map_err(|e| e.to_string())?;
-            let error = unsafe {
+            let handle = self.0 as usize;
+            let length = bytes.len().try_into().map_err(|_| "Script is too large")?;
+            let error = env.on_parent_stack_in_coroutine(move |_, _| unsafe {
                 oldnewios_script_context_evaluate(
-                    self.0,
+                    handle as *mut c_void,
                     bytes.as_ptr(),
-                    bytes.len().try_into().map_err(|_| "Script is too large")?,
+                    length,
                     url.as_ptr(),
                     launch as i32,
-                )
-            };
+                ) as usize
+            }) as *mut c_char;
             if error.is_null() {
                 return Ok(());
             }
@@ -185,7 +213,7 @@ struct Controller {
     options: id,
     context_class: id,
     client_context: id,
-    script: Option<Script>,
+    script: Option<std::rc::Rc<Script>>,
     blocks: Vec<ConstVoidPtr>,
     view: document_view::State,
 }
@@ -264,7 +292,7 @@ fn load(env: &mut Environment, this: id, options: id) -> Result<(), String> {
         .read(&main)
         .map_err(|_| format!("Bundled main script missing: {}", main.as_str()))?;
     log!("[APPLICATION-SCRIPT] loaded manifest {}; executing {} ({} bytes) through native JavaScriptCore",path,main.as_str(),bytes.len());
-    let script = Script::new()?;
+    let script = std::rc::Rc::new(Script::new(env)?);
     crate::frameworks::media_player::native_media::claim(env);
     let manifest_value =
         crate::frameworks::foundation::ns_property_list_serialization::serialize_plist(
@@ -362,8 +390,8 @@ fn load(env: &mut Environment, this: id, options: id) -> Result<(), String> {
             ),
         ])),
     );
-    script.configure(&plist::Value::Dictionary(configuration))?;
-    let result = script.evaluate(&bytes, &format!("file://{}", main.as_str()), true);
+    script.configure(env, &plist::Value::Dictionary(configuration))?;
+    let result = script.evaluate(env, &bytes, &format!("file://{}", main.as_str()), true);
     let result = result.and_then(|()| {
         if context != nil
             && env
@@ -372,11 +400,13 @@ fn load(env: &mut Environment, this: id, options: id) -> Result<(), String> {
                 .native_media
         {
             script.evaluate(
+                env,
                 include_bytes!("media_documents.js"),
                 "oldnewios://native-media-document-provider",
                 false,
             )?;
             script.evaluate(
+                env,
                 b"__ONInstallMediaLibraryDocuments();",
                 "oldnewios://native-media-documents",
                 false,

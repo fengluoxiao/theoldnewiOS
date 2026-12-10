@@ -27,19 +27,21 @@ pub(super) const PROBE_CLASSES: ClassExports = objc_classes! {
 pub(crate) fn ci_verify_script(env: &mut Environment) {
     let saved = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
-    let script = Script::new().unwrap();
+    let script = Script::new(env).unwrap();
     script
         .evaluate(
+            env,
             include_bytes!("document_contract.js"),
             "oldnewios://document-contract",
             false,
         )
         .unwrap();
     script
-        .evaluate(b"var total=40;", "oldnewios://state-one", false)
+        .evaluate(env, b"var total=40;", "oldnewios://state-one", false)
         .unwrap();
     script
         .evaluate(
+            env,
             b"total+=2;if(total!==42)throw new Error('lost state');",
             "oldnewios://state-two",
             false,
@@ -47,6 +49,7 @@ pub(crate) fn ci_verify_script(env: &mut Environment) {
         .unwrap();
     let error = script
         .evaluate(
+            env,
             b"throw new Error('native-script-sentinel');",
             "oldnewios://error",
             false,
@@ -55,6 +58,7 @@ pub(crate) fn ci_verify_script(env: &mut Environment) {
     assert!(error.contains("native-script-sentinel"));
     script
         .evaluate(
+            env,
             b"App.onLaunch=function(){total+=1;};",
             "oldnewios://launch",
             true,
@@ -62,6 +66,7 @@ pub(crate) fn ci_verify_script(env: &mut Environment) {
         .unwrap();
     script
         .evaluate(
+            env,
             b"if(total!==43)throw new Error('launch was not called');",
             "oldnewios://launch-result",
             false,
@@ -136,7 +141,13 @@ pub(crate) fn ci_verify_script(env: &mut Environment) {
     let text = ns_string::get_static_str(env, "中文 ABC");
     () = msg![env;input setText:text];
     () = msg![env;input sendActionsForControlEvents:(1u32<<17)];
-    env.objc.borrow::<Controller>(controller).script.as_ref().unwrap().evaluate("if(doc.getElementById('button').textContent!=='Pressed')throw new Error('button event lost');if(doc.getElementById('name').getAttribute('value')!=='中文 ABC')throw new Error('Unicode input lost');".as_bytes(),"oldnewios://document-input-result",false).unwrap();
+    let active_script = env
+        .objc
+        .borrow::<Controller>(controller)
+        .script
+        .clone()
+        .unwrap();
+    active_script.evaluate(env,"if(doc.getElementById('button').textContent!=='Pressed')throw new Error('button event lost');if(doc.getElementById('name').getAttribute('value')!=='中文 ABC')throw new Error('Unicode input lost');".as_bytes(),"oldnewios://document-input-result",false).unwrap();
     document_view::update(env, controller);
     // A failed reload must not keep pumping the previous successful document.
     env.fs

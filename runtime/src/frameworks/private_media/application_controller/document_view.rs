@@ -560,11 +560,11 @@ pub(super) fn update(env: &mut Environment, owner: id) {
     let bounds: CGRect = msg![env;screen bounds];
     let size = (bounds.size.width, bounds.size.height);
     let snapshot = {
-        let host = env.objc.borrow::<Controller>(owner);
-        if let Some(script) = &host.script {
-            script.viewport(size.0, size.1);
+        let script = env.objc.borrow::<Controller>(owner).script.clone();
+        if let Some(script) = &script {
+            script.viewport(env, size.0, size.1);
         }
-        host.script.as_ref().and_then(Script::document)
+        script.and_then(|script| script.document(env))
     };
     let Some(snapshot) = snapshot else {
         return;
@@ -667,8 +667,9 @@ pub(super) fn control(env: &mut Environment, owner: id, sender: id, event: &str,
     } else {
         None
     };
-    if let Some(script) = &env.objc.borrow::<Controller>(owner).script {
-        script.event(node as u32, event, text.as_deref());
+    let script = env.objc.borrow::<Controller>(owner).script.clone();
+    if let Some(script) = script {
+        script.event(env, node as u32, event, text.as_deref());
     }
 }
 pub(super) fn close(env: &mut Environment, owner: id) {

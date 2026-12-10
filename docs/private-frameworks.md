@@ -118,6 +118,16 @@ older commits and cannot certify this source. Original-resource verification
 uses read-only private fixture access from the public Xcode27 job; the resource
 payload is excluded from public artifacts and no private Actions job is needed.
 
+Native observations of source 6a28c60 (run284, reproduced with the same
+compiled host in run285) read the original manifest/script but exit without
+presenting Music. PID-matched crash reports from both Music and the document
+contract end at `JSC::sanitizeStackForVM`, during `JSContext` initialization
+on a corosensei stack. Script creation, evaluation, configuration, document
+snapshots and input/viewport calls now use the existing native parent-stack
+bridge; VM destruction is queued on the native main run loop. This is a
+shared calling-environment correction, not a Music/version/address bypass.
+Its native application result remains pending.
+
 ## Native runner allocation fallback
 
 The optional workflow input `native_after_package` reuses the allocated device
