@@ -10,6 +10,10 @@ on:
         description: Compile and execute the native iOS27 regressions
         type: boolean
         default: true
+      native_after_package:
+        description: Run native checks on the device builder after uploading its IPA
+        type: boolean
+        default: false
       probe_api_only:
         description: Validate native APIs while the separate full game batch continues
         type: boolean
@@ -33,7 +37,7 @@ defaults:
     shell: bash
 jobs:
   public-native-apps:
-    if: ${{ inputs.run_native }}
+    if: ${{ inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -184,9 +188,15 @@ jobs:
   device-candidate:
     if: ${{ inputs.build_device }}
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:
       CARGO_TERM_COLOR: always
+      OLDNEWIOS_NATIVE_LANES: '1'
+      OLDNEWIOS_PROBE_SECONDS: ${{ inputs.observation_seconds || '' }}
+      OLDNEWIOS_EXTERNAL_SAMPLE: ${{ inputs.profile_runtime && '1' || '0' }}
+      OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_cases || '["CutTheRopeHolidayGift.ipa", "CutTheRope2.3.ipa", "FruitNinjaFree2.3.2.ipa", "BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa", "CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa", "CutTheRope2.0.ipa", "CutTheRopeFreeHD2.4.4.ipa", "CutTheRopeFree2.7.1.ipa", "CutTheRopeExperimentsHD1.7.3.ipa", "CutTheRopeExperimentsHD1.7.6.ipa"]' }}
+      OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
+      OLDNEWIOS_CUSTOM_CASES: ${{ inputs.probe_cases }}
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust
@@ -255,6 +265,7 @@ jobs:
           test -s dist/OldNewiOS-unsigned.ipa
           test -s dist/OldNewiOS-unsigned.ipa.sha256
       - name: Upload IPA and build manifest
+        id: package_upload
         uses: actions/upload-artifact@v4
         with:
           name: OldNewiOS-iOS27-${{ github.run_number }}-${{ github.run_attempt }}
@@ -271,3 +282,8 @@ jobs:
             build/runtime/Cargo.lock
           if-no-files-found: ignore
           retention-days: 14
+      - name: Run native iOS27 regression on this allocated builder after IPA delivery
+        if: ${{ inputs.native_after_package && inputs.run_native && steps.package_upload.outcome == 'success' }}
+        uses: ./.github/actions/native-after-package
+        with:
+          api_only: ${{ inputs.probe_api_only }}

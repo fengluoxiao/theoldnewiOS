@@ -2,6 +2,7 @@
 //! Declared private media notification names, shared by every importing client.
 //! These are data exports, not substitute classes or implemented UI/services.
 use crate::dyld::{ConstantExports, HostConstant, HostDylib};
+mod application_options;
 
 macro_rules! notifications {
     ($($name:literal),* $(,)?) => { &[$(
@@ -59,7 +60,7 @@ const STORE_KIT_UI_NOTIFICATIONS: ConstantExports = notifications![
 pub const STORE_KIT_UI: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/StoreKitUI.framework/StoreKitUI",
     aliases: &[],
-    class_exports: &[],
+    class_exports: &[application_options::CLASSES],
     constant_exports: &[STORE_KIT_UI_NOTIFICATIONS, STORE_KIT_UI_VALUES],
     function_exports: &[],
 };

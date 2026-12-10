@@ -77,3 +77,31 @@ resources/UI exist would not resolve these missing capabilities.
 The existing upstream unimplemented-function fallback is also observed for
 Music's DOM/view factory and image registration functions. No actual factory
 initialization, working Music UI or all-system-app compatibility is claimed.
+
+The subsequent 5db122d phone reports (iOS27.2.1) still have zero presented frames
+and unimplemented application-controller/context factories. The retained report
+also contains Camera and earlier games; those sections must not be assigned to
+Music. The latest complete Music section ends with return-to-host, without a new
+fatal diagnostic. StoreKitUI's application-options value classes now implement
+their original defaults (local bootstrap false, full reload true, tab style0),
+typed BOOL/int properties, immutable/mutable copy isolation and equality/hash.
+They are real configuration containers, not UI coordinators or a working app.
+
+Static inspection of the original delegate resolves the bundled manifest to
+`/Library/MusicUISupport/manifest.json`, outside the original Music IPA. The
+official reference's main `js/index.js` is1108260bytes, MD5 matches the manifest
+8713e8e884603614e2bd0e8952ef3ae4 and SHA256
+5ad535b1a9fe808a94f18d6645231f96eed743d92147a83a80d7a1cfe89e5454.
+These files remain local read-only analysis inputs. Resources, script execution
+and their view bindings remain necessary beyond notification/data exports.
+
+## Native runner allocation fallback
+
+The optional workflow input `native_after_package` reuses the allocated device
+builder after the production IPA artifact is uploaded. Device build/check/cache
+steps remain before the simulator stage. Simulator-only observers are added
+after IPA publication; a digest check verifies the device IPA stays unchanged.
+This mode avoids needing another hosted runner when the separate native job
+fails allocation. Native API receipts and original-app screenshots still require
+review, and application failures remain failures. The default separate jobs are
+preserved when this input is false.

@@ -1,0 +1,151 @@
+name: Native iOS27 checks after independent IPA publication
+description: Reuse an allocated Xcode27 builder without delaying or instrumenting the device IPA
+inputs:
+  api_only:
+    description: Execute API checks without original application observations
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Preserve the already published device package
+      shell: bash
+      run: |
+        set -euo pipefail
+        shasum -a 256 dist/OldNewiOS-unsigned.ipa > device-package-before-native.sha256
+        test -s build/runtime/OLDNEWIOS_BUILD.json
+        rustup target add aarch64-apple-ios-sim
+    - name: Fetch verified public originals and instrument the separate simulator build
+      shell: bash
+      run: python3 scripts/native-probes/bootstrap.py prepare
+    - uses: actions/cache@v4
+      with:
+        path: |
+          build/runtime/build/rust-ios-native
+          build/runtime/build/sdl-shared-iphonesimulator
+        key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+        restore-keys: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-
+    - name: Build the native simulator host from this same source
+      id: build
+      shell: bash
+      run: |
+        set -euo pipefail
+        bash scripts/build-ios.sh iphonesimulator 2>&1 | tee build-simulator.log
+    - uses: actions/cache/save@v4
+      if: ${{ always() && steps.build.outcome == 'success' }}
+      with:
+        path: |
+          build/runtime/build/rust-ios-native
+          build/runtime/build/sdl-shared-iphonesimulator
+        key: ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+    - name: Retain the compiled simulator host before CoreSimulator operations
+      if: ${{ steps.build.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-compiled-host-${{ github.run_number }}-${{ github.run_attempt }}
+        path: |
+          dist/OldNewiOS-simulator.zip
+          dist/build-manifest.json
+        retention-days: 7
+        if-no-files-found: error
+    - name: Recover the actual iOS27 simulator
+      id: health
+      if: ${{ steps.build.outcome == 'success' }}
+      continue-on-error: true
+      shell: bash
+      run: python3 -u scripts/native-probes/replay_host.py recover
+    - name: Check GLKit, UIKit and media APIs
+      id: glkit
+      if: ${{ always() && steps.build.outcome == 'success' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: build/native-probes
+      run: python3 -u simulator_probe.py glkit-selftest
+    - name: Check filesystem, capture and image APIs
+      id: filesystem
+      if: ${{ always() && steps.build.outcome == 'success' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: build/native-probes
+      run: python3 -u simulator_probe.py filesystem-selftest
+    - name: Publish native API receipts immediately
+      if: ${{ always() && steps.build.outcome == 'success' }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-api-${{ github.run_number }}-${{ github.run_attempt }}
+        path: build/native-probes/simulator-reports/
+        retention-days: 7
+        if-no-files-found: error
+    - name: Verify remote logs on native iOS27
+      id: remotelogs
+      if: ${{ always() && steps.build.outcome == 'success' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: build/native-probes
+      run: python3 -u remote_logs_probe.py
+    - name: Build the native input driver
+      id: alertdriver
+      if: ${{ always() && steps.build.outcome == 'success' && inputs.api_only != 'true' }}
+      continue-on-error: true
+      shell: bash
+      run: |
+        set -euo pipefail
+        probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
+        xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
+        codesign --force --sign - native-alert-driver.dylib
+    - name: Observe the first original applications
+      id: first
+      if: ${{ always() && steps.build.outcome == 'success' && inputs.api_only != 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: build/native-probes
+      env:
+        OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+        OLDNEWIOS_PROBE_CASES: '["CutTheRopeHolidayGift.ipa", "CutTheRope2.3.ipa"]'
+        SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
+        SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
+        SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
+      run: python3 -u run_partition.py first
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: native-first-captures-${{ github.run_number }}-${{ github.run_attempt }}
+        path: build/native-probes/simulator-reports/
+        retention-days: 7
+        if-no-files-found: warn
+    - name: Observe the remaining original applications
+      id: rest
+      if: ${{ always() && steps.build.outcome == 'success' && inputs.api_only != 'true' }}
+      continue-on-error: true
+      shell: bash
+      working-directory: build/native-probes
+      env:
+        OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+        OLDNEWIOS_PROBE_CASES: '["FruitNinjaFree2.3.2.ipa", "BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa", "CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa", "CutTheRope2.0.ipa", "CutTheRopeFreeHD2.4.4.ipa", "CutTheRopeFree2.7.1.ipa", "CutTheRopeExperimentsHD1.7.3.ipa", "CutTheRopeExperimentsHD1.7.6.ipa"]'
+        SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
+        SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
+        SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
+      run: python3 -u run_partition.py rest
+    - name: Aggregate every original and API result
+      if: ${{ always() && steps.build.outcome == 'success' }}
+      shell: bash
+      run: python3 scripts/native-probes/bootstrap.py aggregate
+    - name: Retain all simulator diagnostics
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: native-public-apps-${{ github.run_number }}-${{ github.run_attempt }}
+        path: |
+          build-simulator.log
+          build/native-probes/simulator-reports/
+          dist/OldNewiOS-simulator.zip
+          dist/build-manifest.json
+        retention-days: 7
+        if-no-files-found: warn
+    - name: Confirm simulator observers did not modify the device IPA
+      if: always()
+      shell: bash
+      run: shasum -a 256 -c device-package-before-native.sha256
+    - name: Fail on native API or application failure
+      if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.remotelogs.outcome == 'failure' || steps.first.outcome == 'failure' || steps.rest.outcome == 'failure') }}
+      shell: bash
+      run: exit 1
