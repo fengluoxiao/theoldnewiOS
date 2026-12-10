@@ -472,6 +472,13 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
         if (ROOT/'input_view_probe.rs').exists():
             path=RUNTIME/'src/frameworks/uikit/ui_text_input.rs'
             path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'input_view_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        if (ROOT/'picker_sheet_probe.rs').exists():
+            shutil.copy2(ROOT/'picker_sheet_probe.rs',RUNTIME/'src/oldnewios_ci_picker_sheet.rs')
+            path=RUNTIME/'src/lib.rs'
+            path.write_text(path.read_text(encoding='utf-8')+'\nmod oldnewios_ci_picker_sheet;\n',encoding='utf-8')
+            path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text(encoding='utf-8')
+            before='    class_exports: &[';assert source.count(before)==1
+            path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_picker_sheet::CLASSES,'),encoding='utf-8')
         if (ROOT/'touch_semantics_probe.rs').exists():
             path=RUNTIME/'src/frameworks/uikit/ui_touch.rs'
             source=path.read_text(encoding='utf-8')
@@ -548,6 +555,11 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
             path=RUNTIME/'src/oldnewios_ci_glkit.rs'
             source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
                 'pub fn run(env:&mut Environment) {\n    crate::frameworks::uikit::ui_text_input::ci_verify_input_view(env);')
+            path.write_text(source,encoding='utf-8')
+        if (ROOT/'picker_sheet_probe.rs').exists():
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+            source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+                'pub fn run(env:&mut Environment) {\n    crate::oldnewios_ci_picker_sheet::run(env);')
             path.write_text(source,encoding='utf-8')
         if (ROOT/'touch_semantics_probe.rs').exists():
             path=RUNTIME/'src/oldnewios_ci_glkit.rs'
@@ -1039,6 +1051,8 @@ def synthetic_selftest(suite):
             '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
+    if suite=='glkit' and (ROOT/'picker_sheet_probe.rs').exists():
+        markers.append('[CI-PICKER-SHEET-TEST]')
     if suite=='glkit' and (ROOT/'input_view_probe.rs').exists():
         markers.append('[CI-INPUT-VIEW-TEST] native iOS27 empty custom inputView suppresses SDL keyboard while ordinary fields keep native IME and guest editing passed')
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():

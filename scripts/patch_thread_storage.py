@@ -26,6 +26,9 @@ def apply(root, replace_once):
                  '                let state = self\n                    .cpu\n                    .run_or_step(&mut self.mem, self.remaining_ticks.as_mut());',
                  '                let thread_pointer = crate::libc::pthread::key::thread_pointer(self);\n'
                  '                self.cpu.set_thread_pointer(thread_pointer);\n'
+                 '                if self.options.zero_stack_after_guest_to_host_call.is_some() {\n'
+                 '                    self.cpu.set_fast_tsd_enabled(false);\n'
+                 '                }\n'
                  '                self.cpu.sync_fast_tsd_symbols(self.dyld.host_function_symbols(),\n'
                  '                    crate::dyld::Dyld::SVC_LINKED_FUNCTIONS_BASE,\n'
                  '                    crate::dyld::Dyld::SVC_LAZY_LINK_RET_FLAG);\n'
