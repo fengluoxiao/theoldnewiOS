@@ -104,4 +104,20 @@ class App(XamlApplication):
             threading.Thread(target=self.collector.close, daemon=True).start()
 
 
-XamlApplication.Start(App)
+if __name__ == '__main__':
+    # A second shortcut click keeps the existing receiver and listener active.
+    import ctypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    receiver_mutex = kernel.CreateMutexW(None, False, 'Local\\OldNewiOS_LiveLogs_27891')
+    if not receiver_mutex:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        kernel.CloseHandle(receiver_mutex)
+        raise SystemExit(0)
+    try:
+        XamlApplication.Start(App)
+    finally:
+        kernel.CloseHandle(receiver_mutex)
