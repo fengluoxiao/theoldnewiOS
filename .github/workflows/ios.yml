@@ -14,6 +14,10 @@ on:
         description: Validate native APIs while the separate full game batch continues
         type: boolean
         default: false
+      probe_cases:
+        description: Optional JSON subset of verified original fixtures
+        required: false
+        type: string
 permissions:
   contents: read
 defaults:
@@ -25,7 +29,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      OLDNEWIOS_PROBE_CASES: '["CutTheRopeHolidayGift.ipa", "CutTheRope2.3.ipa", "FruitNinjaFree2.3.2.ipa", "BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa", "CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa", "CutTheRope2.0.ipa", "CutTheRopeFreeHD2.4.4.ipa", "CutTheRopeFree2.7.1.ipa", "CutTheRopeExperimentsHD1.7.3.ipa", "CutTheRopeExperimentsHD1.7.6.ipa"]'
+      OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_cases || '["CutTheRopeHolidayGift.ipa", "CutTheRope2.3.ipa", "FruitNinjaFree2.3.2.ipa", "BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa", "CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa", "CutTheRope2.0.ipa", "CutTheRopeFreeHD2.4.4.ipa", "CutTheRopeFree2.7.1.ipa", "CutTheRopeExperimentsHD1.7.3.ipa", "CutTheRopeExperimentsHD1.7.6.ipa"]' }}
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
       OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
       OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}

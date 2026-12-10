@@ -70,6 +70,12 @@ def prepare():
     patch_dispatch_queue_context(destination, replace_once)
     from patch_invocation import apply as patch_invocation
     patch_invocation(destination, replace_once)
+    from patch_connection_request import apply as patch_connection_request
+    patch_connection_request(destination, replace_once)
+    from patch_dictionary_exports import apply as patch_dictionary_exports
+    patch_dictionary_exports(destination, replace_once)
+    from patch_guest_classes import apply as patch_guest_classes
+    patch_guest_classes(destination, replace_once)
     from patch_audio_timeline import apply as patch_audio_timeline
     patch_audio_timeline(destination, replace_once)
     from patch_audio_packets import apply as patch_audio_packets

@@ -763,6 +763,50 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_random_devices::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
+    if (ROOT/'connection_queue_probe.rs').exists():
+        for name in ['connection_queue', 'dictionary_exports']:
+            shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
+            path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
+        path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
+        before='    class_exports: &[';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,'))
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_socket_options::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_connection_queue::run(env);\n                        crate::oldnewios_ci_dictionary_exports::run(env);'))
+        # Bounded histories expose both acquisitions of a failed mutex without
+        # changing its lock type, return value, or scheduling behavior.
+        path=RUNTIME/'src/libc/pthread/mutex.rs';source=path.read_text()
+        before='    env.lock_mutex(mutex_id).err().unwrap_or(0)';assert source.count(before)==1
+        source=source.replace(before,'''    ci_mutex_event(env, mutex.to_bits(), "lock", false);
+    let result = env.lock_mutex(mutex_id).err().unwrap_or(0);
+    if result != 0 { ci_mutex_event(env, mutex.to_bits(), "failure", true); }
+    result''')
+        before='    env.unlock_mutex(mutex_id).err().unwrap_or(0)';assert source.count(before)==1
+        source=source.replace(before,'''    ci_mutex_event(env, mutex.to_bits(), "unlock", false);
+    env.unlock_mutex(mutex_id).err().unwrap_or(0)''')
+        source+='''
+fn ci_mutex_event(env: &Environment, address: u32, action: &'static str, dump: bool) {
+    if std::env::var_os("OLDNEWIOS_MUTEX_TRACE").is_none() { return; }
+    type Event = (u32, &'static str, [u32; 8]);
+    static HISTORY: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, Vec<Event>>>> = std::sync::OnceLock::new();
+    let mut frames = [0; 8]; frames[0] = env.cpu.regs()[14];
+    let mut fp = env.cpu.regs()[7];
+    for slot in frames.iter_mut().skip(1) {
+        let Some(bytes) = env.mem.get_bytes_fallible(crate::mem::Ptr::from_bits(fp), 8) else { break; };
+        let next = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+        *slot = u32::from_le_bytes(bytes[4..].try_into().unwrap());
+        if next <= fp { break; } fp = next;
+    }
+    let mut history = HISTORY.get_or_init(Default::default).lock().unwrap();
+    if history.len() > 8192 { history.clear(); }
+    let events = history.entry(address).or_default();
+    if events.len() == 16 { events.remove(0); }
+    events.push((env.current_thread as u32, action, frames));
+    if dump { for event in events.iter() { eprintln!("[CI-MUTEX-HISTORY] address={address:#x} thread={} action={} LR/frames={:x?}", event.0,event.1,event.2); } }
+}
+'''
+        path.write_text(source)
     path=RUNTIME/'src/cpu.rs';source=path.read_text()
     before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
     path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
@@ -928,6 +972,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-RANDOM-DEVICES-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_socket_options.rs').exists():
         markers.append('[CI-SOCKET-OPTIONS-TEST]')
+    if suite=='filesystem' and (ROOT/'connection_queue_probe.rs').exists():
+        markers.extend(['[CI-CONNECTION-QUEUE-TEST]', '[CI-DICTIONARY-EXPORTS-TEST]'])
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
@@ -1130,6 +1176,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
              SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    env['SIMCTL_CHILD_OLDNEWIOS_MUTEX_TRACE']='1'
     if record.get('trace_audio_route',False):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if record.get('network_access',False) else '0'

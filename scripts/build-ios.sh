@@ -53,5 +53,6 @@ if [ "$SDK" = iphoneos ]; then
 else
     APP="$RUNTIME/build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app"
     test -d "$APP"
+    cp dist/build-manifest.json "$APP/oldnewios-build.json"
     ditto -c -k --keepParent "$APP" "$ROOT/dist/OldNewiOS-simulator.zip"
 fi
