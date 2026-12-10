@@ -42,11 +42,13 @@ def apply(root, replace_once):
     # External relocations must retain the identity of their original provider.
     replace_once(path, '''            } else if let Some(&external_addr) = bins
                 .iter()
+                .filter(|_| !crate::libc::cxx_constructors::is_adapter(name))
                 .flat_map(|other_bin| other_bin.exported_symbols.get(name))
                 .next()
             {
                 // Often used for C++ RTTI
-                Ptr::from_bits(external_addr)''', '''            } else if let Some((provider, external_addr)) = bins.iter().find_map(|image|
+                Ptr::from_bits(external_addr)''', '''            } else if let Some((provider, external_addr)) = bins.iter()
+                .filter(|_| !crate::libc::cxx_constructors::is_adapter(name)).find_map(|image|
                 image.exported_symbols.get(name).map(|&address| (image, address))) {
                 let address = self.native_integer_address(mem, &provider.name, name)
                     .unwrap_or(external_addr);

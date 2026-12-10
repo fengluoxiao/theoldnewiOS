@@ -110,8 +110,6 @@ def prepare():
     patch_dynamic_data(destination, replace_once)
     from patch_dynamic_guest_exports import apply as patch_dynamic_guest_exports
     patch_dynamic_guest_exports(destination, replace_once)
-    from patch_native_integer_builtins import apply as patch_native_integer_builtins
-    patch_native_integer_builtins(destination, replace_once)
     from patch_gles_extensions import apply as patch_gles_extensions
     patch_gles_extensions(destination, replace_once)
     from patch_compressed_subimages import apply as patch_compressed_subimages
@@ -122,6 +120,8 @@ def prepare():
     patch_host_call_symbols(destination, replace_once)
     from patch_ipa_metadata import apply as patch_ipa_metadata
     patch_ipa_metadata(destination, replace_once)
+    from patch_shared_archive import apply as patch_shared_archive
+    patch_shared_archive(destination, replace_once)
     from patch_bundle_resources import apply as patch_bundle_resources
     patch_bundle_resources(destination, replace_once)
     from patch_ui_images import apply as patch_ui_images
@@ -277,6 +277,10 @@ def prepare():
         '        for dylib in bins.iter() {\n            if let Some(&addr) = dylib.exported_symbols.get(symbol) {',
         '        for dylib in bins.iter().filter(|_| !crate::libc::cxx_constructors::is_adapter(symbol)) {\n'
         '            if let Some(&addr) = dylib.exported_symbols.get(symbol) {')
+    # Apply provider-aware arithmetic routing after the C++ adapter exclusions,
+    # preserving both decisions in the shared guest-symbol lookup.
+    from patch_native_integer_builtins import apply as patch_native_integer_builtins
+    patch_native_integer_builtins(destination, replace_once)
     # Reuse modern iOS ImageIO for bulk decoding. Only owned RGBA data crosses
     # back into the guest-facing Image abstraction; keep legacy format fallback.
     replace_once(destination / "src/image.rs",

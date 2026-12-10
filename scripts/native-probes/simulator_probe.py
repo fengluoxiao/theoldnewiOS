@@ -1025,6 +1025,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-DISPATCH-SEMAPHORE-TEST]')
     if suite=='filesystem' and (ROOT/'ipa_metadata_probe.rs').exists() and (RUNTIME/'src/fs/bundle.rs').exists() and 'fn cache_metadata(&self)' in (RUNTIME/'src/fs/bundle.rs').read_text(encoding='utf-8'):
         markers.append('[CI-IPA-METADATA-TEST]')
+        markers.append('[CI-IPA-SHARED-BUFFER-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_math.rs').exists():
         markers.append('[CI-SCALAR-MATH-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_number.rs').exists():

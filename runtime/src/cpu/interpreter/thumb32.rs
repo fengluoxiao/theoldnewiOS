@@ -37,8 +37,10 @@ impl InterpreterCpu {
     ) -> Option<CpuState> {
         let insn = ((hw0 as u32) << 16) | hw1 as u32;
 
-        if let Some(state) = self.scalar_saturate(insn, pc, true) {
-            return Some(state);
+        if insn & 0xff50_8020 == 0xf300_0000 {
+            if let Some(state) = self.scalar_saturate(insn, pc, true) {
+                return Some(state);
+            }
         }
 
         if insn >> 28 == 0xe {

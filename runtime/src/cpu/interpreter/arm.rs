@@ -95,8 +95,10 @@ impl super::InterpreterCpu {
             return Some(CpuState::Normal);
         }
 
-        if let Some(state) = self.scalar_saturate(insn, pc, false) {
-            return Some(state);
+        if insn & 0x0e00_0010 == 0x0600_0010 {
+            if let Some(state) = self.scalar_saturate(insn, pc, false) {
+                return Some(state);
+            }
         }
         if insn & 0x0f90_0090 == 0x0100_0080 {
             // Reserved operand combinations in this space must not fall
