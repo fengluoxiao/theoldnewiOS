@@ -33,14 +33,29 @@ def api(path,raw=False):
     return data if raw else json.loads(data)
 
 
+def wait_for_compiled_artifact(run_id, timeout=1200):
+    started=time.monotonic()
+    while True:
+        run=api('/actions/runs/'+run_id)
+        artifacts=api('/actions/runs/'+run_id+'/artifacts')['artifacts']
+        # Original fixtures can download while this exact source compiles.
+        # Never substitute a previous run when the requested build is absent.
+        names=[f"native-compiled-host-{run['run_number']}-{run['run_attempt']}",
+               f"native-public-apps-{run['run_number']}-{run['run_attempt']}"]
+        artifact=next((item for name in names for item in artifacts
+                       if item['name']==name and not item.get('expired',False)),None)
+        if artifact:return run,artifact
+        if run['status']=='completed':
+            raise RuntimeError(f"Source run {run_id} completed without its compiled host: {run['conclusion']}")
+        if time.monotonic()-started>=timeout:
+            raise TimeoutError(f"Source run {run_id} did not publish its compiled host within {timeout}s")
+        print(f"Waiting for the exact compiled iOS27 host from run {run_id}; source status={run['status']}",flush=True)
+        time.sleep(30)
+
+
 def fetch(run_id):
     assert run_id.isdigit()
-    run=api('/actions/runs/'+run_id)
-    artifacts=api('/actions/runs/'+run_id+'/artifacts')['artifacts']
-    # The early compiled artifact avoids downloading all game screenshots.
-    names=[f"native-compiled-host-{run['run_number']}-{run['run_attempt']}",
-           f"native-public-apps-{run['run_number']}-{run['run_attempt']}"]
-    artifact=next(item for name in names for item in artifacts if item['name']==name)
+    run,artifact=wait_for_compiled_artifact(run_id)
     archive=api('/actions/artifacts/'+str(artifact['id'])+'/zip',raw=True)
     assert 'sha256:'+hashlib.sha256(archive).hexdigest()==artifact['digest']
     with zipfile.ZipFile(io.BytesIO(archive)) as outer:
