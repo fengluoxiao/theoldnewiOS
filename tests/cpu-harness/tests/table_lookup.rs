@@ -43,7 +43,9 @@ fn byte_table_and_extension_cover_all_lengths_register_banks_and_aliases() {
 
 #[test]
 fn invalid_vfp_register_lists_and_table_ranges_return_guest_undefined() {
- for instruction in [0xf3bf0b80u32,0xecc0fa02,0xec8efa35,0xec800b03,0xec800b00] {
+ // Odd count three is a valid legacy one-double transfer plus padding.
+ // Odd count one still has no registers and must remain undefined.
+ for instruction in [0xf3bf0b80u32,0xecc0fa02,0xec8efa35,0xec800b01,0xec800b00] {
   let mut mem=Mem::new();mem.load(0x1000,&instruction.to_le_bytes());
   let mut cpu=Cpu::new(Some(&mut mem));cpu.regs_mut()[15]=0x1000;cpu.regs_mut()[0]=0x4000;
   assert!(matches!(cpu.run_or_step(&mut mem,None),CpuState::Error(CpuError::UndefinedInstruction)),"{instruction:08x}");
