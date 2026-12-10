@@ -98,8 +98,10 @@ impl super::InterpreterCpu {
         if let Some(state) = self.scalar_saturate(insn, pc, false) {
             return Some(state);
         }
-        if let Some(state) = self.signed_half_multiply(insn, pc, false) {
-            return Some(state);
+        if insn & 0x0f90_0090 == 0x0100_0080 {
+            // Reserved operand combinations in this space must not fall
+            // through to the overlapping data-processing decoder.
+            return self.signed_half_multiply(insn, pc, false);
         }
 
         // ----- SVC (host-call) fallback: svc #imm (0xefxxxxxx after cond strip) -----

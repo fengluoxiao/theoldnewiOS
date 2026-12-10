@@ -38,7 +38,7 @@
     "sha256": "c664093b82c82491497040938a8164034063299e569f1de6e0beabf81fd45ca3",
     "md5": "036f211e2758e436980cc634eeec1b3d",
     "aspect": 1.5,
-    "observation": 455,
+    "observation": 600,
     "trace_gl_errors": true,
     "trace_audio_route": true,
     "trace_gpu_state": true,
@@ -274,7 +274,7 @@
     "url": "https://archive.org/download/iOSObscura/iOS%207/com.kiloo.subwaysurfers/Subway%20Surf-%28com.kiloo.subwaysurfers%29-1.59.1-%28iOS_7.0%29-32bbab0c734d94ec11ba72be3eeea964.ipa",
     "sha256": "788625e10ed620416070c76fa379d801cf4c851b9082ea34fd66a710fa02cb9d",
     "aspect": 0.6666666666666666,
-    "observation": 120,
+    "observation": 330,
     "trace_gpu_state": true,
     "observe_guest_pcs": [
       "00a3a77a",

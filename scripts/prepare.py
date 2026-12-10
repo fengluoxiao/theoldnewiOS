@@ -152,6 +152,10 @@ def prepare():
     patch_runloop_timer_deadlines(destination, replace_once)
     from patch_display_link_timing import apply as patch_display_link_timing
     patch_display_link_timing(destination, replace_once)
+    from patch_color_drawing import apply as patch_color_drawing
+    patch_color_drawing(destination, replace_once)
+    from patch_bulk_memory import apply as patch_bulk_memory
+    patch_bulk_memory(destination, replace_once)
     from patch_present_resolution import apply as patch_present_resolution
     patch_present_resolution(destination, replace_once)
     from patch_thread_storage import apply as patch_thread_storage

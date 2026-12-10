@@ -127,5 +127,29 @@ pub fn verify(
     assert!(normal);
     assert_eq!(actual[4], 0x310e32dd);
     assert_eq!(flags, 0x10);
+    for (word, thumb) in [
+        (0xe10f2984, false),
+        (0xe1632984, false),
+        (0xe12329a4, false),
+        (0xe1422984, false),
+        (0xfb142f09, true),
+        (0xfbc42289, true),
+        (0xfb1d2309, true),
+    ] {
+        let (normal, actual, flags) =
+            execute(word, thumb, initial, 0x10 | if thumb { 32 } else { 0 });
+        assert!(!normal, "reserved DSP operands fell through: {word:08x}");
+        let mut expected = initial;
+        expected[15] += 4;
+        assert_eq!(actual, expected);
+        assert_eq!(flags, 0x10 | if thumb { 32 } else { 0 });
+    }
+    // A failed A32 condition skips even an otherwise invalid operand list.
+    let (normal, actual, flags) = execute(0x010f2984, false, initial, 0x10);
+    let mut skipped = initial;
+    skipped[15] += 4;
+    assert!(normal);
+    assert_eq!(actual, skipped);
+    assert_eq!(flags, 0x10);
     count + 1
 }
