@@ -16,6 +16,48 @@ static SELECT: AtomicU32 = AtomicU32::new(0);
 static CLICK: AtomicU32 = AtomicU32::new(0);
 static PRESENT: AtomicU32 = AtomicU32::new(0);
 static DISMISS: AtomicU32 = AtomicU32::new(0);
+#[repr(C)]
+#[derive(Default)]
+struct NativeRect {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+fn native_zero_picker_height() -> f32 {
+    use std::ffi::{c_char, c_void};
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+    unsafe {
+        let object: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let initialize: unsafe extern "C" fn(*mut c_void, *mut c_void, NativeRect) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const ());
+        let frame: unsafe extern "C" fn(*mut c_void, *mut c_void) -> NativeRect =
+            std::mem::transmute(objc_msgSend as *const ());
+        let release: unsafe extern "C" fn(*mut c_void, *mut c_void) =
+            std::mem::transmute(objc_msgSend as *const ());
+        let class = objc_getClass(c"UIPickerView".as_ptr());
+        assert!(!class.is_null());
+        let picker = object(class, sel_registerName(c"alloc".as_ptr()));
+        let picker = initialize(
+            picker,
+            sel_registerName(c"initWithFrame:".as_ptr()),
+            NativeRect::default(),
+        );
+        let rect = frame(picker, sel_registerName(c"frame".as_ptr()));
+        release(picker, sel_registerName(c"release".as_ptr()));
+        eprintln!(
+            "[CI-PICKER-NATIVE-SIZE] actual iOS27 CGRectZero frame={}x{}",
+            rect.width, rect.height
+        );
+        rect.height as f32
+    }
+}
 pub const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation OldNewIOSPickerSheetProbe: NSObject
@@ -57,6 +99,17 @@ pub(crate) fn run(env: &mut Environment) {
     let window: id = msg![env;window initWithFrame:rect];
     () = msg![env;window setHidden:false];
     let delegate: id = msg_class![env;OldNewIOSPickerSheetProbe new];
+    let zero: id = msg_class![env;UIPickerView alloc];
+    let zero: id = msg![env;zero initWithFrame:(CGRect::default())];
+    let default_frame: CGRect = msg![env;zero frame];
+    assert_eq!({ default_frame.size.width }, 320.0);
+    assert_eq!({ default_frame.size.height }, native_zero_picker_height());
+    let fitted: CGSize = msg![env;zero sizeThatFits:(CGSize {width:80.0,height:0.0})];
+    assert_eq!({ fitted.width }, 80.0);
+    assert_eq!({ fitted.height }, 216.0);
+    let intrinsic: CGSize = msg![env;zero intrinsicContentSize];
+    assert_eq!({ intrinsic.height }, 216.0);
+    release(env, zero);
     let frame = CGRect {
         origin: CGPoint { x: 0.0, y: 0.0 },
         size: CGSize {

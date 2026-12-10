@@ -38,6 +38,19 @@ fn invalidate(env: &mut Environment, this: id) {
     () = msg![env;this setNeedsLayout];
     () = msg![env;this setNeedsDisplay];
 }
+fn fitting_size(env: &mut Environment, this: id, requested: CGSize) -> CGSize {
+    let frame: CGRect = msg![env;this frame];
+    CGSize {
+        width: if requested.width.is_finite() && requested.width > 0.0 {
+            requested.width
+        } else if frame.size.width > 0.0 {
+            frame.size.width
+        } else {
+            320.0
+        },
+        height: 216.0,
+    }
+}
 fn row_count(env: &mut Environment, this: id, component: u32) -> i32 {
     let source = env.objc.borrow::<UIPickerViewHostObject>(this).data_source;
     if !responds(env, source, "pickerView:numberOfRowsInComponent:") {
@@ -299,11 +312,22 @@ pub const CLASSES: ClassExports = objc_classes! {
     env.objc.alloc_object(this,host,&mut env.mem)
 }
 - (id)initWithFrame:(CGRect)frame {
+    // UIKit supplies its standard wheel size for CGRectZero. Callers often
+    // read that height before positioning a picker beneath another control.
+    let frame=CGRect {
+        origin:frame.origin,
+        size:CGSize {
+            width:if frame.size.width>0.0 {frame.size.width}else{320.0},
+            height:if frame.size.height>0.0 {frame.size.height}else{216.0},
+        },
+    };
     let this:id=msg_super![env;this initWithFrame:frame];
     ()=msg![env;this setClipsToBounds:true];
     let color:id=msg_class![env;UIColor whiteColor];()=msg![env;this setBackgroundColor:color];
     this
 }
+- (CGSize)sizeThatFits:(CGSize)size {fitting_size(env,this,size)}
+- (CGSize)intrinsicContentSize {fitting_size(env,this,CGSize::default())}
 - (())dealloc {
     let host=env.objc.borrow::<UIPickerViewHostObject>(this);
     let (delegate,source)=(host.delegate,host.data_source);
