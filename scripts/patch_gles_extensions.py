@@ -51,7 +51,7 @@ fn glDrawElementsInstancedEXT(env: &mut Environment, mode: GLenum, count: GLsize
         gles.GetIntegerv(ELEMENT_ARRAY_BUFFER_BINDING, &mut buffer);
         // An EBO value is a byte offset, not a guest memory pointer. Validate
         // positive client-array ranges only; invalid counts/types go to GL.
-        let width = match kind { gles11::UNSIGNED_BYTE => Some(1u32), gles11::UNSIGNED_SHORT => Some(2), gles11::UNSIGNED_INT => Some(4), _ => None };
+        let width = match kind { gles11::UNSIGNED_BYTE => Some(1u32), gles11::UNSIGNED_SHORT => Some(2), 0x1405 /* GL_UNSIGNED_INT (ES3/OES_element_index_uint) */ => Some(4), _ => None };
         let pointer = if buffer != 0 || count <= 0 || instances <= 0 || width.is_none() {
             indices.to_bits() as usize as *const GLvoid
         } else {
