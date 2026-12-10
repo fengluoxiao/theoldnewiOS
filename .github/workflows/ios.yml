@@ -44,6 +44,7 @@ jobs:
           rustup target add aarch64-apple-ios-sim
           cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
           cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked --test neon_widening_reductions
+          cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked --test vfp_multiple
           python3 scripts/prepare.py
       - name: Fetch only public SHA-pinned fixtures and add CI observers
         run: python3 scripts/native-probes/bootstrap.py prepare
@@ -98,6 +99,12 @@ jobs:
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: error
+      - name: Verify the actual iOS27 remote sender and Python receiver
+        if: ${{ always() && steps.build.outcome == 'success' }}
+        id: remotelogs
+        continue-on-error: true
+        working-directory: build/native-probes
+        run: python3 -u remote_logs_probe.py
       - name: Build native input driver for the real score-upload alert
         if: ${{ !inputs.probe_api_only }}
         id: alertdriver
@@ -154,7 +161,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Fail if any native API or app probe failed
-        if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.temple1.outcome == 'failure') }}
+        if: ${{ always() && (steps.health.outcome == 'failure' || steps.glkit.outcome == 'failure' || steps.filesystem.outcome == 'failure' || steps.remotelogs.outcome == 'failure' || steps.initial.outcome == 'failure' || steps.temple1.outcome == 'failure') }}
         run: exit 1
 
   device-candidate:

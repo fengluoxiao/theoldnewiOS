@@ -1034,8 +1034,10 @@ private struct LibraryView: View {
         .touchHLEOnChange(of: scenePhase) { newPhase in
             if newPhase == .active {
                 library.reload()
+                RemoteLogSender.shared.startIfConfigured()
             }
         }
+        .task { RemoteLogSender.shared.startIfConfigured() }
     }
 
     private func errorBinding(for error: Binding<String?>) -> Binding<Bool> {
@@ -1579,6 +1581,7 @@ private struct DiagnosticsView: View {
     var body: some View {
         TouchHLENavigationContainer {
             ScrollView {
+                RemoteLogSettings()
                 Text(report)
                     .font(.system(.caption, design: .monospaced))
                     .textSelection(.enabled)
@@ -1612,22 +1615,7 @@ private struct DiagnosticsView: View {
 
     private func reload() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let lastApp = UserDefaults.standard.string(forKey: "lastLaunchedApp") ?? "(none)"
-        var parts = [
-            "OldNewiOS diagnostic report",
-            "Time: \(ISO8601DateFormatter().string(from: Date()))",
-            "Device: \(UIDevice.current.model) / \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
-            "Last app: \(lastApp)",
-            "Presented frames: \(EmulatorCore.running?.presentedFrames() ?? 0)",
-        ]
-        if let url = Bundle.main.url(forResource: "oldnewios-build", withExtension: "json"),
-           let receipt = try? String(contentsOf: url, encoding: .utf8) {
-            parts.append("\nBUILD\n\(receipt)")
-        }
-        for name in ["touchHLE_log.txt", "touchhle-host.log", "touchhle-host-previous.log"] {
-            parts.append("\n===== \(name) (last 64 KiB) =====\n" + tail(documents.appendingPathComponent(name)))
-        }
-        report = parts.joined(separator: "\n")
+        report = DiagnosticReport.render(header: DiagnosticReport.header(), documents: documents)
         do {
             let folder = documents.appendingPathComponent("Diagnostics", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1640,17 +1628,7 @@ private struct DiagnosticsView: View {
         }
     }
 
-    private func tail(_ url: URL) -> String {
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let length = try handle.seekToEnd()
-            try handle.seek(toOffset: length > 65536 ? length - 65536 : 0)
-            return String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self)
-        } catch {
-            return "(unavailable: \(error.localizedDescription))"
-        }
-    }
+
 }
 
 @MainActor

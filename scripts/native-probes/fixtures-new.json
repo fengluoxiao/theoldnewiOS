@@ -5,7 +5,8 @@
     "aspect": 1.5,
     "trace_audio_route": true,
     "observation": 240,
-    "trace_gpu_state": true
+    "trace_gpu_state": true,
+    "network_access": true
   },
   {
     "fixture": "SubwaySurf1.59.1.ipa",

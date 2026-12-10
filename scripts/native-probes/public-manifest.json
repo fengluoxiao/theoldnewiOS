@@ -41,7 +41,8 @@
     "observation": 330,
     "trace_gl_errors": true,
     "trace_audio_route": true,
-    "trace_gpu_state": true
+    "trace_gpu_state": true,
+    "network_access": true
   },
   {
     "fixture": "TalkingTom2.7.ipa",

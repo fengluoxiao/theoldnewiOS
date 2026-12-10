@@ -1,0 +1,162 @@
+import Foundation
+import Network
+import SwiftUI
+import UIKit
+
+enum DiagnosticReport {
+    @MainActor static func header() -> String {
+        let lastApp = UserDefaults.standard.string(forKey: "lastLaunchedApp") ?? "(none)"
+        var lines = ["OldNewiOS diagnostic report",
+            "Time: \(ISO8601DateFormatter().string(from: Date()))",
+            "Device: \(UIDevice.current.model) / \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
+            "Last app: \(lastApp)",
+            "Presented frames: \(EmulatorCore.running?.presentedFrames() ?? 0)"]
+        if let url = Bundle.main.url(forResource: "oldnewios-build", withExtension: "json"),
+           let receipt = try? String(contentsOf: url, encoding: .utf8) {
+            lines.append("\nBUILD\n\(receipt)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static func render(header: String, documents: URL) -> String {
+        var parts = [header]
+        for name in ["touchHLE_log.txt", "touchhle-host.log", "touchhle-host-previous.log"] {
+            parts.append("\n===== \(name) (last 64 KiB) =====\n" + tail(documents.appendingPathComponent(name)))
+        }
+        return parts.joined(separator: "\n")
+    }
+
+    private static func tail(_ url: URL) -> String {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let length = try handle.seekToEnd()
+            try handle.seek(toOffset: length > 65536 ? length - 65536 : 0)
+            return String(decoding: try handle.readToEnd() ?? Data(), as: UTF8.self)
+        } catch { return "(unavailable: \(error.localizedDescription))" }
+    }
+}
+
+/// The phone initiates the connection, so no inbound iOS VPN listener is needed.
+/// Only host diagnostics are sent; this does not change guest networking options.
+@MainActor
+final class RemoteLogSender: ObservableObject {
+    static let shared = RemoteLogSender()
+    @Published private(set) var address = UserDefaults.standard.string(forKey: "remoteLogComputerIP") ?? ""
+    @Published private(set) var status = "未连接电脑"
+    private let queue = DispatchQueue(label: "OldNewiOS.RemoteLogs", qos: .utility)
+    private var timer: Timer?
+    private var flightID: UUID?
+    private var connection: NWConnection?
+
+    func connect(_ enteredAddress: String) {
+        let ip = enteredAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard IPv4Address(ip) != nil || IPv6Address(ip) != nil else {
+            status = "请输入电脑的 Tailscale IP"; return
+        }
+        stop()
+        address = ip
+        UserDefaults.standard.set(ip, forKey: "remoteLogComputerIP")
+        startIfConfigured()
+    }
+
+    func startIfConfigured() {
+        guard !address.isEmpty, timer == nil else { return }
+        let timer = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.send() }
+        }
+        self.timer = timer
+        RunLoop.main.add(timer, forMode: .common)
+        send()
+    }
+
+    func stop() {
+        timer?.invalidate(); timer = nil
+        flightID = nil
+        connection?.cancel(); connection = nil
+        status = "已停止发送"
+    }
+
+    func disconnect() {
+        stop(); address = ""
+        UserDefaults.standard.removeObject(forKey: "remoteLogComputerIP")
+    }
+
+    private func send() {
+        guard flightID == nil, !address.isEmpty else { return }
+        let id = UUID(); flightID = id
+        let ip = address
+        let header = DiagnosticReport.header()
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        Task {
+            // Read bounded log tails off the rendering/main thread.
+            let body = await Task.detached(priority: .utility) {
+                Data(DiagnosticReport.render(header: header, documents: documents).utf8)
+            }.value
+            guard flightID == id else { return }
+            let link = NWConnection(host: NWEndpoint.Host(ip), port: 27891, using: .tcp)
+            connection = link
+            let host = ip.contains(":") ? "[\(ip)]" : ip
+            var request = Data("POST /logs HTTP/1.1\r\nHost: \(host):27891\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+            request.append(body)
+            link.stateUpdateHandler = { [weak self] state in
+                if case .failed(let error) = state {
+                    Task { @MainActor in self?.finish(id, "连接失败：\(error.localizedDescription)") }
+                }
+            }
+            link.start(queue: queue)
+            link.send(content: request, completion: .contentProcessed { [weak self] error in
+                Task { @MainActor in
+                    if let error { self?.finish(id, "发送失败：\(error.localizedDescription)") }
+                    else { self?.receive(link, id: id, accumulated: Data()) }
+                }
+            })
+            queue.asyncAfter(deadline: .now() + 6) { [weak self] in
+                Task { @MainActor in self?.finish(id, "等待电脑接收端；请确认 IP 和 Tailscale 已连接") }
+            }
+        }
+    }
+
+    private func receive(_ link: NWConnection, id: UUID, accumulated: Data) {
+        link.receive(minimumIncompleteLength: 1, maximumLength: 512) { [weak self] data, _, complete, error in
+            Task { @MainActor in
+                guard let self, self.flightID == id else { return }
+                var bytes = accumulated
+                if let data { bytes.append(data) }
+                let text = String(decoding: bytes, as: UTF8.self)
+                if let line = text.components(separatedBy: "\r\n").first, text.contains("\r\n") {
+                    let accepted = line.hasPrefix("HTTP/1.") && line.split(separator: " ").dropFirst().first == "200"
+                    self.finish(id, accepted ? "已发送至 \(self.address) · \(Date().formatted(date: .omitted, time: .standard))" : "电脑拒绝接收：\(line)")
+                } else if complete || error != nil || bytes.count >= 1024 {
+                    self.finish(id, "电脑未确认接收日志")
+                } else { self.receive(link, id: id, accumulated: bytes) }
+            }
+        }
+    }
+
+    private func finish(_ id: UUID, _ message: String) {
+        guard flightID == id else { return }
+        flightID = nil
+        connection?.cancel(); connection = nil
+        status = message
+    }
+}
+
+struct RemoteLogSettings: View {
+    @ObservedObject private var sender = RemoteLogSender.shared
+    @State private var enteredIP = UserDefaults.standard.string(forKey: "remoteLogComputerIP") ?? ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("电脑实时日志").font(.headline)
+            HStack {
+                TextField("电脑的 Tailscale IP", text: $enteredIP)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { sender.connect(enteredIP) }
+                Button("连接") { sender.connect(enteredIP) }
+                if !sender.address.isEmpty { Button("停止") { sender.disconnect() } }
+            }
+            Text(sender.status).font(.caption).foregroundStyle(.secondary)
+        }.padding()
+    }
+}

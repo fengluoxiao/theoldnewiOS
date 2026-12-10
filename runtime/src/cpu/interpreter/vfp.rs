@@ -152,11 +152,14 @@ impl InterpreterCpu {
         }
 
         // VLDM / VSTM (multiple). imm8 counts words; a double is two words.
+        // Legacy FSTMFDX/FLDMFDX uses an odd word count: transfer floor(imm8/2)
+        // doubles, but include the extra padding word in base/writeback math.
+        // The padding is not an additional register or a saved FPSCR value.
         let count = if single { imm8 } else { imm8 / 2 };
         // Invalid extension-register lists are unpredictable guest encodings,
         // never permission to index beyond the host register bank.
         if count == 0 || dreg + count as usize > 32
-            || (!single && (imm8 & 1 != 0 || count > 16))
+            || (!single && count > 16)
             || (rn == 15 && w == 1)
         {
             return None;

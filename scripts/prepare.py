@@ -84,6 +84,8 @@ def prepare():
     patch_fs_errors(destination, replace_once)
     from patch_random_devices import apply as patch_random_devices
     patch_random_devices(destination, replace_once)
+    from patch_socket_options import apply as patch_socket_options
+    patch_socket_options(destination, replace_once)
     from patch_ipa_metadata import apply as patch_ipa_metadata
     patch_ipa_metadata(destination, replace_once)
     from patch_bundle_resources import apply as patch_bundle_resources

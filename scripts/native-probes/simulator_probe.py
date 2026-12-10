@@ -145,7 +145,7 @@ def instrument():
                     profile.gameCenter = mode == "default" ? .automatic : .localPlayer
                     GameProfileStore().save(profile, for: name)
                 } else { GameProfileStore().remove(name) }
-                self.launch(game, scaleHack: 1, orientation: 0, networkAccess: false, analogTilt: true)
+                self.launch(game, scaleHack: 1, orientation: 0, networkAccess: ProcessInfo.processInfo.environment["OLDNEWIOS_PROBE_NETWORK"] == "1", analogTilt: true)
             }
         }
 '''
@@ -163,6 +163,18 @@ def instrument():
 ''')
     path.write_text(source)
     shutil.copy2(ROOT/'profile_probe.rs',RUNTIME/'src/oldnewios_ci_profile.rs')
+    remote=RUNTIME/'platform/ios/Sources/RemoteLogs.swift'
+    if remote.exists():
+        source=remote.read_text()
+        before='    func startIfConfigured() {'
+        assert source.count(before)==1
+        source=source.replace(before,before+'''
+        // CI-only loopback configuration; exercise the normal production sender.
+        if let ip = ProcessInfo.processInfo.environment["OLDNEWIOS_REMOTE_LOG_IP"] {
+            address = ip
+        }
+''')
+        remote.write_text(source)
     path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_profile;\n')
     path=RUNTIME/'src/environment.rs';source=path.read_text()
     before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
@@ -744,6 +756,13 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_calendar_range::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_random_devices::run(env);'))
+    if (RUNTIME/'src/libc/sys/socket/oldnewios_options.rs').exists():
+        shutil.copy2(ROOT/'socket_options_probe.rs',RUNTIME/'src/oldnewios_ci_socket_options.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_socket_options;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_random_devices::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     path=RUNTIME/'src/cpu.rs';source=path.read_text()
     before='        let state = self.inner.run_or_step(mem, ticks.as_deref_mut());';assert source.count(before)==1
     path.write_text(source.replace(before,before+'\n        if matches!(state, CpuState::Error(_)) { self.inner.dump_trace(); }'))
@@ -907,6 +926,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-CALENDAR-RANGE-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_random_devices.rs').exists():
         markers.append('[CI-RANDOM-DEVICES-TEST]')
+    if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_socket_options.rs').exists():
+        markers.append('[CI-SOCKET-OPTIONS-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
@@ -1111,6 +1132,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
     if record.get('trace_audio_route',False):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
+    env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if record.get('network_access',False) else '0'
     if record.get('trace_gpu_state',False):
         env['SIMCTL_CHILD_OLDNEWIOS_GPU_STATE_TRACE']='1'
     if record.get('observe_guest_pcs'):
