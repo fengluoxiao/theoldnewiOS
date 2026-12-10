@@ -11,6 +11,7 @@ from win32more.Microsoft.UI.Xaml import Window, FrameworkElement, DispatcherTime
 from win32more.Microsoft.UI.Xaml.Controls import TextBlock, TextBox, Button, Border
 from win32more.Microsoft.UI.Xaml.Markup import XamlReader
 from win32more.Windows.Foundation import TimeSpan
+from win32more.Windows.Graphics import SizeInt32
 from win32more.Windows.ApplicationModel.DataTransfer import Clipboard, DataPackage, DataPackageOperation
 from win32more.Windows.Storage import StorageFile, IStorageItem
 
@@ -56,6 +57,8 @@ class App(XamlApplication):
         self.timer.add_Tick(self.update)
         self.timer.Start()
         self.window.Activate()
+        self.window.AppWindow.Resize(SizeInt32(Width=1200, Height=860))
+        self.window.AppWindow.Show()
         if self.collector and self.collector.latest.exists():
             self.current = self.collector.latest.read_text(encoding='utf-8')
             self.report.Text = self.current
