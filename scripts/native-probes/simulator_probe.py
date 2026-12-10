@@ -947,8 +947,10 @@ impl Drop for CiGuestCall {
         path=RUNTIME/'native/motion.m'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'math_leaf_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
         path=RUNTIME/'src/oldnewios_ci_bundle.rs'
-        source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
-            'pub fn run(env:&mut Environment) {\n    crate::oldnewios_ci_math_leaf::run(env);')
+        source=path.read_text(encoding='utf-8')
+        before='pub fn run(env: &mut Environment) {'
+        assert source.count(before)==1
+        source=source.replace(before,before+'\n    crate::oldnewios_ci_math_leaf::run(env);')
         path.write_text(source,encoding='utf-8')
     if (ROOT/'media_services_probe.rs').exists():
         shutil.copy2(ROOT/'media_services_probe.rs',RUNTIME/'src/oldnewios_ci_media_services.rs')
