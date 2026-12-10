@@ -1,0 +1,625 @@
+/* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
+//! Public MediaPlayer contracts backed by the actual host library and player.
+use crate::abi::{CallFromHost, GuestFunction};
+use crate::frameworks::core_graphics::{cg_image, CGPoint, CGRect, CGSize};
+use crate::frameworks::foundation::{
+    ns_array, ns_property_list_serialization as property_list, ns_string,
+};
+use crate::mem::ConstVoidPtr;
+use crate::objc::{
+    autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject,
+    NSZonePtr,
+};
+use crate::Environment;
+use plist::{Dictionary, Value};
+use std::collections::{HashMap, VecDeque};
+use std::ffi::c_void;
+
+#[cfg(target_os = "ios")]
+extern "C" {
+    fn oldnewios_media_authorization() -> i32;
+    fn oldnewios_media_query_copy(
+        kind: i32,
+        grouping: i32,
+        predicates: *const u8,
+        size: u32,
+        length: *mut u32,
+    ) -> *mut c_void;
+    fn oldnewios_media_library_copy(length: *mut u32) -> *mut c_void;
+    fn oldnewios_media_player_copy(kind: i32, length: *mut u32) -> *mut c_void;
+    fn oldnewios_media_bytes_free(bytes: *mut c_void);
+    fn oldnewios_media_player_command(
+        kind: i32,
+        command: i32,
+        value: f64,
+        ids: *const u64,
+        count: u32,
+    ) -> i32;
+    fn oldnewios_media_request_authorization() -> u64;
+    fn oldnewios_media_poll_authorization(token: u64) -> i32;
+    fn oldnewios_media_forget_authorization(token: u64);
+    fn oldnewios_media_notifications(kind: i32, enabled: i32);
+    fn oldnewios_media_events_copy(length: *mut u32) -> *mut c_void;
+    fn oldnewios_media_end_guest();
+    fn oldnewios_media_artwork_copy(
+        persistent_id: u64,
+        width: f64,
+        height: f64,
+        length: *mut u32,
+    ) -> *mut c_void;
+}
+#[derive(Default)]
+pub(crate) struct State {
+    owned: bool,
+    library: id,
+    players: [id; 2],
+    pending: Vec<Permission>,
+    artwork: HashMap<(u64, u32, u32), id>,
+    artwork_order: VecDeque<(u64, u32, u32)>,
+}
+struct Permission {
+    token: u64,
+    block: ConstVoidPtr,
+}
+impl Drop for Permission {
+    fn drop(&mut self) {
+        #[cfg(target_os = "ios")]
+        unsafe {
+            oldnewios_media_forget_authorization(self.token);
+        }
+    }
+}
+impl Drop for State {
+    fn drop(&mut self) {
+        #[cfg(target_os = "ios")]
+        if self.owned {
+            unsafe {
+                oldnewios_media_end_guest();
+            }
+        }
+    }
+}
+pub(crate) fn claim(env: &mut Environment) {
+    env.framework_state.media_player.native_media.owned = true;
+}
+#[derive(Default)]
+struct Entity {
+    properties: id,
+    items: id,
+}
+impl HostObject for Entity {}
+struct Query {
+    kind: i32,
+    grouping: i32,
+    predicates: Vec<id>,
+}
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            kind: 0,
+            grouping: -1,
+            predicates: Vec::new(),
+        }
+    }
+}
+impl HostObject for Query {}
+#[derive(Default)]
+struct Predicate {
+    property: id,
+    value: id,
+    comparison: i32,
+}
+impl HostObject for Predicate {}
+#[derive(Default)]
+struct Player {
+    kind: i32,
+}
+impl HostObject for Player {}
+#[derive(Default)]
+struct Artwork {
+    persistent_id: u64,
+    bounds: CGRect,
+}
+impl HostObject for Artwork {}
+
+fn authorization() -> i32 {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        return oldnewios_media_authorization();
+    }
+    #[cfg(not(target_os = "ios"))]
+    2
+}
+#[cfg(target_os = "ios")]
+unsafe fn decode(bytes: *mut c_void, length: u32) -> Option<Value> {
+    if bytes.is_null() {
+        return None;
+    }
+    let value = Value::from_reader(std::io::Cursor::new(std::slice::from_raw_parts(
+        bytes.cast::<u8>(),
+        length as usize,
+    )))
+    .ok();
+    oldnewios_media_bytes_free(bytes);
+    value
+}
+fn entity(env: &mut Environment, record: &Dictionary, class: &str) -> id {
+    let object = env.objc.get_known_class(class, &mut env.mem);
+    let object: id = msg![env;object new];
+    let properties = property_list::deserialize_plist(env, &Value::Dictionary(record.clone()), 0);
+    env.objc.borrow_mut::<Entity>(object).properties = properties;
+    object
+}
+fn collection(env: &mut Environment, record: &Dictionary) -> id {
+    let playlist = record
+        .get("playlist")
+        .and_then(Value::as_boolean)
+        .unwrap_or(false);
+    let object = entity(
+        env,
+        record,
+        if playlist {
+            "MPMediaPlaylist"
+        } else {
+            "MPMediaItemCollection"
+        },
+    );
+    if let Some(items) = record.get("items").and_then(Value::as_array) {
+        let items = items
+            .iter()
+            .filter_map(Value::as_dictionary)
+            .map(|r| entity(env, r, "MPMediaItem"))
+            .collect();
+        let items = ns_array::from_vec(env, items);
+        env.objc.borrow_mut::<Entity>(object).items = items;
+    }
+    object
+}
+fn query(env: &mut Environment, kind: i32) -> id {
+    let result: id = msg_class![env;MPMediaQuery new];
+    env.objc.borrow_mut::<Query>(result).kind = kind;
+    autorelease(env, result)
+}
+fn query_snapshot(env: &mut Environment, this: id) -> Option<Value> {
+    claim(env);
+    let host = env.objc.borrow::<Query>(this);
+    let (kind, grouping, predicates) = (host.kind, host.grouping, host.predicates.clone());
+    let mut filters = Vec::new();
+    for predicate in predicates {
+        let class = env
+            .objc
+            .get_known_class("MPMediaPropertyPredicate", &mut env.mem);
+        let supported: bool = msg![env;predicate isKindOfClass:class];
+        if !supported {
+            return Some(Value::Dictionary(Dictionary::from_iter([(
+                "error".into(),
+                Value::String("Unsupported media filter predicate type".into()),
+            )])));
+        }
+        let p = env.objc.borrow::<Predicate>(predicate);
+        let (property, value, comparison) = (p.property, p.value, p.comparison);
+        let property = ns_string::to_rust_string(env, property).into_owned();
+        let value = property_list::serialize_plist(env, value);
+        filters.push(Value::Dictionary(Dictionary::from_iter([
+            ("property".into(), Value::String(property)),
+            ("value".into(), value),
+            ("comparison".into(), Value::Integer(comparison.into())),
+        ])));
+    }
+    let mut bytes = Vec::new();
+    Value::Array(filters).to_writer_binary(&mut bytes).ok()?;
+    #[cfg(target_os = "ios")]
+    unsafe {
+        let mut len = 0;
+        let data = oldnewios_media_query_copy(
+            kind,
+            grouping,
+            bytes.as_ptr(),
+            bytes.len().try_into().ok()?,
+            &mut len,
+        );
+        decode(data, len)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (kind, grouping);
+        None
+    }
+}
+fn results(env: &mut Environment, this: id, groups: bool) -> id {
+    let Some(snapshot) = query_snapshot(env, this) else {
+        return nil;
+    };
+    let Some(record) = snapshot.as_dictionary() else {
+        return nil;
+    };
+    if let Some(error) = record.get("error") {
+        log!("[MEDIA-QUERY] native query failed: {:?}", error);
+        return nil;
+    }
+    let Some(values) = record
+        .get(if groups { "collections" } else { "items" })
+        .and_then(Value::as_array)
+    else {
+        return nil;
+    };
+    let mut result = Vec::new();
+    for value in values.iter().filter_map(Value::as_dictionary) {
+        result.push(if groups {
+            collection(env, value)
+        } else {
+            entity(env, value, "MPMediaItem")
+        });
+    }
+    let result = ns_array::from_vec(env, result);
+    autorelease(env, result)
+}
+fn value(env: &mut Environment, this: id, key: &str) -> id {
+    if this == nil {
+        return nil;
+    }
+    let properties = env.objc.borrow::<Entity>(this).properties;
+    if properties == nil {
+        return nil;
+    }
+    let key = ns_string::from_rust_string(env, key.to_owned());
+    let result: id = msg![env;properties objectForKey:key];
+    release(env, key);
+    result
+}
+fn integer(env: &mut Environment, this: id, key: &str) -> u64 {
+    let object = value(env, this, key);
+    msg![env;object unsignedLongLongValue]
+}
+fn artwork(env: &mut Environment, this: id) -> id {
+    let bounds = value(env, this, "_artworkBounds");
+    if bounds == nil {
+        return nil;
+    }
+    let mut numbers = Vec::new();
+    for name in ["x", "y", "width", "height"] {
+        let key = ns_string::get_static_str(env, name);
+        let n: id = msg![env;bounds objectForKey:key];
+        let v: f64 = msg![env;n doubleValue];
+        numbers.push(v as f32);
+    }
+    let persistent_id = integer(env, this, "persistentID");
+    let object: id = msg_class![env;MPMediaItemArtwork new];
+    *env.objc.borrow_mut::<Artwork>(object) = Artwork {
+        persistent_id,
+        bounds: CGRect {
+            origin: CGPoint {
+                x: numbers[0],
+                y: numbers[1],
+            },
+            size: CGSize {
+                width: numbers[2],
+                height: numbers[3],
+            },
+        },
+    };
+    autorelease(env, object)
+}
+pub(crate) fn artwork_image(env: &mut Environment, persistent_id: u64, size: CGSize) -> id {
+    if !size.width.is_finite()
+        || !size.height.is_finite()
+        || size.width <= 0.0
+        || size.height <= 0.0
+    {
+        return nil;
+    }
+    let key = (persistent_id, size.width.to_bits(), size.height.to_bits());
+    if let Some(&image) = env
+        .framework_state
+        .media_player
+        .native_media
+        .artwork
+        .get(&key)
+    {
+        retain(env, image);
+        return autorelease(env, image);
+    }
+    #[cfg(target_os = "ios")]
+    let payload = unsafe {
+        let mut len = 0;
+        let bytes = oldnewios_media_artwork_copy(
+            persistent_id,
+            size.width as f64,
+            size.height as f64,
+            &mut len,
+        );
+        decode(bytes, len)
+    };
+    #[cfg(not(target_os = "ios"))]
+    let payload: Option<Value> = None;
+    let Some(record) = payload.as_ref().and_then(Value::as_dictionary) else {
+        return nil;
+    };
+    let Some(png) = record.get("png").and_then(Value::as_data) else {
+        return nil;
+    };
+    let Ok(image) = crate::image::Image::from_bytes(png) else {
+        return nil;
+    };
+    let scale = record.get("scale").and_then(Value::as_real).unwrap_or(1.0) as f32;
+    let orientation = record
+        .get("orientation")
+        .and_then(Value::as_signed_integer)
+        .unwrap_or(0) as i32;
+    let cg = cg_image::from_image(env, image);
+    let image: id = msg_class![env;UIImage imageWithCGImage:cg scale:scale orientation:orientation];
+    cg_image::CGImageRelease(env, cg);
+    if image == nil {
+        return nil;
+    }
+    retain(env, image);
+    let cache = &mut env.framework_state.media_player.native_media;
+    cache.artwork.insert(key, image);
+    cache.artwork_order.push_back(key);
+    let stale = if cache.artwork_order.len() > 64 {
+        let old = cache.artwork_order.pop_front().unwrap();
+        cache.artwork.remove(&old)
+    } else {
+        None
+    };
+    if let Some(stale) = stale {
+        release(env, stale);
+    }
+    image
+}
+fn shared(env: &mut Environment, kind: Option<i32>) -> id {
+    let old = match kind {
+        Some(k) => env.framework_state.media_player.native_media.players[k as usize],
+        None => env.framework_state.media_player.native_media.library,
+    };
+    if old != nil {
+        return old;
+    }
+    let object: id = if let Some(kind) = kind {
+        let p: id = msg_class![env;MPMusicPlayerController new];
+        env.objc.borrow_mut::<Player>(p).kind = kind;
+        p
+    } else {
+        msg_class![env;MPMediaLibrary new]
+    };
+    match kind {
+        Some(k) => env.framework_state.media_player.native_media.players[k as usize] = object,
+        None => env.framework_state.media_player.native_media.library = object,
+    };
+    object
+}
+fn player_snapshot(env: &mut Environment, this: id) -> Option<Value> {
+    claim(env);
+    let kind = env.objc.borrow::<Player>(this).kind;
+    #[cfg(target_os = "ios")]
+    unsafe {
+        let mut len = 0;
+        let data = oldnewios_media_player_copy(kind, &mut len);
+        decode(data, len)
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = kind;
+        None
+    }
+}
+fn player_number(env: &mut Environment, this: id, key: &str) -> f64 {
+    player_snapshot(env, this)
+        .as_ref()
+        .and_then(Value::as_dictionary)
+        .and_then(|r| r.get(key))
+        .and_then(|v| {
+            v.as_real()
+                .or_else(|| v.as_signed_integer().map(|v| v as f64))
+                .or_else(|| v.as_unsigned_integer().map(|v| v as f64))
+        })
+        .unwrap_or(0.0)
+}
+fn command(env: &mut Environment, this: id, command: i32, value: f64, ids: &[u64]) {
+    claim(env);
+    let kind = env.objc.borrow::<Player>(this).kind;
+    #[cfg(target_os = "ios")]
+    unsafe {
+        let status =
+            oldnewios_media_player_command(kind, command, value, ids.as_ptr(), ids.len() as u32);
+        if status != 0 {
+            log!(
+                "[MEDIA-PLAYER] native command {} failed with {}",
+                command,
+                status
+            );
+        }
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (kind, command, value, ids);
+}
+fn generate(env: &mut Environment, this: id, enabled: bool, library: bool) {
+    claim(env);
+    let kind = if library {
+        2
+    } else {
+        env.objc.borrow::<Player>(this).kind
+    };
+    #[cfg(target_os = "ios")]
+    unsafe {
+        oldnewios_media_notifications(kind, enabled as i32);
+    }
+    #[cfg(not(target_os = "ios"))]
+    let _ = (kind, enabled);
+}
+pub(crate) fn pump(env: &mut Environment) {
+    if !env.framework_state.media_player.native_media.owned {
+        return;
+    }
+    let pending = std::mem::take(&mut env.framework_state.media_player.native_media.pending);
+    for permission in pending {
+        #[cfg(target_os = "ios")]
+        let status = unsafe { oldnewios_media_poll_authorization(permission.token) };
+        #[cfg(not(target_os = "ios"))]
+        let status = 2;
+        if status == -1 {
+            env.framework_state
+                .media_player
+                .native_media
+                .pending
+                .push(permission);
+            continue;
+        }
+        if status >= 0 {
+            let block = permission.block;
+            let invoke: u32 = env.mem.read(block.cast::<u32>() + 3);
+            let _: () = GuestFunction::from_addr_with_thumb_bit(invoke)
+                .call_from_host(env, (block, status));
+        }
+        crate::libc::blocks::release_block(env, permission.block);
+    }
+    #[cfg(target_os = "ios")]
+    unsafe {
+        let mut length = 0;
+        let bytes = oldnewios_media_events_copy(&mut length);
+        if let Some(Value::Array(events)) = decode(bytes, length) {
+            for event in events {
+                let Some(record) = event.as_dictionary() else {
+                    continue;
+                };
+                let Some(name) = record.get("name").and_then(Value::as_string) else {
+                    continue;
+                };
+                let kind = record
+                    .get("kind")
+                    .and_then(Value::as_signed_integer)
+                    .unwrap_or(2);
+                let state = &env.framework_state.media_player.native_media;
+                let object = if kind == 2 {
+                    state.library
+                } else {
+                    state.players[kind as usize]
+                };
+                if object != nil {
+                    let name = ns_string::from_rust_string(env, name.to_owned());
+                    let center: id = msg_class![env;NSNotificationCenter defaultCenter];
+                    () = msg![env;center postNotificationName:name object:object];
+                    release(env, name);
+                }
+            }
+        }
+    }
+}
+pub(crate) const CLASSES: ClassExports = objc_classes! {
+    (env,this,_cmd);
+    @implementation MPMediaEntity:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Entity>::default(),&mut env.mem)}
+    - (id)valueForProperty:(id)property{let key=ns_string::to_rust_string(env,property).into_owned();match key.as_str(){"artwork"=>artwork(env,this),"assetURL"=>{let text=value(env,this,"assetURL");if text==nil{nil}else{msg_class![env;NSURL URLWithString:text]}},_=>value(env,this,&key)}}
+    - (u64)persistentID{integer(env,this,"persistentID")}
+    - (())dealloc{let p=env.objc.borrow::<Entity>(this);let(props,items)=(p.properties,p.items);release(env,props);release(env,items);env.objc.dealloc_object(this,&mut env.mem);}
+    @end
+    @implementation MPMediaItem:MPMediaEntity
+    - (id)title{value(env,this,"title")}
+    - (id)artist{value(env,this,"artist")}
+    - (id)albumTitle{value(env,this,"albumTitle")}
+    - (id)albumArtist{value(env,this,"albumArtist")}
+    - (id)genre{value(env,this,"genre")}
+    - (id)composer{value(env,this,"composer")}
+    - (id)artwork{artwork(env,this)}
+    - (u32)mediaType{integer(env,this,"mediaType") as u32}
+    - (f64)playbackDuration{let n=value(env,this,"playbackDuration");msg![env;n doubleValue]}
+    - (id)assetURL{let text=value(env,this,"assetURL");if text==nil{nil}else{msg_class![env;NSURL URLWithString:text]}}
+    - (bool)isCloudItem{let n=value(env,this,"isCloudItem");msg![env;n boolValue]}
+    - (bool)hasProtectedAsset{let n=value(env,this,"hasProtectedAsset");msg![env;n boolValue]}
+    @end
+    @implementation MPMediaItemArtwork:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Artwork>::default(),&mut env.mem)}
+    - (CGRect)bounds{env.objc.borrow::<Artwork>(this).bounds}
+    - (id)imageWithSize:(CGSize)size{let persistent_id=env.objc.borrow::<Artwork>(this).persistent_id;artwork_image(env,persistent_id,size)}
+    @end
+    @implementation MPMediaItemCollection:MPMediaEntity
+    + (id)collectionWithItems:(id)items{let result:id=msg![env;this alloc];let result:id=msg![env;result initWithItems:items];autorelease(env,result)}
+    - (id)initWithItems:(id)items{retain(env,items);let old=std::mem::replace(&mut env.objc.borrow_mut::<Entity>(this).items,items);release(env,old);this}
+    - (id)items{env.objc.borrow::<Entity>(this).items}
+    - (u32)count{let items=env.objc.borrow::<Entity>(this).items;msg![env;items count]}
+    - (id)representativeItem{let items=env.objc.borrow::<Entity>(this).items;let count:u32=msg![env;items count];if count==0{nil}else{msg![env;items objectAtIndex:0u32]}}
+    - (u32)mediaTypes{let stored=integer(env,this,"mediaType");if stored!=0{return stored as u32;}let items=env.objc.borrow::<Entity>(this).items;let count:u32=msg![env;items count];let mut types=0u32;for i in 0..count{let item:id=msg![env;items objectAtIndex:i];let t:u32=msg![env;item mediaType];types|=t;}types}
+    @end
+    @implementation MPMediaPlaylist:MPMediaItemCollection
+    - (id)name{value(env,this,"name")}
+    @end
+    @implementation MPMediaPredicate:NSObject
+    @end
+    @implementation MPMediaPropertyPredicate:MPMediaPredicate
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Predicate>::default(),&mut env.mem)}
+    + (id)predicateWithValue:(id)value forProperty:(id)property{msg![env;this predicateWithValue:value forProperty:property comparisonType:0i32]}
+    + (id)predicateWithValue:(id)value forProperty:(id)property comparisonType:(i32)comparison{let result:id=msg![env;this new];retain(env,value);retain(env,property);*env.objc.borrow_mut::<Predicate>(result)=Predicate{value,property,comparison};autorelease(env,result)}
+    - (id)value{env.objc.borrow::<Predicate>(this).value}
+    - (id)property{env.objc.borrow::<Predicate>(this).property}
+    - (i32)comparisonType{env.objc.borrow::<Predicate>(this).comparison}
+    - (())dealloc{let p=env.objc.borrow::<Predicate>(this);let(v,k)=(p.value,p.property);release(env,v);release(env,k);env.objc.dealloc_object(this,&mut env.mem);}
+    @end
+    @implementation MPMediaQuery:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Query>::default(),&mut env.mem)}
+    + (id)songsQuery{query(env,0)}
+    + (id)albumsQuery{query(env,1)}
+    + (id)artistsQuery{query(env,2)}
+    + (id)playlistsQuery{query(env,3)}
+    + (id)podcastsQuery{query(env,4)}
+    + (id)audiobooksQuery{query(env,5)}
+    + (id)composersQuery{query(env,6)}
+    + (id)compilationsQuery{query(env,7)}
+    + (id)genresQuery{query(env,8)}
+    - (id)items{results(env,this,false)}
+    - (id)collections{results(env,this,true)}
+    - (())setGroupingType:(i32)grouping{env.objc.borrow_mut::<Query>(this).grouping=grouping;}
+    - (i32)groupingType{let q=env.objc.borrow::<Query>(this);if q.grouping>=0{q.grouping}else{match q.kind{1=>1,2=>2,3=>6,4=>7,6=>4,8=>5,_=>0}}}
+    - (())addFilterPredicate:(id)predicate{if predicate!=nil&&!env.objc.borrow::<Query>(this).predicates.contains(&predicate){retain(env,predicate);env.objc.borrow_mut::<Query>(this).predicates.push(predicate);}}
+    - (())removeFilterPredicate:(id)predicate{if let Some(index)=env.objc.borrow::<Query>(this).predicates.iter().position(|p|*p==predicate){env.objc.borrow_mut::<Query>(this).predicates.remove(index);release(env,predicate);}}
+    - (())dealloc{let predicates=std::mem::take(&mut env.objc.borrow_mut::<Query>(this).predicates);for p in predicates{release(env,p);}env.objc.dealloc_object(this,&mut env.mem);}
+    @end
+    @implementation MPMediaLibrary:NSObject
+    + (id)defaultMediaLibrary{shared(env,None)}
+    + (i32)authorizationStatus{authorization()}
+    + (())requestAuthorization:(ConstVoidPtr)handler{
+        if handler.is_null(){return;}
+        claim(env);
+        let block=crate::libc::blocks::copy(env,handler);
+        #[cfg(target_os="ios")]let token=unsafe{oldnewios_media_request_authorization()};
+        #[cfg(not(target_os="ios"))]let token=0;
+        env.framework_state.media_player.native_media.pending.push(Permission{token,block});
+    }
+    - (())beginGeneratingLibraryChangeNotifications{generate(env,this,true,true);}
+    - (())endGeneratingLibraryChangeNotifications{generate(env,this,false,true);}
+    - (id)lastModifiedDate{
+        #[cfg(target_os="ios")]unsafe{let mut length=0;let bytes=oldnewios_media_library_copy(&mut length);if let Some(v)=decode(bytes,length){if let Some(date)=v.as_dictionary().and_then(|r|r.get("modified")){let value=property_list::deserialize_plist(env,date,0);return autorelease(env,value);}}}
+        nil
+    }
+    @end
+    @implementation MPMusicPlayerController:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Player>::default(),&mut env.mem)}
+    + (id)iPodMusicPlayer{shared(env,Some(0))}
+    + (id)systemMusicPlayer{shared(env,Some(0))}
+    + (id)applicationMusicPlayer{shared(env,Some(1))}
+    - (())play{command(env,this,0,0.0,&[]);}
+    - (())pause{command(env,this,1,0.0,&[]);}
+    - (())stop{command(env,this,2,0.0,&[]);}
+    - (())skipToNextItem{command(env,this,3,0.0,&[]);}
+    - (())skipToPreviousItem{command(env,this,4,0.0,&[]);}
+    - (())skipToBeginning{command(env,this,5,0.0,&[]);}
+    - (())beginSeekingForward{command(env,this,12,0.0,&[]);}
+    - (())beginSeekingBackward{command(env,this,13,0.0,&[]);}
+    - (())endSeeking{command(env,this,14,0.0,&[]);}
+    - (i32)playbackState{player_number(env,this,"state") as i32}
+    - (i32)repeatMode{player_number(env,this,"repeat") as i32}
+    - (i32)shuffleMode{player_number(env,this,"shuffle") as i32}
+    - (f32)volume{player_number(env,this,"volume") as f32}
+    - (f64)currentPlaybackTime{player_number(env,this,"time")}
+    - (u32)indexOfNowPlayingItem{player_number(env,this,"index") as u32}
+    - (())setRepeatMode:(i32)v{command(env,this,7,v as f64,&[]);}
+    - (())setShuffleMode:(i32)v{command(env,this,8,v as f64,&[]);}
+    - (())setVolume:(f32)v{command(env,this,9,v as f64,&[]);}
+    - (())setCurrentPlaybackTime:(f64)v{command(env,this,6,v,&[]);}
+    - (id)nowPlayingItem{if let Some(v)=player_snapshot(env,this){if let Some(item)=v.as_dictionary().and_then(|r|r.get("item")).and_then(Value::as_dictionary){let item=entity(env,item,"MPMediaItem");return autorelease(env,item);}}nil}
+    - (())setNowPlayingItem:(id)item{let id=integer(env,item,"persistentID");command(env,this,11,0.0,&[id]);}
+    - (())setQueueWithItemCollection:(id)collection{let items:id=msg![env;collection items];let count:u32=msg![env;items count];let mut ids=Vec::new();for i in 0..count{let item:id=msg![env;items objectAtIndex:i];ids.push(integer(env,item,"persistentID"));}command(env,this,10,0.0,&ids);}
+    - (())setQueueWithQuery:(id)query{let items:id=msg![env;query items];let collection:id=msg_class![env;MPMediaItemCollection collectionWithItems:items];()=msg![env;this setQueueWithItemCollection:collection];}
+    - (())beginGeneratingPlaybackNotifications{generate(env,this,true,false);}
+    - (())endGeneratingPlaybackNotifications{generate(env,this,false,false);}
+    @end
+};

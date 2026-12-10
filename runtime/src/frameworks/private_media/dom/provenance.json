@@ -1,0 +1,17 @@
+{
+  "package": "@xmldom/xmldom",
+  "version": "0.9.12",
+  "license": "MIT",
+  "source": "https://www.npmjs.com/package/@xmldom/xmldom/v/0.9.12",
+  "sha256": "6ef6486547eb660ef7396d0ff601c8b489e7f52e508c6f0545537d9745d0ec6a",
+  "modules": [
+    "conventions.js",
+    "dom-parser.js",
+    "dom.js",
+    "entities.js",
+    "errors.js",
+    "grammar.js",
+    "index.js",
+    "sax.js"
+  ]
+}

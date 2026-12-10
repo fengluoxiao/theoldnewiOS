@@ -67,5 +67,7 @@
 	<string>Allow the running app to use your camera for photos, video and camera effects.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Allow the running app to use device tilt, acceleration and rotation for motion controls.</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Allow the running app to browse and play music from your media library.</string>
 </dict>
 </plist>

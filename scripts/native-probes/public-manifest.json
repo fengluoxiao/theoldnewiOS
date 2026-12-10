@@ -576,6 +576,7 @@
     "aspect": 0.6666666667,
     "observation": 30,
     "install_original_ipa": true,
-    "trace_startup": true
+    "trace_startup": true,
+    "resource_pack": "Music-iOS9.3.2-resources.zip"
   }
 ]

@@ -145,6 +145,21 @@ def instrument():
                     profile.gameCenter = mode == "default" ? .automatic : .localPlayer
                     GameProfileStore().save(profile, for: name)
                 } else { GameProfileStore().remove(name) }
+                if let pack = ProcessInfo.processInfo.environment["OLDNEWIOS_CI_RESOURCE_PACK"] {
+                    do {
+                        let (id, destination) = try ResourcePackStore.newDestination()
+                        let core = try EmulatorCore.load(.interpreter)
+                        let count = try core.importResources(from: URL(fileURLWithPath: pack), to: destination)
+                        var profile = GameProfileStore().load(name)
+                        profile.resourcePackID = id
+                        profile.resourcePackName = URL(fileURLWithPath: pack).lastPathComponent
+                        GameProfileStore().save(profile, for: name)
+                        print("[CI-RESOURCE-IMPORT] original support data imported through production API: \\(count) entries")
+                    } catch {
+                        print("[CI-RESOURCE-IMPORT-FAIL] \\(error)")
+                        return
+                    }
+                }
                 self.launch(game, scaleHack: 1, orientation: 0, networkAccess: ProcessInfo.processInfo.environment["OLDNEWIOS_PROBE_NETWORK"] == "1", analogTilt: true)
             }
         }
@@ -940,6 +955,15 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'native_media_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/media_player/native_media.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'native_media_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'native/media_library.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'native_media_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::frameworks::media_player::native_media::ci_verify_media(env);'),encoding='utf-8')
     if (ROOT/'resource_pack_probe.rs').exists():
         path=RUNTIME/'src/fs/resource_pack.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'resource_pack_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -950,8 +974,11 @@ impl Drop for CiGuestCall {
     if (ROOT/'application_script_probe.rs').exists():
         path=RUNTIME/'src/frameworks/private_media/application_controller.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'application_script_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        shutil.copy2(ROOT/'document_contract.js',path.parent/'document_contract.js')
         path=RUNTIME/'src/frameworks/private_media.rs'
-        text=path.read_text(encoding='utf-8').replace('application_controller::STORE_CLASSES],','application_controller::STORE_CLASSES, application_controller::PROBE_CLASSES],')
+        text=path.read_text(encoding='utf-8');before='application_controller::STORE_CLASSES,'
+        assert text.count(before)==1
+        text=text.replace(before,before+' application_controller::PROBE_CLASSES,')
         path.write_text(text+'\npub(crate) fn ci_verify_script(env:&mut crate::Environment){application_controller::ci_verify_script(env);}\n',encoding='utf-8')
         path=RUNTIME/'src/oldnewios_ci_bundle.rs'
         text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
@@ -1173,6 +1200,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-MATH-LEAF-TEST]')
     if suite=='filesystem' and (ROOT/'resource_pack_probe.rs').exists():
         markers.append('[CI-RESOURCE-PACK-TEST]')
+    if suite=='filesystem' and (ROOT/'native_media_probe.rs').exists():
+        markers.append('[CI-NATIVE-MEDIA-TEST]')
     if suite=='filesystem' and (ROOT/'application_script_probe.rs').exists():
         markers.append('[CI-APPLICATION-SCRIPT-TEST]')
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
@@ -1479,6 +1508,12 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     if record.get('trace_audio_route',False):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if record.get('network_access',False) else '0'
+    if record.get('resource_pack'):
+        pack=ROOT/'resource-packs'/record['resource_pack']
+        if not pack.is_file():raise RuntimeError('Original support resource fixture was not provisioned')
+        env['SIMCTL_CHILD_OLDNEWIOS_CI_RESOURCE_PACK']=str(pack.resolve())
+    else:
+        env.pop('SIMCTL_CHILD_OLDNEWIOS_CI_RESOURCE_PACK',None)
     diagnostic_gpu=record.get('trace_gpu_state',False) and os.environ.get('OLDNEWIOS_DIAGNOSTIC_GPU_STATE')=='1'
     if diagnostic_gpu:
         env['SIMCTL_CHILD_OLDNEWIOS_GPU_STATE_TRACE']='1'

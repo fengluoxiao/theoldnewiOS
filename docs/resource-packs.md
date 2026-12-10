@@ -24,13 +24,19 @@ StoreKitUI's application controller now resolves the delegate's actual
 script through the guest filesystem. Script execution uses sandboxed native
 JavaScriptCore without JIT entitlements or guest machine-code compilation.
 Exceptions propagate through `application:didFailToLoadWithError:`. The
-controller retains queued load blocks, but does not fire them or claim loading
-succeeded before the document/view bindings exist.
+controller retains queued load blocks and fires them only after actual document
+text, images or controls are installed in guest UIKit. Empty/background-only
+documents do not satisfy that condition.
 
-Music remains incomplete: client-context/native JavaScript features, DOM and
-view factories, navigation, media-library queries and playback still require
-real implementations. JavaScript evaluation or importing resources alone is
-not a working Music interface. No original Apple resources are committed.
+The shared client context now has XML DOM/events/navigation, a subset of CSS
+and guest UIKit document controls. Public MediaPlayer queries, permission and
+player controls use native iOS services. The Music client context supplies
+basic translated local-library documents; this is not evidence that the original
+Music interface, store/cloud documents or private native-view factories work.
+Full ITML/CSS, login and purchase services remain incomplete. New source awaits
+iOS27 compilation and original-application review; importing resources or
+evaluating JavaScript alone is not proof of a working application. No original
+Apple resources are committed to this public repository.
 
 Windows import checks provide local file/ABI evidence only. The native iOS27
 suite separately tests resource import/read-only paths, Foundation domains,

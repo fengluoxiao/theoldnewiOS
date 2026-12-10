@@ -1,6 +1,9 @@
 name: Native iOS27 checks after independent IPA publication
 description: Reuse an allocated Xcode27 builder without delaying or instrumenting the device IPA
 inputs:
+  resource_fixture_key:
+    description: Read-only deploy key for selected original support data
+    default: ''
   api_only:
     description: Execute API checks without original application observations
     default: 'false'
@@ -14,6 +17,11 @@ runs:
         shasum -a 256 dist/OldNewiOS-unsigned.ipa > device-package-before-native.sha256
         test -s build/runtime/OLDNEWIOS_BUILD.json
         rustup target add aarch64-apple-ios-sim
+    - name: Fetch requested original support data with read-only private access
+      shell: bash
+      env:
+        OLDNEWIOS_PRIVATE_FIXTURE_KEY: ${{ inputs.resource_fixture_key }}
+      run: python3 scripts/native-probes/fetch_resource_fixture.py
     - name: Fetch verified public originals and instrument the separate simulator build
       shell: bash
       run: python3 scripts/native-probes/bootstrap.py prepare

@@ -95,6 +95,29 @@ official reference's main `js/index.js` is1108260bytes, MD5 matches the manifest
 These files remain local read-only analysis inputs. Resources, script execution
 and their view bindings remain necessary beyond notification/data exports.
 
+## Pending document and public media implementation
+
+The current source adds an XML DOM, event propagation, navigation/modal/tab
+stacks and a limited CSS-to-guest-UIKit renderer. Stable control IDs preserve
+text input focus across document updates; input reuses the existing native
+keyboard bridge. Contexts read the real manifest and resources, and script
+errors continue to reach the original failure delegate. Loaded callbacks wait
+for actual controls rather than JavaScript evaluation alone.
+
+The public MediaPlayer provider now delegates authorization, queries, grouping,
+filtering, artwork and playback commands to native iOS27. Nil query results
+remain unavailable, unsigned persistent IDs survive ARM32 and JavaScript
+transport, and notifications enter the guest run loop. System and application
+players have separate lifetimes. The Music client supplies basic translated
+local-library documents, not a verified reproduction of Apple's original UI.
+
+These additions are not yet native build/application evidence. Full ITML/CSS,
+native-view factories, service login/purchases and privileged cloud account
+information remain incomplete. Existing black-screen receipts above describe
+older commits and cannot certify this source. Original-resource verification
+uses read-only private fixture access from the public Xcode27 job; the resource
+payload is excluded from public artifacts and no private Actions job is needed.
+
 ## Native runner allocation fallback
 
 The optional workflow input `native_after_package` reuses the allocated device
