@@ -198,6 +198,8 @@ def prepare():
     patch_class_method_handles(destination, replace_once)
     from patch_bitmap_formats import apply as patch_bitmap_formats
     patch_bitmap_formats(destination, replace_once)
+    from patch_image_context import apply as patch_image_context
+    patch_image_context(destination, replace_once)
     from patch_game_profiles import apply as patch_game_profiles
     patch_game_profiles(destination, replace_once)
     view_source = destination / "src/frameworks/uikit/ui_view.rs"

@@ -60,6 +60,7 @@ final class EmulatorCore {
     /// The core currently running a game, if any. The exit button and the FPS
     /// counter have to talk to this one rather than the default.
     private(set) static var running: EmulatorCore?
+    private(set) static var lastPresentedFrames: UInt32?
 
     static func load(_ kind: CoreKind) throws -> EmulatorCore {
         if let core = loaded[kind] { return core }
@@ -71,7 +72,10 @@ final class EmulatorCore {
     static func withRunning<T>(_ core: EmulatorCore, _ body: () -> T) -> T {
         running = core
         setenv("TOUCHHLE_DEFAULT_OPTIONS_FILE", core.kind.defaultOptionsFileName, 1)
-        defer { running = nil }
+        defer {
+            lastPresentedFrames = core.presentedFrames()
+            running = nil
+        }
         return body()
     }
 

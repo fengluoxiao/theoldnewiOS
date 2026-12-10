@@ -6,11 +6,15 @@ import UIKit
 enum DiagnosticReport {
     @MainActor static func header() -> String {
         let lastApp = UserDefaults.standard.string(forKey: "lastLaunchedApp") ?? "(none)"
+        let frames = EmulatorCore.running?.presentedFrames() ?? EmulatorCore.lastPresentedFrames
+        let frameDescription = frames.map { String($0) } ?? "unavailable in this host session"
         var lines = ["OldNewiOS diagnostic report",
             "Time: \(ISO8601DateFormatter().string(from: Date()))",
             "Device: \(UIDevice.current.model) / \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)",
             "Last app: \(lastApp)",
-            "Presented frames: \(EmulatorCore.running?.presentedFrames() ?? 0)"]
+            "Core running: \(EmulatorCore.running != nil)",
+            "Presented frames: \(frameDescription)",
+            "Log attribution: retained sections may contain earlier applications; identify each by its App bundle info / HOST-LAUNCH markers."]
         if let url = Bundle.main.url(forResource: "oldnewios-build", withExtension: "json"),
            let receipt = try? String(contentsOf: url, encoding: .utf8) {
             lines.append("\nBUILD\n\(receipt)")

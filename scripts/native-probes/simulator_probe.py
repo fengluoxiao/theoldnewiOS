@@ -556,6 +556,14 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
             source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
                 'pub fn run(env:&mut Environment) {\n    crate::frameworks::uikit::ui_text_input::ci_verify_input_view(env);')
             path.write_text(source,encoding='utf-8')
+        if (ROOT/'image_context_probe.rs').exists():
+            shutil.copy2(ROOT/'image_context_probe.rs',RUNTIME/'src/oldnewios_ci_image_context.rs')
+            path=RUNTIME/'src/lib.rs'
+            path.write_text(path.read_text(encoding='utf-8')+'\nmod oldnewios_ci_image_context;\n',encoding='utf-8')
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+            source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+                'pub fn run(env:&mut Environment) {\n    crate::oldnewios_ci_image_context::run(env);')
+            path.write_text(source,encoding='utf-8')
         if (ROOT/'picker_sheet_probe.rs').exists():
             path=RUNTIME/'src/oldnewios_ci_glkit.rs'
             source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
@@ -888,6 +896,9 @@ fn ci_mutex_event(env: &Environment, address: u32, action: &'static str, dump: b
         before='                log_dbg!("Begin call to guest function {:?}", self);'
         assert source.count(before)==1
         source=source.replace(before,before+'\n                let _ci_call = CiGuestCall::enter(env, *self);')
+        before='    pub fn call_without_pushing_stack_frame(self, env: &mut Environment) {'
+        assert source.count(before)==1
+        source=source.replace(before,before+'\n        let _ci_call = CiGuestCall::enter(env, self);')
         source+='''
 // Diagnostic-only host-to-guest nesting; no guest execution is bypassed.
 type CiCalls = std::collections::HashMap<crate::ThreadId, Vec<(u32,u32)>>;
@@ -929,6 +940,13 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'widget_capture.rs').exists():
+        path=RUNTIME/'src/frameworks/core_animation/ca_layer.rs'
+        source=path.read_text(encoding='utf-8')
+        before='    () = msg![env; delegate drawLayer:this inContext:cg_context];'
+        assert source.count(before)==1
+        source=source.replace(before,before+'\n    ci_capture_widget(env, delegate, cg_context);')
+        path.write_text(source+'\n'+(ROOT/'widget_capture.rs').read_text(encoding='utf-8'),encoding='utf-8')
     path=RUNTIME/'src/frameworks/uikit/ui_view.rs';source=path.read_text()
     before='- (())removeFromSuperview {';assert source.count(before)==1
     source=source.replace(before,before+'''
@@ -1053,6 +1071,7 @@ def synthetic_selftest(suite):
     module,variable,markers=settings[suite]
     if suite=='glkit' and (ROOT/'picker_sheet_probe.rs').exists():
         markers.append('[CI-PICKER-SHEET-TEST]')
+        if (ROOT/'image_context_probe.rs').exists():markers.append('[CI-IMAGE-CONTEXT-TEST]')
     if suite=='glkit' and (ROOT/'input_view_probe.rs').exists():
         markers.append('[CI-INPUT-VIEW-TEST] native iOS27 empty custom inputView suppresses SDL keyboard while ordinary fields keep native IME and guest editing passed')
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():
@@ -1329,6 +1348,9 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
              SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    widgets=documents/'widget-bitmaps'
+    if widgets.exists():shutil.rmtree(widgets)
+    env['SIMCTL_CHILD_OLDNEWIOS_WIDGET_CAPTURE_DIR']=str(widgets)
     if record.get('trace_mutex',False):
         env['SIMCTL_CHILD_OLDNEWIOS_MUTEX_TRACE']='1'
     else:
@@ -1384,6 +1406,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
             for name in ['touchhle-host.log','touchHLE_log.txt']:
                 path=documents/name
                 if path.exists():shutil.copy2(path,folder/name)
+            if widgets.exists():shutil.copytree(widgets,folder/'widget-bitmaps',dirs_exist_ok=True)
         attempt['completed_seconds']=time.monotonic()-started
         capture_attempts.append(attempt)
         (folder/'capture-attempts.json').write_text(json.dumps(capture_attempts,indent=2)+'\n')

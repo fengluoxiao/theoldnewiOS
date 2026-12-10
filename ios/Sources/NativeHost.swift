@@ -314,7 +314,6 @@ private final class GameLibrary: ObservableObject {
         }
 
         isLaunching = true
-        UserDefaults.standard.set(game.url.lastPathComponent, forKey: "lastLaunchedApp")
         print("[HOST-LAUNCH] \(game.displayName) file=\(game.url.lastPathComponent) scale=\(scaleHack)")
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
@@ -329,6 +328,9 @@ private final class GameLibrary: ObservableObject {
                 showFPSOverride: profile.showFPS
             ) { [weak self] in
                 guard let self else { return }
+                // Record the app that actually enters the core, rather than
+                // relabelling retained logs while preparing its host surface.
+                UserDefaults.standard.set(game.url.lastPathComponent, forKey: "lastLaunchedApp")
                 let result = profile.withRuntimeEnvironment {
                     EmulatorCore.withRunning(core) {
                         game.url.path.withCString { path in
