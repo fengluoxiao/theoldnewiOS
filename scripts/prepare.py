@@ -184,6 +184,8 @@ def prepare():
     patch_native_widgets(destination, replace_once)
     from patch_camera_devices import apply as patch_camera_devices
     patch_camera_devices(destination, replace_once)
+    from patch_camera_picker import apply as patch_camera_picker
+    patch_camera_picker(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
     patch_mach_exceptions(destination, replace_once)
     from patch_glkit import apply as patch_glkit

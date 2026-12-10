@@ -12,11 +12,28 @@ operation queue delivers the copied ARM32 Block. Disposing a guest environment
 forgets pending native requests and prevents late native callbacks retaining
 entries indefinitely. The host declares the camera usage description.
 
-Unfinished: native capture sessions, video/sample buffers, preview presentation,
-photo capture and the UIImagePickerController camera interface. The upstream
-capture session/preview implementations are still placeholders. Device discovery
-and permission support do not establish that an application can display camera
-frames or take a photo. Simulator enumeration tests are not physical-camera tests.
+The shared `UIImagePickerController` photo path now presents native UIKit's
+camera UI, selects the requested front/back device, forwards device and flash
+changes, editing and standard camera controls, and supports `takePicture`.
+The native preview stays native: no video frame is copied to the interpreter
+merely to display this UI. After capture, raw CGImage pixels encoded by native
+ImageIO and explicit UIImage orientation cross the ABI as owned data. The guest
+receives ordinary UIImage objects and the media/original/edited/crop dictionary
+through either the modern delegate or the original iPhone OS delegate API.
+Cancellation also returns to the guest. Callbacks run in the guest main-thread
+pump, never from native UIKit's callback. Dismissal/deallocation/environment
+teardown close the native UI. Delegate ownership is assign, and the guest picker
+embeds both UINavigationController and UIViewController backing state.
+
+Unfinished: direct AVCaptureSession/video/sample-buffer APIs and
+AVCaptureVideoPreviewLayer, custom guest camera overlays/transforms, recording
+movies, photo-library selection and original Camera.app's private CameraUI UI.
+Those direct capture session/preview implementations remain upstream placeholders.
+The picker reports only the photo camera source it bridges, not video/library
+features simply because native UIKit offers them. Hardware preview, photo capture,
+permission prompts and switching require physical iOS27 camera verification.
+The native iOS27 probe uses a clearly marked generated native image for data,
+orientation, crop, delegate and lifetime checks; it is not a hardware photo.
 
 Original Camera.app was extracted unchanged from the same verified Apple 13F69
 reference as Music and packaged locally for later app regression. Its private

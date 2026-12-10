@@ -940,6 +940,19 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'camera_picker_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/uikit/ui_image_picker_controller/native_picker.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_picker_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'native/camera_picker.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_picker_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/uikit.rs'
+        text=path.read_text(encoding='utf-8');before='    class_exports: &['
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'ui_image_picker_controller::native_picker::CI_CLASSES, '),encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::frameworks::uikit::ui_image_picker_controller::native_picker::ci_verify_picker(env);'),encoding='utf-8')
     if (ROOT/'camera_devices_probe.rs').exists():
         path=RUNTIME/'src/frameworks/avfoundation/av_capture/native_devices.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_devices_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1119,6 +1132,7 @@ def synthetic_selftest(suite):
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
         markers.append('[CI-CAMERA-DEVICES-TEST]')
         markers.append('[CI-CAMERA-PERMISSION-DELIVERY]')
+        if (ROOT/'camera_picker_probe.rs').exists():markers.append('[CI-CAMERA-PICKER-TEST]')
     if suite=='glkit' and (ROOT/'picker_sheet_probe.rs').exists():
         markers.append('[CI-PICKER-SHEET-TEST]')
         if (ROOT/'image_context_probe.rs').exists():markers.append('[CI-IMAGE-CONTEXT-TEST]')
