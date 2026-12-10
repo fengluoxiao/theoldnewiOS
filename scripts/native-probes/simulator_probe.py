@@ -940,6 +940,15 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'camera_devices_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/avfoundation/av_capture/native_devices.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_devices_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'native/motion.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_devices_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        source=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n    crate::frameworks::avfoundation::av_capture::native_devices::ci_verify_devices(env);'),encoding='utf-8')
     if (ROOT/'math_leaf_probe.rs').exists():
         shutil.copy2(ROOT/'math_leaf_probe.rs',RUNTIME/'src/oldnewios_ci_math_leaf.rs')
         path=RUNTIME/'src/lib.rs'
@@ -1107,6 +1116,9 @@ def synthetic_selftest(suite):
     module,variable,markers=settings[suite]
     if suite=='filesystem' and (ROOT/'math_leaf_probe.rs').exists():
         markers.append('[CI-MATH-LEAF-TEST]')
+    if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
+        markers.append('[CI-CAMERA-DEVICES-TEST]')
+        markers.append('[CI-CAMERA-PERMISSION-DELIVERY]')
     if suite=='glkit' and (ROOT/'picker_sheet_probe.rs').exists():
         markers.append('[CI-PICKER-SHEET-TEST]')
         if (ROOT/'image_context_probe.rs').exists():markers.append('[CI-IMAGE-CONTEXT-TEST]')
