@@ -1391,6 +1391,10 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     widgets=documents/'widget-bitmaps'
     if widgets.exists():shutil.rmtree(widgets)
     env['SIMCTL_CHILD_OLDNEWIOS_WIDGET_CAPTURE_DIR']=str(widgets)
+    if record.get('trace_startup',False):
+        env['SIMCTL_CHILD_OLDNEWIOS_OBJC_STARTUP_TRACE']='1'
+    else:
+        env.pop('SIMCTL_CHILD_OLDNEWIOS_OBJC_STARTUP_TRACE',None)
     if record.get('trace_mutex',False):
         env['SIMCTL_CHILD_OLDNEWIOS_MUTEX_TRACE']='1'
     else:

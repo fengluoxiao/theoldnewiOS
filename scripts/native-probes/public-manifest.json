@@ -575,6 +575,7 @@
     "min_ios": "9.3",
     "aspect": 0.6666666667,
     "observation": 30,
-    "install_original_ipa": true
+    "install_original_ipa": true,
+    "trace_startup": true
   }
 ]

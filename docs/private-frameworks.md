@@ -30,7 +30,9 @@ API tests, not evidence of a working Music or Videos application.
 ## Remaining Music iOS 9 dependencies
 
 The original Music IPA's first null dereference comes from an absent FuseUI
-notification import. FuseUI view controllers and application coordination,
+notification import. Explicit notification data exports now have separate
+framework providers. They support ordinary NSNotificationCenter name matching;
+they do not implement each notification's producer. FuseUI view controllers and application coordination,
 MediaPlayer library/playback, private cloud status, MediaPlayerUI and the store
 and radio services remain incomplete. Celestial support does not resolve that
 first failure. No blank placeholder UI or blanket zero-return private class

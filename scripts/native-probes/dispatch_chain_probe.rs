@@ -8,6 +8,7 @@ struct Frame {receiver:id,selector:SEL,sp:u32,lr:u32}
 struct State {
     frames:HashMap<(usize,usize),Vec<Frame>>,
     reported:HashSet<usize>,
+    startup_calls:HashMap<usize,u32>,
 }
 std::thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
 pub struct Guard {owner:usize,thread:usize}
@@ -22,6 +23,18 @@ impl Drop for Guard {
 pub fn enter(env:&Environment,owner:usize,receiver:id,selector:SEL,depth:usize)->Guard {
     let thread=env.current_thread;
     let frame=Frame{receiver,selector,sp:env.cpu.regs()[Cpu::SP],lr:env.cpu.regs()[Cpu::LR]};
+    static TRACE:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
+    if *TRACE.get_or_init(||std::env::var_os("OLDNEWIOS_OBJC_STARTUP_TRACE").is_some()) {
+        let number=STATE.with(|state| {
+            let mut state=state.borrow_mut();
+            let counter=state.startup_calls.entry(owner).or_default();
+            *counter=counter.saturating_add(1);*counter
+        });
+        if number<=2048 {
+            eprintln!("[CI-OBJC-STARTUP] call={} thread={} receiver={:?} selector={} sp={:#010x} lr={:#010x}",
+                number,thread,receiver,selector.as_str(&env.mem),frame.sp,frame.lr);
+        }
+    }
     let snapshot=STATE.with(|state| {
         let mut state=state.borrow_mut();
         // Production stops dispatch at257; this observer never grows beyond
