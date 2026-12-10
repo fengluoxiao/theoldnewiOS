@@ -2,6 +2,28 @@
 
 
 def apply(root, replace_once):
+    timer = root / 'src/frameworks/foundation/ns_timer.rs'
+    replace_once(timer, 'use crate::Environment;', 'use crate::Environment;\nmod oldnewios_schedule;')
+    source = timer.read_text(encoding='utf-8')
+    start = source.index('    let overdue_by = now.duration_since(due_by);')
+    end = source.index('\n    env.objc\n', start)
+    source = source[:start] + '''    retain(env, timer);
+    if repeats {
+        env.objc.borrow_mut::<NSTimerHostObject>(timer).due_by =
+            oldnewios_schedule::next_deadline(due_by, now, rust_interval);
+    }
+    let scheduled_next = env.objc.borrow::<NSTimerHostObject>(timer).due_by;
+''' + source[end:]
+    timer.write_text(source, encoding='utf-8', newline='\n')
+    replace_once(timer, '    let final_due_by = env.objc.borrow::<NSTimerHostObject>(timer).due_by;', '''    // A slow callback may cross several deadlines. Skip them once; do not
+    // issue an immediate burst of callbacks for frames already missed. A
+    // callback's explicit fireDate change or invalidate always takes priority.
+    let host = env.objc.borrow_mut::<NSTimerHostObject>(timer);
+    if repeats && host.due_by == scheduled_next {
+        host.due_by = scheduled_next.and_then(|due|
+            oldnewios_schedule::next_deadline(due, Instant::now(), host.rust_interval));
+    }
+    let final_due_by = host.due_by;''')
     replace_once(root / 'src/frameworks/foundation/ns_run_loop.rs',
         'use super::{ns_port, ns_string, ns_timer, NSTimeInterval};',
         'use super::{ns_port, ns_string, ns_timer, NSTimeInterval};\nmod oldnewios_deadlines;')

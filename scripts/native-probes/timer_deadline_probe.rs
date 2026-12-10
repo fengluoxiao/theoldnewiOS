@@ -1,4 +1,5 @@
 // Appended to NSRunLoop only in the native CI host.
+static CI_SLOW_TIMER_CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 fn ci_timer_replace(env: &mut Environment, target: id, parent: id) {
     let list: id = msg![env; parent userInfo];
     () = msg![env; parent invalidate];
@@ -41,5 +42,16 @@ pub(crate) fn ci_verify_timer_deadlines(env: &mut Environment) {
     () = msg![env; child invalidate];
     assert_eq!(oldnewios_deadlines::next_timer_due(env, run_loop), baseline);
     release(env, parent); release(env, list); release(env, target);
+    let target: id = crate::objc::msg_class![env; OldNewiOSTimerDeadlineProbe new];
+    let selector=env.objc.lookup_selector("slowTimer:").unwrap();
+    let timer:id=crate::objc::msg_class![env;NSTimer timerWithTimeInterval:0.05f64 target:target selector:selector userInfo:nil repeats:true];
+    retain(env,timer);
+    ()=msg![env;timer setFireDate:past];
+    CI_SLOW_TIMER_CALLS.store(0,std::sync::atomic::Ordering::SeqCst);
+    let next=ns_timer::handle_timer(env,timer).unwrap();
+    assert!(next>std::time::Instant::now(),"slow repeating callback left an expired catch-up deadline");
+    assert_eq!(CI_SLOW_TIMER_CALLS.load(std::sync::atomic::Ordering::SeqCst),1);
+    ()=msg![env;timer invalidate];release(env,timer);release(env,target);
+    eprintln!("[CI-TIMER-OVERRUN-TEST] native iOS27 slow repeating callback skips missed periods and leaves a future deadline passed");
     eprintln!("[CI-RUNLOOP-TIMER-TEST] native iOS27 callback-created short timer, earlier fire-date mutation and cancellation refresh the live wait deadline passed");
 }

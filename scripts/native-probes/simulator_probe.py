@@ -506,10 +506,17 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
 @implementation OldNewiOSTimerDeadlineProbe: NSObject
 - (())replaceTimer:(id)timer { ci_timer_replace(env, this, timer); }
 - (())childDidFire:(id)_timer {}
+- (())slowTimer:(id)_timer {
+    CI_SLOW_TIMER_CALLS.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(125));
+}
 @end
 
 };''')
             path.write_text(source+'\n'+(ROOT/'timer_deadline_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        if (ROOT/'display_timing_probe.rs').exists():
+            path=RUNTIME/'src/frameworks/core_animation/ca_display_link.rs'
+            path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'display_timing_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
         if (RUNTIME/'src/frameworks/uikit/ui_view/ui_window/oldnewios_nib_root.rs').exists():
             shutil.copy2(ROOT/'nib_root_probe.rs',RUNTIME/'src/oldnewios_ci_nibroot.rs')
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_nibroot;\n')
@@ -568,6 +575,11 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
                 'pub fn run(env:&mut Environment) {\n    crate::frameworks::foundation::ns_run_loop::ci_verify_timer_deadlines(env);')
             path.write_text(source,encoding='utf-8')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_glkit;\n')
+        if (ROOT/'display_timing_probe.rs').exists():
+            path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+            source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+                'pub fn run(env:&mut Environment) {\n    crate::frameworks::core_animation::ca_display_link::ci_verify_timing(env);')
+            path.write_text(source,encoding='utf-8')
         path=RUNTIME/'src/frameworks/gl_kit.rs';source=path.read_text()
         before='@end\n\n};';assert source.count(before)==1
         source=source.replace(before,'''@end
@@ -989,6 +1001,9 @@ def synthetic_selftest(suite):
         markers.append('[CI-FRAMEBUFFER-ATTACHMENT-TEST] native iOS27 guest color-only attachment, resize, four-sample completeness and detach preserve the requested attachment set passed')
     if suite=='glkit' and (RUNTIME/'src/frameworks/foundation/ns_run_loop/oldnewios_deadlines.rs').exists():
         markers.append('[CI-RUNLOOP-TIMER-TEST] native iOS27 callback-created short timer, earlier fire-date mutation and cancellation refresh the live wait deadline passed')
+        markers.append('[CI-TIMER-OVERRUN-TEST]')
+    if suite=='glkit' and (ROOT/'display_timing_probe.rs').exists():
+        markers.append('[CI-DISPLAY-TIMING-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
