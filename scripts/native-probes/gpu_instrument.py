@@ -51,4 +51,25 @@ def instrument(templates, runtime):
         gles.ResolveMultisampleFramebufferAPPLE();
         crate::gles::oldnewios_ci_gpu::after_resolve(gles,ci_context);
     })''')
+    # Capture shader introspection arguments without extra GL queries or
+    # consuming errors. This also works before the first draw/present.
+    for name, message in {
+        'glGetActiveUniform': 'program={program} index={index} capacity={bufSize}',
+        'glGetActiveAttrib': 'program={program} index={index} capacity={bufSize}',
+        'glGetProgramiv': 'program={program} pname={pname:#x}',
+    }.items():
+        start=source.index('fn '+name+'(')
+        end=source.find('\nfn ',start+1)
+        if end<0:end=len(source)
+        fragment=source[start:end]
+        before='    with_ctx_and_mem(env, |gles, mem| unsafe {'
+        assert fragment.count(before)==1,name
+        after='''    if std::env::var_os("OLDNEWIOS_GPU_STATE_TRACE").is_some() {
+        static QUERIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if QUERIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 64 {
+            eprintln!("[CI-GPU-QUERY] '''+name+' '+message+''' lr={:#x}", env.cpu.regs()[14]);
+        }
+    }
+'''+before
+        source=source[:start]+fragment.replace(before,after)+source[end:]
     path.write_text(source,encoding='utf-8')

@@ -54,7 +54,8 @@ def apply(root, replace_once):
     release(env, target);
     let _ = request;
 ''' + source[end:]
-    source = source.replace('pub const CLASSES: ClassExports = objc_classes! {', '''struct CompletionHostObject { block: crate::mem::ConstVoidPtr }
+    source = source.replace('pub const CLASSES: ClassExports = objc_classes! {', '''#[derive(Default)]
+struct CompletionHostObject { block: crate::mem::ConstVoidPtr }
 impl HostObject for CompletionHostObject {}
 
 pub const CLASSES: ClassExports = objc_classes! {''', 1)
