@@ -764,7 +764,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
@@ -773,7 +773,27 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_socket_options::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_connection_queue::run(env);\n                        crate::oldnewios_ci_dictionary_exports::run(env);\n                        crate::oldnewios_ci_malloc_statistics::run(env);\n                        crate::oldnewios_ci_ifaddrs::run(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_connection_queue::run(env);\n                        crate::oldnewios_ci_dictionary_exports::run(env);\n                        crate::oldnewios_ci_malloc_statistics::run(env);\n                        crate::oldnewios_ci_ifaddrs::run(env);\n                        crate::oldnewios_ci_dynamic_data::run(env);'))
+        path=RUNTIME/'src/frameworks/foundation/ns_keyed_unarchiver.rs'
+        path.write_text(path.read_text()+'\n'+(ROOT/'archive_graph_probe.rs').read_text())
+        path=RUNTIME/'src/frameworks/foundation.rs'
+        path.write_text(path.read_text()+'\npub(crate) fn ci_verify_archive_graph(env: &mut crate::Environment) { ns_keyed_unarchiver::ci_verify_archive_graph(env); }\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_dynamic_data::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);'))
+        path=RUNTIME/'src/dyld.rs'
+        path.write_text(path.read_text()+'''
+pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr {
+    let (symbol, template) = search_host_dylibs(|library| library.constant_exports, name).unwrap();
+    let slot = env.mem.alloc_and_write(ConstVoidPtr::null());
+    env.dyld.constants_to_link_later.push((slot, *symbol, template));
+    Dyld::do_late_linking(env);
+    let address = env.mem.read(slot);
+    env.mem.free(slot.cast());
+    address
+}
+''')
         # Bounded histories expose both acquisitions of a failed mutex without
         # changing its lock type, return value, or scheduling behavior.
         path=RUNTIME/'src/libc/pthread/mutex.rs';source=path.read_text()
@@ -976,6 +996,8 @@ def synthetic_selftest(suite):
         markers.extend(['[CI-CONNECTION-QUEUE-TEST]', '[CI-DICTIONARY-EXPORTS-TEST]'])
         markers.append('[CI-MALLOC-STATISTICS-TEST]')
         markers.append('[CI-IFADDRS-TEST]')
+        markers.append('[CI-DYNAMIC-DATA-TEST]')
+        markers.append('[CI-ARCHIVE-GRAPH-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():

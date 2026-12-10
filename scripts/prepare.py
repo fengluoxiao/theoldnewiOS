@@ -74,6 +74,8 @@ def prepare():
     patch_connection_request(destination, replace_once)
     from patch_dictionary_exports import apply as patch_dictionary_exports
     patch_dictionary_exports(destination, replace_once)
+    from patch_archive_graph import apply as patch_archive_graph
+    patch_archive_graph(destination, replace_once)
     from patch_malloc_statistics import apply as patch_malloc_statistics
     patch_malloc_statistics(destination, replace_once)
     from patch_guest_classes import apply as patch_guest_classes
@@ -96,6 +98,10 @@ def prepare():
     patch_socket_options(destination, replace_once)
     from patch_ifaddrs import apply as patch_ifaddrs
     patch_ifaddrs(destination, replace_once)
+    from patch_dynamic_data import apply as patch_dynamic_data
+    patch_dynamic_data(destination, replace_once)
+    from patch_host_call_symbols import apply as patch_host_call_symbols
+    patch_host_call_symbols(destination, replace_once)
     from patch_ipa_metadata import apply as patch_ipa_metadata
     patch_ipa_metadata(destination, replace_once)
     from patch_bundle_resources import apply as patch_bundle_resources
