@@ -6,6 +6,11 @@ on:
         description: Attested compiled iOS27 host run with unchanged production code
         required: true
         type: string
+      cases:
+        description: SHA-pinned original Minecraft fixtures to observe
+        required: false
+        type: string
+        default: '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]'
 permissions:
   contents: read
 defaults:
@@ -16,7 +21,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 40
     env:
-      OLDNEWIOS_PROBE_CASES: '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]'
+      OLDNEWIOS_PROBE_CASES: ${{ inputs.cases || '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]' }}
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
     steps:
       - uses: actions/checkout@v4
