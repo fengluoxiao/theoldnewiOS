@@ -1163,7 +1163,8 @@ def selected_cases(selection):
         requested=json.loads(os.environ['OLDNEWIOS_PROBE_CASES'])
         assert len(requested)==len(set(requested))
         assert set(requested)<=set(case['fixture'] for case in cases)
-        cases=[case for case in cases if case['fixture'] in requested]
+        by_name={case['fixture']:case for case in cases}
+        cases=[by_name[name] for name in requested]
     return [(case['fixture'],case['aspect'],case['observation']) for case in cases]
 
 def ensure_fixtures(cases):
