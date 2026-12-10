@@ -61,6 +61,7 @@ jobs:
           cargo +stable test --manifest-path tests/blocks-harness/Cargo.toml --locked
           cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked --test neon_widening_reductions
           cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked --test vfp_multiple
+          cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked --test fast_math --test fast_tsd
           python3 scripts/prepare.py
       - name: Fetch only public SHA-pinned fixtures and add CI observers
         run: python3 scripts/native-probes/bootstrap.py prepare

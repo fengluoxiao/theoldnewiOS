@@ -62,6 +62,8 @@ def prepare():
     patch_printf(destination, replace_once)
     from patch_scalar_math import apply as patch_scalar_math
     patch_scalar_math(destination, replace_once)
+    from patch_math_leaf_contract import apply as patch_math_leaf_contract
+    patch_math_leaf_contract(destination, replace_once)
     from patch_number_bridge import apply as patch_number_bridge
     patch_number_bridge(destination, replace_once)
     from patch_calendar_range import apply as patch_calendar_range

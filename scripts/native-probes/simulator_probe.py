@@ -940,6 +940,16 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'math_leaf_probe.rs').exists():
+        shutil.copy2(ROOT/'math_leaf_probe.rs',RUNTIME/'src/oldnewios_ci_math_leaf.rs')
+        path=RUNTIME/'src/lib.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\nmod oldnewios_ci_math_leaf;\n',encoding='utf-8')
+        path=RUNTIME/'native/motion.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'math_leaf_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+            'pub fn run(env:&mut Environment) {\n    crate::oldnewios_ci_math_leaf::run(env);')
+        path.write_text(source,encoding='utf-8')
     if (ROOT/'media_services_probe.rs').exists():
         shutil.copy2(ROOT/'media_services_probe.rs',RUNTIME/'src/oldnewios_ci_media_services.rs')
         path=RUNTIME/'src/lib.rs'
@@ -1093,6 +1103,8 @@ def synthetic_selftest(suite):
             '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
+    if suite=='filesystem' and (ROOT/'math_leaf_probe.rs').exists():
+        markers.append('[CI-MATH-LEAF-TEST]')
     if suite=='glkit' and (ROOT/'picker_sheet_probe.rs').exists():
         markers.append('[CI-PICKER-SHEET-TEST]')
         if (ROOT/'image_context_probe.rs').exists():markers.append('[CI-IMAGE-CONTEXT-TEST]')

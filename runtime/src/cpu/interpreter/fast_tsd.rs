@@ -6,9 +6,10 @@ pub(super) struct FastTsd {
     bindings: Vec<u8>,
     bound_symbols: usize,
     valid: [u32; 24],
-    return_flag: u32,
+    pub(super) return_flag: u32,
     enabled: bool,
     pub(super) calls: u64,
+    pub(super) math_calls: u64,
 }
 impl Default for FastTsd {
     fn default() -> Self {
@@ -21,6 +22,7 @@ impl Default for FastTsd {
             return_flag: 0,
             enabled: true,
             calls: 0,
+            math_calls: 0,
         }
     }
 }
@@ -41,8 +43,9 @@ impl InterpreterCpu {
             let kind = match symbol {
                 "_pthread_getspecific" => 1,
                 "_pthread_setspecific" => 2,
-                _ => continue,
+                _ => super::fast_math::binding(symbol),
             };
+            if kind == 0 { continue; }
             let svc = base as usize + index;
             assert!(svc < return_flag as usize);
             self.fast_tsd.bindings.resize(svc + 1, 0);
@@ -66,6 +69,7 @@ impl InterpreterCpu {
     pub fn fast_tsd_calls(&self) -> u64 {
         self.fast_tsd.calls
     }
+    pub fn fast_math_calls(&self) -> u64 { self.fast_tsd.math_calls }
 
     pub(super) fn handle_fast_tsd(&mut self, mem: &mut Mem, state: CpuState) -> CpuState {
         let CpuState::Svc(svc) = state else {
@@ -83,6 +87,7 @@ impl InterpreterCpu {
         if kind == 0 {
             return CpuState::Svc(svc);
         }
+        if kind >= 8 { return self.handle_fast_math(svc, kind); }
         let key = self.regs[0];
         let valid = key < 768 && self.fast_tsd.valid[(key / 32) as usize] & (1 << (key % 32)) != 0;
         // A valid table is created by the canonical API on first use. A context

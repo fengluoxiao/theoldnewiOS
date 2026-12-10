@@ -104,6 +104,7 @@ impl Cpu {
     }
     pub fn set_tsd_key_valid(&mut self, key: u32, valid: bool) { self.inner.set_tsd_key_valid(key, valid); }
     pub fn fast_tsd_calls(&self) -> u64 { self.inner.fast_tsd_calls() }
+    pub fn fast_math_calls(&self) -> u64 { self.inner.fast_math_calls() }
     pub fn set_fast_tsd_enabled(&mut self, enabled: bool) { self.inner.set_fast_tsd_enabled(enabled); }
 
     pub fn pc_with_thumb_bit(&self) -> GuestFunction {
@@ -163,8 +164,8 @@ impl Cpu {
                 let now = Instant::now();
                 if now >= trace.next_report || matches!(state, CpuState::Error(_)) {
                     trace.next_report = now + Duration::from_secs(1);
-                    echo!("[CPU-PROGRESS] ms={} instructions={} host_calls={} pc={:#010x} lr={:#010x} cpsr={:#010x} state={:?} fast_tsd_calls={}",
-                        now.duration_since(trace.started).as_millis(), trace.instructions, trace.svc_calls, pc, lr, cpsr, state, self.inner.fast_tsd_calls());
+                    echo!("[CPU-PROGRESS] ms={} instructions={} host_calls={} pc={:#010x} lr={:#010x} cpsr={:#010x} state={:?} fast_tsd_calls={} fast_math_calls={}",
+                        now.duration_since(trace.started).as_millis(), trace.instructions, trace.svc_calls, pc, lr, cpsr, state, self.inner.fast_tsd_calls(), self.inner.fast_math_calls());
                 }
             }
         }

@@ -15,6 +15,7 @@ use crate::mem::{ConstVoidPtr, Mem, Ptr};
 
 mod arm;
 mod fast_tsd;
+mod fast_math;
 mod neon_integer;
 mod neon_float;
 mod neon_fixed;
