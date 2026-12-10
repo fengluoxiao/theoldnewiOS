@@ -1111,7 +1111,9 @@ def synthetic_selftest(suite):
         markers.append('[CI-PICKER-SHEET-TEST]')
         if (ROOT/'image_context_probe.rs').exists():markers.append('[CI-IMAGE-CONTEXT-TEST]')
         if (ROOT/'mutex_contract_probe.rs').exists():markers.append('[CI-MUTEX-CONTRACT]')
-        if (ROOT/'media_services_probe.rs').exists():markers.append('[CI-MEDIA-SERVICES-TEST]')
+        if (ROOT/'media_services_probe.rs').exists():
+            markers.append('[CI-MEDIA-SERVICES-TEST]')
+            markers.append('[CI-MEDIA-WEAK-STRING-TEST]')
     if suite=='glkit' and (ROOT/'input_view_probe.rs').exists():
         markers.append('[CI-INPUT-VIEW-TEST] native iOS27 empty custom inputView suppresses SDL keyboard while ordinary fields keep native IME and guest editing passed')
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():

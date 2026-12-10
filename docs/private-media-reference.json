@@ -1,0 +1,30 @@
+{
+  "reference": {
+    "version": "9.3.2",
+    "build": "13F69",
+    "device": "iPhone4,1",
+    "url": "https://secure-appldnld.apple.com/ios9.3.2/031-62190-20160516-E6F57D7A-13A8-11E6-BDFF-CBD8400DF7EB/iPhone4,1_9.3.2_13F69_Restore.ipsw",
+    "size": 1613407883,
+    "sha256": "56dcbd30726b27f28390be0ab14178928d55f8aed7052eeb915e1278c2587853",
+    "metadata_source": "https://api.ipsw.me/v4/device/iPhone4,1?type=ipsw",
+    "purpose": "Static analysis of absent private framework implementations; never booted or executed"
+  },
+  "extracted": [
+    {
+      "original_path": "/Applications/Music.app/Music",
+      "local_file": "Music-system-original.macho",
+      "size": 142624,
+      "sha256": "ca9d72ad6d8271714e459ba282f9bf6fcb4f0351d2556f7d7d5acca08c04ab01"
+    },
+    {
+      "original_path": "/System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7",
+      "local_file": "dyld_shared_cache_armv7",
+      "size": 526370818,
+      "sha256": "e9a749fe51f60cf5f973e29dfd78a495123afe49d95eaea61e992f11e64b9e45"
+    }
+  ],
+  "executable_matches_test_ipa": true,
+  "emitted": "dependency install names only; no Apple executable bytes or resources are committed",
+  "libraries": 974,
+  "dependency_edges": 10295
+}

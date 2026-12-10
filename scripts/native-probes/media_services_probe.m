@@ -8,3 +8,6 @@ void oldnewios_ci_native_audio_server_lost(void) {
         postNotificationName:AVAudioSessionMediaServicesWereLostNotification
         object:AVAudioSession.sharedInstance];
 }
+const char *oldnewios_ci_native_cocoa_error_domain(void) {
+    return NSCocoaErrorDomain.UTF8String;
+}

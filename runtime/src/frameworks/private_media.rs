@@ -19,7 +19,7 @@ pub const FUSE_UI: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/FuseUI.framework/FuseUI",
     aliases: &[],
     class_exports: &[],
-    constant_exports: &[FUSE_UI_NOTIFICATIONS],
+    constant_exports: &[FUSE_UI_NOTIFICATIONS, FUSE_UI_VALUES],
     function_exports: &[],
 };
 const STORE_SERVICES_NOTIFICATIONS: ConstantExports = notifications![
@@ -60,7 +60,7 @@ pub const STORE_KIT_UI: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/StoreKitUI.framework/StoreKitUI",
     aliases: &[],
     class_exports: &[],
-    constant_exports: &[STORE_KIT_UI_NOTIFICATIONS],
+    constant_exports: &[STORE_KIT_UI_NOTIFICATIONS, STORE_KIT_UI_VALUES],
     function_exports: &[],
 };
 pub const MEDIA_PLAYER_NOTIFICATIONS: ConstantExports = notifications![
@@ -76,3 +76,142 @@ pub const MEDIA_PLAYER_NOTIFICATIONS: ConstantExports = notifications![
     "MPPlayerPlaybackLeaseControllerDidPausePlaybackForLeaseEndNotification",
     "MPMediaLibraryAvailableMediaLibrariesDidChangeNotification",
 ];
+
+// Verified literal values from the ARMv7 13F69 reference. Its Music executable
+// is byte-identical to the original IPA. These are shared framework contracts.
+const FUSE_UI_VALUES: ConstantExports = &[
+    (
+        "_MusicClientContextSubscriptionRequiredOptionSourceType",
+        HostConstant::NSString("sourceType"),
+    ),
+    (
+        "_MusicFeaturedRatioStationShortcutType",
+        HostConstant::NSString("com.apple.Music.featuredRadioStation"),
+    ),
+    (
+        "_MusicNowPlayingPlayingShortcutType",
+        HostConstant::NSString("com.apple.Music.nowPlaying"),
+    ),
+    (
+        "_MusicSearchShortcutType",
+        HostConstant::NSString("com.apple.Music.search"),
+    ),
+    (
+        "_MusicTabIdentifierConnect",
+        HostConstant::NSString("connect"),
+    ),
+    (
+        "_MusicTabIdentifierForYou",
+        HostConstant::NSString("for_you"),
+    ),
+    (
+        "_MusicTabIdentifierLibrary",
+        HostConstant::NSString("library"),
+    ),
+    (
+        "_MusicTabIdentifierMyMusic",
+        HostConstant::NSString("my_music"),
+    ),
+    ("_MusicTabIdentifierNew", HostConstant::NSString("new")),
+    (
+        "_MusicTabIdentifierPlaylists",
+        HostConstant::NSString("playlists"),
+    ),
+    ("_MusicTabIdentifierRadio", HostConstant::NSString("radio")),
+    (
+        "_MusicURLShortcutIdentifierPurchasedPlaylist",
+        HostConstant::NSString("purchased"),
+    ),
+];
+const STORE_KIT_UI_VALUES: ConstantExports = &[
+    (
+        "_SKUILocalizedStringTableTabBar",
+        HostConstant::NSString("TabBar"),
+    ),
+    (
+        "_SKUIMediaSocialAdminPermissionsOptionIgnoreCache",
+        HostConstant::NSString("SKUIMediaSocialAdminPermissionsOptionIgnoreCache"),
+    ),
+    (
+        "_SKUIMediaSocialProfileOptionIgnoreCache",
+        HostConstant::NSString("SKUIMediaSocialProfileOptionIgnoreCache"),
+    ),
+];
+pub const MEDIA_PLAYER_VALUES: ConstantExports = &[
+    (
+        "_MPAVControllerErrorParameter",
+        HostConstant::NSString("MPAVControllerErrorParameter"),
+    ),
+    (
+        "_MPAVControllerItemParameter",
+        HostConstant::NSString("MPAVControllerItemParameter"),
+    ),
+    (
+        "_MPMediaItemPropertyAlbumArtistPersistentID",
+        HostConstant::NSString("albumArtistPID"),
+    ),
+    (
+        "_MPMediaItemPropertyAlbumPersistentID",
+        HostConstant::NSString("albumPID"),
+    ),
+    (
+        "_MPMediaItemPropertyArtistPersistentID",
+        HostConstant::NSString("artistPID"),
+    ),
+    (
+        "_MPMediaItemPropertyIsMusicVideo",
+        HostConstant::NSString("isMusicVideo"),
+    ),
+    (
+        "_MPMediaItemPropertyMediaType",
+        HostConstant::NSString("mediaType"),
+    ),
+    (
+        "_MPMediaItemPropertyStoreID",
+        HostConstant::NSString("storeItemAdamID"),
+    ),
+    (
+        "_MPMediaItemPropertyStorePlaylistID",
+        HostConstant::NSString("storePlaylistAdamID"),
+    ),
+    (
+        "_MPStoreAVItemErrorDomain",
+        HostConstant::NSString("MPStoreAVItemErrorDomain"),
+    ),
+];
+pub const AVFOUNDATION_VALUES: ConstantExports = &[
+    (
+        "_AVInitializeProtectedContentPlaybackSupportVideoKey",
+        HostConstant::NSString("AVInitializeProtectedContentPlaybackSupportVideoKey"),
+    ),
+    (
+        "_AVProtectedContentProviderFairPlay",
+        HostConstant::NSString("AVProtectedContentProviderFairPlay"),
+    ),
+];
+pub const CORE_FOUNDATION_VALUES: ConstantExports = &[
+    (
+        "_kCFUserNotificationAlertHeaderKey",
+        HostConstant::NSString("AlertHeader"),
+    ),
+    (
+        "_kCFUserNotificationAlertMessageKey",
+        HostConstant::NSString("AlertMessage"),
+    ),
+    (
+        "_kCFUserNotificationAlternateButtonTitleKey",
+        HostConstant::NSString("AlternateButtonTitle"),
+    ),
+    (
+        "_kCFUserNotificationDefaultButtonTitleKey",
+        HostConstant::NSString("DefaultButtonTitle"),
+    ),
+    (
+        "_kCFUserNotificationOtherButtonTitleKey",
+        HostConstant::NSString("OtherButtonTitle"),
+    ),
+];
+pub const UIKIT_VALUES: ConstantExports = &[(
+    "_UIApplicationStateRestorationSystemVersionKey",
+    HostConstant::NSString("UIApplicationStateRestorationSystemVersion"),
+)];
