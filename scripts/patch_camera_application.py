@@ -2,6 +2,11 @@
 
 
 def apply(root, replace_once):
+    # Delegate recovery must inspect guest launch implementations. Loading a
+    # framework's host-backed delegate must never select it for another app.
+    replace_once(root / 'src/objc/classes.rs',
+                 '            if class_host_object.is_metaclass || !class_host_object.methods.contains_key(&sel) {',
+                 '            if class_host_object.is_metaclass || !matches!(class_host_object.methods.get(&sel), Some(IMP::Guest(_))) {')
     replace_once(root / 'src/frameworks/uikit/ui_application.rs',
                  'pub(super) fn UIApplicationMain(', 'pub(crate) fn UIApplicationMain(')
     replace_once(root / 'src/frameworks/uikit/ui_application.rs',

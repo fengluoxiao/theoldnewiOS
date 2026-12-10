@@ -92,9 +92,12 @@ const CLASSES: ClassExports = objc_classes! {
         let view:id=msg![env;this view];let bounds:CGRect=msg![env;view bounds];
         let width=bounds.size.width.max(1.0);let height=bounds.size.height.max(1.0);
         let host=env.objc.borrow::<Root>(this);let (image,label,button)=(host.image_view,host.status,host.button);
-        ()=msg![env;image setFrame:rect(8.0,8.0,(width-16.0).max(1.0),(height-112.0).max(1.0))];
-        ()=msg![env;label setFrame:rect(8.0,(height-100.0).max(0.0),(width-16.0).max(1.0),40.0)];
-        ()=msg![env;button setFrame:rect(8.0,(height-56.0).max(0.0),(width-16.0).max(1.0),44.0)];
+        let image_frame=rect(8.0,8.0,(width-16.0).max(1.0),(height-112.0).max(1.0));
+        let label_frame=rect(8.0,(height-100.0).max(0.0),(width-16.0).max(1.0),40.0);
+        let button_frame=rect(8.0,(height-56.0).max(0.0),(width-16.0).max(1.0),44.0);
+        ()=msg![env;image setFrame:image_frame];
+        ()=msg![env;label setFrame:label_frame];
+        ()=msg![env;button setFrame:button_frame];
     }
     - (())viewDidAppear:(bool)animated {
         ()=msg_super![env;this viewDidAppear:animated];

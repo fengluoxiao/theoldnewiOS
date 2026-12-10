@@ -4,12 +4,16 @@ pub(crate) fn ci_verify_camera_application(env:&mut Environment) {
     let regs=*env.cpu.regs();let cpsr=env.cpu.cpsr();
     let available:bool=msg_class![env;UIImagePickerController isSourceTypeAvailable:1i32];
     if available {
-        eprintln!("[CI-CAMERA-APPLICATION-TEST] skipped automatic launch on a host with physical camera capability; no consent UI opened");
+        eprintln!("[CI-CAMERA-APPLICATION-SKIP] skipped automatic launch on a host with physical camera capability; no consent UI opened");
         return;
     }
     let pool:id=msg_class![env;NSAutoreleasePool new];
     let app:id=msg_class![env;UIApplication sharedApplication];
+    let selector="application:didFinishLaunchingWithOptions:";
+    let before=env.objc.class_declaring_instance_method(selector);
     let delegate:id=msg_class![env;CAMApplicationDelegate new];
+    assert_eq!(env.objc.class_declaring_instance_method(selector),before,
+        "loading a framework delegate must not change guest application delegate discovery");
     let launched:bool=msg![env;delegate application:app didFinishLaunchingWithOptions:nil];assert!(launched);
     let window:id=msg![env;delegate window];assert_ne!(window,nil);
     let root:id=msg![env;window rootViewController];assert_ne!(root,nil);
