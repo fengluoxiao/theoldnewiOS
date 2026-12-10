@@ -149,8 +149,10 @@ impl Cpu {
             if matches!(state, CpuState::Svc(_)) {
                 trace.svc_calls += 1;
             }
-            // Do not read the clock on every single-step call during linking.
-            if trace.calls & 255 == 0 || !matches!(state, CpuState::Normal) {
+            // SVC is a normal hot-path boundary too: some applications make
+            // hundreds of thousands of host calls per second. Sample the
+            // reporting clock periodically, while reporting faults at once.
+            if trace.calls & 255 == 0 || matches!(state, CpuState::Error(_)) {
                 let now = Instant::now();
                 if now >= trace.next_report || matches!(state, CpuState::Error(_)) {
                     trace.next_report = now + Duration::from_secs(1);

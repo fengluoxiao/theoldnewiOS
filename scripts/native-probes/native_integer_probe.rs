@@ -2,7 +2,7 @@
 use crate::{
     abi::{CallFromHost, GuestFunction},
     mach_o::{DyldIndirectSymbolInfo, MachO, Section, SectionType},
-    mem::{MutVoidPtr, Ptr},
+    mem::{MutPtr, MutVoidPtr},
     Environment,
 };
 use std::collections::HashMap;
@@ -143,7 +143,7 @@ fn verify_combined(env: &mut Environment) {
                 env.mem.bytes_at((memory.cast::<u8>() + 16).cast(), 16),
                 &[0xa5; 16]
             );
-            let null: i64 = function.call_from_host(env, (a, b, Ptr::<i64>::null()));
+            let null: i64 = function.call_from_host(env, (a, b, MutPtr::<i64>::null()));
             assert_eq!(null, q);
             let function = host(env, "___divmodsi4");
             let (a, b) = (a as i32, b as i32);
@@ -193,7 +193,7 @@ fn verify_binding(env: &mut Environment) {
             (0x80, 0xe3a0004d),
             (0x84, 0xe12fff1e),
         ] {
-            env.mem.write(Ptr::<u32>::from_bits(address + offset), word);
+            env.mem.write(MutPtr::<u32>::from_bits(address + offset), word);
         }
     };
     write_stub(env);
@@ -249,19 +249,19 @@ fn verify_binding(env: &mut Environment) {
     let q: i32 = divide.call_from_host(env, (-100i32, 7i32));
     assert_eq!(q, -14);
     assert_eq!(
-        env.mem.read(Ptr::<u32>::from_bits(address + 0x30)),
+        env.mem.read(MutPtr::<u32>::from_bits(address + 0x30)),
         host(env, "___divsi3").addr_with_thumb_bit()
     );
     assert_eq!(
-        env.mem.read(Ptr::<u32>::from_bits(address + 0x40)),
+        env.mem.read(MutPtr::<u32>::from_bits(address + 0x40)),
         host(env, "___udivdi3").addr_with_thumb_bit()
     );
     assert_eq!(
-        env.mem.read(Ptr::<u32>::from_bits(address + 0x4c)),
+        env.mem.read(MutPtr::<u32>::from_bits(address + 0x4c)),
         host(env, "___modsi3").addr_with_thumb_bit()
     );
     assert_eq!(
-        env.mem.read(Ptr::<u32>::from_bits(address + 0x44)),
+        env.mem.read(MutPtr::<u32>::from_bits(address + 0x44)),
         legacy(env, "__Unwind_SjLj_Register").addr_with_thumb_bit()
     );
     let lookup = host(env, "_dlsym");

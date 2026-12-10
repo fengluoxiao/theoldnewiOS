@@ -18,11 +18,19 @@ type pthread_key_t = u32;
 pub struct State {
     keys: Vec<Option<GuestFunction>>,
     tables: HashMap<ThreadId, MutPtr<MutVoidPtr>>,
+    // A host/API boundary usually resumes the same guest thread. Cache only
+    // the table's identity; slot values must always come from guest memory so
+    // inline Darwin TSD access remains coherent with pthread_getspecific.
+    current_table: Option<(ThreadId, MutPtr<MutVoidPtr>)>,
 }
 
 pub fn thread_pointer(env: &mut Environment) -> u32 {
     let thread = env.current_thread;
-    if let Some(table) = env.libc_state.pthread.key.tables.get(&thread) {
+    if let Some((owner, table)) = env.libc_state.pthread.key.current_table {
+        if owner == thread { return table.to_bits(); }
+    }
+    if let Some(&table) = env.libc_state.pthread.key.tables.get(&thread) {
+        env.libc_state.pthread.key.current_table = Some((thread, table));
         return table.to_bits();
     }
     let table: MutPtr<MutVoidPtr> = env.mem.alloc(SLOT_COUNT * 4).cast();
@@ -34,6 +42,7 @@ pub fn thread_pointer(env: &mut Environment) -> u32 {
     // Darwin's reserved Mach thread-self slot.
     env.mem.write(table + 3, Ptr::from_bits((thread + 1) as u32));
     env.libc_state.pthread.key.tables.insert(thread, table);
+    env.libc_state.pthread.key.current_table = Some((thread, table));
     table.to_bits()
 }
 
