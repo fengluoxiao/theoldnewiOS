@@ -47,7 +47,7 @@ static id plistValue(id value){
 // compilation. Only native values cross this internal host boundary.
 void *oldnewios_script_context_create(void) {
     @autoreleasepool {
-        ONApplicationScript *state=[ONApplicationScript new];state.js=[JSContext new];state.timers=[NSMutableDictionary new];state.requests=[NSMutableDictionary new];
+        ONApplicationScript *state=[ONApplicationScript new];state.js=[JSContext new];state.timers=[NSMutableDictionary new];state.requests=[NSMutableDictionary new];state.eligibility=@{@"isFinal":@NO};
         NSURLSessionConfiguration *sessionConfig=NSURLSessionConfiguration.ephemeralSessionConfiguration;sessionConfig.HTTPCookieStorage=nil;sessionConfig.URLCredentialStorage=nil;state.session=[NSURLSession sessionWithConfiguration:sessionConfig];
         JSContext *context=state.js;__weak ONApplicationScript *weakState=state;
         void(^log)(void)=^{NSMutableArray *parts=[NSMutableArray new];for(JSValue *v in JSContext.currentArguments)[parts addObject:v.toString?:@""];NSLog(@"[SCRIPT] %@",[parts componentsJoinedByString:@" "]);};
@@ -164,7 +164,19 @@ void oldnewios_script_context_configure(void *handle,const uint8_t *bytes,uint32
     s.configuration=[config isKindOfClass:NSDictionary.class]?config:@{};
     UIDevice *device=UIDevice.currentDevice;UIScreen *screen=UIScreen.mainScreen;
     NSMutableDictionary *merged=[s.configuration mutableCopy];
-    merged[@"device"]=@{@"systemVersion":device.systemVersion,@"pixelRatio":@(screen.scale),@"model":device.model};
+    NSMutableDictionary *deviceInfo=[@{@"systemVersion":device.systemVersion,@"pixelRatio":@(screen.scale),@"model":device.model} mutableCopy];
+    if(s.configuration[@"storageNamespace"])deviceInfo[@"appIdentifier"]=s.configuration[@"storageNamespace"];
+    if(s.configuration[@"appVersion"])deviceInfo[@"appVersion"]=s.configuration[@"appVersion"];
+    if(device.identifierForVendor)deviceInfo[@"guid"]=device.identifierForVendor.UUIDString;
+    merged[@"device"]=deviceInfo;
+    NSDictionary *dataCapacity=[NSFileManager.defaultManager attributesOfFileSystemForPath:NSHomeDirectory() error:NULL];
+    NSDictionary *systemCapacity=[NSFileManager.defaultManager attributesOfFileSystemForPath:@"/" error:NULL];
+    NSMutableDictionary *capacities=[NSMutableDictionary new];
+    if(dataCapacity[NSFileSystemSize])capacities[@"totalDataCapacity"]=dataCapacity[NSFileSystemSize];
+    if(dataCapacity[NSFileSystemFreeSize])capacities[@"totalDataAvailable"]=dataCapacity[NSFileSystemFreeSize];
+    if(systemCapacity[NSFileSystemSize]){capacities[@"totalSystemCapacity"]=systemCapacity[NSFileSystemSize];capacities[@"totalDiskCapacity"]=systemCapacity[NSFileSystemSize];}
+    if(systemCapacity[NSFileSystemFreeSize])capacities[@"totalSystemAvailable"]=systemCapacity[NSFileSystemFreeSize];
+    merged[@"deviceCapacities"]=capacities;
     NSMutableDictionary *settings=[merged[@"settings"] mutableCopy]?:[NSMutableDictionary new];if(!settings[@"language"])settings[@"language"]=NSLocale.preferredLanguages.firstObject?:@"en";merged[@"settings"]=settings;
     NSString *network=@"";
     if([merged[@"networkAccess"] boolValue]){SCNetworkReachabilityRef reach=SCNetworkReachabilityCreateWithName(NULL,"init.itunes.apple.com");SCNetworkReachabilityFlags flags=0;if(reach){if(SCNetworkReachabilityGetFlags(reach,&flags)&&(flags&kSCNetworkReachabilityFlagsReachable)&&!(flags&kSCNetworkReachabilityFlagsConnectionRequired))network=(flags&kSCNetworkReachabilityFlagsIsWWAN)?@"cellular":@"wifi";CFRelease(reach);}}

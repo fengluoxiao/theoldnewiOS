@@ -361,6 +361,10 @@ fn load(env: &mut Environment, this: id, options: id) -> Result<(), String> {
         "storageNamespace".into(),
         plist::Value::String(env.bundle.bundle_identifier().to_owned()),
     );
+    configuration.insert(
+        "appVersion".into(),
+        plist::Value::String(env.bundle.bundle_version().to_owned()),
+    );
     let screen: id = msg_class![env;UIScreen mainScreen];
     let bounds: crate::frameworks::core_graphics::CGRect = msg![env;screen bounds];
     let languages: id = msg_class![env;NSLocale preferredLanguages];

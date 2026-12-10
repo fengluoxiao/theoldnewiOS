@@ -126,7 +126,16 @@ on a corosensei stack. Script creation, evaluation, configuration, document
 snapshots and input/viewport calls now use the existing native parent-stack
 bridge; VM destruction is queued on the native main run loop. This is a
 shared calling-environment correction, not a Music/version/address bypass.
-Its native application result remains pending.
+Run286 (8347641) confirms the initializer crash no longer occurs: native XML
+and event contracts execute and the original Music script logs its version.
+Music remains black after an actual missing `Device.capacity` error; its basic
+document contract also exposes a Foundation transport mismatch. JSC integral
+numbers arrive as plist reals, so integer-only node-ID parsing collapsed all
+controls to ID0. The current renderer accepts exact safe integral reals for
+node IDs/types/revisions; device capacities now use real native filesystem
+attributes, app metadata comes from the guest bundle, and unknown subscription
+eligibility has an explicit non-final state. These follow-up fixes still need
+native UI/input and original-application verification.
 
 ## Native runner allocation fallback
 

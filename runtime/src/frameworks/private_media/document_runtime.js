@@ -226,6 +226,10 @@
         // Document data and real native info remain separate; absent host
         // account/cloud APIs are not replaced by fabricated successful results.
         g.Device = config.device || {}; g.Settings = config.settings || {};
+        g.Device.capacity = function (kind) {
+            var capacities = config.deviceCapacities || {};
+            return Object.prototype.hasOwnProperty.call(capacities, kind) ? capacities[kind] : undefined;
+        };
         g.Settings.Restrictions = config.restrictions || {};
         var session = Object.create(null);
         function storage(persistent) {

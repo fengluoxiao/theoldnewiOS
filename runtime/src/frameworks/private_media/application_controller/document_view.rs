@@ -34,10 +34,21 @@ fn children(record: &Dictionary) -> &[Value] {
         .map(Vec::as_slice)
         .unwrap_or(&[])
 }
+fn unsigned(record: &Dictionary, key: &str) -> Option<u64> {
+    let value = record.get(key)?;
+    value.as_unsigned_integer().or_else(|| {
+        // JavaScriptCore's Foundation bridge can encode integral JS Numbers as
+        // plist reals. Preserve stable node IDs/types/revisions across that ABI.
+        let number = value.as_real()?;
+        (number.is_finite()
+            && number >= 0.0
+            && number.fract() == 0.0
+            && number <= 9_007_199_254_740_991.0)
+            .then_some(number as u64)
+    })
+}
 fn text(record: &Dictionary) -> String {
-    if record.get("type").and_then(Value::as_unsigned_integer) == Some(3)
-        || record.get("type").and_then(Value::as_unsigned_integer) == Some(4)
-    {
+    if unsigned(record, "type") == Some(3) || unsigned(record, "type") == Some(4) {
         return string(record, "text").to_owned();
     }
     if matches!(
@@ -340,10 +351,7 @@ fn content_layout(
     if !visible(node) {
         return 0.0;
     }
-    let kind = node
-        .get("type")
-        .and_then(Value::as_unsigned_integer)
-        .unwrap_or(1);
+    let kind = unsigned(node, "type").unwrap_or(1);
     let tag = string(node, "tag").to_ascii_lowercase();
     if matches!(
         tag.as_str(),
@@ -351,10 +359,7 @@ fn content_layout(
     ) {
         return 0.0;
     }
-    let node_id = node
-        .get("id")
-        .and_then(Value::as_unsigned_integer)
-        .unwrap_or(0) as u32;
+    let node_id = unsigned(node, "id").unwrap_or(0) as u32;
     if matches!(tag.as_str(), "button" | "textfield" | "input" | "textarea") {
         let field = tag != "button";
         let control = widget(env, owner, node_id, field);
@@ -579,10 +584,7 @@ pub(super) fn update(env: &mut Environment, owner: id) {
     let Some(document) = snapshot.get("document").and_then(Value::as_dictionary) else {
         return;
     };
-    let revision = snapshot
-        .get("revision")
-        .and_then(Value::as_unsigned_integer)
-        .unwrap_or(0);
+    let revision = unsigned(snapshot, "revision").unwrap_or(0);
     let old = &env.objc.borrow::<Controller>(owner).view;
     if old.revision == revision && old.size == size {
         return;
