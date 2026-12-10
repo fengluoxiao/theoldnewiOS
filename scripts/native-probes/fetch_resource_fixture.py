@@ -15,7 +15,10 @@ commit='f9965fe93726ee7d25bb5c6f83289e50cbc1d045'
 digest='49050262e379714b73bdc299d75bbc8f1877e0aca0c4fc3908e9c9e999889641'
 with tempfile.TemporaryDirectory(prefix='oldnewios-private-resources-') as temporary:
     temporary=Path(temporary);private=temporary/'deploy-key';private.write_text(key);private.chmod(0o600)
-    request=urllib.request.Request('https://api.github.com/meta',headers={'User-Agent':'OldNewiOS-resource-fixture'})
+    headers={'User-Agent':'OldNewiOS-resource-fixture','Accept':'application/vnd.github+json'}
+    token=os.environ.get('GITHUB_TOKEN')
+    if token:headers['Authorization']='Bearer '+token
+    request=urllib.request.Request('https://api.github.com/meta',headers=headers)
     with urllib.request.urlopen(request,timeout=30)as response:host_keys=json.load(response)['ssh_keys']
     known=temporary/'known-hosts';known.write_text(''.join('github.com '+item+'\n[ssh.github.com]:443 '+item+'\n'for item in host_keys))
     env=dict(os.environ,GIT_TERMINAL_PROMPT='0',GIT_SSH_COMMAND=shlex.join(['ssh','-i',str(private),'-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known)]))

@@ -21,6 +21,7 @@ runs:
       shell: bash
       env:
         OLDNEWIOS_PRIVATE_FIXTURE_KEY: ${{ inputs.resource_fixture_key }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: python3 scripts/native-probes/fetch_resource_fixture.py
     - name: Fetch verified public originals and instrument the separate simulator build
       shell: bash

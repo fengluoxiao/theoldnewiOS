@@ -70,6 +70,7 @@ jobs:
       - name: Fetch selected private support resources through read-only access
         env:
           OLDNEWIOS_PRIVATE_FIXTURE_KEY: ${{ secrets.OLDNEWIOS_PRIVATE_FIXTURE_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/native-probes/fetch_resource_fixture.py
       - name: Fetch only public SHA-pinned fixtures and add CI observers
         run: python3 scripts/native-probes/bootstrap.py prepare
