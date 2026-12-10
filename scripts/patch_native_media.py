@@ -19,5 +19,16 @@ def apply(root, replace_once):
             crate::frameworks::foundation::ns_time_interval_to_duration_or_zero(date.time_interval),
         );''', '''        let duration = crate::frameworks::foundation::ns_time_interval_to_duration_or_zero(date.time_interval.abs());
         let time = if date.time_interval < 0.0 { apple_epoch() - duration } else { apple_epoch() + duration };''')
+    path=root/'src/frameworks/foundation/ns_date.rs'
+    text=path.read_text(encoding='utf-8')
+    start=text.index('- (NSTimeInterval)timeIntervalSince1970 {')
+    end=text.index('\n}',start)+2
+    replace_once(path,text[start:end],'''- (NSTimeInterval)timeIntervalSince1970 {
+    // Epoch translation is signed floating-point arithmetic, including dates
+    // before 1970 and Foundation's non-finite interval values. SystemTime's
+    // unsigned duration_since cannot represent that contract.
+    env.objc.borrow::<NSDateHostObject>(this).time_interval
+        + SECS_FROM_UNIX_TO_APPLE_EPOCHS as f64
+}''')
     replace_once(root/'build.rs','"camera_picker", "script_context"] {','"camera_picker", "script_context", "media_library"] {')
     replace_once(root/'build.rs','"UIKit", "JavaScriptCore"] {','"UIKit", "JavaScriptCore", "MediaPlayer", "StoreKit", "SystemConfiguration"] {')

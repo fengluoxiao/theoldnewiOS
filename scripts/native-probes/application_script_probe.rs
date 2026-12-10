@@ -29,6 +29,32 @@ pub(crate) fn ci_verify_script(env: &mut Environment) {
     let cpsr = env.cpu.cpsr();
     let script = Script::new(env).unwrap();
     script
+        .configure(
+            env,
+            &plist::Value::Dictionary(plist::Dictionary::from_iter([
+                (
+                    "resources",
+                    plist::Value::Dictionary(plist::Dictionary::new()),
+                ),
+                (
+                    "storageNamespace",
+                    plist::Value::String(format!("ci-document-{}", std::process::id())),
+                ),
+            ])),
+        )
+        .unwrap();
+    script.evaluate(env, br#"
+        itms.cookie={name:'ciRoundtrip',value:'one',domain:'apple.com',path:'/'};
+        if(typeof itms.cookie!=='string'||itms.cookie.indexOf('ciRoundtrip=one')<0)throw new Error('object cookie setter/read contract');
+        itms.cookie='ciString=two; Path=/; Domain=apple.com';
+        if(itms.cookie.indexOf('ciString=two')<0)throw new Error('string cookie setter');
+        itms.cookie={name:'ciRoundtrip',value:'deleted',domain:'apple.com',path:'/',expires:'Thu, 01 Jan 1970 00:00:00 GMT'};
+        if(itms.cookie.indexOf('ciRoundtrip=')>=0)throw new Error('cookie expiry did not remove identity');
+        if(Device.capacity('not-a-capacity')!==undefined)throw new Error('invented device capacity');
+        var capacity=Device.capacity('totalDataCapacity');
+        if(capacity!==undefined&&!(typeof capacity==='number'&&capacity>0))throw new Error('invalid native filesystem capacity');
+    "#, "oldnewios://native-cookie-and-capacity-contract", false).unwrap();
+    script
         .evaluate(
             env,
             include_bytes!("document_contract.js"),

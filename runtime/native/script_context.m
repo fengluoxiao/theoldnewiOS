@@ -22,9 +22,11 @@
 @property(nonatomic) NSMutableDictionary *requests;
 @property(nonatomic) uint64_t documentRevision;
 @property(nonatomic) BOOL hasDocumentRevision;
+@property(nonatomic) NSMutableArray<NSHTTPCookie *> *cookies;
 @end
 @implementation ONApplicationScript
 @end
+#include "script_cookies.h"
 extern void *oldnewios_media_query_copy(int32_t,int32_t,const uint8_t *,uint32_t,uint32_t *);
 extern void *oldnewios_media_player_copy(int32_t,uint32_t *);
 extern void oldnewios_media_bytes_free(void *);
@@ -47,12 +49,14 @@ static id plistValue(id value){
 // compilation. Only native values cross this internal host boundary.
 void *oldnewios_script_context_create(void) {
     @autoreleasepool {
-        ONApplicationScript *state=[ONApplicationScript new];state.js=[JSContext new];state.timers=[NSMutableDictionary new];state.requests=[NSMutableDictionary new];state.eligibility=@{@"isFinal":@NO};
+        ONApplicationScript *state=[ONApplicationScript new];state.js=[JSContext new];state.timers=[NSMutableDictionary new];state.requests=[NSMutableDictionary new];state.eligibility=@{@"isFinal":@NO};state.cookies=[NSMutableArray new];
         NSURLSessionConfiguration *sessionConfig=NSURLSessionConfiguration.ephemeralSessionConfiguration;sessionConfig.HTTPCookieStorage=nil;sessionConfig.URLCredentialStorage=nil;state.session=[NSURLSession sessionWithConfiguration:sessionConfig];
         JSContext *context=state.js;__weak ONApplicationScript *weakState=state;
         void(^log)(void)=^{NSMutableArray *parts=[NSMutableArray new];for(JSValue *v in JSContext.currentArguments)[parts addObject:v.toString?:@""];NSLog(@"[SCRIPT] %@",[parts componentsJoinedByString:@" "]);};
         context[@"console"]=@{@"log":log,@"info":log,@"error":log,@"warn":log,@"debug":log};
         NSMutableDictionary *native=[NSMutableDictionary new];
+        native[@"cookieGet"]=^NSString *{ONApplicationScript *s=weakState;return s?scriptCookieString(s,nil):@"";};
+        native[@"cookieSet"]=^(JSValue *value){ONApplicationScript *s=weakState;if(s&&!s.closed)setScriptCookie(s,value);};
         native[@"schedule"]=^NSNumber *(JSValue *callback,double milliseconds,BOOL repeats,JSValue *arguments){
             ONApplicationScript *s=weakState;if(!s||s.closed)return @0;
             NSNumber *token=@(++s.nextTimer);dispatch_source_t timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());s.timers[token]=timer;
@@ -128,11 +132,13 @@ void *oldnewios_script_context_create(void) {
             }
             NSMutableURLRequest *request=[NSMutableURLRequest requestWithURL:url];request.HTTPMethod=options[@"method"]?:@"GET";
             NSDictionary *headers=options[@"headers"];for(NSString *name in headers)[request setValue:[headers[name] description] forHTTPHeaderField:name];
+            if(![request valueForHTTPHeaderField:@"Cookie"]){NSString *cookie=scriptCookieString(s,url);if(cookie.length)[request setValue:cookie forHTTPHeaderField:@"Cookie"];}
             if([options[@"body"] isKindOfClass:NSString.class])request.HTTPBody=[options[@"body"] dataUsingEncoding:NSUTF8StringEncoding];
             double timeout=[options[@"timeout"] doubleValue];if(timeout>0)request.timeoutInterval=timeout/1000.0;
             NSURLSessionDataTask *task=[s.session dataTaskWithRequest:request completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){dispatch_async(dispatch_get_main_queue(),^{
                 ONApplicationScript *owner=weakState;if(!owner||owner.closed||!owner.requests[token])return;[owner.requests removeObjectForKey:token];
                 NSHTTPURLResponse *http=[response isKindOfClass:NSHTTPURLResponse.class]?(NSHTTPURLResponse *)response:nil;
+                if(http)storeScriptCookies(owner,[NSHTTPCookie cookiesWithResponseHeaderFields:http.allHeaderFields forURL:http.URL]);
                 NSString *body=[[NSString alloc]initWithData:data?:[NSData data] encoding:NSUTF8StringEncoding];
                 if(!body)body=[[NSString alloc]initWithData:data encoding:NSISOLatin1StringEncoding];
                 NSMutableDictionary *result=[@{@"status":@(http?http.statusCode:0),@"body":body?:@"",@"headers":http.allHeaderFields?:@{}} mutableCopy];
@@ -162,6 +168,7 @@ void oldnewios_script_context_configure(void *handle,const uint8_t *bytes,uint32
     ONApplicationScript *s=(__bridge ONApplicationScript *)handle;
     id config=[NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:bytes length:length] options:0 format:NULL error:NULL];
     s.configuration=[config isKindOfClass:NSDictionary.class]?config:@{};
+    restoreScriptCookies(s);
     UIDevice *device=UIDevice.currentDevice;UIScreen *screen=UIScreen.mainScreen;
     NSMutableDictionary *merged=[s.configuration mutableCopy];
     NSMutableDictionary *deviceInfo=[@{@"systemVersion":device.systemVersion,@"pixelRatio":@(screen.scale),@"model":device.model} mutableCopy];

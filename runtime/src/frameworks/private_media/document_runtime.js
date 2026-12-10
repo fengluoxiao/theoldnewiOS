@@ -266,6 +266,10 @@
                 confirm();
             }
         };
+        Object.defineProperty(g.itms, 'cookie', {
+            get: function () { return ONNative.cookieGet(); },
+            set: function (value) { ONNative.cookieSet(value); }
+        });
         g.MediaLibrary = {
             authorizationStatus: function () { return ONNative.mediaAuthorization(); },
             requestAuthorization: function (callback) { ONNative.requestMediaAuthorization(callback); },
