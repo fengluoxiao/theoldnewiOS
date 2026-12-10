@@ -139,10 +139,10 @@ fn ci_verify_compressed_updates(env: &mut Environment) {
         assert_eq!(g.GetError(), 0);
         (textures, framebuffer, buffers, program, [vs, fs])
     });
-    fn pixels(env: &mut Environment) -> [u8; 128] {
+    fn pixels(env: &mut Environment) -> Vec<u8> {
         with_ctx_and_mem(env, |g, _| unsafe {
             g.DrawArrays(4, 0, 3);
-            let mut result = [0; 128]; g.ReadPixels(0, 0, 8, 4, 0x1908, 0x1401, result.as_mut_ptr().cast());
+            let mut result = vec![0u8; 128]; g.ReadPixels(0, 0, 8, 4, 0x1908, 0x1401, result.as_mut_ptr().cast());
             assert_eq!(g.GetError(), 0); result
         })
     }
