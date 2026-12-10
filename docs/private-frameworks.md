@@ -56,9 +56,24 @@ object identity with static imports, returns nil for absent frameworks/symbols,
 and never passes a host object to ARM32 code. The reference implementation's
 argument order is a C symbol name followed by an NSString framework name.
 
-The original Music run on 7fc651d now gets through delegate initialization and
-enters `application:didFinishLaunchingWithOptions:`. It still produces no guest
-UI frame and crashes on an absent AVFoundation data export at 0x15d70. The
-existing upstream unimplemented-function fallback is also observed for Music's
-DOM/view factory and image registration functions. Those warnings are unresolved
-implementation gaps; no actual factory initialization or working UI is claimed.
+The original Music run on e16cf8d (public native batch 274, iOS27.2) gets through
+delegate initialization, `application:didFinishLaunchingWithOptions:` and the
+first main run-loop iteration. The previous missing AVFoundation data fault is
+no longer present. Its 60-second observation has no fatal diagnostic, but no
+guest frame or render loop either; reviewed screenshots remain black.
+
+The recorded dispatches show `SKUIMutableApplicationControllerOptions.alloc`
+and `MusicApplicationController.alloc` returning nil from the upstream missing
+class fallback. Consequently `initWithClientContextClass:options:`,
+`evaluateBlockWhenLoaded:` and `loadApplicationWithOptions:` are sent to nil.
+This is absent UI coordination, not successful loading. Read-only inspection
+of the exact 13F69 reference confirms MusicApplicationController inherits
+SKUIApplicationController and MusicClientContext inherits SKUIClientContext.
+The shared application controller, context, options, document/resource loading,
+view factory and actual media-library/playback behavior still require real
+implementations. Synthesizing empty classes or firing a loaded callback before
+resources/UI exist would not resolve these missing capabilities.
+
+The existing upstream unimplemented-function fallback is also observed for
+Music's DOM/view factory and image registration functions. No actual factory
+initialization, working Music UI or all-system-app compatibility is claimed.
