@@ -33,3 +33,5 @@
 - 最新真机反馈：旧 Doodle Jump 卡顿已解决，Game Over 输入文字不可见仍需查；神庙2 MENU仍黑；神庙1.6.1滑动同时误判点击且Play无效；新版Fruit Ninja和Subway仍失败，四项持续一起推进。
 
 - 2026-12-10 最新真机反馈：8a7594e 后地铁跑酷仍失败，新 Fruit Ninja Free 进度条后闪退，神庙逃亡2仍失败；Bad Piggies1.6.0必须重新纳入本轮。原生220仅证实新水果到提示窗、Subway1.41到菜单、神庙1进入教程；Subway1.59.1仍PlayerSettings退出，神庙2 MENU仍黑，不能用进程存活替代场景通过。
+
+- 2026-12-10 最新范围更新：用户确认无尽之刃已经可以运行，停止新增其测试。当前批次保留 Story Mode（真机1.1，原包1.4另作对照）、Subway1.41/1.59、新 Fruit Ninja Free2.3.2.4 和 Bad Piggies1.6.0；用户再次明确要求查看 Bad Piggies。dfc60b4 真机 Bad Piggies 最新记录为呈现2帧后停滞，仍有 Mono 泛型方法查找异常；不能把历史闪退覆盖成当前每次必闪退，也不能标为修复。

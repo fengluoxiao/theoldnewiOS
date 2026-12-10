@@ -558,7 +558,7 @@
     "min_ios": "7.1",
     "aspect": 1.5,
     "observation": 180,
-    "install_original_ipa": true,
+    "install_original_ipa": false,
     "network_access": true,
     "trace_gpu_state": true
   }

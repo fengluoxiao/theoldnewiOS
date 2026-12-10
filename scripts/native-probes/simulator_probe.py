@@ -782,7 +782,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
@@ -799,7 +799,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_dynamic_data::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);'))
         path=RUNTIME/'src/dyld.rs'
         path.write_text(path.read_text()+'''
 pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr {
@@ -1014,6 +1014,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-GLES-PROFILE-TEST]')
     if suite=='glkit' and 'ci_verify_native_extensions' in (RUNTIME/'src/frameworks/opengles.rs').read_text():
         markers.append('[CI-GLES-EXTENSIONS-TEST]')
+        markers.append('[CI-COMPRESSED-UPDATES-TEST]')
     if suite=='filesystem' and (ROOT/'connection_queue_probe.rs').exists():
         markers.extend(['[CI-CONNECTION-QUEUE-TEST]', '[CI-DICTIONARY-EXPORTS-TEST]'])
         markers.append('[CI-MALLOC-STATISTICS-TEST]')
@@ -1021,6 +1022,9 @@ def synthetic_selftest(suite):
         markers.append('[CI-DYNAMIC-DATA-TEST]')
         markers.append('[CI-ARCHIVE-GRAPH-TEST]')
         markers.append('[CI-DISPATCH-WORKERS-TEST]')
+        markers.append('[CI-DYNAMIC-GUEST-TEST]')
+        markers.append('[CI-DYNAMIC-HANDLE-TEST]')
+        markers.append('[CI-MMAP-RANGES-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
         markers.append('[CI-ROTATION-IMP-TEST]')
     if not (RUNTIME/'src'/module).exists():
@@ -1360,7 +1364,17 @@ def run():
             receipt=run_case(device,filename,aspect,observation,selection,core_commit)
         except Exception as error:
             folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
+            # A launch/install timeout is infrastructure evidence. Retain any
+            # actual process output before another case replaces its sandbox.
+            try:
+                data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data',timeout=20))
+                for name in ['touchhle-host.log','touchHLE_log.txt']:
+                    source=data/'Documents'/name
+                    if source.exists():shutil.copy2(source,folder/name)
+            except Exception as capture_error:
+                (folder/'log-recovery-error.txt').write_text(str(capture_error)+'\n')
             receipt=dict(app=filename,core_commit=core_commit,execution_receipt_passed=False,
+                         harness_stage='application observation infrastructure; inspect logs before assigning a game failure',
                          harness_error=str(error),harness_error_type=type(error).__name__,
                          harness_traceback=traceback.format_exc(),
                          stderr=error_text(error,'stderr'),stdout=error_text(error,'stdout'))

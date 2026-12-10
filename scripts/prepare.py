@@ -78,6 +78,8 @@ def prepare():
     patch_archive_graph(destination, replace_once)
     from patch_malloc_statistics import apply as patch_malloc_statistics
     patch_malloc_statistics(destination, replace_once)
+    from patch_mmap_ranges import apply as patch_mmap_ranges
+    patch_mmap_ranges(destination, replace_once)
     from patch_guest_classes import apply as patch_guest_classes
     patch_guest_classes(destination, replace_once)
     from patch_audio_timeline import apply as patch_audio_timeline
@@ -100,8 +102,12 @@ def prepare():
     patch_ifaddrs(destination, replace_once)
     from patch_dynamic_data import apply as patch_dynamic_data
     patch_dynamic_data(destination, replace_once)
+    from patch_dynamic_guest_exports import apply as patch_dynamic_guest_exports
+    patch_dynamic_guest_exports(destination, replace_once)
     from patch_gles_extensions import apply as patch_gles_extensions
     patch_gles_extensions(destination, replace_once)
+    from patch_compressed_subimages import apply as patch_compressed_subimages
+    patch_compressed_subimages(destination, replace_once)
     from patch_gles3_strings import apply as patch_gles3_strings
     patch_gles3_strings(destination, replace_once)
     from patch_host_call_symbols import apply as patch_host_call_symbols

@@ -1,0 +1,89 @@
+//! Parse a small Mach-O fixture and execute its exported Thumb code in the interpreter.
+use crate::{abi::{CallFromHost,GuestFunction},mach_o::MachO,mem::MutVoidPtr,Environment};
+fn put(bytes:&mut [u8],offset:usize,value:u32) {bytes[offset..offset+4].copy_from_slice(&value.to_le_bytes());}
+pub(crate) fn run(env:&mut Environment) {
+    let regs=*env.cpu.regs();let cpsr=env.cpu.cpsr();
+    verify_handles(env);
+    let mut bytes=vec![0u8;768];
+    for (i,value) in [0xfeedface,12,9,6,2,148,0].into_iter().enumerate() {put(&mut bytes,4*i,value);}
+    put(&mut bytes,28,1);put(&mut bytes,32,124);bytes[36..42].copy_from_slice(b"__TEXT");
+    for (offset,value) in [(52,0),(56,4096),(60,0),(64,768),(68,7),(72,5),(76,1),(80,0)] {put(&mut bytes,offset,value);}
+    bytes[84..90].copy_from_slice(b"__text");bytes[100..106].copy_from_slice(b"__TEXT");
+    for (offset,value) in [(116,0x100),(120,0x20),(124,0x100),(128,1),(140,0x80000400)] {put(&mut bytes,offset,value);}
+    for (offset,value) in [(152,2),(156,24),(160,0x140),(164,4),(168,0x170)] {put(&mut bytes,offset,value);}
+    // Static two-instruction test fixture: movs r0,#37; bx lr. These bytes
+    // are interpreted, never mapped as executable host code or translated.
+    bytes[0x100..0x104].copy_from_slice(&[0x25,0x20,0x70,0x47]);
+    put(&mut bytes,0x110,0x1234abcd);
+    let mut strings=vec![0u8];
+    for (i,(name,kind,address,desc)) in [
+        ("_OldNewiOSGuestCode",0x0fu8,0x100u32,8u16),
+        ("_OldNewiOSGuestData",0x0f,0x110,0),
+        ("_OldNewiOSGuestLocal",0x0e,0x114,0),
+        ("_OldNewiOSGuestPrivate",0x1f,0x118,0),
+    ].into_iter().enumerate() {
+        let entry=0x140+i*12;put(&mut bytes,entry,strings.len() as u32);
+        bytes[entry+4]=kind;bytes[entry+5]=1;bytes[entry+6..entry+8].copy_from_slice(&desc.to_le_bytes());put(&mut bytes,entry+8,address);
+        strings.extend_from_slice(name.as_bytes());strings.push(0);
+    }
+    put(&mut bytes,172,strings.len() as u32);bytes[0x170..0x170+strings.len()].copy_from_slice(&strings);
+    let base=env.mem.alloc(4096);env.mem.free(base);
+    let image=MachO::load_from_bytes(&bytes,&mut env.mem,"OldNewiOSExportFixture".into(),base.to_bits()).unwrap();
+    env.cpu.invalidate_cache_range(base.to_bits(),4096);
+    assert_eq!(image.dynamic_exports.len(),2);assert_eq!(image.exported_symbols.len(),4);
+    assert_eq!(image.dynamic_exports["_OldNewiOSGuestCode"],base.to_bits()+0x101);
+    let original_count=env.bins.len();env.bins.push(image);
+    let lookup=env.dyld.create_proc_address(&mut env.mem,&mut env.cpu,"_dlsym").unwrap();
+    let global=MutVoidPtr::from_bits((-2i32) as u32);
+    let main_only=MutVoidPtr::from_bits((-5i32) as u32);
+    let mut found_code=MutVoidPtr::null();
+    for (name,expected) in [
+        ("OldNewiOSGuestCode",base.to_bits()+0x101),
+        ("OldNewiOSGuestData",base.to_bits()+0x110),
+        ("OldNewiOSGuestLocal",0),("OldNewiOSGuestPrivate",0),
+    ] {
+        let symbol=env.mem.alloc_and_write_cstr(name.as_bytes());
+        let pointer:MutVoidPtr=lookup.call_from_host(env,(global,symbol.cast_const()));assert_eq!(pointer.to_bits(),expected);
+        let scoped:MutVoidPtr=lookup.call_from_host(env,(main_only,symbol.cast_const()));assert!(scoped.is_null());
+        if name=="OldNewiOSGuestCode" {found_code=pointer;}
+        if name=="OldNewiOSGuestData" {assert_eq!(env.mem.read(pointer.cast::<u32>()),0x1234abcdu32);}
+        env.mem.free(symbol.cast());
+    }
+    let value:u32=GuestFunction::from_addr_with_thumb_bit(found_code.to_bits()).call_from_host(env,());assert_eq!(value,37);
+    let symbol=env.mem.alloc_and_write_cstr(b"malloc");
+    let hidden:MutVoidPtr=lookup.call_from_host(env,(main_only,symbol.cast_const()));assert!(hidden.is_null());env.mem.free(symbol.cast());
+    env.bins.pop();assert_eq!(env.bins.len(),original_count);env.mem.free(base);
+    *env.cpu.regs_mut()=regs;env.cpu.set_cpsr(cpsr);
+    eprintln!("[CI-DYNAMIC-GUEST-TEST] native iOS27 parsed Mach-O public code/data, original Thumb execution, private/local exclusion and main-only scope passed");
+}
+
+fn verify_handles(env: &mut Environment) {
+    let open = env.dyld.create_proc_address(&mut env.mem, &mut env.cpu, "_dlopen").unwrap();
+    let close = env.dyld.create_proc_address(&mut env.mem, &mut env.cpu, "_dlclose").unwrap();
+    let lookup = env.dyld.create_proc_address(&mut env.mem, &mut env.cpu, "_dlsym").unwrap();
+    let path = env.mem.alloc_and_write_cstr(b"/System/Library/Frameworks/Security.framework/Security");
+    let first: MutVoidPtr = open.call_from_host(env, (path.cast_const(), 1i32));
+    let second: MutVoidPtr = open.call_from_host(env, (path.cast_const(), 1i32));
+    assert!(!first.is_null()); assert_eq!(first, second);
+    assert_ne!(first.to_bits(), path.to_bits());
+    // A valid path string itself was never an opened handle.
+    let symbol = env.mem.alloc_and_write_cstr(b"kSecClassGenericPassword");
+    let forged: MutVoidPtr = lookup.call_from_host(env, (path.cast::<std::ffi::c_void>(), symbol.cast_const()));
+    assert!(forged.is_null());
+    env.mem.bytes_at_mut(path, 40).fill(b'X');
+    env.mem.free(path.cast());
+    let address: MutVoidPtr = lookup.call_from_host(env, (first, symbol.cast_const()));
+    assert!(!address.is_null());
+    let result: i32 = close.call_from_host(env, (first,)); assert_eq!(result, 0);
+    let still_open: MutVoidPtr = lookup.call_from_host(env, (second, symbol.cast_const()));
+    assert_eq!(still_open, address);
+    let result: i32 = close.call_from_host(env, (second,)); assert_eq!(result, 0);
+    let stale: MutVoidPtr = lookup.call_from_host(env, (first, symbol.cast_const())); assert!(stale.is_null());
+    let result: i32 = close.call_from_host(env, (first,)); assert_eq!(result, -1);
+    let path = env.mem.alloc_and_write_cstr(b"/System/Library/Frameworks/Security.framework/Security");
+    let reopened: MutVoidPtr = open.call_from_host(env, (path.cast_const(), 1i32));
+    assert_ne!(reopened, first);
+    let result: i32 = close.call_from_host(env, (reopened,)); assert_eq!(result, 0);
+    env.mem.free(path.cast()); env.mem.free(symbol.cast());
+    eprintln!("[CI-DYNAMIC-HANDLE-TEST] native iOS27 caller buffer reuse/free, repeated open references, final close, stale/forged rejection and reopen identity passed");
+}
