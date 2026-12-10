@@ -31,6 +31,7 @@ jobs:
     env:
       OLDNEWIOS_PROBE_CASES: ${{ inputs.probe_cases || '["CutTheRopeHolidayGift.ipa", "CutTheRope2.3.ipa", "FruitNinjaFree2.3.2.ipa", "BadPiggies1.6.0.ipa", "SubwaySurf1.59.1.ipa", "SubwaySurf1.41.0.ipa", "TempleRun2.1.15.1.ipa", "TempleRun1.6.1.ipa", "CutTheRopeTimeTravelHD1.2.1.ipa", "CutTheRopeTimeTravelHD1.5.0.ipa", "CutTheRope2.0.ipa", "CutTheRopeFreeHD2.4.4.ipa", "CutTheRopeFree2.7.1.ipa", "CutTheRopeExperimentsHD1.7.3.ipa", "CutTheRopeExperimentsHD1.7.6.ipa"]' }}
       OLDNEWIOS_API_ONLY: ${{ inputs.probe_api_only && '1' || '0' }}
+      OLDNEWIOS_CUSTOM_CASES: ${{ inputs.probe_cases }}
       OLDNEWIOS_DISPATCH_ONLY: ${{ inputs.probe_dispatch_only && '1' || '0' }}
       OLDNEWIOS_VERSION_MATRIX: ${{ inputs.probe_version_matrix && '1' || '0' }}
       OLDNEWIOS_RENDERING_BATCH: ${{ inputs.probe_rendering_batch && '1' || '0' }}
@@ -118,7 +119,7 @@ jobs:
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
           xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
           codesign --force --sign - native-alert-driver.dylib
-      - name: Observe Holiday and newer Cut textures with actual main-thread dispatch
+      - name: Observe the first original applications and publish early captures
         id: temple1
         if: ${{ always() && steps.build.outcome == 'success' && !inputs.probe_api_only }}
         continue-on-error: true
@@ -129,15 +130,15 @@ jobs:
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
-        run: python3 -u simulator_probe.py run
+        run: python3 -u run_partition.py first
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: native-cut-startup-first-${{ github.run_number }}-${{ github.run_attempt }}
+          name: native-first-captures-${{ github.run_number }}-${{ github.run_attempt }}
           path: build/native-probes/simulator-reports/
           retention-days: 7
           if-no-files-found: warn
-      - name: Observe Cut age confirmation and gameplay with other Unity and native engine regressions
+      - name: Observe the remaining original applications and scene transitions
         id: initial
         if: ${{ always() && steps.build.outcome == 'success' && !inputs.probe_api_only }}
         continue-on-error: true
@@ -149,7 +150,7 @@ jobs:
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
-        run: python3 -u simulator_probe.py run
+        run: python3 -u run_partition.py rest
       - name: Aggregate every app result and retain failed cases
         if: ${{ always() && steps.build.outcome == 'success' }}
         run: python3 scripts/native-probes/bootstrap.py aggregate

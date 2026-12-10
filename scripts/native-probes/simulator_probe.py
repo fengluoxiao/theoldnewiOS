@@ -1295,7 +1295,8 @@ def run():
         requested=json.loads(os.environ['OLDNEWIOS_PROBE_CASES'])
         assert len(requested)==len(set(requested))
         assert set(requested)<=set(case[0] for case in cases)
-        cases=[case for case in cases if case[0] in requested]
+        by_name={case[0]:case for case in cases}
+        cases=[by_name[name] for name in requested]
     ensure_fixtures(cases)
     outcomes=[]
     core_commit=compiled_commit()
