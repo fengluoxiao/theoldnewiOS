@@ -27,7 +27,7 @@
     "sha256": "f440251eab8380d35819424b35fcfdc39c7e629a142131d03ea2764d0caa1658",
     "md5": "bd1348abec6f61aa42b6586507b60d50",
     "aspect": 1.5,
-    "observation": 240,
+    "observation": 300,
     "trace_gl_errors": true,
     "trace_gpu_state": true
   },
@@ -563,5 +563,18 @@
     "install_original_ipa": false,
     "network_access": true,
     "trace_gpu_state": true
+  },
+  {
+    "fixture": "MusicIOS9.3.ipa",
+    "url": "https://archive.org/download/music-i-os-9/Music%20iOS%209.ipa",
+    "size": 143051,
+    "sha256": "26915c4efc0ac6eccbfcf46eaa665f9626299a4885a6596495ca2ccbab8c9f78",
+    "bundle_id": "com.apple.Music",
+    "version": "1.0",
+    "short_version": "2.0",
+    "min_ios": "9.3",
+    "aspect": 0.6666666667,
+    "observation": 30,
+    "install_original_ipa": true
   }
 ]
