@@ -21,8 +21,11 @@ pub(crate) fn ci_verify_devices(env:&mut Environment) {
         let identifier:id=msg![env;device uniqueID];
         let flash:bool=msg![env;device hasFlash];let torch:bool=msg![env;device hasTorch];
         assert_eq!(position,record["position"].as_signed_integer().unwrap() as i32);
-        assert_eq!(ns_string::to_rust_string(env,name),record["name"].as_string().unwrap());
-        assert_eq!(ns_string::to_rust_string(env,identifier),record["id"].as_string().unwrap());
+        for (value,key) in [(name,"name"),(identifier,"id")] {
+            if let Some(expected)=record.get(key).and_then(Value::as_string) {
+                assert_ne!(value,nil);assert_eq!(ns_string::to_rust_string(env,value),expected);
+            } else {assert_eq!(value,nil,"native nil metadata must stay nil, not a generated camera ID");}
+        }
         assert_eq!(flash,record["flash"].as_boolean().unwrap());assert_eq!(torch,record["torch"].as_boolean().unwrap());
     }
     for (media,audio) in [("vide",0u32),("soun",1u32)] {

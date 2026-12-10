@@ -61,7 +61,7 @@ fn media_name(env: &mut Environment, media: id) -> Option<String> {
     (media != nil).then(|| ns_string::to_rust_string(env, media).into_owned())
 }
 fn object(env: &mut Environment, record: &plist::Dictionary) -> id {
-    let identifier = record["id"].as_string().unwrap().to_owned();
+    let identifier = record["identity"].as_string().unwrap().to_owned();
     if let Some(&device) = env
         .framework_state
         .avfoundation
@@ -84,8 +84,16 @@ fn object(env: &mut Environment, record: &plist::Dictionary) -> id {
         .first()
         .map(|v| ns_string::from_rust_string(env, v.clone()))
         .unwrap_or(nil);
-    let name = ns_string::from_rust_string(env, record["name"].as_string().unwrap().to_owned());
-    let unique = ns_string::from_rust_string(env, identifier.clone());
+    let name = record
+        .get("name")
+        .and_then(Value::as_string)
+        .map(|value| ns_string::from_rust_string(env, value.to_owned()))
+        .unwrap_or(nil);
+    let unique = record
+        .get("id")
+        .and_then(Value::as_string)
+        .map(|value| ns_string::from_rust_string(env, value.to_owned()))
+        .unwrap_or(nil);
     let host = env.objc.borrow_mut::<AVCaptureDeviceHostObject>(device);
     host.media_type = media;
     host.localized_name = name;

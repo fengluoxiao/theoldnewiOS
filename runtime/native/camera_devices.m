@@ -6,6 +6,24 @@
 
 // Native device discovery, not a manufactured front/back pair. The public
 // compatibility enumeration includes the host's connected devices and IDs.
+static NSString *captureIdentity(AVCaptureDevice *device) {
+    if (device.uniqueID) return [@"id:" stringByAppendingString:device.uniqueID];
+    // Some native devices (including the simulator audio device) have nil IDs.
+    // Give their ObjC object identity an internal token; never expose this as
+    // a hardware uniqueID, and never serialize a native pointer to the guest.
+    static NSMapTable *identities;
+    static uint64_t nextIdentity;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        identities = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+                                         valueOptions:NSPointerFunctionsStrongMemory];
+    });
+    @synchronized(identities) {
+        NSNumber *token = [identities objectForKey:device];
+        if (!token) { token = @(++nextIdentity); [identities setObject:token forKey:device]; }
+        return [@"object:" stringByAppendingString:token.stringValue];
+    }
+}
 void *oldnewios_camera_devices_copy(uint32_t *length) {
     if (!length) return NULL;
     *length = 0;
@@ -17,12 +35,16 @@ void *oldnewios_camera_devices_copy(uint32_t *length) {
             for (AVMediaType type in mediaTypes) {
                 if (![device hasMediaType:type]) continue;
                 [types addObject:type];
-                if ([[AVCaptureDevice defaultDeviceWithMediaType:type].uniqueID isEqualToString:device.uniqueID])
+                AVCaptureDevice *nativeDefault = [AVCaptureDevice defaultDeviceWithMediaType:type];
+                if (nativeDefault == device || (device.uniqueID && [nativeDefault.uniqueID isEqualToString:device.uniqueID]))
                     [defaults addObject:type];
             }
-            [records addObject:@{@"id":device.uniqueID, @"name":device.localizedName,
+            NSMutableDictionary *record = [@{@"identity":captureIdentity(device),
                 @"position":@(device.position), @"types":types, @"defaults":defaults,
-                @"flash":@(device.hasFlash), @"torch":@(device.hasTorch)}];
+                @"flash":@(device.hasFlash), @"torch":@(device.hasTorch)} mutableCopy];
+            if (device.uniqueID) record[@"id"] = device.uniqueID;
+            if (device.localizedName) record[@"name"] = device.localizedName;
+            [records addObject:record];
         }
         NSData *data = [NSPropertyListSerialization dataWithPropertyList:records
             format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
