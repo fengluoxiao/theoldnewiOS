@@ -103,12 +103,13 @@ pub(crate) fn run(env: &mut Environment) {
     let zero: id = msg![env;zero initWithFrame:(CGRect::default())];
     let default_frame: CGRect = msg![env;zero frame];
     assert_eq!({ default_frame.size.width }, 320.0);
-    assert_eq!({ default_frame.size.height }, native_zero_picker_height());
+    let native_height = native_zero_picker_height();
+    assert_eq!({ default_frame.size.height }, native_height);
     let fitted: CGSize = msg![env;zero sizeThatFits:(CGSize {width:80.0,height:0.0})];
     assert_eq!({ fitted.width }, 80.0);
-    assert_eq!({ fitted.height }, 216.0);
+    assert_eq!({ fitted.height }, native_height);
     let intrinsic: CGSize = msg![env;zero intrinsicContentSize];
-    assert_eq!({ intrinsic.height }, 216.0);
+    assert_eq!({ intrinsic.height }, native_height);
     release(env, zero);
     let frame = CGRect {
         origin: CGPoint { x: 0.0, y: 0.0 },

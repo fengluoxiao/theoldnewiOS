@@ -38,6 +38,21 @@ fn invalidate(env: &mut Environment, this: id) {
     () = msg![env;this setNeedsLayout];
     () = msg![env;this setNeedsDisplay];
 }
+fn natural_height() -> f32 {
+    #[cfg(target_os = "ios")]
+    {
+        extern "C" {
+            fn oldnewios_picker_natural_height() -> f32;
+        }
+        let height = unsafe { oldnewios_picker_natural_height() };
+        if height.is_finite() && height > 0.0 {
+            return height;
+        }
+    }
+    // UIKit calls on background threads are unsupported. Retain a nonzero
+    // legacy fallback without accessing native UIKit on a worker thread.
+    216.0
+}
 fn fitting_size(env: &mut Environment, this: id, requested: CGSize) -> CGSize {
     let frame: CGRect = msg![env;this frame];
     CGSize {
@@ -48,7 +63,7 @@ fn fitting_size(env: &mut Environment, this: id, requested: CGSize) -> CGSize {
         } else {
             320.0
         },
-        height: 216.0,
+        height: natural_height(),
     }
 }
 fn row_count(env: &mut Environment, this: id, component: u32) -> i32 {
@@ -318,7 +333,7 @@ pub const CLASSES: ClassExports = objc_classes! {
         origin:frame.origin,
         size:CGSize {
             width:if frame.size.width>0.0 {frame.size.width}else{320.0},
-            height:if frame.size.height>0.0 {frame.size.height}else{216.0},
+            height:if frame.size.height>0.0 {frame.size.height}else{natural_height()},
         },
     };
     let this:id=msg_super![env;this initWithFrame:frame];
