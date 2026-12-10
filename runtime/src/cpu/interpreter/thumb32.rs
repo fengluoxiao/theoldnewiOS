@@ -1200,6 +1200,9 @@ impl InterpreterCpu {
 
     /// Multiply (MUL/MLA/MLS) and long multiply (SMULL/UMULL/SMLAL/UMLAL).
     fn t32_multiply(&mut self, insn: u32, pc: u32) -> Option<CpuState> {
+        if let Some(state) = self.signed_half_multiply(insn, pc, true) {
+            return Some(state);
+        }
         let op1 = (insn >> 20) & 0b111; // insn[22:20]
         let rn = ((insn >> 16) & 0xf) as usize;
         let ra = ((insn >> 12) & 0xf) as usize; // also RdLo for long
@@ -1232,31 +1235,7 @@ impl InterpreterCpu {
                         _ => return None,
                     }
                 }
-                0b001 => {
-                    // SMLA<x><y> / SMUL<x><y>: 16×16 → 32. op2 = 00:N:M.
-                    if op2 & 0b1100 != 0 {
-                        return None;
-                    }
-                    let prod = half(n, op2 & 0b10 != 0).wrapping_mul(half(m, op2 & 0b01 != 0));
-                    if ra == 15 {
-                        prod as u32 // SMUL<x><y>
-                    } else {
-                        (self.get_reg(ra) as i32).wrapping_add(prod) as u32 // SMLA<x><y>
-                    }
-                }
-                0b011 => {
-                    // SMLAW<y> / SMULW<y>: 32×16 → top 32. op2 = 000:M.
-                    if op2 & 0b1110 != 0 {
-                        return None;
-                    }
-                    let prod = (n as i32 as i64).wrapping_mul(half(m, op2 & 1 != 0) as i64);
-                    let top = (prod >> 16) as i32;
-                    if ra == 15 {
-                        top as u32 // SMULW<y>
-                    } else {
-                        (self.get_reg(ra) as i32).wrapping_add(top) as u32 // SMLAW<y>
-                    }
-                }
+                0b001 | 0b011 => return None, // handled by signed_half_multiply
                 0b010 | 0b100 => {
                     // SMUAD/SMLAD (op1=010) and SMUSD/SMLSD (op1=100). op2=000:X
                     // (X swaps Rm halves). dual 16×16.

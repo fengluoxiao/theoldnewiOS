@@ -98,6 +98,9 @@ impl super::InterpreterCpu {
         if let Some(state) = self.scalar_saturate(insn, pc, false) {
             return Some(state);
         }
+        if let Some(state) = self.signed_half_multiply(insn, pc, false) {
+            return Some(state);
+        }
 
         // ----- SVC (host-call) fallback: svc #imm (0xefxxxxxx after cond strip) -----
         if (insn & 0x0f00_0000) == 0x0f00_0000 {

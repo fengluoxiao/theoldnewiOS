@@ -75,20 +75,28 @@ def apply(root, replace_once):
     // The application and its loaded guest libraries own real exports too.
     // Preserve the Mach-O Thumb bit for code and return raw storage for data.
     // This exposes code already shipped in the IPA; it emits no new code.
+    let caller = env.cpu.regs()[14] & !1;
     if is_global_scope_handle(handle) {
-        let count = if handle == RTLD_MAIN_ONLY { 1 } else { env.bins.len() };
-        if let Some(address) = env.bins.iter().take(count)
-            .find_map(|binary| binary.dynamic_exports.get(&symbol_formatted).copied()) {
-            trace_dynamic_lookup(env, "guest", &symbol_formatted, address);
+        let Some(scope) = guest_dynamic_scope(env, handle, caller) else {
+            trace_dynamic_lookup(env, "unknown-caller", &symbol_formatted, 0, handle, caller);
+            return Ptr::null();
+        };
+        if let Some(address) = scope.into_iter()
+            .find_map(|index| env.bins[index].dynamic_exports.get(&symbol_formatted).copied()) {
+            trace_dynamic_lookup(env, "guest", &symbol_formatted, address, handle, caller);
             return Ptr::from_bits(address);
         }
         if handle == RTLD_MAIN_ONLY {
-            trace_dynamic_lookup(env, "missing-main", &symbol_formatted, 0);
+            trace_dynamic_lookup(env, "missing-main", &symbol_formatted, 0, handle, caller);
             return Ptr::null();
         }
     }''')
+    replace_once(path, '        Ok(addr) => Ptr::from_bits(addr.addr_with_thumb_bit()),', '''        Ok(addr) => {
+            trace_dynamic_lookup(env, "host", &symbol_formatted, addr.addr_with_thumb_bit(), handle, caller);
+            Ptr::from_bits(addr.addr_with_thumb_bit())
+        },''')
     replace_once(path, '''            log_dbg!(
-                "dlsym({}): no host-side implementation, returning NULL",''', '''            trace_dynamic_lookup(env, "missing", &symbol_formatted, 0);
+                "dlsym({}): no host-side implementation, returning NULL",''', '''            trace_dynamic_lookup(env, "missing", &symbol_formatted, 0, handle, caller);
             log_dbg!(
                 "dlsym({}): no host-side implementation, returning NULL",''')
     source = path.read_text(encoding='utf-8')
@@ -98,10 +106,33 @@ def apply(root, replace_once):
             // all been searched. Do not fabricate optional entry points.
 ''' + source[end:]
     source += '''
-fn trace_dynamic_lookup(env: &mut Environment, kind: &str, symbol: &str, address: u32) {
+// Darwin NEXT searches the caller's dependencies, excluding the caller;
+// SELF includes it. Neither is a flat DEFAULT lookup. The HLE system libraries
+// retain their existing shared export namespace; guest scopes follow actual
+// dependency identities, never symbol names or application-specific PCs.
+fn guest_dynamic_scope(env: &Environment, handle: MutVoidPtr, caller: u32) -> Option<Vec<usize>> {
+    if handle == RTLD_MAIN_ONLY { return Some((0..env.bins.len().min(1)).collect()); }
+    if handle != RTLD_NEXT && handle != RTLD_SELF { return Some((0..env.bins.len()).collect()); }
+    let origin = env.bins.iter().position(|image| image.sections.iter().any(|section|
+        caller >= section.addr && caller - section.addr < section.size))?;
+    let mut seen = std::collections::HashSet::from([origin]);
+    let mut queue = std::collections::VecDeque::from([origin]);
+    let mut scope = if handle == RTLD_SELF {vec![origin]} else {Vec::new()};
+    while let Some(index) = queue.pop_front() {
+        for dependency in &env.bins[index].dynamic_libraries {
+            if let Some(next) = env.bins.iter().position(|image|
+                image.name == *dependency || image.name == dependency.rsplit('/').next().unwrap_or(dependency)) {
+                if seen.insert(next) { scope.push(next); queue.push_back(next); }
+            }
+        }
+    }
+    Some(scope)
+}
+
+fn trace_dynamic_lookup(env: &mut Environment, kind: &str, symbol: &str, address: u32, handle: MutVoidPtr, caller: u32) {
     let seen = &mut env.dyld.dynamic_lookup_trace;
-    if seen.len() < 128 && seen.insert(format!("{kind}:{symbol}")) {
-        log!("[DYNAMIC-SYMBOL] {} {} -> {:#010x}", kind, symbol, address);
+    if seen.len() < 128 && seen.insert(format!("{kind}:{symbol}:{handle:?}")) {
+        log!("[DYNAMIC-SYMBOL] {} {} -> {:#010x} handle={:?} caller={:#010x}", kind, symbol, address, handle, caller);
     }
 }
 '''

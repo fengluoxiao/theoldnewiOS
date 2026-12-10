@@ -31,7 +31,7 @@ fn unpack(bits: u32, flags: &mut u32) -> u32 {
 
 // No native float-to-float cast controls the rounding: extract the f64
 // significand and perform round-to-nearest-even in integer arithmetic.
-fn round(value: f64, lost: bool, flags: &mut u32) -> u32 {
+pub(super) fn round(value: f64, lost: bool, flags: &mut u32) -> u32 {
     let bits = value.to_bits();
     let sign = ((bits >> 32) as u32) & SIGN;
     if value == 0.0 {

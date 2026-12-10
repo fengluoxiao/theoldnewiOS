@@ -634,6 +634,9 @@ impl InterpreterCpu {
         let rn = (((insn >> 7) & 1) << 4 | (insn >> 16) & 0xf) as usize; // (N:Vn)
         let rm = (((insn >> 5) & 1) << 4 | insn & 0xf) as usize; // (M:Vm)
 
+        if let Some(state) = self.neon_fixed(insn, pc, u) {
+            return Some(state);
+        }
         if let Some(state) = self.neon_float(insn, pc, u) {
             return Some(state);
         }
