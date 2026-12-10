@@ -53,6 +53,7 @@ pub(crate) fn ci_verify_script(env: &mut Environment) {
         if(Device.capacity('not-a-capacity')!==undefined)throw new Error('invented device capacity');
         var capacity=Device.capacity('totalDataCapacity');
         if(capacity!==undefined&&!(typeof capacity==='number'&&capacity>0))throw new Error('invalid native filesystem capacity');
+        itms.recordEvent('ci-contract',{name:'native-document-contract'});itms.flushUnreportedEvents();
     "#, "oldnewios://native-cookie-and-capacity-contract", false).unwrap();
     script
         .evaluate(

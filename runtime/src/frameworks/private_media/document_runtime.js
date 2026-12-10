@@ -242,6 +242,8 @@
         g.localStorage = storage(true); g.sessionStorage = storage(false);
         g.itms = {
             log: function () { console.log.apply(console, arguments); },
+            recordEvent: function (channel, event) { ONNative.recordEvent(channel, event); },
+            flushUnreportedEvents: function () { ONNative.flushEvents(); },
             getBag: function () { return ONNative.getBag() || config.bag || null; },
             networkConnectionType: config.networkConnectionType || '',
             accountInfo: config.accountInfo || {},

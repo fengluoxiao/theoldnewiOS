@@ -23,10 +23,12 @@
 @property(nonatomic) uint64_t documentRevision;
 @property(nonatomic) BOOL hasDocumentRevision;
 @property(nonatomic) NSMutableArray<NSHTTPCookie *> *cookies;
+@property(nonatomic) NSMutableArray<NSData *> *metrics;
 @end
 @implementation ONApplicationScript
 @end
 #include "script_cookies.h"
+#include "script_metrics.h"
 extern void *oldnewios_media_query_copy(int32_t,int32_t,const uint8_t *,uint32_t,uint32_t *);
 extern void *oldnewios_media_player_copy(int32_t,uint32_t *);
 extern void oldnewios_media_bytes_free(void *);
@@ -49,12 +51,14 @@ static id plistValue(id value){
 // compilation. Only native values cross this internal host boundary.
 void *oldnewios_script_context_create(void) {
     @autoreleasepool {
-        ONApplicationScript *state=[ONApplicationScript new];state.js=[JSContext new];state.timers=[NSMutableDictionary new];state.requests=[NSMutableDictionary new];state.eligibility=@{@"isFinal":@NO};state.cookies=[NSMutableArray new];
+        ONApplicationScript *state=[ONApplicationScript new];state.js=[JSContext new];state.timers=[NSMutableDictionary new];state.requests=[NSMutableDictionary new];state.eligibility=@{@"isFinal":@NO};state.cookies=[NSMutableArray new];state.metrics=[NSMutableArray new];
         NSURLSessionConfiguration *sessionConfig=NSURLSessionConfiguration.ephemeralSessionConfiguration;sessionConfig.HTTPCookieStorage=nil;sessionConfig.URLCredentialStorage=nil;state.session=[NSURLSession sessionWithConfiguration:sessionConfig];
         JSContext *context=state.js;__weak ONApplicationScript *weakState=state;
         void(^log)(void)=^{NSMutableArray *parts=[NSMutableArray new];for(JSValue *v in JSContext.currentArguments)[parts addObject:v.toString?:@""];NSLog(@"[SCRIPT] %@",[parts componentsJoinedByString:@" "]);};
         context[@"console"]=@{@"log":log,@"info":log,@"error":log,@"warn":log,@"debug":log};
         NSMutableDictionary *native=[NSMutableDictionary new];
+        native[@"recordEvent"]=^(JSValue *channel,JSValue *event){ONApplicationScript *s=weakState;if(s&&!s.closed)recordScriptMetric(s,channel,event);};
+        native[@"flushEvents"]=^{ONApplicationScript *s=weakState;if(s)flushScriptMetrics(s);};
         native[@"cookieGet"]=^NSString *{ONApplicationScript *s=weakState;return s?scriptCookieString(s,nil):@"";};
         native[@"cookieSet"]=^(JSValue *value){ONApplicationScript *s=weakState;if(s&&!s.closed)setScriptCookie(s,value);};
         native[@"schedule"]=^NSNumber *(JSValue *callback,double milliseconds,BOOL repeats,JSValue *arguments){
@@ -158,6 +162,7 @@ void oldnewios_script_context_destroy(void *handle) {
         // main run loop, just like asynchronous native framework callbacks.
         ONApplicationScript *s=CFBridgingRelease(handle);s.closed=YES;
         dispatch_async(dispatch_get_main_queue(), ^{
+            flushScriptMetrics(s);
             for(id key in s.timers)dispatch_source_cancel(s.timers[key]);
             [s.timers removeAllObjects];[s.session invalidateAndCancel];
             [s.requests removeAllObjects];s.js=nil;
