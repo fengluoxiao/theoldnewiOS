@@ -22,6 +22,8 @@ struct GameLaunchProfile: Codable, Equatable {
     var frameLimit: FrameLimit = .automatic
     var textureFilterFix = false
     var preferGLES2 = false
+    var resourcePackID: String?
+    var resourcePackName: String?
 
     var runtimeOptions: [String] {
         var options: [String] = []
@@ -65,7 +67,8 @@ struct GameLaunchProfile: Codable, Equatable {
         let values: [String: String?] = [
             "OLDNEWIOS_LAUNCH_OPTIONS": runtimeOptions.isEmpty ? nil : runtimeOptions.joined(separator: " "),
             "OLDNEWIOS_GAME_CENTER_MODE": gameCenter == .localPlayer ? "local" : nil,
-            "OLDNEWIOS_PRESENT_RESOLUTION": nativeResolution.map { $0 ? "native" : "standard" }
+            "OLDNEWIOS_PRESENT_RESOLUTION": nativeResolution.map { $0 ? "native" : "standard" },
+            "OLDNEWIOS_RESOURCE_ROOT": resourcePackID.flatMap { ResourcePackStore.url(for: $0)?.path }
         ]
         let previous = values.keys.map { key in (key, getenv(key).map { String(cString: $0) }) }
         for (key, value) in values {
@@ -77,6 +80,25 @@ struct GameLaunchProfile: Codable, Equatable {
             }
         }
         return body()
+    }
+}
+
+enum ResourcePackStore {
+    static func remove(_ id: String?) {
+        guard let id, let path = url(for: id) else { return }
+        try? FileManager.default.removeItem(at: path)
+    }
+    static func url(for id: String) -> URL? {
+        guard UUID(uuidString: id) != nil,
+              let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return nil }
+        return base.appendingPathComponent("OldNewiOSResources", isDirectory: true).appendingPathComponent(id, isDirectory: true)
+    }
+
+    static func newDestination() throws -> (String, URL) {
+        let id = UUID().uuidString
+        guard let destination = url(for: id) else { throw NSError(domain: "ResourcePack", code: 1, userInfo: [NSLocalizedDescriptionKey: "无法创建资源目录"]) }
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (id, destination)
     }
 }
 

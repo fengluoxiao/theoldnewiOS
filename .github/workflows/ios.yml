@@ -213,6 +213,8 @@ jobs:
         run: cargo +stable test --manifest-path tests/cpu-harness/Cargo.toml --locked
       - name: Test guest filesystem glob semantics
         run: cargo +stable test --manifest-path tests/glob-harness/Cargo.toml --locked
+      - name: Test resource ZIP and folder import boundaries
+        run: cargo +stable test --manifest-path tests/resource-pack-harness/Cargo.toml --locked
       - name: Test guest inline and pthread thread-specific storage
         run: cargo +stable test --manifest-path tests/thread-storage-harness/Cargo.toml --locked
       - name: Test separate guest coroutine recursion limits

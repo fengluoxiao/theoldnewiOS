@@ -940,6 +940,23 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'resource_pack_probe.rs').exists():
+        path=RUNTIME/'src/fs/resource_pack.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'resource_pack_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::fs::resource_pack::ci_verify(env);'),encoding='utf-8')
+    if (ROOT/'application_script_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/private_media/application_controller.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'application_script_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/private_media.rs'
+        text=path.read_text(encoding='utf-8').replace('application_controller::STORE_CLASSES],','application_controller::STORE_CLASSES, application_controller::PROBE_CLASSES],')
+        path.write_text(text+'\npub(crate) fn ci_verify_script(env:&mut crate::Environment){application_controller::ci_verify_script(env);}\n',encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::frameworks::private_media::ci_verify_script(env);'),encoding='utf-8')
     if (ROOT/'camera_application_probe.rs').exists():
         path=RUNTIME/'src/frameworks/camera_ui.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_application_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1154,6 +1171,10 @@ def synthetic_selftest(suite):
     module,variable,markers=settings[suite]
     if suite=='filesystem' and (ROOT/'math_leaf_probe.rs').exists():
         markers.append('[CI-MATH-LEAF-TEST]')
+    if suite=='filesystem' and (ROOT/'resource_pack_probe.rs').exists():
+        markers.append('[CI-RESOURCE-PACK-TEST]')
+    if suite=='filesystem' and (ROOT/'application_script_probe.rs').exists():
+        markers.append('[CI-APPLICATION-SCRIPT-TEST]')
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
         markers.append('[CI-CAMERA-DEVICES-TEST]')
         markers.append('[CI-CAMERA-PERMISSION-DELIVERY]')

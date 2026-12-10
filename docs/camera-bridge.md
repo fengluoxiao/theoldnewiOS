@@ -48,6 +48,14 @@ permission prompts and switching require physical iOS27 camera verification.
 The native iOS27 probe uses a clearly marked generated native image for data,
 orientation, crop, delegate and lifetime checks; it is not a hardware photo.
 
+The user's target is the original iOS9 CameraUI interface. The modern picker
+adapter described above does NOT meet that target and must not be reported as
+the original Camera application working. It remains reusable for applications
+that explicitly request UIImagePickerController. Original CameraUI code,
+layouts/assets and its underlying AVCaptureSession/preview APIs need a separate
+implementation and original-app validation; a redesigned native camera screen
+does not substitute for it.
+
 Original Camera.app was extracted unchanged from the same verified Apple 13F69
 reference as Music and packaged locally for later app regression. Its private
 CameraUI framework remains a separate compatibility requirement. Neither the

@@ -1211,6 +1211,9 @@ private struct PerGameSettingsView: View {
     let displayName: String
     @Environment(\.dismiss) private var dismiss
     @State private var profile: GameLaunchProfile
+    @State private var showingResources = false
+    @State private var importingResources = false
+    @State private var resourceMessage: String?
 
     init(filename: String, displayName: String) {
         self.filename = filename
@@ -1223,6 +1226,45 @@ private struct PerGameSettingsView: View {
             Text("跟随全局").tag(Bool?.none)
             Text("开启").tag(Bool?.some(true))
             Text("关闭").tag(Bool?.some(false))
+        }
+    }
+
+    private func importResources(_ result: Result<[URL], Error>) {
+        guard case let .success(urls) = result, let source = urls.first else {
+            if case let .failure(error) = result { resourceMessage = error.localizedDescription }
+            return
+        }
+        importingResources = true
+        // Resolve the dylib on the UI thread; copying/decompression stays off it.
+        do {
+            let core = try EmulatorCore.load(.interpreter)
+            let (id, destination) = try ResourcePackStore.newDestination()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let access = source.startAccessingSecurityScopedResource()
+                defer { if access { source.stopAccessingSecurityScopedResource() } }
+                var coordinationError: NSError?
+                var outcome: Result<Int, Error> = .failure(NSError(domain: "ResourcePack", code: 3, userInfo: [NSLocalizedDescriptionKey: "无法读取所选资源"]))
+                NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
+                    outcome = Result { try core.importResources(from: readable, to: destination) }
+                }
+                if let coordinationError { outcome = .failure(coordinationError) }
+                DispatchQueue.main.async {
+                    importingResources = false
+                    switch outcome {
+                    case let .success(count):
+                        let oldID = profile.resourcePackID
+                        profile.resourcePackID = id
+                        profile.resourcePackName = source.lastPathComponent
+                        GameProfileStore().save(profile, for: filename)
+                        ResourcePackStore.remove(oldID)
+                        resourceMessage = "已导入\(count)项资源，下次启动时加载。"
+                    case let .failure(error): resourceMessage = error.localizedDescription
+                    }
+                }
+            }
+        } catch {
+            importingResources = false
+            resourceMessage = error.localizedDescription
         }
     }
 
@@ -1298,14 +1340,34 @@ private struct PerGameSettingsView: View {
                     Text("手机传感器由兼容层接入，摇杆选项只控制手柄模拟。语言取决于游戏自身提供的资源。")
                 }
                 Section {
+                    if let name = profile.resourcePackName { Text(name).font(.subheadline) }
+                    Button(importingResources ? "正在导入…" : "导入资源 ZIP 或文件夹") { showingResources = true }
+                        .disabled(importingResources)
+                    if profile.resourcePackID != nil {
+                        Button("移除这个应用的资源包", role: .destructive) {
+                            let oldID = profile.resourcePackID
+                            profile.resourcePackID = nil
+                            profile.resourcePackName = nil
+                            GameProfileStore().save(profile, for: filename)
+                            ResourcePackStore.remove(oldID)
+                        }
+                    }
+                    if let resourceMessage { Text(resourceMessage).font(.caption).foregroundStyle(.secondary) }
+                } header: { Text("资源包") } footer: {
+                    Text("选择根目录含 Library 或 System/Library 的资源包。导入后按原目录加载；应用所需的框架能力也必须由兼容层支持。")
+                }
+                Section {
                     Button("恢复这个游戏的默认设置", role: .destructive) {
+                        let oldID = profile.resourcePackID
                         profile = GameLaunchProfile()
                         GameProfileStore().remove(filename)
+                        ResourcePackStore.remove(oldID)
                     }
                 } footer: {
                     Text("设置自动保存，下次启动这个游戏时生效。恢复设置不会删除游戏存档。")
                 }
             }
+            .disabled(importingResources)
             .navigationTitle("游戏设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1314,12 +1376,15 @@ private struct PerGameSettingsView: View {
                         GameProfileStore().save(profile, for: filename)
                         dismiss()
                     }
+                    .disabled(importingResources)
                 }
             }
         }
         .touchHLEOnChange(of: profile) { value in
             GameProfileStore().save(value, for: filename)
         }
+        .fileImporter(isPresented: $showingResources, allowedContentTypes: [.zip, .folder], allowsMultipleSelection: false, onCompletion: importResources)
+        .interactiveDismissDisabled(importingResources)
     }
 }
 

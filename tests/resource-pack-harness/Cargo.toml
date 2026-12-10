@@ -1,0 +1,8 @@
+[package]
+name = "oldnewios-resource-pack-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+zip = { version = "0.6.4", default-features = false, features = ["deflate"] }

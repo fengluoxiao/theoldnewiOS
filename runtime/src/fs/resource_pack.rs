@@ -1,0 +1,218 @@
+/* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
+//! Imported data-only trees, shared by every application. Never load native code.
+use super::{FileLocation, FsNode};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+
+const MAX_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_FILES: usize = 100_000;
+
+fn relative(name: &str) -> Result<PathBuf, String> {
+    if name.is_empty() || name.contains(['\\', ':', '\0']) || name.starts_with('/') {
+        return Err("资源包包含无效路径".into());
+    }
+    let path = Path::new(name);
+    if path.components().count() > 64
+        || path
+            .components()
+            .any(|p| !matches!(p, Component::Normal(_)))
+    {
+        return Err("资源包路径不能包含上级目录".into());
+    }
+    Ok(path.to_owned())
+}
+
+fn copy_file(mut input: impl Read, destination: &Path, remaining: &mut u64) -> Result<(), String> {
+    if let Some(parent) = destination.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(destination)
+        .map_err(|e| e.to_string())?;
+    let size = io::copy(&mut input.by_ref().take(*remaining + 1), &mut output)
+        .map_err(|e| e.to_string())?;
+    *remaining = remaining
+        .checked_sub(size)
+        .ok_or("资源包解压后超过512 MB")?;
+    output.flush().map_err(|e| e.to_string())
+}
+
+fn copy_directory(
+    source: &Path,
+    destination: &Path,
+    remaining: &mut u64,
+    count: &mut usize,
+    depth: usize,
+) -> Result<(), String> {
+    if depth > 64 {
+        return Err("资源包目录层级过深".into());
+    }
+    for entry in fs::read_dir(source).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "资源包文件名不是UTF-8")?;
+        let name = relative(&name)?;
+        *count += 1;
+        if *count > MAX_FILES {
+            return Err("资源包文件数量过多".into());
+        }
+        let target = destination.join(name);
+        if kind.is_dir() {
+            fs::create_dir(&target).map_err(|e| e.to_string())?;
+            copy_directory(&entry.path(), &target, remaining, count, depth + 1)?;
+        } else if kind.is_file() {
+            copy_file(
+                fs::File::open(entry.path()).map_err(|e| e.to_string())?,
+                &target,
+                remaining,
+            )?;
+        } else {
+            return Err("资源包不支持符号链接或特殊文件".into());
+        }
+    }
+    Ok(())
+}
+
+/// The destination must not exist. Failed imports remove only this new tree.
+pub fn import_pack(source: &Path, destination: &Path) -> Result<usize, String> {
+    fs::create_dir(destination).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let mut remaining = MAX_BYTES;
+        let mut count = 0;
+        let kind = fs::symlink_metadata(source)
+            .map_err(|e| e.to_string())?
+            .file_type();
+        if kind.is_dir() {
+            copy_directory(source, destination, &mut remaining, &mut count, 0)?;
+        } else if kind.is_file() {
+            let input = fs::File::open(source).map_err(|e| e.to_string())?;
+            let mut archive = zip::ZipArchive::new(input).map_err(|e| e.to_string())?;
+            if archive.len() > MAX_FILES {
+                return Err("资源包文件数量过多".into());
+            }
+            for i in 0..archive.len() {
+                let mut file = archive.by_index(i).map_err(|e| e.to_string())?;
+                if file.name().starts_with("__MACOSX/") {
+                    continue;
+                }
+                let path = relative(file.name().trim_end_matches('/'))?;
+                let mode = file.unix_mode().unwrap_or(0) & 0o170000;
+                if mode != 0 && mode != 0o100000 && mode != 0o040000 {
+                    return Err("资源包不支持符号链接或特殊文件".into());
+                }
+                let target = destination.join(path);
+                if file.is_dir() {
+                    fs::create_dir_all(target).map_err(|e| e.to_string())?;
+                } else {
+                    if file.size() > remaining {
+                        return Err("资源包解压后超过512 MB".into());
+                    }
+                    copy_file(&mut file, &target, &mut remaining)?;
+                    count += 1;
+                }
+            }
+        } else {
+            return Err("请选择ZIP压缩包或文件夹".into());
+        }
+        // Keep the original guest absolute-path layout. No application-name rules.
+        let node = tree(destination, 0)?;
+        let FsNode::Directory { children, .. } = &node else {
+            unreachable!()
+        };
+        if children.is_empty()
+            || children
+                .keys()
+                .any(|name| !matches!(name.as_str(), "Library" | "System" | ".DS_Store"))
+        {
+            return Err(
+                "资源包根目录应包含Library或System/Library，请选择包含这些目录的文件夹".into(),
+            );
+        }
+        if let Some(FsNode::Directory { children, .. }) = children.get("System") {
+            if children.keys().any(|name| name != "Library") {
+                return Err("System目录只支持Library资源".into());
+            }
+        }
+        if ["Library", "System"]
+            .iter()
+            .any(|name| matches!(children.get(*name), Some(FsNode::File { .. })))
+        {
+            return Err("Library和System必须为目录".into());
+        }
+        if !matches!(children.get("Library"), Some(FsNode::Directory { .. }))
+            && !matches!(children.get("System"), Some(FsNode::Directory { children, .. }) if matches!(children.get("Library"), Some(FsNode::Directory { .. })))
+        {
+            return Err("未找到Library或System/Library资源目录".into());
+        }
+        Ok(count)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_dir_all(destination);
+    }
+    result
+}
+
+fn tree(source: &Path, depth: usize) -> Result<FsNode, String> {
+    if depth > 64 {
+        return Err("resource tree too deep".into());
+    }
+    let kind = fs::symlink_metadata(source)
+        .map_err(|e| e.to_string())?
+        .file_type();
+    if kind.is_file() {
+        return Ok(FsNode::File {
+            location: FileLocation::Path(source.to_owned()),
+            writeable: false,
+        });
+    }
+    if !kind.is_dir() {
+        return Err("resource tree contains a symbolic link or special file".into());
+    }
+    let mut children = std::collections::HashMap::new();
+    for entry in fs::read_dir(source).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "non-UTF8 resource name")?;
+        children.insert(name, tree(&entry.path(), depth + 1)?);
+    }
+    Ok(FsNode::Directory {
+        children,
+        writeable: None,
+    })
+}
+
+/// Add read-only paths without replacing a sandbox, existing runtime file or library.
+pub(super) fn mount(root: &mut FsNode, source: &Path) -> Result<(), String> {
+    let FsNode::Directory { mut children, .. } = tree(source, 0)? else {
+        return Err("resource root is not a directory".into());
+    };
+    let FsNode::Directory {
+        children: target, ..
+    } = root
+    else {
+        unreachable!()
+    };
+    if ["Library", "System"]
+        .iter()
+        .any(|name| children.contains_key(*name) && target.contains_key(*name))
+    {
+        return Err("resource mount conflicts with an existing runtime directory".into());
+    }
+    for name in ["Library", "System"] {
+        if let Some(node) = children.remove(name) {
+            if target.contains_key(name) {
+                return Err(format!("resource mount conflicts with /{name}"));
+            }
+            target.insert(name.to_owned(), node);
+        }
+    }
+    Ok(())
+}

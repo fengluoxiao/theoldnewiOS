@@ -126,6 +126,8 @@ def prepare():
     patch_shared_archive(destination, replace_once)
     from patch_bundle_resources import apply as patch_bundle_resources
     patch_bundle_resources(destination, replace_once)
+    from patch_resource_packs import apply as patch_resource_packs
+    patch_resource_packs(destination, replace_once)
     from patch_ui_images import apply as patch_ui_images
     patch_ui_images(destination, replace_once)
     from patch_buttons import apply as patch_buttons
@@ -190,6 +192,8 @@ def prepare():
     patch_animation_scope(destination, replace_once)
     from patch_camera_application import apply as patch_camera_application
     patch_camera_application(destination, replace_once)
+    from patch_music_application import apply as patch_music_application
+    patch_music_application(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
     patch_mach_exceptions(destination, replace_once)
     from patch_glkit import apply as patch_glkit

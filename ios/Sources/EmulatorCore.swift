@@ -37,6 +37,7 @@ final class EmulatorCore {
     typealias RequestExit = @convention(c) () -> Void
     typealias CurrentFPS = @convention(c) () -> Float
     typealias PresentedFrames = @convention(c) () -> UInt32
+    typealias ImportResourcePack = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafeMutablePointer<CChar>?, Int) -> Int32
 
     let kind: CoreKind
     let runGame: RunGame
@@ -51,6 +52,17 @@ final class EmulatorCore {
     let requestExit: RequestExit
     let currentFPS: CurrentFPS
     let presentedFrames: PresentedFrames
+    private let importResourcePack: ImportResourcePack
+
+    func importResources(from source: URL, to destination: URL) throws -> Int {
+        var error = [CChar](repeating: 0, count: 2048)
+        let capacity = error.count
+        let count = source.path.withCString { sourcePath in
+            destination.path.withCString { target in importResourcePack(sourcePath, target, &error, capacity) }
+        }
+        guard count >= 0 else { throw NSError(domain: "ResourcePack", code: 2, userInfo: [NSLocalizedDescriptionKey: String(cString: error)]) }
+        return Int(count)
+    }
 
     /// Cores are never unloaded: a core that has run a game leaves SDL and its
     /// audio and CPU state behind it, and there is nothing to gain from
@@ -112,6 +124,7 @@ final class EmulatorCore {
         requestExit = try symbol("touchhle_ios_request_exit")
         currentFPS = try symbol("touchhle_ios_current_fps")
         presentedFrames = try symbol("touchhle_ios_presented_frames")
+        importResourcePack = try symbol("oldnewios_import_resource_pack")
     }
 }
 
