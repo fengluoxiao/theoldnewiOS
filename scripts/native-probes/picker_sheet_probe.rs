@@ -67,8 +67,8 @@ pub(crate) fn run(env: &mut Environment) {
     let picker: id = msg_class![env;UIPickerView alloc];
     let picker: id = msg![env;picker initWithFrame:frame];
     let actual: CGRect = msg![env;picker frame];
-    assert_eq!(actual.size.width, 320.0);
-    assert_eq!(actual.size.height, 216.0);
+    assert_eq!({ actual.size.width }, 320.0);
+    assert_eq!({ actual.size.height }, 216.0);
     () = msg![env;picker setDelegate:delegate];
     () = msg![env;picker setDataSource:delegate];
     let count: u32 = msg![env;picker numberOfComponents];
@@ -80,8 +80,8 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(row, 9);
     assert_eq!(SELECT.load(SeqCst), 0);
     let size: CGSize = msg![env;picker rowSizeForComponent:0u32];
-    assert_eq!(size.width, 160.0);
-    assert_eq!(size.height, 32.0);
+    assert_eq!({ size.width }, 160.0);
+    assert_eq!({ size.height }, 32.0);
     () = msg![env;window addSubview:picker];
     () = msg![env;picker layoutIfNeeded];
     let label: id = msg![env;picker viewForRow:9i32 forComponent:0u32];

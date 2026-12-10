@@ -85,7 +85,7 @@ fn present(env: &mut Environment, this: id, view: id) {
     let text = if title == nil {
         String::new()
     } else {
-        ns_string::to_rust_string(env, title)
+        ns_string::to_rust_string(env, title).into_owned()
     };
     let title_height = if text.is_empty() {
         0.0
