@@ -193,7 +193,8 @@ fn verify_binding(env: &mut Environment) {
             (0x80, 0xe3a0004d),
             (0x84, 0xe12fff1e),
         ] {
-            env.mem.write(MutPtr::<u32>::from_bits(address + offset), word);
+            env.mem
+                .write(MutPtr::<u32>::from_bits(address + offset), word);
         }
     };
     write_stub(env);

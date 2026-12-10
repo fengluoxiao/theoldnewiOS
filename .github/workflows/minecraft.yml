@@ -1,4 +1,4 @@
-name: Observe original Minecraft PE versions on the unchanged iOS27 host
+name: Observe original applications on the unchanged iOS27 host
 on:
   workflow_dispatch:
     inputs:
@@ -7,15 +7,15 @@ on:
         required: true
         type: string
       cases:
-        description: SHA-pinned original Minecraft fixtures to observe
+        description: SHA-pinned original fixtures to observe
         required: false
         type: string
         default: '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]'
       observation_seconds:
-        description: Bounded observation per original, including terrain generation
+        description: Optional bounded duration override; blank uses each original's observation
         required: false
         type: string
-        default: '180'
+        default: ''
       simulators:
         description: Use one healthy simulator for service-timeout retries, or two for concurrent cases
         type: choice
@@ -33,13 +33,14 @@ defaults:
 jobs:
   minecraft-versions:
     runs-on: xcode-27
-    timeout-minutes: 50
+    timeout-minutes: 75
     env:
       OLDNEWIOS_PROBE_CASES: ${{ inputs.cases || '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]' }}
+      OLDNEWIOS_CUSTOM_CASES: ${{ inputs.cases || '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]' }}
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
       OLDNEWIOS_NATIVE_LANES: ${{ inputs.simulators || '2' }}
       OLDNEWIOS_EXTERNAL_SAMPLE: ${{ inputs.profile_runtime && '1' || '0' }}
-      OLDNEWIOS_PROBE_SECONDS: ${{ inputs.observation_seconds || '180' }}
+      OLDNEWIOS_PROBE_SECONDS: ${{ inputs.observation_seconds || '' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,7 +64,24 @@ jobs:
           probe_sdk_root=$(xcrun --sdk iphonesimulator --show-sdk-path)
           xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=27.0 -isysroot "$probe_sdk_root" -fobjc-arc -fblocks -dynamiclib scripts/native-probes/native_alert_driver.m -framework Foundation -framework UIKit -framework AVFoundation -o native-alert-driver.dylib
           codesign --force --sign - native-alert-driver.dylib
-      - name: Observe original versions and attempt ordinary world-menu input
+      - name: Observe the first originals and publish early screenshots
+        id: first
+        continue-on-error: true
+        working-directory: build/native-probes
+        env:
+          OLDNEWIOS_PROBE_SELECTION: compatibility-batch
+          SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
+          SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
+          SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
+        run: python3 -u run_partition.py first
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-replay-first-${{ github.run_number }}-${{ github.run_attempt }}
+          path: build/native-probes/simulator-reports/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Observe remaining originals and attempt ordinary world-menu input
         id: apps
         continue-on-error: true
         working-directory: build/native-probes
@@ -72,7 +90,7 @@ jobs:
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
-        run: python3 -u run_partition.py all
+        run: python3 -u run_partition.py rest
       - name: Retain exact results including failed starts
         if: always()
         run: python3 scripts/native-probes/bootstrap.py aggregate
@@ -86,5 +104,5 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Preserve application observation failures
-        if: always() && steps.apps.outcome == 'failure'
+        if: always() && (steps.first.outcome == 'failure' || steps.apps.outcome == 'failure')
         run: exit 1

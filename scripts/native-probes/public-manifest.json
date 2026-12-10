@@ -424,7 +424,7 @@
     "bundle_id": "com.mojang.minecraftpe",
     "min_ios": "4.3",
     "aspect": 1.5,
-    "observation": 180,
+    "observation": 600,
     "trace_gl_errors": true,
     "trace_gpu_state": true
   },
@@ -436,7 +436,7 @@
     "bundle_id": "com.mojang.minecraftpe",
     "min_ios": "5.0",
     "aspect": 1.5,
-    "observation": 180,
+    "observation": 600,
     "trace_gl_errors": true,
     "trace_gpu_state": true
   },
