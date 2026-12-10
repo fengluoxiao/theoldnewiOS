@@ -1242,7 +1242,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     if record.get('trace_audio_route',False):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if record.get('network_access',False) else '0'
-    if record.get('trace_gpu_state',False):
+    diagnostic_gpu=record.get('trace_gpu_state',False) and os.environ.get('OLDNEWIOS_DIAGNOSTIC_GPU_STATE')=='1'
+    if diagnostic_gpu:
         env['SIMCTL_CHILD_OLDNEWIOS_GPU_STATE_TRACE']='1'
     if record.get('observe_guest_pcs'):
         env['SIMCTL_CHILD_OLDNEWIOS_OBSERVE_PCS']=','.join(record['observe_guest_pcs'])
@@ -1340,6 +1341,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     receipt.update(app=filename,core_commit=core_commit,
                    installation_mode="original-ipa" if record.get("install_original_ipa",False) else "original-payload-directory",
                    diagnostic_gl_errors=trace_gl,
+                   diagnostic_gpu_state=diagnostic_gpu,
                    launch_options=launch_options,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),

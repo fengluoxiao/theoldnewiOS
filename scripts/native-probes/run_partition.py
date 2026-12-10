@@ -18,7 +18,9 @@ if custom:
         raise SystemExit(0)
     env['OLDNEWIOS_PROBE_CASES'] = json.dumps(selected)
 selected = json.loads(env['OLDNEWIOS_PROBE_CASES'])
-parallel = len(selected) > 1
+lanes = int(env.get('OLDNEWIOS_NATIVE_LANES', '2'))
+assert lanes in (1, 2)
+parallel = len(selected) > 1 and lanes == 2
 runner = 'parallel_probe.py' if parallel else 'simulator_probe.py'
 print('Observing', len(selected), 'originals on', 2 if parallel else 1,
       'native iOS27 simulators; concurrent FPS is not an isolated benchmark.', flush=True)
