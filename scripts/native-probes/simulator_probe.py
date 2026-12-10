@@ -853,7 +853,7 @@ pub(crate) fn ci_prepare_integer_import(env: &mut Environment, index: usize) {
         source+='''
 fn ci_mutex_event(env: &Environment, address: u32, action: &'static str, dump: bool) {
     if std::env::var_os("OLDNEWIOS_MUTEX_TRACE").is_none() { return; }
-    type Event = (u32, &'static str, [u32; 8]);
+    type Event = (u32, &'static str, [u32; 8], Vec<(u32,u32)>);
     static HISTORY: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, Vec<Event>>>> = std::sync::OnceLock::new();
     let mut frames = [0; 8]; frames[0] = env.cpu.regs()[14];
     let mut fp = env.cpu.regs()[7];
@@ -867,8 +867,47 @@ fn ci_mutex_event(env: &Environment, address: u32, action: &'static str, dump: b
     if history.len() > 8192 { history.clear(); }
     let events = history.entry(address).or_default();
     if events.len() == 16 { events.remove(0); }
-    events.push((env.current_thread as u32, action, frames));
-    if dump { for event in events.iter() { eprintln!("[CI-MUTEX-HISTORY] address={address:#x} thread={} action={} LR/frames={:x?}", event.0,event.1,event.2); } }
+    events.push((env.current_thread as u32, action, frames, crate::abi::ci_guest_calls(env.current_thread)));
+    if dump { for event in events.iter() { eprintln!("[CI-MUTEX-HISTORY] address={address:#x} thread={} action={} LR/frames={:x?} host_to_guest_calls={:x?}", event.0,event.1,event.2,event.3); } }
+}
+'''
+        path.write_text(source)
+        path=RUNTIME/'src/abi.rs';source=path.read_text()
+        before='                log_dbg!("Begin call to guest function {:?}", self);'
+        assert source.count(before)==1
+        source=source.replace(before,before+'\n                let _ci_call = CiGuestCall::enter(env, *self);')
+        source+='''
+// Diagnostic-only host-to-guest nesting; no guest execution is bypassed.
+type CiCalls = std::collections::HashMap<crate::ThreadId, Vec<(u32,u32)>>;
+fn ci_calls() -> &'static std::sync::Mutex<CiCalls> {
+    static CALLS: std::sync::OnceLock<std::sync::Mutex<CiCalls>> = std::sync::OnceLock::new();
+    CALLS.get_or_init(Default::default)
+}
+pub(crate) fn ci_guest_calls(thread: crate::ThreadId) -> Vec<(u32,u32)> {
+    ci_calls().lock().unwrap().get(&thread).cloned().unwrap_or_default()
+}
+struct CiGuestCall(Option<crate::ThreadId>);
+impl CiGuestCall {
+    fn enter(env: &Environment, function: GuestFunction) -> Self {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if !*ENABLED.get_or_init(|| std::env::var_os("OLDNEWIOS_MUTEX_TRACE").is_some()) {
+            return Self(None);
+        }
+        let mut calls=ci_calls().lock().unwrap();
+        let entries=calls.entry(env.current_thread).or_default();
+        if entries.len()>=128 { return Self(None); }
+        entries.push((function.addr_with_thumb_bit(),env.cpu.regs()[Cpu::PC]));
+        Self(Some(env.current_thread))
+    }
+}
+impl Drop for CiGuestCall {
+    fn drop(&mut self) {
+        if let Some(thread)=self.0 {
+            let mut calls=ci_calls().lock().unwrap();
+            let entries=calls.get_mut(&thread).unwrap();entries.pop();
+            if entries.is_empty() {calls.remove(&thread);}
+        }
+    }
 }
 '''
         path.write_text(source)
@@ -1021,6 +1060,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
         markers.append('[CI-PTHREAD-ATTR-TEST]')
+        markers.append('[CI-FAST-TSD-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_semaphore.rs').exists():
         markers.append('[CI-DISPATCH-SEMAPHORE-TEST]')
     if suite=='filesystem' and (ROOT/'ipa_metadata_probe.rs').exists() and (RUNTIME/'src/fs/bundle.rs').exists() and 'fn cache_metadata(&self)' in (RUNTIME/'src/fs/bundle.rs').read_text(encoding='utf-8'):

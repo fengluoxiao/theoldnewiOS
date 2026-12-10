@@ -65,7 +65,10 @@ pub mod libc {
     }
 }
 #[derive(Default)]
-pub struct Environment {pub mem:mem::Mem,pub current_thread:ThreadId,pub libc_state:libc::State}
+pub struct Environment {pub mem:mem::Mem,pub current_thread:ThreadId,pub libc_state:libc::State,pub cpu:Cpu}
+#[derive(Default)]
+pub struct Cpu;
+impl Cpu {pub fn set_tsd_key_valid(&mut self,_key:u32,_valid:bool) {}}
 #[cfg(test)]
 mod tests {
     use super::{abi::GuestFunction,key::*,mem::*,Environment};

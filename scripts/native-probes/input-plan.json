@@ -1193,5 +1193,55 @@
       ],
       "duration": 0.4
     }
+  ],
+  "BadPiggies1.6.0.ipa": [
+    {
+      "seconds": 75,
+      "kind": "click",
+      "start": [
+        0.38,
+        0.53
+      ]
+    },
+    {
+      "seconds": 105,
+      "kind": "click",
+      "start": [
+        0.33,
+        0.62
+      ]
+    },
+    {
+      "seconds": 135,
+      "kind": "click",
+      "start": [
+        0.56,
+        0.53
+      ]
+    },
+    {
+      "seconds": 165,
+      "kind": "click",
+      "start": [
+        0.52,
+        0.62
+      ]
+    },
+    {
+      "seconds": 195,
+      "kind": "click",
+      "start": [
+        0.735,
+        0.53
+      ]
+    },
+    {
+      "seconds": 225,
+      "kind": "click",
+      "start": [
+        0.69,
+        0.62
+      ]
+    }
   ]
 }

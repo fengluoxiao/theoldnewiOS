@@ -26,4 +26,13 @@ def apply(root, replace_once):
                  '                let state = self\n                    .cpu\n                    .run_or_step(&mut self.mem, self.remaining_ticks.as_mut());',
                  '                let thread_pointer = crate::libc::pthread::key::thread_pointer(self);\n'
                  '                self.cpu.set_thread_pointer(thread_pointer);\n'
+                 '                self.cpu.sync_fast_tsd_symbols(self.dyld.host_function_symbols(),\n'
+                 '                    crate::dyld::Dyld::SVC_LINKED_FUNCTIONS_BASE,\n'
+                 '                    crate::dyld::Dyld::SVC_LAZY_LINK_RET_FLAG);\n'
                  '                let state = self\n                    .cpu\n                    .run_or_step(&mut self.mem, self.remaining_ticks.as_mut());')
+    replace_once(root / 'src/dyld.rs',
+                 '    /// Creates a guest function that will call a host function with the name',
+                 '    pub(crate) fn host_function_symbols(&self) -> impl ExactSizeIterator<Item = &\'static str> {\n'
+                 '        self.linked_host_functions.iter().map(|(symbol, _)| *symbol)\n'
+                 '    }\n\n'
+                 '    /// Creates a guest function that will call a host function with the name')

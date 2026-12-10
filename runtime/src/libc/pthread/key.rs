@@ -59,6 +59,7 @@ pub(crate) fn pthread_key_create(env: &mut Environment, out: MutPtr<pthread_key_
     if idx >= (SLOT_COUNT - FIRST_DYNAMIC_KEY) as usize { return 35; }
     if idx == keys.len() { keys.push(Some(destructor)); } else { keys[idx] = Some(destructor); }
     env.mem.write(out, FIRST_DYNAMIC_KEY + idx as u32);
+    env.cpu.set_tsd_key_valid(FIRST_DYNAMIC_KEY + idx as u32, true);
     0
 }
 
@@ -79,6 +80,7 @@ pub(crate) fn pthread_setspecific(env: &mut Environment, key: pthread_key_t, val
 pub(crate) fn pthread_key_delete(env: &mut Environment, key: pthread_key_t) -> i32 {
     if !valid(env, key) { return 22; }
     env.libc_state.pthread.key.keys[(key - FIRST_DYNAMIC_KEY) as usize] = None;
+    env.cpu.set_tsd_key_valid(key, false);
     let tables: Vec<_> = env.libc_state.pthread.key.tables.values().copied().collect();
     for table in tables { env.mem.write(table + key, MutVoidPtr::null()); }
     0

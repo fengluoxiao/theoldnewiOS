@@ -26,8 +26,8 @@
     "size": 45656115,
     "sha256": "f440251eab8380d35819424b35fcfdc39c7e629a142131d03ea2764d0caa1658",
     "md5": "bd1348abec6f61aa42b6586507b60d50",
-    "aspect": 0.6666666666666666,
-    "observation": 180,
+    "aspect": 1.5,
+    "observation": 240,
     "trace_gl_errors": true,
     "trace_gpu_state": true
   },

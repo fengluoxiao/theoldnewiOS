@@ -14,6 +14,7 @@ use crate::cpu::{CpuError, CpuState};
 use crate::mem::{ConstVoidPtr, Mem, Ptr};
 
 mod arm;
+mod fast_tsd;
 mod neon_integer;
 mod neon_float;
 mod neon_fixed;
@@ -66,6 +67,7 @@ impl CpuContext {
 }
 
 pub struct InterpreterCpu {
+    fast_tsd: fast_tsd::FastTsd,
     regs: [u32; 16],
     /// VFP/NEON register file (s0-s31 / d0-d31 alias), as raw words.
     extregs: [u32; 64],
@@ -90,6 +92,7 @@ pub struct InterpreterCpu {
 impl InterpreterCpu {
     pub fn new(null_page_count: u32) -> Box<Self> {
         Box::new(InterpreterCpu {
+            fast_tsd: Default::default(),
             regs: [0; 16],
             extregs: [0; 64],
             cpsr: CPSR_USER_MODE,
@@ -501,10 +504,14 @@ impl InterpreterCpu {
 
     pub fn run_or_step(&mut self, mem: &mut Mem, ticks: Option<&mut u64>) -> CpuState {
         match ticks {
-            None => self.step_one(mem),
+            None => {
+                let state = self.step_one(mem);
+                if matches!(state, CpuState::Svc(_)) { self.handle_fast_tsd(mem, state) } else { state }
+            },
             Some(budget) if *budget == 0 => CpuState::Normal,
             Some(budget) => loop {
                 let st = self.step_one(mem);
+                let st = if matches!(st, CpuState::Svc(_)) { self.handle_fast_tsd(mem, st) } else { st };
                 *budget = budget.saturating_sub(1);
                 match st {
                     CpuState::Normal if *budget > 0 => continue,
