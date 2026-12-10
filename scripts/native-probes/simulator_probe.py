@@ -40,6 +40,45 @@ def remember_host(launch,folder=REPORTS):
     (folder/'host-process.json').write_text(json.dumps({'pid':int(match.group(1))})+'\n')
 
 
+def capture_native_failure(device, folder):
+    """Retain this launched host's native stack/crash, never another app's report."""
+    record=REPORTS/'host-process.json'
+    if not record.exists():return
+    pid=int(json.loads(record.read_text())['pid'])
+    diagnosis=folder/'native-failure';diagnosis.mkdir(exist_ok=True)
+    try:
+        os.kill(pid,0)
+        result=subprocess.run(['sample',str(pid),'3','10','-file',str(diagnosis/'host-stack.txt')],
+                              capture_output=True,text=True,timeout=15)
+        (diagnosis/'sample-status.txt').write_text(result.stdout+'\n'+result.stderr)
+    except ProcessLookupError:
+        pass
+    except (OSError,subprocess.SubprocessError) as error:
+        (diagnosis/'sample-error.txt').write_text(str(error))
+    locations=[Path.home()/'Library/Logs/DiagnosticReports',
+               Path.home()/'Library/Developer/CoreSimulator/Devices'/device/'data/Library/Logs/CrashReporter']
+    matched=[]
+    for root in locations:
+        if not root.exists():continue
+        for path in root.rglob('*'):
+            if path.suffix not in ('.ips','.crash'):continue
+            try:
+                if path.stat().st_mtime<time.time()-900 or path.stat().st_size>8*1024*1024:continue
+                text=path.read_text(errors='replace')
+                if not re.search(r'"pid"\s*:\s*'+str(pid)+r'\b',text) and not re.search(r'^Process:.*\['+str(pid)+r'\]',text,re.M):continue
+                name=str(len(matched))+'-'+path.name
+                (diagnosis/name).write_text(text);matched.append(name)
+                if len(matched)>=16:break
+            except OSError:continue
+    (diagnosis/'identity.json').write_text(json.dumps(dict(pid=pid,device=device,reports=matched),indent=2)+'\n')
+    try:
+        result=subprocess.run(['xcrun','simctl','spawn',device,'log','show','--last','3m','--style','compact',
+                               '--predicate','processIdentifier == '+str(pid)],capture_output=True,text=True,timeout=25)
+        (diagnosis/'system-log.txt').write_text(result.stdout[-2*1024*1024:]+'\n'+result.stderr)
+    except (OSError,subprocess.SubprocessError) as error:
+        (diagnosis/'system-log-error.txt').write_text(str(error))
+
+
 def fresh_launch(device,env,documents=None):
     # A simulator launch can return an already running application. Force a
     # real relaunch, especially after a synthetic suite parks before guest entry.
@@ -1346,6 +1385,7 @@ def synthetic_selftest(suite):
             'checks':checks,'fresh_launch_identity':fresh,'observation_token':token,'seconds':time.monotonic()-started,
             'game_execution':False,'core_commit':compiled_commit()},indent=2)+'\n')
         if not passed:
+            capture_native_failure(device,folder)
             raise SystemExit('Synthetic '+suite+' API test failed; game success was not tested')
     finally:
         stop_host()
@@ -1601,6 +1641,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         if (RUNTIME/'src/oldnewios_ci_fs.rs').exists():
             expected.append('[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed')
     receipt=native_receipt(log,alive,expected)
+    if not alive or receipt['fatal_diagnostic']:
+        capture_native_failure(device,folder)
     identity=f'[CI-LAUNCH-IDENTITY] token={run_token} app={launch_name} glkit=0 filesystem=0'
     receipt['fresh_launch_identity']=identity in log
     receipt['observation_token']=run_token
