@@ -1128,6 +1128,9 @@ def ensure_fixtures(cases):
 
 
 def run_case(device, filename, aspect, observation, selection, core_commit):
+    if os.environ.get('OLDNEWIOS_PROBE_SECONDS'):
+        observation=int(os.environ['OLDNEWIOS_PROBE_SECONDS'])
+        assert 30<=observation<=1200, 'Observation duration must be bounded'
     stop_host()
     data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
     documents=data/'Documents'
