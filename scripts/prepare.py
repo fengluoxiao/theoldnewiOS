@@ -176,6 +176,8 @@ def prepare():
     patch_microphone(destination, replace_once)
     from patch_audio_route import apply as patch_audio_route
     patch_audio_route(destination, replace_once)
+    from patch_media_services import apply as patch_media_services
+    patch_media_services(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
     patch_mach_exceptions(destination, replace_once)
     from patch_glkit import apply as patch_glkit

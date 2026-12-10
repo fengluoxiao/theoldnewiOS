@@ -940,6 +940,20 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'media_services_probe.rs').exists():
+        shutil.copy2(ROOT/'media_services_probe.rs',RUNTIME/'src/oldnewios_ci_media_services.rs')
+        path=RUNTIME/'src/lib.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\nmod oldnewios_ci_media_services;\n',encoding='utf-8')
+        path=RUNTIME/'native/motion.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'media_services_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/celestial.rs'
+        source=path.read_text(encoding='utf-8').replace('class_exports: &[CLASSES]',
+            'class_exports: &[CLASSES, crate::oldnewios_ci_media_services::CLASSES]')
+        path.write_text(source,encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+        source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+            'pub fn run(env:&mut Environment) {\n    crate::oldnewios_ci_media_services::run(env);')
+        path.write_text(source,encoding='utf-8')
     if (ROOT/'mutex_contract_probe.rs').exists():
         shutil.copy2(ROOT/'mutex_contract_probe.rs',RUNTIME/'src/oldnewios_ci_mutex_contract.rs')
         path=RUNTIME/'src/lib.rs'
@@ -1083,6 +1097,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-PICKER-SHEET-TEST]')
         if (ROOT/'image_context_probe.rs').exists():markers.append('[CI-IMAGE-CONTEXT-TEST]')
         if (ROOT/'mutex_contract_probe.rs').exists():markers.append('[CI-MUTEX-CONTRACT]')
+        if (ROOT/'media_services_probe.rs').exists():markers.append('[CI-MEDIA-SERVICES-TEST]')
     if suite=='glkit' and (ROOT/'input_view_probe.rs').exists():
         markers.append('[CI-INPUT-VIEW-TEST] native iOS27 empty custom inputView suppresses SDL keyboard while ordinary fields keep native IME and guest editing passed')
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():
