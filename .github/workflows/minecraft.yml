@@ -61,7 +61,7 @@ jobs:
           SIMCTL_CHILD_OLDNEWIOS_ASSET_IO_TRACE: '1'
           SIMCTL_CHILD_DYLD_INSERT_LIBRARIES: ${{ steps.alertdriver.outcome == 'success' && format('{0}/native-alert-driver.dylib', github.workspace) || '' }}
           SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE: "Don't submit"
-        run: python3 -u simulator_probe.py run
+        run: python3 -u run_partition.py all
       - name: Retain exact results including failed starts
         if: always()
         run: python3 scripts/native-probes/bootstrap.py aggregate
