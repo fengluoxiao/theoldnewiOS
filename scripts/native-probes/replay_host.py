@@ -37,8 +37,10 @@ def fetch(run_id):
     assert run_id.isdigit()
     run=api('/actions/runs/'+run_id)
     artifacts=api('/actions/runs/'+run_id+'/artifacts')['artifacts']
-    name=f"native-public-apps-{run['run_number']}-{run['run_attempt']}"
-    artifact=next(item for item in artifacts if item['name']==name)
+    # The early compiled artifact avoids downloading all game screenshots.
+    names=[f"native-compiled-host-{run['run_number']}-{run['run_attempt']}",
+           f"native-public-apps-{run['run_number']}-{run['run_attempt']}"]
+    artifact=next(item for name in names for item in artifacts if item['name']==name)
     archive=api('/actions/artifacts/'+str(artifact['id'])+'/zip',raw=True)
     assert 'sha256:'+hashlib.sha256(archive).hexdigest()==artifact['digest']
     with zipfile.ZipFile(io.BytesIO(archive)) as outer:

@@ -228,5 +228,53 @@
     "observation": 240,
     "trace_gl_errors": true,
     "trace_gpu_state": true
+  },
+  {
+    "fixture": "MinecraftPE0.4.1.ipa",
+    "url": "https://archive.org/download/Minecraft___Pocket_Edition_0.4.1_ios_4.3_1752235197/Minecraft___Pocket_Edition_0.4.1_ios_4.3.ipa",
+    "size": 2240393,
+    "sha256": "e24b42f38c8f21942635155bcd46aae25eb8c89c68b293030894720faa7a07f1",
+    "bundle_id": "com.mojang.minecraftpe",
+    "min_ios": "4.3",
+    "aspect": 1.5,
+    "observation": 180,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "MinecraftPE0.8.0.ipa",
+    "url": "https://archive.org/download/Minecraft_PE_0.8.0_ios_5.0_1752307345/Minecraft_PE_0.8.0_ios_5.0.ipa",
+    "size": 6522213,
+    "sha256": "dc50f84ab47449ff98e0800eb4679cc1d3ad9caf067ad8ee1d5ae6776f3dd506",
+    "bundle_id": "com.mojang.minecraftpe",
+    "min_ios": "5.0",
+    "aspect": 1.5,
+    "observation": 180,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "MinecraftPE0.12.3.ipa",
+    "url": "https://archive.org/download/Minecraft__Pocket_Edition_0.12.3_ios_5.1.1/Minecraft__Pocket_Edition_0.12.3_ios_5.1.1.ipa",
+    "size": 19525582,
+    "sha256": "fa0d1e1076d271aa2a440e3b83bc2f266cda5fc43f5b9b4ab83bb0c86c1c49db",
+    "bundle_id": "com.mojang.minecraftpe",
+    "min_ios": "5.1.1",
+    "aspect": 1.5,
+    "observation": 180,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
+  },
+  {
+    "fixture": "MinecraftPE0.14.0.ipa",
+    "url": "https://archive.org/download/Minecraft__Pocket_Edition_0.14.0_ios_5.1.1/Minecraft__Pocket_Edition_0.14.0_ios_5.1.1.ipa",
+    "size": 21411800,
+    "sha256": "64d97fa0a7ab77c0240c9d5cf2d72ba15043b239c04ac9d5960d0c8fb946b447",
+    "bundle_id": "com.mojang.minecraftpe",
+    "min_ios": "5.1.1",
+    "aspect": 1.5,
+    "observation": 180,
+    "trace_gl_errors": true,
+    "trace_gpu_state": true
   }
 ]
