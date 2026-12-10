@@ -166,6 +166,8 @@ def prepare():
     patch_dispatch_semaphores(destination, replace_once)
     from patch_pthread_attributes import apply as patch_pthread_attributes
     patch_pthread_attributes(destination, replace_once)
+    from patch_mutex_contract import apply as patch_mutex_contract
+    patch_mutex_contract(destination, replace_once)
     from patch_native_services import apply as patch_native_services
     patch_native_services(destination, replace_once)
     from patch_motion import apply as patch_motion

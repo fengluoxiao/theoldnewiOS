@@ -62,6 +62,29 @@ pub fn run(env: &mut Environment) {
     () = msg![env; button setTitle:title forState:(0u32)];
     let fitted: CGSize = msg![env; button sizeThatFits:(CGSize { width:1000.0,height:1000.0 })];
     assert!(fitted.width > 3.0 && fitted.height > 2.0);
+    // Repeated title-only layout must not turn a previous CGRect/CGSize stack
+    // result into a phantom foreground image or clip the label to a few pixels.
+    for text in ["Day", "Month", "Year", "2026", "Confirm"] {
+        let title = ns_string::get_static_str(env, text);
+        () = msg![env;button setTitle:title forState:0u32];
+        let bounds = CGRect {
+            origin: CGPoint { x: 0.0, y: 0.0 },
+            size: CGSize {
+                width: 80.0,
+                height: 24.0,
+            },
+        };
+        let label: id = msg![env;button titleLabel];
+        let font: id = msg![env;label font];
+        let natural: CGSize = msg![env;title sizeWithFont:font];
+        for _ in 0..4 {
+            let image_rect: CGRect = msg![env;button imageRectForContentRect:bounds];
+            let title_rect: CGRect = msg![env;button titleRectForContentRect:bounds];
+            assert_eq!({ image_rect.size.width }, 0.0);
+            assert_eq!({ image_rect.size.height }, 0.0);
+            assert_eq!({ title_rect.size.width }, natural.width.min(80.0));
+        }
+    }
     () = msg![env; button setImage:image forState:(0u32)];
     let bounds = CGRect {
         origin: CGPoint { x: 10.0, y: 20.0 },

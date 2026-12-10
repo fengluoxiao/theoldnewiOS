@@ -940,6 +940,16 @@ impl Drop for CiGuestCall {
 
     # Observe generic view and operation lifetimes while the loading frame is
     # visible. These diagnostics do not change scheduling or guest execution.
+    if (ROOT/'mutex_contract_probe.rs').exists():
+        shutil.copy2(ROOT/'mutex_contract_probe.rs',RUNTIME/'src/oldnewios_ci_mutex_contract.rs')
+        path=RUNTIME/'src/lib.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\nmod oldnewios_ci_mutex_contract;\n',encoding='utf-8')
+        path=RUNTIME/'native/motion.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'mutex_contract_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_glkit.rs'
+        source=path.read_text(encoding='utf-8').replace('pub fn run(env:&mut Environment) {',
+            'pub fn run(env:&mut Environment) {\n    crate::oldnewios_ci_mutex_contract::run(env);')
+        path.write_text(source,encoding='utf-8')
     if (ROOT/'widget_capture.rs').exists():
         path=RUNTIME/'src/frameworks/core_animation/ca_layer.rs'
         source=path.read_text(encoding='utf-8')
@@ -1072,6 +1082,7 @@ def synthetic_selftest(suite):
     if suite=='glkit' and (ROOT/'picker_sheet_probe.rs').exists():
         markers.append('[CI-PICKER-SHEET-TEST]')
         if (ROOT/'image_context_probe.rs').exists():markers.append('[CI-IMAGE-CONTEXT-TEST]')
+        if (ROOT/'mutex_contract_probe.rs').exists():markers.append('[CI-MUTEX-CONTRACT]')
     if suite=='glkit' and (ROOT/'input_view_probe.rs').exists():
         markers.append('[CI-INPUT-VIEW-TEST] native iOS27 empty custom inputView suppresses SDL keyboard while ordinary fields keep native IME and guest editing passed')
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():

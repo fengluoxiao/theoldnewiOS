@@ -4,17 +4,31 @@
 use super::*;
 fn sizes(env: &mut Environment, this: id) -> (CGSize, CGSize) {
     let image: id = msg![env;this currentImage];
-    let image: CGSize = msg![env;image size];
+    // An indirect struct result from messaging nil is not initialized by
+    // objc_msgSend_stret on ARM32. Absent content has a known zero size here.
+    let image: CGSize = if image == nil {
+        CGSize::default()
+    } else {
+        msg![env;image size]
+    };
     let title: id = msg![env;this currentTitle];
     let label: id = msg![env;this titleLabel];
     let font: id = msg![env;label font];
-    let title: CGSize = msg![env;title sizeWithFont:font];
+    let title: CGSize = if title == nil {
+        CGSize::default()
+    } else {
+        msg![env;title sizeWithFont:font]
+    };
     (image, title)
 }
 pub(super) fn fitting(env: &mut Environment, this: id) -> CGSize {
     let (image, title) = sizes(env, this);
     let background: id = msg![env;this currentBackgroundImage];
-    let background: CGSize = msg![env;background size];
+    let background: CGSize = if background == nil {
+        CGSize::default()
+    } else {
+        msg![env;background size]
+    };
     let inset = env
         .objc
         .borrow::<UIButtonHostObject>(this)
