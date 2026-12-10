@@ -346,13 +346,16 @@ fn load(env: &mut Environment, this: id, options: id) -> Result<(), String> {
     configuration.insert(
         "settings".into(),
         plist::Value::Dictionary(plist::Dictionary::from_iter([
-            ("language".into(), plist::Value::String(language)),
+            ("language".to_owned(), plist::Value::String(language)),
             (
-                "Screen".into(),
+                "Screen".to_owned(),
                 plist::Value::Dictionary(plist::Dictionary::from_iter([
-                    ("width".into(), plist::Value::Real(bounds.size.width as f64)),
                     (
-                        "height".into(),
+                        "width".to_owned(),
+                        plist::Value::Real(bounds.size.width as f64),
+                    ),
+                    (
+                        "height".to_owned(),
                         plist::Value::Real(bounds.size.height as f64),
                     ),
                 ])),

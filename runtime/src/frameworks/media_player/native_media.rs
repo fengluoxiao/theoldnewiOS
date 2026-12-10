@@ -192,7 +192,7 @@ fn query_snapshot(env: &mut Environment, this: id) -> Option<Value> {
         let supported: bool = msg![env;predicate isKindOfClass:class];
         if !supported {
             return Some(Value::Dictionary(Dictionary::from_iter([(
-                "error".into(),
+                "error".to_owned(),
                 Value::String("Unsupported media filter predicate type".into()),
             )])));
         }
@@ -201,9 +201,9 @@ fn query_snapshot(env: &mut Environment, this: id) -> Option<Value> {
         let property = ns_string::to_rust_string(env, property).into_owned();
         let value = property_list::serialize_plist(env, value);
         filters.push(Value::Dictionary(Dictionary::from_iter([
-            ("property".into(), Value::String(property)),
-            ("value".into(), value),
-            ("comparison".into(), Value::Integer(comparison.into())),
+            ("property".to_owned(), Value::String(property)),
+            ("value".to_owned(), value),
+            ("comparison".to_owned(), Value::Integer(comparison.into())),
         ])));
     }
     let mut bytes = Vec::new();

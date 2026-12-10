@@ -32,20 +32,20 @@ pub(crate) fn ci_verify_media(env: &mut Environment) {
     let identifier = 0xfedc_ba98_7654_3210u64;
     let date = std::time::UNIX_EPOCH - std::time::Duration::from_secs(946_684_800);
     let record = Dictionary::from_iter([
-        ("persistentID".into(), Value::Integer(identifier.into())),
-        ("title".into(), Value::String("中文 title".into())),
+        ("persistentID".to_owned(), Value::Integer(identifier.into())),
+        ("title".to_owned(), Value::String("中文 title".into())),
         (
-            "assetURL".into(),
+            "assetURL".to_owned(),
             Value::String("ipod-library://item/item.m4a?id=1".into()),
         ),
-        ("releaseDate".into(), Value::Date(date.into())),
+        ("releaseDate".to_owned(), Value::Date(date.into())),
         (
-            "_artworkBounds".into(),
+            "_artworkBounds".to_owned(),
             Value::Dictionary(Dictionary::from_iter([
-                ("x".into(), Value::Real(0.0)),
-                ("y".into(), Value::Real(0.0)),
-                ("width".into(), Value::Real(11.25)),
-                ("height".into(), Value::Real(18.5)),
+                ("x".to_owned(), Value::Real(0.0)),
+                ("y".to_owned(), Value::Real(0.0)),
+                ("width".to_owned(), Value::Real(11.25)),
+                ("height".to_owned(), Value::Real(18.5)),
             ])),
         ),
     ]);
@@ -92,7 +92,7 @@ pub(crate) fn ci_verify_media(env: &mut Environment) {
     release(env, absent);
     let empty = collection(
         env,
-        &Dictionary::from_iter([("items".into(), Value::Array(vec![]))]),
+        &Dictionary::from_iter([("items".to_owned(), Value::Array(vec![]))]),
     );
     let available: id = msg![env;empty items];
     assert_ne!(available, nil);
