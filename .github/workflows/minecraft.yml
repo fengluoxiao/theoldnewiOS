@@ -21,6 +21,10 @@ on:
         type: choice
         options: ['2', '1']
         default: '2'
+      profile_runtime:
+        description: Capture native host samples during loading and later gameplay
+        type: boolean
+        default: false
 permissions:
   contents: read
 defaults:
@@ -34,6 +38,7 @@ jobs:
       OLDNEWIOS_PROBE_CASES: ${{ inputs.cases || '["MinecraftPE0.4.1.ipa", "MinecraftPE0.8.0.ipa", "MinecraftPE0.12.3.ipa", "MinecraftPE0.14.0.ipa"]' }}
       OLDNEWIOS_REUSE_COMPILED_HOST: '1'
       OLDNEWIOS_NATIVE_LANES: ${{ inputs.simulators || '2' }}
+      OLDNEWIOS_EXTERNAL_SAMPLE: ${{ inputs.profile_runtime && '1' || '0' }}
       OLDNEWIOS_PROBE_SECONDS: ${{ inputs.observation_seconds || '180' }}
     steps:
       - uses: actions/checkout@v4

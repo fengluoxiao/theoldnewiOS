@@ -1258,7 +1258,10 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
              SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
-    env['SIMCTL_CHILD_OLDNEWIOS_MUTEX_TRACE']='1'
+    if record.get('trace_mutex',False):
+        env['SIMCTL_CHILD_OLDNEWIOS_MUTEX_TRACE']='1'
+    else:
+        env.pop('SIMCTL_CHILD_OLDNEWIOS_MUTEX_TRACE',None)
     if record.get('trace_audio_route',False):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if record.get('network_access',False) else '0'
@@ -1318,7 +1321,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         if native_receipt(captured,True)['fatal_diagnostic']:
             print(filename,'fatal guest error captured; continuing other selected fixtures',flush=True)
             break
-        if seconds in [30,120] and pid and os.environ.get('OLDNEWIOS_EXTERNAL_SAMPLE')=='1':
+        if seconds in record.get('profile_seconds',[120,425]) and pid and os.environ.get('OLDNEWIOS_EXTERNAL_SAMPLE')=='1':
             try:
                 result=subprocess.run(['sample',pid.group(1),'5','10','-file',str(folder/f'sample-{seconds}s.txt')],
                                       capture_output=True,text=True,timeout=15)

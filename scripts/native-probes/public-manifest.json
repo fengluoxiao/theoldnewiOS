@@ -450,7 +450,8 @@
     "aspect": 1.5,
     "observation": 180,
     "trace_gl_errors": true,
-    "trace_gpu_state": true
+    "trace_gpu_state": true,
+    "trace_mutex": true
   },
   {
     "fixture": "MinecraftPE0.14.0.ipa",
@@ -462,7 +463,8 @@
     "aspect": 1.5,
     "observation": 180,
     "trace_gl_errors": true,
-    "trace_gpu_state": true
+    "trace_gpu_state": true,
+    "trace_mutex": true
   },
   {
     "url": "https://archive.org/download/Minecraft_PE_0.1.2_ios_4.3_1752064905/Minecraft_PE_0.1.2_ios_4.3.ipa",
