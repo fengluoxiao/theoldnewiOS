@@ -1340,6 +1340,17 @@ private struct PerGameSettingsView: View {
                     Text("手机传感器由兼容层接入，摇杆选项只控制手柄模拟。语言取决于游戏自身提供的资源。")
                 }
                 Section {
+                    if let manifest = SystemResourceStore.installedManifest {
+                        Picker("系统资源版本", selection: Binding(
+                            get: { profile.systemResourceVariantID ?? "" },
+                            set: { profile.systemResourceVariantID = $0.isEmpty ? nil : $0 }
+                        )) {
+                            Text("跟随全局默认").tag("")
+                            ForEach(manifest.variants) { variant in Text(variant.title).tag(variant.identifier) }
+                        }
+                    } else {
+                        Text("可先在全局设置中导入共用系统资源包").font(.footnote).foregroundStyle(.secondary)
+                    }
                     if let name = profile.resourcePackName { Text(name).font(.subheadline) }
                     Button(importingResources ? "正在导入…" : "导入资源 ZIP 或文件夹") { showingResources = true }
                         .disabled(importingResources)
@@ -1353,7 +1364,7 @@ private struct PerGameSettingsView: View {
                         }
                     }
                     if let resourceMessage { Text(resourceMessage).font(.caption).foregroundStyle(.secondary) }
-                } header: { Text("资源包") } footer: {
+                } header: { Text("应用独占资源包") } footer: {
                     Text("选择根目录含 Library 或 System/Library 的资源包。导入后按原目录加载；应用所需的框架能力也必须由兼容层支持。")
                 }
                 Section {
@@ -1443,6 +1454,14 @@ private struct SettingsView: View {
 
                 Section("Controls") {
                     Toggle("Analog Sticks Control Tilt", isOn: $analogTilt)
+                }
+
+                Section("系统资源") {
+                    NavigationLink {
+                        SystemResourceSettingsView()
+                    } label: {
+                        Label("系统资源包", systemImage: "archivebox")
+                    }
                 }
 
                 Section("Advanced") {

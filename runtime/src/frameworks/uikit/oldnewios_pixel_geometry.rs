@@ -2,7 +2,7 @@
 //! UIKit's scalar and point pixel alignment, not guest-PC substitutions.
 use crate::{
     dyld::{export_c_func, FunctionExports},
-    frameworks::core_graphics::{CGFloat, CGPoint},
+    frameworks::core_graphics::{CGFloat, CGPoint, CGRect},
     objc::{id, msg, msg_class, nil},
     Environment,
 };
@@ -49,7 +49,39 @@ pub(crate) fn UIPointRoundToViewScale(env: &mut Environment, point: CGPoint, vie
         y: UIRoundToViewScale(env, point.y, view),
     }
 }
+pub(crate) fn UIRectCenteredXInRectScale(
+    env: &mut Environment,
+    mut rect: CGRect,
+    bounds: CGRect,
+    scale: CGFloat,
+) -> CGRect {
+    let scale = if scale == 0.0 {
+        screen_scale(env, nil)
+    } else {
+        scale
+    };
+    let x = (bounds.origin.x as f64 + (bounds.size.width - rect.size.width) as f64 * 0.5) as f32;
+    rect.origin.x = (x * scale).round() / scale;
+    rect
+}
+pub(crate) fn UIRectCenteredYInRectScale(
+    env: &mut Environment,
+    mut rect: CGRect,
+    bounds: CGRect,
+    scale: CGFloat,
+) -> CGRect {
+    let scale = if scale == 0.0 {
+        screen_scale(env, nil)
+    } else {
+        scale
+    };
+    let y = (bounds.origin.y as f64 + (bounds.size.height - rect.size.height) as f64 * 0.5) as f32;
+    rect.origin.y = (y * scale).round() / scale;
+    rect
+}
 pub(crate) const FUNCTIONS: FunctionExports = &[
+    export_c_func!(UIRectCenteredXInRectScale(_, _, _)),
+    export_c_func!(UIRectCenteredYInRectScale(_, _, _)),
     export_c_func!(UIRoundToViewScale(_, _)),
     export_c_func!(UIFloorToViewScale(_, _)),
     export_c_func!(UICeilToViewScale(_, _)),

@@ -80,6 +80,7 @@ pub(crate) fn ci_verify(env: &mut crate::Environment) {
         crate::frameworks::foundation::ns_string::to_rust_string(env, user),
         env.fs.home_directory().join("Library").as_str()
     );
+    ci_verify_shared_system_resources();
     release(env, pool);
     std::fs::remove_dir_all(base).unwrap();
     env.cpu.regs_mut().copy_from_slice(&saved);

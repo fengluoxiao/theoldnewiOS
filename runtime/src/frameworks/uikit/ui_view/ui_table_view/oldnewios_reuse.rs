@@ -1,0 +1,420 @@
+/* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
+//! Registered cell/header classes, NIBs and reuse pools shared by all tables.
+use super::*;
+use crate::{
+    frameworks::{
+        foundation::{ns_array, ns_string},
+        uikit::ui_geometry::UIEdgeInsets,
+    },
+    objc::{autorelease, HostObject},
+    Environment,
+};
+use std::collections::HashMap;
+#[derive(Clone, Copy)]
+enum Registration {
+    Class(id),
+    Nib(id),
+}
+#[derive(Default)]
+pub(super) struct State {
+    registered: HashMap<(bool, String), Registration>,
+    pool: HashMap<(bool, String), Vec<id>>,
+    pub(super) section_views: HashMap<(i32, bool), id>,
+    pub(super) separator: UIEdgeInsets,
+}
+fn key(env: &mut Environment, identifier: id, header: bool) -> (bool, String) {
+    assert_ne!(identifier, nil, "A reuse identifier is required");
+    (
+        header,
+        ns_string::to_rust_string(env, identifier).into_owned(),
+    )
+}
+pub(super) fn register(
+    env: &mut Environment,
+    table: id,
+    identifier: id,
+    value: id,
+    nib: bool,
+    header: bool,
+) {
+    let key = key(env, identifier, header);
+    if nib {
+        retain(env, value);
+    }
+    let h = env.objc.borrow_mut::<UITableViewHostObject>(table);
+    let old = if value == nil {
+        h.reuse.registered.remove(&key)
+    } else {
+        h.reuse.registered.insert(
+            key,
+            if nib {
+                Registration::Nib(value)
+            } else {
+                Registration::Class(value)
+            },
+        )
+    };
+    if let Some(Registration::Nib(n)) = old {
+        release(env, n);
+    }
+}
+pub(super) fn identifier(env: &mut Environment, cell: id, value: id) {
+    let value: id = msg![env;value copy];
+    let old = std::mem::replace(
+        &mut env
+            .objc
+            .borrow_mut::<UITableViewCellHostObject>(cell)
+            .reuse_identifier,
+        value,
+    );
+    release(env, old);
+}
+pub(super) fn dequeue(
+    env: &mut Environment,
+    table: id,
+    identifier: id,
+    required: bool,
+    header: bool,
+) -> id {
+    let key = key(env, identifier, header);
+    if let Some(cell) = env
+        .objc
+        .borrow_mut::<UITableViewHostObject>(table)
+        .reuse
+        .pool
+        .get_mut(&key)
+        .and_then(Vec::pop)
+    {
+        () = msg![env;cell prepareForReuse];
+        return autorelease(env, cell);
+    }
+    let registration = env
+        .objc
+        .borrow::<UITableViewHostObject>(table)
+        .reuse
+        .registered
+        .get(&key)
+        .copied();
+    let Some(registration) = registration else {
+        assert!(
+            !required,
+            "dequeueReusableCellWithIdentifier:forIndexPath: requires a registered class or NIB"
+        );
+        return nil;
+    };
+    let object = match registration {
+        Registration::Class(class) => {
+            let value: id = msg![env;class alloc];
+            if header {
+                msg![env;value initWithReuseIdentifier:identifier]
+            } else {
+                msg![env;value initWithStyle:0i32 reuseIdentifier:identifier]
+            }
+        }
+        Registration::Nib(nib) => {
+            let objects: id = msg![env;nib instantiateWithOwner:nil options:nil];
+            let base = env.objc.get_known_class(
+                if header {
+                    "UITableViewHeaderFooterView"
+                } else {
+                    "UITableViewCell"
+                },
+                &mut env.mem,
+            );
+            let count: u32 = msg![env;objects count];
+            let mut object = nil;
+            for i in 0..count {
+                let candidate: id = msg![env;objects objectAtIndex:i];
+                let valid: bool = msg![env;candidate isKindOfClass:base];
+                if valid {
+                    object = retain(env, candidate);
+                    break;
+                }
+            }
+            assert_ne!(object, nil, "Registered NIB has no matching reusable view");
+            object
+        }
+    };
+    if header {
+        let copied: id = msg![env;identifier copy];
+        let old = std::mem::replace(
+            &mut env.objc.borrow_mut::<Header>(object).identifier,
+            copied,
+        );
+        release(env, old);
+    } else {
+        self::identifier(env, object, identifier);
+    }
+    autorelease(env, object)
+}
+pub(super) fn recycle(env: &mut Environment, table: id, cell: id) {
+    let identifier: id = msg![env;cell reuseIdentifier];
+    if identifier == nil {
+        return;
+    }
+    let key = key(env, identifier, false);
+    retain(env, cell);
+    env.objc
+        .borrow_mut::<UITableViewHostObject>(table)
+        .reuse
+        .pool
+        .entry(key)
+        .or_default()
+        .push(cell);
+}
+pub(super) fn remove_from_pool(env: &mut Environment, table: id, cell: id) {
+    // Data sources may return a retained old cell without dequeuing it.
+    let mut removed = 0;
+    for pool in env
+        .objc
+        .borrow_mut::<UITableViewHostObject>(table)
+        .reuse
+        .pool
+        .values_mut()
+    {
+        let before = pool.len();
+        pool.retain(|v| *v != cell);
+        removed += before - pool.len();
+    }
+    for _ in 0..removed {
+        release(env, cell);
+    }
+}
+pub(super) fn clear_sections(env: &mut Environment, table: id) {
+    let views = std::mem::take(
+        &mut env
+            .objc
+            .borrow_mut::<UITableViewHostObject>(table)
+            .reuse
+            .section_views,
+    );
+    for (_, view) in views {
+        () = msg![env;view removeFromSuperview];
+        let class = env
+            .objc
+            .get_known_class("UITableViewHeaderFooterView", &mut env.mem);
+        let reusable: bool = msg![env;view isKindOfClass:class];
+        if reusable {
+            let identifier: id = msg![env;view reuseIdentifier];
+            if identifier != nil {
+                let k = key(env, identifier, true);
+                retain(env, view);
+                env.objc
+                    .borrow_mut::<UITableViewHostObject>(table)
+                    .reuse
+                    .pool
+                    .entry(k)
+                    .or_default()
+                    .push(view);
+            }
+        }
+        release(env, view);
+    }
+}
+pub(super) fn cleanup(env: &mut Environment, table: id) {
+    let state = std::mem::take(&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse);
+    for registration in state.registered.into_values() {
+        if let Registration::Nib(n) = registration {
+            release(env, n);
+        }
+    }
+    for value in state.pool.into_values().flatten() {
+        release(env, value);
+    }
+    for value in state.section_views.into_values() {
+        release(env, value);
+    }
+}
+pub(super) fn visible(env: &mut Environment, table: id, paths: bool) -> id {
+    let bounds: CGRect = msg![env;table bounds];
+    let h = env.objc.borrow::<UITableViewHostObject>(table);
+    let candidates: Vec<_> = if paths {
+        h.cells
+            .iter()
+            .copied()
+            .zip(h.cell_index_paths.iter().copied())
+            .collect()
+    } else {
+        h.reuse
+            .section_views
+            .values()
+            .copied()
+            .map(|v| (v, v))
+            .collect()
+    };
+    let mut values = Vec::new();
+    for (view, value) in candidates {
+        let f: CGRect = msg![env;view frame];
+        if f.origin.y + f.size.height > bounds.origin.y
+            && f.origin.y < bounds.origin.y + bounds.size.height
+        {
+            values.push(value);
+        }
+    }
+    let array = ns_array::from_vec(env, values);
+    autorelease(env, array)
+}
+pub(super) fn section(
+    env: &mut Environment,
+    table: id,
+    index: i32,
+    header: bool,
+    width: f32,
+    y: f32,
+) -> f32 {
+    let h = env.objc.borrow::<UITableViewHostObject>(table);
+    let (delegate, source, default_height) = (
+        h.table_delegate,
+        h.data_source,
+        if header {
+            h.section_header_height
+        } else {
+            h.section_footer_height
+        },
+    );
+    let selector = if header {
+        "tableView:viewForHeaderInSection:"
+    } else {
+        "tableView:viewForFooterInSection:"
+    };
+    let mut view = if delegate != nil
+        && env
+            .objc
+            .object_has_method_named(&env.mem, delegate, selector)
+    {
+        if header {
+            msg![env;delegate tableView:table viewForHeaderInSection:index]
+        } else {
+            msg![env;delegate tableView:table viewForFooterInSection:index]
+        }
+    } else {
+        nil
+    };
+    let mut owned = false;
+    if view == nil {
+        let selector = if header {
+            "tableView:titleForHeaderInSection:"
+        } else {
+            "tableView:titleForFooterInSection:"
+        };
+        let title: id =
+            if source != nil && env.objc.object_has_method_named(&env.mem, source, selector) {
+                if header {
+                    msg![env;source tableView:table titleForHeaderInSection:index]
+                } else {
+                    msg![env;source tableView:table titleForFooterInSection:index]
+                }
+            } else {
+                nil
+            };
+        if title != nil {
+            view = msg_class![env;UITableViewHeaderFooterView alloc];
+            view = msg![env;view initWithReuseIdentifier:nil];
+            owned = true;
+            let label: id = msg![env;view textLabel];
+            () = msg![env;label setText:title];
+        }
+    }
+    if view == nil {
+        return 0.0;
+    }
+    let selector = if header {
+        "tableView:heightForHeaderInSection:"
+    } else {
+        "tableView:heightForFooterInSection:"
+    };
+    let requested: f32 = if delegate != nil
+        && env
+            .objc
+            .object_has_method_named(&env.mem, delegate, selector)
+    {
+        if header {
+            msg![env;delegate tableView:table heightForHeaderInSection:index]
+        } else {
+            msg![env;delegate tableView:table heightForFooterInSection:index]
+        }
+    } else {
+        default_height
+    };
+    let height = if requested.is_finite() && requested >= 0.0 {
+        requested
+    } else {
+        22.0
+    };
+    () = msg![env;view setFrame:(make_rect(0.0,y,width,height))];
+    () = msg![env;table addSubview:view];
+    retain(env, view);
+    env.objc
+        .borrow_mut::<UITableViewHostObject>(table)
+        .reuse
+        .section_views
+        .insert((index, header), view);
+    if owned {
+        release(env, view);
+    }
+    height
+}
+#[derive(Default)]
+struct Header {
+    superclass: ui_view::UIViewHostObject,
+    identifier: id,
+    content: id,
+    text: id,
+    detail: id,
+    background: id,
+}
+impl_HostObject_with_superclass!(Header);
+fn header_label(env: &mut Environment, this: id, detail: bool) -> id {
+    let h = env.objc.borrow::<Header>(this);
+    let existing = if detail { h.detail } else { h.text };
+    let content = h.content;
+    if existing != nil {
+        return existing;
+    }
+    let value: id = msg_class![env;UILabel new];
+    () = msg![env;content addSubview:value];
+    let h = env.objc.borrow_mut::<Header>(this);
+    if detail {
+        h.detail = value
+    } else {
+        h.text = value
+    };
+    () = msg![env;this setNeedsLayout];
+    value
+}
+pub(crate) const CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation UITableViewHeaderFooterView:UIView
++ (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Header>::default(),&mut env.mem)}
+- (id)initWithReuseIdentifier:(id)identifier {
+    let frame=CGRect::default();let this:id=msg_super![env;this initWithFrame:frame];
+    let identifier:id=msg![env;identifier copy];
+    let content:id=msg_class![env;UIView new];()=msg![env;this addSubview:content];
+    let h=env.objc.borrow_mut::<Header>(this);h.identifier=identifier;h.content=content;this
+}
+- (id)reuseIdentifier {env.objc.borrow::<Header>(this).identifier}
+- (id)contentView {env.objc.borrow::<Header>(this).content}
+- (id)textLabel {header_label(env,this,false)}
+- (id)detailTextLabel {header_label(env,this,true)}
+- (())prepareForReuse {}
+- (id)backgroundView {env.objc.borrow::<Header>(this).background}
+- (())setBackgroundView:(id)view {
+    retain(env,view);let old=std::mem::replace(&mut env.objc.borrow_mut::<Header>(this).background,view);
+    if old!=nil{()=msg![env;old removeFromSuperview];}release(env,old);
+    if view!=nil{()=msg![env;this insertSubview:view atIndex:0i32];}()=msg![env;this setNeedsLayout];
+}
+- (())layoutSubviews {
+    ()=msg_super![env;this layoutSubviews];let bounds:CGRect=msg![env;this bounds];
+    let h=env.objc.borrow::<Header>(this);let(content,text,detail,background)=(h.content,h.text,h.detail,h.background);
+    ()=msg![env;content setFrame:bounds];if background!=nil{()=msg![env;background setFrame:bounds];}
+    let width=(bounds.size.width-30.0).max(0.0);let height=bounds.size.height;
+    let text_height=if detail==nil{height}else{height*0.6};
+    if text!=nil{()=msg![env;text setFrame:(make_rect(15.0,0.0,width,text_height))];}
+    if detail!=nil{()=msg![env;detail setFrame:(make_rect(15.0,text_height,width,height-text_height))];}
+}
+- (())dealloc {
+    let h=env.objc.borrow::<Header>(this);let values=[h.identifier,h.content,h.text,h.detail,h.background];
+    for value in values{release(env,value);}()=msg_super![env;this dealloc];
+}
+@end
+};

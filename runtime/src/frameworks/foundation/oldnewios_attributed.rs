@@ -1,0 +1,308 @@
+/* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
+//! UTF-16 attribute runs and paragraph values. Arbitrary attributes are retained;
+//! UILabel's current renderer applies the first run's font/color/paragraph style.
+use super::{ns_string, NSRange, NSUInteger};
+use crate::frameworks::core_graphics::{CGPoint, CGRect, CGSize};
+use crate::{
+    mem::MutPtr,
+    objc::{
+        autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports,
+        HostObject, NSZonePtr,
+    },
+    Environment,
+};
+#[derive(Clone, Copy)]
+struct Run {
+    start: u32,
+    end: u32,
+    attributes: id,
+}
+#[derive(Default)]
+struct Attributed {
+    text: id,
+    runs: Vec<Run>,
+}
+impl HostObject for Attributed {}
+fn clear(env: &mut Environment, this: id) {
+    let h = env.objc.borrow_mut::<Attributed>(this);
+    let old = std::mem::take(h);
+    release(env, old.text);
+    for run in old.runs {
+        release(env, run.attributes);
+    }
+}
+fn initialize(env: &mut Environment, this: id, text: id, attributes: id) -> id {
+    assert_ne!(text, nil, "NSAttributedString requires a string");
+    let text: id = msg![env;text copy];
+    let length: u32 = msg![env;text length];
+    let attributes: id = if attributes == nil {
+        msg_class![env;NSDictionary new]
+    } else {
+        msg![env;attributes copy]
+    };
+    clear(env, this);
+    let h = env.objc.borrow_mut::<Attributed>(this);
+    h.text = text;
+    if length > 0 {
+        h.runs = vec![Run {
+            start: 0,
+            end: length,
+            attributes,
+        }];
+    } else {
+        release(env, attributes);
+    }
+    this
+}
+fn copy_from(env: &mut Environment, this: id, other: id) {
+    let h = env.objc.borrow::<Attributed>(other);
+    let (text, runs) = (h.text, h.runs.clone());
+    retain(env, text);
+    for run in &runs {
+        retain(env, run.attributes);
+    }
+    clear(env, this);
+    *env.objc.borrow_mut::<Attributed>(this) = Attributed { text, runs };
+}
+fn copy(env: &mut Environment, this: id, mutable: bool) -> id {
+    let class = env.objc.get_known_class(
+        if mutable {
+            "NSMutableAttributedString"
+        } else {
+            "NSAttributedString"
+        },
+        &mut env.mem,
+    );
+    let value = env
+        .objc
+        .alloc_object(class, Box::<Attributed>::default(), &mut env.mem);
+    copy_from(env, value, this);
+    value
+}
+fn checked_range(env: &mut Environment, this: id, r: &NSRange) -> (u32, u32) {
+    let text = env.objc.borrow::<Attributed>(this).text;
+    let length: u32 = msg![env;text length];
+    let end = r
+        .location
+        .checked_add(r.length)
+        .expect("attribute range overflow");
+    assert!(end <= length);
+    (r.location, end)
+}
+fn attributes(env: &mut Environment, this: id, index: u32, out: MutPtr<NSRange>) -> id {
+    let run = *env
+        .objc
+        .borrow::<Attributed>(this)
+        .runs
+        .iter()
+        .find(|r| r.start <= index && index < r.end)
+        .expect("attribute index out of bounds");
+    if !out.is_null() {
+        env.mem.write(
+            out,
+            NSRange {
+                location: run.start,
+                length: run.end - run.start,
+            },
+        );
+    }
+    run.attributes
+}
+fn change(env: &mut Environment, this: id, r: NSRange, values: id, key: id, replace: bool) {
+    let (a, b) = checked_range(env, this, &r);
+    if a == b {
+        return;
+    }
+    let old = env.objc.borrow::<Attributed>(this).runs.clone();
+    let mut next = Vec::new();
+    for run in old {
+        if run.end <= a || run.start >= b {
+            retain(env, run.attributes);
+            next.push(run);
+            continue;
+        }
+        if run.start < a {
+            retain(env, run.attributes);
+            next.push(Run {
+                start: run.start,
+                end: a,
+                attributes: run.attributes,
+            });
+        }
+        let attrs: id = if replace {
+            if values == nil {
+                msg_class![env;NSMutableDictionary new]
+            } else {
+                msg![env;values mutableCopy]
+            }
+        } else {
+            msg![env;(run.attributes) mutableCopy]
+        };
+        if !replace && values != nil {
+            () = msg![env;attrs addEntriesFromDictionary:values];
+        }
+        if key != nil {
+            () = msg![env;attrs removeObjectForKey:key];
+        }
+        let immutable: id = msg![env;attrs copy];
+        release(env, attrs);
+        next.push(Run {
+            start: run.start.max(a),
+            end: run.end.min(b),
+            attributes: immutable,
+        });
+        if run.end > b {
+            retain(env, run.attributes);
+            next.push(Run {
+                start: b,
+                end: run.end,
+                attributes: run.attributes,
+            });
+        }
+    }
+    let old = std::mem::replace(&mut env.objc.borrow_mut::<Attributed>(this).runs, next);
+    for run in old {
+        release(env, run.attributes);
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+struct Paragraph {
+    alignment: i32,
+    line_break: i32,
+    direction: i32,
+    line_spacing: f32,
+    spacing: f32,
+    before: f32,
+    min_height: f32,
+    max_height: f32,
+    multiple: f32,
+    head: f32,
+    first: f32,
+    tail: f32,
+}
+impl Default for Paragraph {
+    fn default() -> Self {
+        Self {
+            alignment: 4,
+            line_break: 0,
+            direction: -1,
+            line_spacing: 0.0,
+            spacing: 0.0,
+            before: 0.0,
+            min_height: 0.0,
+            max_height: 0.0,
+            multiple: 0.0,
+            head: 0.0,
+            first: 0.0,
+            tail: 0.0,
+        }
+    }
+}
+impl HostObject for Paragraph {}
+fn paragraph_copy(env: &mut Environment, this: id, mutable: bool) -> id {
+    let value = *env.objc.borrow::<Paragraph>(this);
+    let class = env.objc.get_known_class(
+        if mutable {
+            "NSMutableParagraphStyle"
+        } else {
+            "NSParagraphStyle"
+        },
+        &mut env.mem,
+    );
+    env.objc.alloc_object(class, Box::new(value), &mut env.mem)
+}
+fn drawing(env: &mut Environment, this: id) -> (id, id, id, i32, i32) {
+    let h = env.objc.borrow::<Attributed>(this);
+    let (text, attrs) = (h.text, h.runs.first().map_or(nil, |r| r.attributes));
+    let key = ns_string::get_static_str(env, "NSFont");
+    let mut font: id = msg![env;attrs objectForKey:key];
+    if font == nil {
+        font = msg_class![env;UIFont systemFontOfSize:17.0f32];
+    }
+    let key = ns_string::get_static_str(env, "NSColor");
+    let mut color: id = msg![env;attrs objectForKey:key];
+    if color == nil {
+        color = msg_class![env;UIColor blackColor];
+    }
+    let key = ns_string::get_static_str(env, "NSParagraphStyle");
+    let paragraph: id = msg![env;attrs objectForKey:key];
+    let alignment: i32 = msg![env;paragraph alignment];
+    let line_break: i32 = msg![env;paragraph lineBreakMode];
+    (text, font, color, alignment, line_break)
+}
+pub(crate) const CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation NSAttributedString:NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Attributed>::default(),&mut env.mem)}
+- (id)initWithString:(id)text {initialize(env,this,text,nil)}
+- (id)initWithString:(id)text attributes:(id)attrs {initialize(env,this,text,attrs)}
+- (id)initWithAttributedString:(id)other {copy_from(env,this,other);this}
+- (id)string {env.objc.borrow::<Attributed>(this).text}
+- (NSUInteger)length {let text=env.objc.borrow::<Attributed>(this).text;msg![env;text length]}
+- (CGSize)size {let(text,font,_,_,_)=drawing(env,this);let length:u32=msg![env;text length];if length==0{CGSize::default()}else{msg![env;text sizeWithFont:font]}}
+- (CGRect)boundingRectWithSize:(CGSize)limit options:(u32)_options context:(id)_context {
+    let(text,font,_,_,mode)=drawing(env,this);let size:CGSize=msg![env;text sizeWithFont:font constrainedToSize:limit lineBreakMode:mode];CGRect{origin:CGPoint::default(),size}
+}
+- (())drawAtPoint:(CGPoint)point {let(text,font,color,_,_)=drawing(env,this);()=msg![env;color setFill];let _:CGSize=msg![env;text drawAtPoint:point withFont:font];}
+- (())drawInRect:(CGRect)rect {let(text,font,color,alignment,mode)=drawing(env,this);()=msg![env;color setFill];let _:CGSize=msg![env;text drawInRect:rect withFont:font lineBreakMode:mode alignment:alignment];}
+- (id)attributesAtIndex:(NSUInteger)index effectiveRange:(MutPtr<NSRange>)out {attributes(env,this,index,out)}
+- (id)attribute:(id)key atIndex:(NSUInteger)index effectiveRange:(MutPtr<NSRange>)out {let attrs=attributes(env,this,index,out);msg![env;attrs objectForKey:key]}
+- (id)attributedSubstringFromRange:(NSRange)r {
+    let(a,b)=checked_range(env,this,&r);let text=env.objc.borrow::<Attributed>(this).text;
+    let substring:id=msg![env;text substringWithRange:r];let value:id=msg_class![env;NSMutableAttributedString alloc];
+    let value:id=msg![env;value initWithString:substring];
+    let runs=env.objc.borrow::<Attributed>(this).runs.clone();
+    for run in runs {let lo=run.start.max(a);let hi=run.end.min(b);if lo<hi{let range=NSRange{location:lo-a,length:hi-lo};()=msg![env;value setAttributes:(run.attributes) range:range];}}
+    let immutable=copy(env,value,false);release(env,value);autorelease(env,immutable)
+}
+- (id)copyWithZone:(NSZonePtr)_zone {copy(env,this,false)}
+- (id)mutableCopyWithZone:(NSZonePtr)_zone {copy(env,this,true)}
+- (())dealloc {clear(env,this);env.objc.dealloc_object(this,&mut env.mem)}
+@end
+@implementation NSMutableAttributedString:NSAttributedString
+- (())setAttributes:(id)attrs range:(NSRange)r {change(env,this,r,attrs,nil,true)}
+- (())addAttributes:(id)attrs range:(NSRange)r {change(env,this,r,attrs,nil,false)}
+- (())addAttribute:(id)key value:(id)value range:(NSRange)r {let attrs:id=msg_class![env;NSDictionary dictionaryWithObject:value forKey:key];change(env,this,r,attrs,nil,false)}
+- (())removeAttribute:(id)key range:(NSRange)r {change(env,this,r,nil,key,false)}
+- (())setAttributedString:(id)other {copy_from(env,this,other)}
+- (())appendAttributedString:(id)other {
+    let text=env.objc.borrow::<Attributed>(this).text;let length:u32=msg![env;text length];
+    let h=env.objc.borrow::<Attributed>(other);let(other_text,runs)=(h.text,h.runs.clone());
+    let joined:id=msg![env;text stringByAppendingString:other_text];let joined:id=msg![env;joined copy];
+    for run in &runs {retain(env,run.attributes);}
+    let h=env.objc.borrow_mut::<Attributed>(this);h.text=joined;h.runs.extend(runs.into_iter().map(|r|Run{start:r.start+length,end:r.end+length,attributes:r.attributes}));release(env,text);
+}
+@end
+@implementation NSParagraphStyle:NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Paragraph>::default(),&mut env.mem)}
++ (id)defaultParagraphStyle {let value:id=msg![env;this new];autorelease(env,value)}
+- (i32)alignment {env.objc.borrow::<Paragraph>(this).alignment}
+- (i32)lineBreakMode {env.objc.borrow::<Paragraph>(this).line_break}
+- (i32)baseWritingDirection {env.objc.borrow::<Paragraph>(this).direction}
+- (f32)lineSpacing {env.objc.borrow::<Paragraph>(this).line_spacing}
+- (f32)paragraphSpacing {env.objc.borrow::<Paragraph>(this).spacing}
+- (f32)paragraphSpacingBefore {env.objc.borrow::<Paragraph>(this).before}
+- (f32)minimumLineHeight {env.objc.borrow::<Paragraph>(this).min_height}
+- (f32)maximumLineHeight {env.objc.borrow::<Paragraph>(this).max_height}
+- (f32)lineHeightMultiple {env.objc.borrow::<Paragraph>(this).multiple}
+- (f32)headIndent {env.objc.borrow::<Paragraph>(this).head}
+- (f32)firstLineHeadIndent {env.objc.borrow::<Paragraph>(this).first}
+- (f32)tailIndent {env.objc.borrow::<Paragraph>(this).tail}
+- (id)copyWithZone:(NSZonePtr)_zone {paragraph_copy(env,this,false)}
+- (id)mutableCopyWithZone:(NSZonePtr)_zone {paragraph_copy(env,this,true)}
+@end
+@implementation NSMutableParagraphStyle:NSParagraphStyle
+- (())setAlignment:(i32)value {env.objc.borrow_mut::<Paragraph>(this).alignment=value}
+- (())setLineBreakMode:(i32)value {env.objc.borrow_mut::<Paragraph>(this).line_break=value}
+- (())setBaseWritingDirection:(i32)value {env.objc.borrow_mut::<Paragraph>(this).direction=value}
+- (())setLineSpacing:(f32)value {env.objc.borrow_mut::<Paragraph>(this).line_spacing=value}
+- (())setParagraphSpacing:(f32)value {env.objc.borrow_mut::<Paragraph>(this).spacing=value}
+- (())setParagraphSpacingBefore:(f32)value {env.objc.borrow_mut::<Paragraph>(this).before=value}
+- (())setMinimumLineHeight:(f32)value {env.objc.borrow_mut::<Paragraph>(this).min_height=value}
+- (())setMaximumLineHeight:(f32)value {env.objc.borrow_mut::<Paragraph>(this).max_height=value}
+- (())setLineHeightMultiple:(f32)value {env.objc.borrow_mut::<Paragraph>(this).multiple=value}
+- (())setHeadIndent:(f32)value {env.objc.borrow_mut::<Paragraph>(this).head=value}
+- (())setFirstLineHeadIndent:(f32)value {env.objc.borrow_mut::<Paragraph>(this).first=value}
+- (())setTailIndent:(f32)value {env.objc.borrow_mut::<Paragraph>(this).tail=value}
+@end
+};

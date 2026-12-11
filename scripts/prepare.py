@@ -220,6 +220,10 @@ def prepare():
     patch_native_media(destination, replace_once)
     from patch_online_media import apply as patch_online_media
     patch_online_media(destination, replace_once)
+    from patch_table_contracts import apply as patch_table_contracts
+    patch_table_contracts(destination, replace_once)
+    from patch_shared_system_resources import apply as patch_shared_system_resources
+    patch_shared_system_resources(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
     patch_mach_exceptions(destination, replace_once)
     from patch_glkit import apply as patch_glkit

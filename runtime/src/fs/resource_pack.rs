@@ -35,7 +35,9 @@ fn copy_file(mut input: impl Read, destination: &Path, remaining: &mut u64) -> R
         .map_err(|e| e.to_string())?;
     let size = io::copy(&mut input.by_ref().take(*remaining + 1), &mut output)
         .map_err(|e| e.to_string())?;
-    *remaining = remaining.checked_sub(size).ok_or("资源包解压后超过1 GB")?;
+    *remaining = remaining
+        .checked_sub(size)
+        .ok_or("资源包解压后超过允许的大小")?;
     output.flush().map_err(|e| e.to_string())
 }
 
@@ -45,6 +47,7 @@ fn copy_directory(
     remaining: &mut u64,
     count: &mut usize,
     depth: usize,
+    limit: usize,
 ) -> Result<(), String> {
     if depth > 64 {
         return Err("资源包目录层级过深".into());
@@ -58,13 +61,13 @@ fn copy_directory(
             .map_err(|_| "资源包文件名不是UTF-8")?;
         let name = relative(&name)?;
         *count += 1;
-        if *count > MAX_FILES {
+        if *count > limit {
             return Err("资源包文件数量过多".into());
         }
         let target = destination.join(name);
         if kind.is_dir() {
             fs::create_dir(&target).map_err(|e| e.to_string())?;
-            copy_directory(&entry.path(), &target, remaining, count, depth + 1)?;
+            copy_directory(&entry.path(), &target, remaining, count, depth + 1, limit)?;
         } else if kind.is_file() {
             copy_file(
                 fs::File::open(entry.path()).map_err(|e| e.to_string())?,
@@ -80,19 +83,27 @@ fn copy_directory(
 
 /// The destination must not exist. Failed imports remove only this new tree.
 pub fn import_pack(source: &Path, destination: &Path) -> Result<usize, String> {
+    import_with_limits(source, destination, MAX_BYTES, MAX_FILES)
+}
+fn import_with_limits(
+    source: &Path,
+    destination: &Path,
+    bytes: u64,
+    files: usize,
+) -> Result<usize, String> {
     fs::create_dir(destination).map_err(|e| e.to_string())?;
     let result = (|| {
-        let mut remaining = MAX_BYTES;
+        let mut remaining = bytes;
         let mut count = 0;
         let kind = fs::symlink_metadata(source)
             .map_err(|e| e.to_string())?
             .file_type();
         if kind.is_dir() {
-            copy_directory(source, destination, &mut remaining, &mut count, 0)?;
+            copy_directory(source, destination, &mut remaining, &mut count, 0, files)?;
         } else if kind.is_file() {
             let input = fs::File::open(source).map_err(|e| e.to_string())?;
             let mut archive = zip::ZipArchive::new(input).map_err(|e| e.to_string())?;
-            if archive.len() > MAX_FILES {
+            if archive.len() > files {
                 return Err("资源包文件数量过多".into());
             }
             for i in 0..archive.len() {
@@ -110,7 +121,7 @@ pub fn import_pack(source: &Path, destination: &Path) -> Result<usize, String> {
                     fs::create_dir_all(target).map_err(|e| e.to_string())?;
                 } else {
                     if file.size() > remaining {
-                        return Err("资源包解压后超过1 GB".into());
+                        return Err("资源包解压后超过允许的大小".into());
                     }
                     copy_file(&mut file, &target, &mut remaining)?;
                     count += 1;
@@ -155,6 +166,154 @@ pub fn import_pack(source: &Path, destination: &Path) -> Result<usize, String> {
         let _ = fs::remove_dir_all(destination);
     }
     result
+}
+
+pub const SYSTEM_MANIFEST: &str = "Library/OldNewiOS/SystemResources.plist";
+/// A system archive contains multiple isolated firmware resource trees. The
+/// manifest records provenance; it does not prove ownership or compatibility.
+pub fn system_variants(source: &Path) -> Result<Vec<String>, String> {
+    if fs::metadata(source.join(SYSTEM_MANIFEST))
+        .map_err(|e| e.to_string())?
+        .len()
+        > 1024 * 1024
+    {
+        return Err("系统资源包清单超过1 MB".into());
+    }
+    let value = plist::Value::from_file(source.join(SYSTEM_MANIFEST))
+        .map_err(|_| "缺少系统资源包清单 SystemResources.plist")?;
+    let manifest = value.as_dictionary().ok_or("系统资源包清单不是字典")?;
+    if manifest
+        .get("name")
+        .and_then(plist::Value::as_string)
+        .is_none_or(|s| s.is_empty())
+    {
+        return Err("系统资源包缺少名称".into());
+    }
+    if manifest
+        .get("schemaVersion")
+        .and_then(plist::Value::as_unsigned_integer)
+        != Some(1)
+        || manifest.get("kind").and_then(plist::Value::as_string) != Some("system")
+    {
+        return Err("不支持的系统资源包格式".into());
+    }
+    let variants = manifest
+        .get("variants")
+        .and_then(plist::Value::as_array)
+        .ok_or("系统资源包没有版本列表")?;
+    if variants.is_empty() || variants.len() > 128 {
+        return Err("系统资源包版本数量无效".into());
+    }
+    let mut identifiers = Vec::new();
+    for variant in variants {
+        let variant = variant.as_dictionary().ok_or("系统资源包版本信息无效")?;
+        let text = |name: &str| {
+            variant
+                .get(name)
+                .and_then(plist::Value::as_string)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("系统资源包版本缺少{name}"))
+        };
+        let identifier = text("identifier")?;
+        if identifier.len() > 128
+            || !identifier.as_bytes()[0].is_ascii_alphanumeric()
+            || !identifier
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+            || matches!(identifier, "." | "..")
+            || identifiers.iter().any(|s| s == identifier)
+        {
+            return Err("系统资源包版本标识无效或重复".into());
+        }
+        text("osVersion")?;
+        text("build")?;
+        if !matches!(text("architecture")?, "armv6" | "armv7" | "armv7s") {
+            return Err("系统资源包架构应为 ARM32".into());
+        }
+        let root = source
+            .join("Library/OldNewiOS/SystemResources")
+            .join(identifier);
+        if !root.is_dir()
+            || (!root.join("System/Library").is_dir() && !root.join("Library").is_dir())
+        {
+            return Err(format!("系统资源包版本 {identifier} 缺少资源目录"));
+        }
+        if root.join("Library/OldNewiOS/ApplicationResources").exists() {
+            return Err("应用独占资源应放在单独的应用资源包中".into());
+        }
+        // Traverse to reject links and special files even on direct folder imports.
+        let FsNode::Directory { children, .. } = tree(&root, 0)? else {
+            unreachable!()
+        };
+        if children
+            .keys()
+            .any(|name| !matches!(name.as_str(), "Library" | "System" | ".DS_Store"))
+        {
+            return Err("系统版本目录只能包含 Library 或 System".into());
+        }
+        if let Some(FsNode::Directory {
+            children: system, ..
+        }) = children.get("System")
+        {
+            if system.keys().any(|name| name != "Library") {
+                return Err("System 目录只支持 Library 资源".into());
+            }
+        }
+        identifiers.push(identifier.to_owned());
+    }
+    Ok(identifiers)
+}
+pub fn import_system_pack(source: &Path, destination: &Path) -> Result<usize, String> {
+    let count = import_with_limits(source, destination, 8 * MAX_BYTES, 5 * MAX_FILES)?;
+    if let Err(error) = system_variants(destination) {
+        let _ = fs::remove_dir_all(destination);
+        return Err(error);
+    }
+    Ok(count)
+}
+
+/// Mount a second tree additively. Existing files win; a different system
+/// library cannot silently replace the selected firmware's copy.
+pub(super) fn mount_additions(root: &mut FsNode, source: &Path) -> Result<(), String> {
+    fn check(target: &FsNode, source: &FsNode, path: &str) -> Result<(), String> {
+        match (target, source) {
+            (FsNode::Directory { children: a, .. }, FsNode::Directory { children: b, .. }) => {
+                for (name, node) in b {
+                    if let Some(existing) = a.get(name) {
+                        check(existing, node, &format!("{path}/{name}"))?;
+                    }
+                }
+                Ok(())
+            }
+            _ => Err(format!(
+                "应用资源包与系统资源冲突：{path}，请使用只含该应用独占资源的包"
+            )),
+        }
+    }
+    fn merge(target: &mut FsNode, source: FsNode) {
+        if let (FsNode::Directory { children: a, .. }, FsNode::Directory { children: b, .. }) =
+            (target, source)
+        {
+            for (name, node) in b {
+                if let Some(existing) = a.get_mut(&name) {
+                    merge(existing, node);
+                } else {
+                    a.insert(name, node);
+                }
+            }
+        }
+    }
+    let FsNode::Directory { mut children, .. } = tree(source, 0)? else {
+        return Err("invalid application resource root".into());
+    };
+    children.retain(|name, _| matches!(name.as_str(), "Library" | "System"));
+    let source = FsNode::Directory {
+        children,
+        writeable: None,
+    };
+    check(root, &source, "")?;
+    merge(root, source);
+    Ok(())
 }
 
 fn tree(source: &Path, depth: usize) -> Result<FsNode, String> {

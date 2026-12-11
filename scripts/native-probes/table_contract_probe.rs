@@ -1,0 +1,233 @@
+//! Real registered table subclasses, headers, reuse and Foundation range ABI.
+use crate::{
+    frameworks::{
+        core_graphics::{CGPoint, CGRect, CGSize},
+        foundation::{ns_string, NSRange},
+    },
+    objc::{id, msg, msg_class, msg_super, nil, objc_classes, release, ClassExports},
+    Environment,
+};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+static CREATED: AtomicU32 = AtomicU32::new(0);
+static REUSED: AtomicU32 = AtomicU32::new(0);
+pub(crate) const CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation OldNewiOSTableCellProbe:UITableViewCell
+- (id)initWithStyle:(i32)style reuseIdentifier:(id)identifier {
+    CREATED.fetch_add(1,SeqCst);msg_super![env;this initWithStyle:style reuseIdentifier:identifier]
+}
+- (())prepareForReuse {REUSED.fetch_add(1,SeqCst);()=msg_super![env;this prepareForReuse];}
+@end
+@implementation OldNewiOSTableSourceProbe:NSObject
+- (i32)numberOfSectionsInTableView:(id)_table {2}
+- (i32)tableView:(id)_table numberOfRowsInSection:(i32)section {if section==0{2}else{1}}
+- (id)tableView:(id)table cellForRowAtIndexPath:(id)path {
+    let identifier=ns_string::get_static_str(env,"registered-cell");
+    let cell:id=msg![env;table dequeueReusableCellWithIdentifier:identifier forIndexPath:path];
+    assert_ne!(cell,nil);let class=env.objc.get_known_class("OldNewiOSTableCellProbe",&mut env.mem);
+    let valid:bool=msg![env;cell isKindOfClass:class];assert!(valid);
+    let label:id=msg![env;cell textLabel];let text=ns_string::get_static_str(env,"真实列表内容");()=msg![env;label setText:text];cell
+}
+- (id)tableView:(id)table viewForHeaderInSection:(i32)_section {
+    let identifier=ns_string::get_static_str(env,"registered-header");
+    let header:id=msg![env;table dequeueReusableHeaderFooterViewWithIdentifier:identifier];assert_ne!(header,nil);
+    let label:id=msg![env;header textLabel];let title=ns_string::get_static_str(env,"分区标题");()=msg![env;label setText:title];header
+}
+@end
+};
+pub(crate) fn run(env: &mut Environment) {
+    let pool: id = msg_class![env;NSAutoreleasePool new];
+    CREATED.store(0, SeqCst);
+    REUSED.store(0, SeqCst);
+    let source: id = msg_class![env;OldNewiOSTableSourceProbe new];
+    let table: id = msg_class![env;UITableView alloc];
+    let frame = CGRect {
+        origin: CGPoint { x: 0.0, y: 0.0 },
+        size: CGSize {
+            width: 320.0,
+            height: 180.0,
+        },
+    };
+    let table: id = msg![env;table initWithFrame:frame style:0i32];
+    let identifier = ns_string::get_static_str(env, "registered-cell");
+    let cell_class = env
+        .objc
+        .get_known_class("OldNewiOSTableCellProbe", &mut env.mem);
+    () = msg![env;table registerClass:cell_class forCellReuseIdentifier:identifier];
+    let identifier = ns_string::get_static_str(env, "registered-header");
+    let header_class = env
+        .objc
+        .get_known_class("UITableViewHeaderFooterView", &mut env.mem);
+    () = msg![env;table registerClass:header_class forHeaderFooterViewReuseIdentifier:identifier];
+    () = msg![env;table setRowHeight:(-1.0f32)];
+    () = msg![env;table setDataSource:source];
+    () = msg![env;table setDelegate:source];
+    () = msg![env;table layoutIfNeeded];
+    for pass in 0..2 {
+        if pass == 1 {
+            () = msg![env;table reloadData];
+        }
+        let visible: id = msg![env;table indexPathsForVisibleRows];
+        let count: u32 = msg![env;visible count];
+        assert_eq!(count, 3);
+        let paths: id = msg![env;table visibleCells];
+        let count: u32 = msg![env;paths count];
+        assert_eq!(count, 3);
+        for i in 0..count {
+            let cell: id = msg![env;paths objectAtIndex:i];
+            let frame: CGRect = msg![env;cell frame];
+            assert_eq!(frame.size.height, 44.0);
+            let label: id = msg![env;cell textLabel];
+            let text: id = msg![env;label text];
+            assert_eq!(ns_string::to_rust_string(env, text), "真实列表内容");
+            let frame: CGRect = msg![env;label frame];
+            assert!(frame.size.width > 0.0 && frame.size.height > 0.0);
+        }
+        let header: id = msg![env;table headerViewForSection:0i32];
+        assert_ne!(header, nil);
+        () = msg![env;header layoutIfNeeded];
+        let label: id = msg![env;header textLabel];
+        let frame: CGRect = msg![env;label frame];
+        assert!(frame.size.width > 0.0 && frame.size.height > 0.0);
+        let headers: id = msg![env;table _visibleHeaderFooterViews];
+        let count: u32 = msg![env;headers count];
+        assert_eq!(count, 2);
+    }
+    assert_eq!(CREATED.load(SeqCst), 3);
+    assert!(REUSED.load(SeqCst) >= 3);
+    let index: id = msg_class![env;NSMutableIndexSet alloc];
+    let r = NSRange {
+        location: 2,
+        length: 6,
+    };
+    let index: id = msg![env;index initWithIndexesInRange:r];
+    let r = NSRange {
+        location: 4,
+        length: 2,
+    };
+    () = msg![env;index removeIndexesInRange:r];
+    let count: u32 = msg![env;index count];
+    assert_eq!(count, 4);
+    let immutable: id = msg![env;index copy];
+    () = msg![env;index addIndex:100u32];
+    let original: u32 = msg![env;immutable count];
+    assert_eq!(original, 4);
+    let buffer = env.mem.alloc(16).cast::<u32>();
+    let r = env.mem.alloc_and_write(NSRange {
+        location: 0,
+        length: 10,
+    });
+    let count: u32 = msg![env;immutable getIndexes:buffer maxCount:4u32 inIndexRange:r];
+    assert_eq!(count, 4);
+    assert_eq!(
+        (
+            env.mem.read(buffer),
+            env.mem.read(buffer + 1),
+            env.mem.read(buffer + 2),
+            env.mem.read(buffer + 3)
+        ),
+        (2, 3, 6, 7)
+    );
+    let large = NSRange {
+        location: 1,
+        length: 1_000_000_000,
+    };
+    let compact: id = msg_class![env;NSIndexSet indexSetWithIndexesInRange:large];
+    let count: u32 = msg![env;compact count];
+    assert_eq!(count, 1_000_000_000);
+    let cases = [
+        ("zh-Hans", "zh_CN.lproj"),
+        ("zh-Hant", "zh_TW.lproj"),
+        ("zh-Hant-HK", "zh_HK.lproj"),
+        ("en-GB", "en_GB.lproj"),
+    ];
+    for (tag, expected) in cases {
+        assert!(
+            crate::frameworks::foundation::ns_bundle::oldnewios_localization::projects(tag)
+                .iter()
+                .any(|p| p == expected)
+        );
+    }
+    let text = ns_string::get_static_str(env, "音乐🎵");
+    let attributed: id = msg_class![env;NSMutableAttributedString alloc];
+    let attributed: id = msg![env;attributed initWithString:text];
+    let length: u32 = msg![env;attributed length];
+    assert_eq!(
+        length, 4,
+        "attribute indices use UTF-16, including surrogate pairs"
+    );
+    let font: id = msg_class![env;UIFont systemFontOfSize:23.0f32];
+    let key = ns_string::get_static_str(env, "NSFont");
+    let whole = NSRange {
+        location: 0,
+        length,
+    };
+    () = msg![env;attributed addAttribute:key value:font range:whole];
+    let paragraph: id = msg_class![env;NSMutableParagraphStyle new];
+    let alignment: i32 = msg![env;paragraph alignment];
+    assert_eq!(alignment, 4);
+    () = msg![env;paragraph setAlignment:1i32];
+    let key = ns_string::get_static_str(env, "NSParagraphStyle");
+    let whole = NSRange {
+        location: 0,
+        length,
+    };
+    () = msg![env;attributed addAttribute:key value:paragraph range:whole];
+    let snapshot: id = msg![env;attributed copy];
+    let label: id = msg_class![env;UILabel alloc];
+    let label: id = msg![env;label initWithFrame:frame];
+    () = msg![env;label setAttributedText:snapshot];
+    let label_text: id = msg![env;label text];
+    assert_eq!(ns_string::to_rust_string(env, label_text), "音乐🎵");
+    let actual_font: id = msg![env;label font];
+    let font_size: f32 = msg![env;actual_font pointSize];
+    assert_eq!(font_size, 23.0);
+    let alignment: i32 = msg![env;label textAlignment];
+    assert_eq!(alignment, 1);
+    let baseline: f32 = msg![env;label _firstBaselineOffsetFromTop];
+    assert!(baseline.is_finite() && baseline > 0.0 && baseline < frame.size.height);
+    let size: CGSize = msg![env;snapshot size];
+    assert!(size.width > 0.0 && size.height > 0.0);
+    let key = ns_string::get_static_str(env, "NSFont");
+    let out = env.mem.alloc_and_write(NSRange {
+        location: 0,
+        length: 0,
+    });
+    let first = NSRange {
+        location: 0,
+        length: 1,
+    };
+    () = msg![env;attributed removeAttribute:key range:first];
+    let original_font: id = msg![env;snapshot attribute:key atIndex:0u32 effectiveRange:out];
+    assert_eq!(
+        original_font, font,
+        "immutable copy keeps its independent attribute runs"
+    );
+    let changed_font: id = msg![env;attributed attribute:key atIndex:0u32 effectiveRange:out];
+    assert_eq!(changed_font, nil);
+    let remaining_font: id = msg![env;attributed attribute:key atIndex:1u32 effectiveRange:out];
+    assert_eq!(remaining_font, font);
+    let substring = NSRange {
+        location: 2,
+        length: 2,
+    };
+    let substring: id = msg![env;snapshot attributedSubstringFromRange:substring];
+    let substring_text: id = msg![env;substring string];
+    assert_eq!(ns_string::to_rust_string(env, substring_text), "🎵");
+    () = msg![env;label setText:text];
+    let cleared: id = msg![env;label attributedText];
+    assert_eq!(cleared, nil);
+    env.mem.free(out.cast());
+    release(env, label);
+    release(env, snapshot);
+    release(env, paragraph);
+    release(env, attributed);
+    env.mem.free(buffer.cast());
+    env.mem.free(r.cast());
+    release(env, immutable);
+    release(env, index);
+    release(env, table);
+    release(env, source);
+    release(env, pool);
+    log!("[CI-TABLE-CONTRACTS] native iOS27 registered subclasses, nonempty text/header frames, reuse on reload, automatic height, mutable index ranges/copy, UTF16 attributed runs/copy, label font/alignment/baseline and BCP47 directories passed");
+}

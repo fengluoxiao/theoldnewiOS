@@ -53,12 +53,26 @@ final class EmulatorCore {
     let currentFPS: CurrentFPS
     let presentedFrames: PresentedFrames
     private let importResourcePack: ImportResourcePack
+    private let importSystemResourcePack: ImportResourcePack?
 
     func importResources(from source: URL, to destination: URL) throws -> Int {
         var error = [CChar](repeating: 0, count: 2048)
         let capacity = error.count
         let count = source.path.withCString { sourcePath in
             destination.path.withCString { target in importResourcePack(sourcePath, target, &error, capacity) }
+        }
+        guard count >= 0 else { throw NSError(domain: "ResourcePack", code: 2, userInfo: [NSLocalizedDescriptionKey: String(cString: error)]) }
+        return Int(count)
+    }
+
+    func importSystemResources(from source: URL, to destination: URL) throws -> Int {
+        guard let importer = importSystemResourcePack else {
+            throw NSError(domain: "ResourcePack", code: 4, userInfo: [NSLocalizedDescriptionKey: "此内核版本不支持系统资源包"])
+        }
+        var error = [CChar](repeating: 0, count: 2048)
+        let capacity = error.count
+        let count = source.path.withCString { path in
+            destination.path.withCString { target in importer(path, target, &error, capacity) }
         }
         guard count >= 0 else { throw NSError(domain: "ResourcePack", code: 2, userInfo: [NSLocalizedDescriptionKey: String(cString: error)]) }
         return Int(count)
@@ -125,6 +139,7 @@ final class EmulatorCore {
         currentFPS = try symbol("touchhle_ios_current_fps")
         presentedFrames = try symbol("touchhle_ios_presented_frames")
         importResourcePack = try symbol("oldnewios_import_resource_pack")
+        importSystemResourcePack = try? symbol("oldnewios_import_system_resource_pack")
     }
 }
 
