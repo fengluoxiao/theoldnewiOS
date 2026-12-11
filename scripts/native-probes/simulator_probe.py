@@ -1050,6 +1050,15 @@ impl Drop for CiGuestCall {
         text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
         assert text.count(before)==1
         path.write_text(text.replace(before,before+'\n    crate::mach_o::ci_verify_cache_imports(env);'),encoding='utf-8')
+    if (ROOT/'store_services_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/private_media/store_services.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'store_services_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/private_media.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) fn ci_verify_store_services(env:&mut crate::Environment) {store_services::ci_verify_store_services(env);}\n',encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::frameworks::private_media::ci_verify_store_services(env);'),encoding='utf-8')
     if (ROOT/'camera_application_probe.rs').exists():
         path=RUNTIME/'src/frameworks/camera_ui.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_application_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1276,6 +1285,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-CACHE-MAPPING-TEST]')
     if suite=='filesystem' and (ROOT/'cache_import_probe.rs').exists():
         markers.append('[CI-CACHE-IMPORT-TEST]')
+    if suite=='filesystem' and (ROOT/'store_services_probe.rs').exists():
+        markers.append('[CI-STORE-SERVICES-TEST]')
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
         markers.append('[CI-CAMERA-DEVICES-TEST]')
         markers.append('[CI-CAMERA-PERMISSION-DELIVERY]')

@@ -9,6 +9,8 @@ pub(crate) fn ci_verify_media(env: &mut Environment) {
     let library: id = msg_class![env;MPMediaLibrary defaultMediaLibrary];
     let same: id = msg_class![env;MPMediaLibrary defaultMediaLibrary];
     assert_eq!(library, same);
+    let device:id=msg_class![env;MPMediaLibrary deviceMediaLibrary];
+    assert_eq!(device,library);
     let status: i32 = msg_class![env;MPMediaLibrary authorizationStatus];
     assert_eq!(status, unsafe { oldnewios_ci_media_authorization() });
     let query: id = msg_class![env;MPMediaQuery songsQuery];

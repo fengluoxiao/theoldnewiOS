@@ -1,0 +1,134 @@
+// Queued error delivery is a service contract, not an original-UI pass.
+fn ci_bag_completion(env: &mut Environment, block: ConstVoidPtr, result: id, failure: id) {
+    use std::sync::atomic::Ordering::SeqCst;
+    assert_eq!(
+        result, nil,
+        "unavailable private services must not fabricate a bag/value"
+    );
+    assert_ne!(failure, nil);
+    let code: i32 = msg![env;failure code];
+    assert_eq!(code, CI_BAG_ERROR.load(SeqCst));
+    let current: id = msg_class![env;NSOperationQueue currentQueue];
+    assert_eq!(current.to_bits(), CI_BAG_QUEUE.load(SeqCst));
+    assert_eq!(
+        env.mem.read(block.cast::<u32>() + 5),
+        0x9532ac71u32,
+        "stack callback capture was not copied"
+    );
+    CI_BAG_CALLBACKS.fetch_add(1, SeqCst);
+}
+static CI_BAG_CALLBACKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static CI_BAG_QUEUE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static CI_BAG_ERROR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(3328);
+pub(crate) fn ci_verify_store_services(env: &mut Environment) {
+    use std::{
+        sync::atomic::Ordering::SeqCst,
+        time::{Duration, Instant},
+    };
+    let saved = *env.cpu.regs();
+    let cpsr = env.cpu.cpsr();
+    let pool: id = msg_class![env;NSAutoreleasePool new];
+    let context: id = msg_class![env;SSURLBagContext new];
+    () = msg![env;context setBagType:2i32];
+    () = msg![env;context setAllowedRetryCount:3i32];
+    () = msg![env;context setUsesCachedBagsOnly:true];
+    let upper = ns_string::get_static_str(env, "User-Agent");
+    let lower = ns_string::get_static_str(env, "user-agent");
+    let before = ns_string::get_static_str(env, "before");
+    let after = ns_string::get_static_str(env, "after");
+    () = msg![env;context setValue:before forHTTPHeaderField:upper];
+    let snapshot: id = msg![env;context copy];
+    () = msg![env;context setValue:after forHTTPHeaderField:upper];
+    let value: id = msg![env;snapshot valueForHTTPHeaderField:lower];
+    assert_eq!(ns_string::to_rust_string(env, value), "before");
+    let other: id = msg![env;snapshot copy];
+    let same: bool = msg![env;snapshot isEqual:other];
+    assert!(same);
+    let first_hash: u32 = msg![env;snapshot hash];
+    let second_hash: u32 = msg![env;other hash];
+    assert_eq!(first_hash, second_hash);
+    let bag: id = msg_class![env;SSURLBag URLBagForContext:snapshot];
+    let again: id = msg_class![env;SSURLBag URLBagForContext:other];
+    assert_eq!(bag, again);
+    let queue = env.objc.borrow::<Bag>(bag).queue;
+    CI_BAG_QUEUE.store(queue.to_bits(), SeqCst);
+    let class = env.objc.get_known_class("__NSStackBlock", &mut env.mem);
+    let descriptor = env.mem.alloc(8).cast::<u32>();
+    env.mem.write(descriptor, 0u32);
+    env.mem.write(descriptor + 1, 24u32);
+    let function = env.dyld.create_guest_function(
+        &mut env.mem,
+        "__CIStoreBagCompletion",
+        &(ci_bag_completion as fn(&mut Environment, ConstVoidPtr, id, id)),
+    );
+    for mode in 0..3 {
+        CI_BAG_ERROR.store(if mode == 2 { -999 } else { 3328 }, SeqCst);
+        let count = CI_BAG_CALLBACKS.load(SeqCst);
+        () = msg![env;queue setSuspended:true];
+        let literal = env.mem.alloc(24).cast::<u32>();
+        for (i, word) in [
+            class.to_bits(),
+            0,
+            0,
+            function.addr_with_thumb_bit(),
+            descriptor.to_bits(),
+            0x9532ac71,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            env.mem.write(literal + i as u32, word);
+        }
+        let block = literal.cast_const().cast::<std::ffi::c_void>();
+        if mode == 1 {
+            () = msg![env;bag loadValueForKey:lower completionBlock:block];
+        } else {
+            () = msg![env;bag loadWithCompletionBlock:block];
+        }
+        assert_eq!(
+            CI_BAG_CALLBACKS.load(SeqCst),
+            count,
+            "completion ran inline under caller locks"
+        );
+        if mode == 2 {
+            () = msg![env;bag invalidate];
+        }
+        env.mem.write(literal + 5, 0u32);
+        env.mem.free(literal.cast());
+        () = msg![env;queue setSuspended:false];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            crate::frameworks::foundation::ns_operation::pump(env);
+            let pending: u32 = msg![env;queue operationCount];
+            if pending == 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            env.sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            CI_BAG_CALLBACKS.load(SeqCst),
+            count + 1,
+            "callback must complete exactly once"
+        );
+    }
+    env.mem.free(descriptor.cast());
+    let out = env.mem.alloc(4).cast::<id>();
+    let value: id = msg![env;bag valueForKey:lower error:out];
+    assert_eq!(value, nil);
+    assert_ne!(env.mem.read(out), nil);
+    env.mem.free(out.cast());
+    () = msg_class![env;SSURLBag setURLBag:nil forContext:snapshot];
+    let replacement: id = msg_class![env;SSURLBag URLBagForContext:snapshot];
+    assert_ne!(
+        replacement, bag,
+        "clearing a cache entry must not leave a permanent nil bag"
+    );
+    for object in [context, snapshot, other] {
+        release(env, object);
+    }
+    release(env, pool);
+    env.cpu.regs_mut().copy_from_slice(&saved);
+    env.cpu.set_cpsr(cpsr);
+    eprintln!("[CI-STORE-SERVICES-TEST] native iOS27 context/header snapshots, case-insensitive lookup, cache equality/removal, independently copied deferred callbacks, NSError delivery, cancellation and no fabricated bag passed; privileged Apple store service/UI not certified");
+}

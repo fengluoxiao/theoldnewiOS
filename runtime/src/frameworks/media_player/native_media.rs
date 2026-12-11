@@ -657,6 +657,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     @end
     @implementation MPMediaLibrary:NSObject
     + (id)defaultMediaLibrary{shared(env,None)}
+    + (id)deviceMediaLibrary{shared(env,None)}
     + (i32)authorizationStatus{authorization()}
     + (())requestAuthorization:(ConstVoidPtr)handler{
         if handler.is_null(){return;}

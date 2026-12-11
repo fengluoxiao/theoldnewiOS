@@ -3,6 +3,7 @@
 //! These are data exports, not substitute classes or implemented UI/services.
 use crate::dyld::{ConstantExports, HostConstant, HostDylib};
 mod application_options;
+mod store_services;
 
 macro_rules! notifications {
     ($($name:literal),* $(,)?) => { &[$(
@@ -31,9 +32,9 @@ const STORE_SERVICES_NOTIFICATIONS: ConstantExports = notifications![
 pub const STORE_SERVICES: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/StoreServices.framework/StoreServices",
     aliases: &[],
-    class_exports: &[],
+    class_exports: &[store_services::CLASSES],
     constant_exports: &[STORE_SERVICES_NOTIFICATIONS],
-    function_exports: &[],
+    function_exports: &[store_services::FUNCTIONS],
 };
 const ITUNES_STORE_NOTIFICATIONS: ConstantExports =
     notifications!["ISNetworkTypeChangedNotification"];

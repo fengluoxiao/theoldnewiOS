@@ -179,3 +179,18 @@ on demand, with bounded caches; item-only queries avoid collection scans and
 queue construction avoids enumerating the full library. Native media queries,
 artwork, playback commands and permission requests use the native parent stack.
 These are candidate corrections, not a confirmed fix for the reported crash.
+
+Native run294 (1ad8f08) passes the cross-image metadata, mapping and actual
+12/16-byte linker-stub execution tests. The original 13F69 StoreKitUI,
+MediaPlayerUI and FuseUI images then load and execute their ARM32 code in
+Music. Music still produces no guest UI frame: its original store bootstrap
+reaches an unimplemented SSURLBag and waits on a completion semaphore. That
+is an application failure, not a completed original-UI port.
+
+The follow-up StoreServices provider adds URL-bag context snapshots, cache
+identity/removal and independently owned asynchronous completion jobs. Missing
+privileged URL-bag service data returns an explicit NSError and nil result,
+including cancellation, rather than fake success or a missing callback. It
+does not reproduce Apple's privileged store daemon, supply catalog endpoints,
+claim account access, or establish original Music UI compatibility. Native
+contract and original-application checks are still required for this follow-up.
