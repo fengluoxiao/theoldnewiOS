@@ -45,23 +45,50 @@ def apply(root, replace_once):
     env.objc.borrow_mut::<UIViewControllerHostObject>(this).title = title;''', '''    env.objc.borrow_mut::<UIViewControllerHostObject>(this).title = title;''')
     path = root / 'src/frameworks/uikit/ui_view_controller/ui_navigation_controller.rs'
     replace_once(path, '- (id)delegate {', '''- (id)tabBarItem {
-    let explicit = env.objc.borrow::<super::UIViewControllerHostObject>(this).tab_bar_item;
-    if explicit != nil { return explicit; }
+    // iOS 9 keeps its own item unless only the root has artwork/system identity.
+    let own: id = msg_super![env;this tabBarItem];
+    let image: id = msg![env;own image];
+    let selected: id = msg![env;own selectedImage];
+    let unselected: id = msg![env;own unselectedImage];
+    let system: bool = msg![env;own isSystemItem];
+    if image != nil || selected != nil || unselected != nil || system { return own; }
     let root = env.objc.borrow::<UINavigationControllerHostObject>(this).navigation_stack.first().copied();
-    if let Some(root) = root { msg![env;root tabBarItem] }
-    else { msg_super![env;this tabBarItem] }
+    if let Some(root) = root {
+        let item: id = msg![env;root tabBarItem];
+        let image: id = msg![env;item image];
+        let selected: id = msg![env;item selectedImage];
+        let unselected: id = msg![env;item unselectedImage];
+        let system: bool = msg![env;item isSystemItem];
+        if image != nil || selected != nil || unselected != nil || system { return item; }
+    }
+    own
 }
 
 - (id)delegate {''')
     # Every item property must support assigning its own sole-owned object.
     path = root / 'src/frameworks/uikit/ui_tab_bar_item.rs'
     replace_once(path, '    tag: NSInteger,', '    view: id,\n    tag: NSInteger,')
+    replace_once(path, '    view: id,', '    view: id,\n    unselected_image: id,\n    system_item: bool,')
     replace_once(path, '        tag: 0,', '        view: nil,\n        tag: 0,')
+    replace_once(path, '        view: nil,', '        view: nil,\n        unselected_image: nil,\n        system_item: false,')
+    replace_once(path, '    release(env, badge_value);', '''    release(env, badge_value);
+    let unselected = env.objc.borrow::<UITabBarItemHostObject>(this).unselected_image;
+    release(env, unselected);''')
+    replace_once(path, '    env.objc.borrow_mut::<UITabBarItemHostObject>(this).tag = tag;\n    this', '''    env.objc.borrow_mut::<UITabBarItemHostObject>(this).tag = tag;
+    env.objc.borrow_mut::<UITabBarItemHostObject>(this).system_item = true;
+    this''')
     replace_once(path, '    release(env, title);\n    release(env, image);', '''    let view = env.objc.borrow::<UITabBarItemHostObject>(this).view;
     release(env, view);
     release(env, title);
     release(env, image);''')
     replace_once(path, '- (id)title {', '''- (id)view { env.objc.borrow::<UITabBarItemHostObject>(this).view }
+- (bool)isSystemItem { env.objc.borrow::<UITabBarItemHostObject>(this).system_item }
+- (id)unselectedImage { env.objc.borrow::<UITabBarItemHostObject>(this).unselected_image }
+- (())setUnselectedImage:(id)image {
+    retain(env, image);
+    let old = std::mem::replace(&mut env.objc.borrow_mut::<UITabBarItemHostObject>(this).unselected_image, image);
+    release(env, old);
+}
 - (())setView:(id)view {
     retain(env, view);
     let old = std::mem::replace(&mut env.objc.borrow_mut::<UITabBarItemHostObject>(this).view, view);

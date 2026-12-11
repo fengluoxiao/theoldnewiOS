@@ -1653,13 +1653,20 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     authorizations=[]
     for service in record.get('simulator_authorizations', []):
         assert service in {'media-library', 'microphone', 'camera', 'photos', 'motion'}
-        result=subprocess.run(['xcrun','simctl','privacy',device,'grant',service,IDENTIFIER],
-                              capture_output=True,text=True,timeout=30)
-        authorizations.append(dict(service=service,returncode=result.returncode,
-                                   stdout=result.stdout,stderr=result.stderr,
-                                   scope='Simulator preauthorized state; not a physical consent-button test.'))
-        (folder/'simulator-authorizations.json').write_text(json.dumps(authorizations,indent=2)+'\n')
-        if result.returncode:raise RuntimeError('Simulator authorization failed for '+service)
+        for attempt in range(3):
+            try:
+                result=subprocess.run(['xcrun','simctl','privacy',device,'grant',service,IDENTIFIER],
+                                      capture_output=True,text=True,timeout=30)
+                receipt=dict(service=service,attempt=attempt+1,returncode=result.returncode,
+                             stdout=result.stdout,stderr=result.stderr)
+            except subprocess.TimeoutExpired as error:
+                receipt=dict(service=service,attempt=attempt+1,returncode=None,error=str(error))
+            receipt['scope']='Simulator preauthorized state; not a physical consent-button test.'
+            authorizations.append(receipt)
+            (folder/'simulator-authorizations.json').write_text(json.dumps(authorizations,indent=2)+'\n')
+            if receipt['returncode']==0:break
+            if attempt==2:raise RuntimeError('Simulator authorization failed for '+service)
+            time.sleep(2)
     launch=fresh_launch(device,env,documents)
     remember_host(launch)
     (folder/'launch.txt').write_text(launch+'\n')

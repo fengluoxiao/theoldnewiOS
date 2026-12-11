@@ -36,10 +36,10 @@ pub(crate) fn run(env: &mut Environment) {
             sel_registerName(c"initWithRootViewController:".as_ptr()),
             root,
         );
-        assert_eq!(
+        assert_ne!(
             get(nav, sel_registerName(c"tabBarItem".as_ptr())),
             item,
-            "native root forwarding"
+            "an unadorned root does not replace the container item"
         );
         get(nav, sel_registerName(c"release".as_ptr()));
         get(root, sel_registerName(c"release".as_ptr()));
@@ -55,9 +55,19 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(text, title);
     let nav: id = msg_class![env;UINavigationController alloc];
     let nav: id = msg![env;nav initWithRootViewController:vc];
+    let own: id = msg![env;nav tabBarItem];
+    assert_ne!(own, item);
+    let cg = cg_image::from_image(
+        env,
+        Image::from_pixel_vec(vec![20, 30, 40, 128, 0, 0, 0, 0], (2, 1)),
+    );
+    let image: id = msg_class![env;UIImage imageWithCGImage:cg scale:2.0f32 orientation:3i32];
+    CGImageRelease(env, cg);
+    () = msg![env;item setImage:image];
     let forwarded: id = msg![env;nav tabBarItem];
     assert_eq!(forwarded, item);
     let replacement: id = msg_class![env;UITabBarItem new];
+    () = msg![env;replacement setImage:image];
     () = msg![env;nav setTabBarItem:replacement];
     release(env, replacement);
     () = msg![env;nav setTabBarItem:replacement]; // sole-owned self assignment
@@ -66,12 +76,6 @@ pub(crate) fn run(env: &mut Environment) {
     () = msg![env;nav setTabBarItem:nil];
     let actual: id = msg![env;nav tabBarItem];
     assert_eq!(actual, item);
-    let cg = cg_image::from_image(
-        env,
-        Image::from_pixel_vec(vec![20, 30, 40, 128, 0, 0, 0, 0], (2, 1)),
-    );
-    let image: id = msg_class![env;UIImage imageWithCGImage:cg scale:2.0f32 orientation:3i32];
-    CGImageRelease(env, cg);
     let color: id =
         msg_class![env;UIColor colorWithRed:1.0f32 green:0.5f32 blue:0.0f32 alpha:0.5f32];
     let tinted: id = msg![env;image _flatImageWithColor:color];
