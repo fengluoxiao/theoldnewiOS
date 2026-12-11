@@ -1632,6 +1632,16 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         actions=[{'seconds':t,'start':[0.5,y]} for t,y in [(60,0.94),(420,0.94),(440,0.42),(540,0.94),(550,0.42)]]
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_INPUT']=json.dumps(actions)
     folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
+    authorizations=[]
+    for service in record.get('simulator_authorizations', []):
+        assert service in {'media-library', 'microphone', 'camera', 'photos', 'motion'}
+        result=subprocess.run(['xcrun','simctl','privacy',device,'grant',service,IDENTIFIER],
+                              capture_output=True,text=True,timeout=30)
+        authorizations.append(dict(service=service,returncode=result.returncode,
+                                   stdout=result.stdout,stderr=result.stderr,
+                                   scope='Simulator preauthorized state; not a physical consent-button test.'))
+        (folder/'simulator-authorizations.json').write_text(json.dumps(authorizations,indent=2)+'\n')
+        if result.returncode:raise RuntimeError('Simulator authorization failed for '+service)
     launch=fresh_launch(device,env,documents)
     remember_host(launch)
     (folder/'launch.txt').write_text(launch+'\n')
@@ -1717,6 +1727,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
                    diagnostic_gl_errors=trace_gl,
                    diagnostic_gpu_state=diagnostic_gpu,
                    launch_options=launch_options,
+                   simulator_authorizations=authorizations,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
