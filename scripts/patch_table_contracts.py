@@ -119,7 +119,7 @@ def apply(root, replace_once):
     path=root/'src/frameworks/uikit/ui_view/ui_label.rs'
     replace_once(path,'pub struct UILabelHostObject {','pub struct UILabelHostObject {\n    attributed_text: id,')
     replace_once(path,'            text: nil,','            text: nil,\n            attributed_text: nil,')
-    replace_once(path,'- (id)initWithFrame:(CGRect)frame {','''+ (id)_defaultAttributes {
+    replace_once(path,'- (id)initWithCoder:(id)coder {','''+ (id)_defaultAttributes {
     let font:id=msg_class![env;UIFont systemFontOfSize:17.0f32];
     let color:id=msg_class![env;UIColor blackColor];
     let paragraph:id=msg_class![env;NSParagraphStyle defaultParagraphStyle];
@@ -130,7 +130,7 @@ def apply(root, replace_once):
     }
     attrs
 }
-- (id)initWithFrame:(CGRect)frame {''')
+- (id)initWithCoder:(id)coder {''')
     replace_once(path,'- (())setText:(id)new_text {','''- (id)attributedText {env.objc.borrow::<UILabelHostObject>(this).attributed_text}
 - (())setAttributedText:(id)value {
     let value:id=msg![env;value copy];

@@ -1,4 +1,4 @@
-//! Synthetic shared trees. No Apple resources are bundled into this test.
+// Synthetic shared trees. No Apple resources are bundled into this test.
 fn ci_verify_shared_system_resources() {
     use crate::fs::{Fs, GuestPath};
     let base = std::env::temp_dir().join(format!("oldnewios-shared-pack-{}", std::process::id()));
