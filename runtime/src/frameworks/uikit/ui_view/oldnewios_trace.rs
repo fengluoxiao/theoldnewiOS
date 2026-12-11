@@ -7,15 +7,15 @@ use crate::frameworks::core_graphics::{CGFloat, CGRect};
 use crate::objc::{id, msg, nil, ObjC};
 use crate::Environment;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicUsize, Ordering},
     LazyLock,
 };
 
 pub(super) fn on_touch(env: &mut Environment) {
     static ENABLED: LazyLock<bool> =
         LazyLock::new(|| std::env::var_os("OLDNEWIOS_TRACE_VIEWS").is_some());
-    static DUMPED: AtomicBool = AtomicBool::new(false);
-    if !*ENABLED || DUMPED.swap(true, Ordering::Relaxed) {
+    static DUMPED: AtomicUsize = AtomicUsize::new(0);
+    if !*ENABLED || DUMPED.fetch_add(1, Ordering::Relaxed) >= 3 {
         return;
     }
     let windows = env.framework_state.uikit.ui_view.ui_window.windows.clone();

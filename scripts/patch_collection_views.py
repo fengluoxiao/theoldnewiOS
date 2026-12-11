@@ -32,6 +32,26 @@ def apply(root, replace_once):
     if collection==nil {return nil;}
     oldnewios_collection::attributes_in_rect(env,collection,rect)
 }''')
+    replace_once(path, '- (())invalidateLayout {', '''- (CGPoint)targetContentOffsetForProposedContentOffset:(CGPoint)offset { offset }
+- (CGPoint)targetContentOffsetForProposedContentOffset:(CGPoint)offset withScrollingVelocity:(CGPoint)_velocity { offset }
+- (())invalidateLayoutWithContext:(id)_context { ()=msg![env;this invalidateLayout]; }
+- (())invalidateLayout {''')
+    replace_once(path, '- (id)indexPathsForVisibleItems {', '''- (id)layoutAttributesForItemAtIndexPath:(id)path {
+    oldnewios_collection::layout(env,this);
+    let layout=env.objc.borrow::<UICollectionViewHostObject>(this).layout;
+    if layout==nil { return nil; }
+    msg![env;layout layoutAttributesForItemAtIndexPath:path]
+}
+- (())_applyLayoutAttributes:(id)attributes toView:(id)view {
+    if attributes==nil || view==nil { return; }
+    let frame:CGRect=msg![env;attributes frame];
+    let alpha:CGFloat=msg![env;attributes alpha];
+    let hidden:bool=msg![env;attributes isHidden];
+    ()=msg![env;view setFrame:frame];
+    ()=msg![env;view setAlpha:alpha];
+    ()=msg![env;view setHidden:hidden];
+}
+- (id)indexPathsForVisibleItems {''')
     source=path.read_text(encoding='utf-8')
     assignment='    env.objc.borrow_mut::<UICollectionViewHostObject>(this).layout = layout;'
     assert source.count(assignment)==2

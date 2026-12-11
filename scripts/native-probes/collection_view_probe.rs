@@ -83,6 +83,23 @@ pub(crate) fn run(env: &mut Environment) {
     let attr: id = msg![env;flow layoutAttributesForItemAtIndexPath:far];
     let frame: CGRect = msg![env;attr frame];
     assert_eq!((frame.origin.x, frame.size.width), (16000.0, 320.0));
+    let through_view: id = msg![env;view layoutAttributesForItemAtIndexPath:far];
+    let through_frame: CGRect = msg![env;through_view frame];
+    assert_eq!(through_frame, frame);
+    let proposed = CGPoint {
+        x: 16000.0,
+        y: -25.0,
+    };
+    let target: CGPoint = msg![env;flow targetContentOffsetForProposedContentOffset:proposed];
+    assert_eq!(target, proposed);
+    let velocity = CGPoint { x: 3.0, y: 2.0 };
+    let target: CGPoint = msg![env;flow targetContentOffsetForProposedContentOffset:proposed withScrollingVelocity:velocity];
+    assert_eq!(target, proposed);
+    let plain: id = msg_class![env;UIView new];
+    () = msg![env;view _applyLayoutAttributes:attr toView:plain];
+    let applied: CGRect = msg![env;plain frame];
+    assert_eq!(applied, frame);
+    release(env, plain);
     () = msg![env;view scrollToItemAtIndexPath:far atScrollPosition:8i32 animated:false];
     let selected: id = msg![env;view cellForItemAtIndexPath:far];
     assert_eq!(selected, first);
