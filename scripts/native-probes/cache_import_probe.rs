@@ -1,4 +1,4 @@
-//! Actual interpreter/dyld execution through reconstructed cache import stubs.
+// Actual interpreter/dyld execution through reconstructed cache import stubs.
 pub(crate) fn ci_verify_cache_imports(env: &mut crate::Environment) {
     use crate::{
         abi::{CallFromHost, GuestFunction},
