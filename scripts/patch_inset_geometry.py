@@ -63,7 +63,7 @@ use oldnewios_insets::UIEdgeInsetsMakeWithEdges;''')
         NSValueHostObject::CGPoint(v) => env.mem.write(buffer.cast(), *v),
         NSValueHostObject::CGSize(v) => env.mem.write(buffer.cast(), *v),
         NSValueHostObject::CGRect(v) => env.mem.write(buffer.cast(), *v),
-        NSValueHostObject::NSRange(v) => env.mem.write(buffer.cast(), *v),
+        NSValueHostObject::NSRange(v) => env.mem.write(buffer.cast(), NSRange { location: v.location, length: v.length }),
         NSValueHostObject::CATransform3D(v) => env.mem.write(buffer.cast(), *v),
         NSValueHostObject::UIEdgeInsets(v) => env.mem.write(buffer.cast(), *v),
     }
