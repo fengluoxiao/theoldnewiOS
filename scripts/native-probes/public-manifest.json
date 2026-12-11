@@ -578,6 +578,6 @@
     "install_original_ipa": true,
     "trace_startup": true,
     "simulator_authorizations": ["media-library"],
-    "resource_pack": "Music-iOS9.3.2-original-frameworks-v2.zip"
+    "resource_pack": "Music-iOS9.3.2-original-frameworks-v3.zip"
   }
 ]

@@ -8,13 +8,13 @@ records=json.loads((ROOT/'scripts/native-probes/public-manifest.json').read_text
 wanted={r['resource_pack'] for r in records if r['fixture'] in selected and r.get('resource_pack')}
 if os.environ.get('OLDNEWIOS_API_ONLY')=='1' or not wanted:
     print('No private resource fixture required for this selection.');raise SystemExit(0)
-assert wanted=={'Music-iOS9.3.2-original-frameworks-v2.zip'},'No unpinned resource imports'
+assert wanted=={'Music-iOS9.3.2-original-frameworks-v3.zip'},'No unpinned resource imports'
 key=os.environ.get('OLDNEWIOS_PRIVATE_FIXTURE_KEY')
 if not key:raise SystemExit('Missing read-only fixture credential; cannot claim an original-resource regression')
-commit='7ecd867c81181144925db78867430109236c274e'
-digest='a41bb422c93d427b9b47a58f7fa16628359fc423e0d6601229ee448ce7586f82'
-parts=[(94371840, 'a33890f6ff56ebc8f7541e2757e67fa87eb1c193536f43e580c3667227499b6c'), (94371840, '7eccfa507886f59e103a19173d067a2fce3e8e793e0ff132a97aa0a05a36036a'), (55815854, 'f53db5f2ed1f6592028ece1ace64187d6c3d38eef1c25263ea5a9d8c0bbae829')]
-destination=ROOT/'build/native-probes/resource-packs/Music-iOS9.3.2-original-frameworks-v2.zip'
+commit='2b8db0ee3bead6034875cf749283e7ca95da8a56'
+digest='a3e940d56a0577827c72d8ca68c8b2a53038de6bc6ac2bfb072748e09c088733'
+parts=[(94371840, '5bbd18b17ba27f581ab6032925264f4ef47603ec0c8670a9788b042b6190b5a0'), (94371840, 'f7cf3b0792ca40d87cf9c5a5366102f6ffff6c0a575329b61e0d81241e29d1f1'), (45979727, '94eb6a32169b78b34a80debb264bed294c1a70fee0740a50f16c4a62671b86d8')]
+destination=ROOT/'build/native-probes/resource-packs/Music-iOS9.3.2-original-frameworks-v3.zip'
 destination.parent.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='oldnewios-private-resources-') as temporary:
     temporary=Path(temporary);private=temporary/'deploy-key';private.write_text(key);private.chmod(0o600)
@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='oldnewios-private-resources-') as tempo
                 current.update(chunk);combined.update(chunk);count+=len(chunk);output.write(chunk)
             assert process.wait()==0 and count==size and current.hexdigest()==expected,'Private framework part mismatch'
             total+=count
-assert combined.hexdigest()==digest and total==244559534
+assert combined.hexdigest()==digest and total==234723407
 with zipfile.ZipFile(destination) as archive:
     entries=archive.infolist();names=[entry.filename for entry in entries]
     assert len(names)==len(set(names)),'Duplicate resource paths'
