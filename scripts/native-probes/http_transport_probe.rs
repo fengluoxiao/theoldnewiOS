@@ -1,0 +1,147 @@
+//! Real iOS NSURLSession bytes, redirects, HTTP errors, cookies and timeouts.
+use crate::{
+    frameworks::foundation::{native_http, ns_data, ns_string},
+    objc::{id, msg, msg_class, nil, objc_classes, release, ClassExports},
+    Environment,
+};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
+use std::time::Instant;
+static PHASE: AtomicU32 = AtomicU32::new(0);
+static CANCEL: AtomicBool = AtomicBool::new(false);
+static QUEUE: AtomicU32 = AtomicU32::new(0);
+fn check_queue(env: &mut Environment) {
+    let current: id = msg_class![env;NSOperationQueue currentQueue];
+    assert_eq!(current.to_bits(), QUEUE.load(SeqCst));
+}
+pub(crate) const CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation OldNewiOSHTTPDelegate:NSObject
+- (())connection:(id)connection didReceiveResponse:(id)response {
+    check_queue(env);assert_eq!(PHASE.swap(1,SeqCst),0);
+    let status:i32=msg![env;response statusCode];assert_eq!(status,200);
+    if CANCEL.load(SeqCst) {()=msg![env;connection cancel];}
+}
+- (())connection:(id)_connection didReceiveData:(id)data {
+    check_queue(env);assert_eq!(PHASE.swap(2,SeqCst),1);
+    assert_eq!(ns_data::to_rust_slice(env,data),b"GET::");
+}
+- (())connectionDidFinishLoading:(id)_connection {
+    check_queue(env);assert_eq!(PHASE.swap(3,SeqCst),2);
+}
+- (())connection:(id)_connection didFailWithError:(id)error {
+    let code:i32=msg![env;error code];panic!("native HTTP delegate failed: {}",code);
+}
+@end
+};
+fn make_request(env: &mut Environment, base: &str, path: &str) -> id {
+    let text = ns_string::from_rust_string(env, format!("{base}{path}"));
+    let url: id = msg_class![env;NSURL URLWithString:text];
+    release(env, text);
+    let request: id = msg_class![env;NSMutableURLRequest requestWithURL:url];
+    () = msg![env;request setTimeoutInterval:5.0f64];
+    request
+}
+pub(crate) fn run(env: &mut Environment) {
+    let base = std::env::var("OLDNEWIOS_HTTP_FIXTURE").expect("HTTP fixture was not started");
+    let saved = env.options.network_access;
+    let pool: id = msg_class![env;NSAutoreleasePool new];
+    let request = make_request(env, &base, "/echo");
+    env.options.network_access = false;
+    let (response, data, error) = native_http::perform(env, request, nil);
+    assert_eq!((response, data), (nil, nil));
+    let code: i32 = msg![env;error code];
+    assert_eq!(code, -1009);
+    env.options.network_access = true;
+    let method = ns_string::get_static_str(env, "POST");
+    () = msg![env;request setHTTPMethod:method];
+    let name = ns_string::get_static_str(env, "X-Probe");
+    let value = ns_string::get_static_str(env, "snapshot");
+    () = msg![env;request setValue:value forHTTPHeaderField:name];
+    let bytes = env.mem.alloc(3);
+    env.mem
+        .bytes_at_mut(bytes.cast(), 3)
+        .copy_from_slice(&[0, 255, 7]);
+    let ptr = bytes.cast_const().cast_void();
+    let body: id = msg_class![env;NSData dataWithBytes:ptr length:3u32];
+    env.mem.free(bytes.cast());
+    () = msg![env;request setHTTPBody:body];
+    let out_response = env.mem.alloc_and_write(nil);
+    let out_error = env.mem.alloc_and_write(nil);
+    let data: id = msg_class![env;NSURLConnection sendSynchronousRequest:request returningResponse:out_response error:out_error];
+    assert_eq!(env.mem.read(out_error), nil);
+    let response = env.mem.read(out_response);
+    let status: i32 = msg![env;response statusCode];
+    assert_eq!(status, 200);
+    assert_eq!(
+        ns_data::to_rust_slice(env, data),
+        b"POST:snapshot:\0\xff\x07"
+    );
+    let length: i64 = msg![env;response expectedContentLength];
+    assert_eq!(length, 17);
+    let redirect = make_request(env, &base, "/redirect");
+    let (response, _, error) = native_http::perform(env, redirect, nil);
+    assert_eq!(error, nil);
+    let url: id = msg![env;response URL];
+    let url: id = msg![env;url absoluteString];
+    assert!(ns_string::to_rust_string(env, url).ends_with("/echo"));
+    let missing = make_request(env, &base, "/missing");
+    let (response, _, error) = native_http::perform(env, missing, nil);
+    assert_eq!(error, nil);
+    let status: i32 = msg![env;response statusCode];
+    assert_eq!(
+        status, 404,
+        "HTTP errors are responses, not transport failures"
+    );
+    let set_cookie = make_request(env, &base, "/set-cookie");
+    let (_, _, error) = native_http::perform(env, set_cookie, nil);
+    assert_eq!(error, nil);
+    let cookie = make_request(env, &base, "/cookie");
+    let (_, data, error) = native_http::perform(env, cookie, nil);
+    assert_eq!(error, nil);
+    assert!(std::str::from_utf8(ns_data::to_rust_slice(env, data))
+        .unwrap()
+        .contains("transport_probe=retained"));
+    let slow = make_request(env, &base, "/slow");
+    () = msg![env;slow setTimeoutInterval:0.3f64];
+    let begin = Instant::now();
+    let (_, _, error) = native_http::perform(env, slow, nil);
+    assert_ne!(error, nil);
+    let code: i32 = msg![env;error code];
+    assert_eq!(code, -1001);
+    assert!(begin.elapsed().as_secs() < 8);
+    let queue: id = msg_class![env;NSOperationQueue new];
+    QUEUE.store(queue.to_bits(), SeqCst);
+    let delegate: id = msg_class![env;OldNewiOSHTTPDelegate new];
+    for cancel in [false, true] {
+        PHASE.store(0, SeqCst);
+        CANCEL.store(cancel, SeqCst);
+        () = msg![env;queue setSuspended:true];
+        let request = make_request(env, &base, "/echo");
+        let connection: id = msg_class![env;NSURLConnection alloc];
+        let connection: id =
+            msg![env;connection initWithRequest:request delegate:delegate startImmediately:false];
+        () = msg![env;connection setDelegateQueue:queue];
+        () = msg![env;connection start];
+        assert_eq!(PHASE.load(SeqCst), 0);
+        () = msg![env;queue setSuspended:false];
+        let begin = Instant::now();
+        loop {
+            crate::frameworks::foundation::ns_operation::pump(env);
+            let count: u32 = msg![env;queue operationCount];
+            if count == 0 {
+                break;
+            }
+            assert!(begin.elapsed().as_secs() < 10);
+            env.sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(PHASE.load(SeqCst), if cancel { 1 } else { 3 });
+        release(env, connection);
+    }
+    release(env, delegate);
+    release(env, queue);
+    env.mem.free(out_response.cast());
+    env.mem.free(out_error.cast());
+    env.options.network_access = saved;
+    release(env, pool);
+    log!("[CI-HTTP-TRANSPORT] real native HTTP binary POST, status/length, redirects, 404, scoped cookies, timeout, network-disabled error, delegate order/queue and cancellation passed");
+}

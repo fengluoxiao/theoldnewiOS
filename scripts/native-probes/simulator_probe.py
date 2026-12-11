@@ -868,7 +868,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory', 'native_integer', 'application_launch', 'collection_view', 'font_descriptor', 'framework_resource', 'tab_navigation']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory', 'native_integer', 'application_launch', 'collection_view', 'font_descriptor', 'framework_resource', 'tab_navigation', 'http_transport']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         shutil.copy2(ROOT/'neon_fixed_vectors.rs',RUNTIME/'src/oldnewios_ci_neon_fixed_vectors.rs')
@@ -882,7 +882,7 @@ pub(crate) fn ci_color_drawing_state(env:&Environment,context:CGContextRef)->((C
 ''',encoding='utf-8')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
         before='    class_exports: &[';assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,\n        crate::oldnewios_ci_dictionary_exports::CLASSES,\n        crate::oldnewios_ci_application_launch::CLASSES,\n        crate::oldnewios_ci_collection_view::CLASSES,'))
+        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,\n        crate::oldnewios_ci_dictionary_exports::CLASSES,\n        crate::oldnewios_ci_application_launch::CLASSES,\n        crate::oldnewios_ci_collection_view::CLASSES,\n        crate::oldnewios_ci_http_transport::CLASSES,'))
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_socket_options::run(env);'
         assert source.count(before)==1
@@ -894,7 +894,7 @@ pub(crate) fn ci_color_drawing_state(env:&Environment,context:CGContextRef)->((C
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_dynamic_data::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);\n                        crate::oldnewios_ci_once_completion::run(env);\n                        crate::oldnewios_ci_neon_fixed::run(env);\n                        crate::oldnewios_ci_signed_half::run(env);\n                        crate::oldnewios_ci_color_drawing::run(env);\n                        crate::oldnewios_ci_font_descriptor::run(env);\n                        crate::oldnewios_ci_tab_navigation::run(env);\n                        crate::oldnewios_ci_framework_resource::run(env);\n                        crate::oldnewios_ci_bulk_memory::run(env);\n                        crate::oldnewios_ci_native_integer::run(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);\n                        crate::oldnewios_ci_once_completion::run(env);\n                        crate::oldnewios_ci_neon_fixed::run(env);\n                        crate::oldnewios_ci_signed_half::run(env);\n                        crate::oldnewios_ci_color_drawing::run(env);\n                        crate::oldnewios_ci_font_descriptor::run(env);\n                        crate::oldnewios_ci_tab_navigation::run(env);\n                        crate::oldnewios_ci_http_transport::run(env);\n                        crate::oldnewios_ci_framework_resource::run(env);\n                        crate::oldnewios_ci_bulk_memory::run(env);\n                        crate::oldnewios_ci_native_integer::run(env);'))
         path=RUNTIME/'src/dyld.rs'
         path.write_text(path.read_text()+'''
 pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr {
@@ -1063,9 +1063,9 @@ impl Drop for CiGuestCall {
         path=RUNTIME/'src/frameworks/private_media/itunes_store.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'itunes_operation_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
         path=RUNTIME/'src/frameworks/private_media.rs'
-        text=path.read_text(encoding='utf-8');before='class_exports: &[itunes_store::CLASSES],'
+        text=path.read_text(encoding='utf-8');before='itunes_store::CLASSES,'
         assert text.count(before)==1
-        path.write_text(text.replace(before,'class_exports: &[itunes_store::CLASSES, itunes_store::CI_CLASSES],')+'\npub(crate) fn ci_verify_itunes_operations(env:&mut crate::Environment) {itunes_store::ci_verify_itunes_operations(env);}\n',encoding='utf-8')
+        path.write_text(text.replace(before,'itunes_store::CLASSES, itunes_store::CI_CLASSES,')+'\npub(crate) fn ci_verify_itunes_operations(env:&mut crate::Environment) {itunes_store::ci_verify_itunes_operations(env);}\n',encoding='utf-8')
         path=RUNTIME/'src/oldnewios_ci_bundle.rs'
         text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
         assert text.count(before)==1
@@ -1384,6 +1384,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-COLLECTION-VIEW]')
         markers.append('[CI-FONT-DESCRIPTOR]')
         markers.append('[CI-TAB-NAVIGATION]')
+        markers.append('[CI-HTTP-TRANSPORT]')
         markers.append('[CI-TRAIT-BACKDROP]')
         markers.append('[CI-FRAMEWORK-RESOURCES]')
         markers.append('[CI-BULK-MEMORY-TEST]')
@@ -1436,6 +1437,11 @@ def synthetic_selftest(suite):
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN=token)
     env['SIMCTL_CHILD_'+variable]='1'
+    http_server=None
+    if suite=='filesystem':
+        from http_fixture import start
+        http_server,http_url=start()
+        env['SIMCTL_CHILD_OLDNEWIOS_HTTP_FIXTURE']=http_url
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
         env['SIMCTL_CHILD_OLDNEWIOS_SHARED_SELFTEST']='1'
     folder=REPORTS/('synthetic-'+suite);folder.mkdir(exist_ok=True)
@@ -1466,6 +1472,9 @@ def synthetic_selftest(suite):
             raise SystemExit('Synthetic '+suite+' API test failed; game success was not tested')
     finally:
         stop_host()
+        if http_server:
+            http_server.shutdown()
+            http_server.server_close()
 
 
 def installed_host_receipt(device, app):

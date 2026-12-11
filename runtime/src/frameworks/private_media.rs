@@ -80,6 +80,7 @@ pub const STORE_KIT_UI: HostDylib = HostDylib {
     function_exports: &[],
 };
 pub const MEDIA_PLAYER_NOTIFICATIONS: ConstantExports = notifications![
+    "MPCloudServiceStatusControllerSubscriptionAvailabilityDidChangeNotification",
     "MPCloudServiceStatusControllerCloudLibraryEnabledDidChangeNotification",
     "MPCloudServiceStatusControllerSubscriptionStatusDidChangeNotification",
     "MPAVControllerDidReloadWithPlaybackContextNotification",

@@ -218,6 +218,8 @@ def prepare():
     patch_music_application(destination, replace_once)
     from patch_native_media import apply as patch_native_media
     patch_native_media(destination, replace_once)
+    from patch_online_media import apply as patch_online_media
+    patch_online_media(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
     patch_mach_exceptions(destination, replace_once)
     from patch_glkit import apply as patch_glkit

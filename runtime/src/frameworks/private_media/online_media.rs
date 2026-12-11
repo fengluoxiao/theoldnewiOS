@@ -1,0 +1,278 @@
+/* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
+//! Real URL-bag distribution and public host cloud capabilities.
+use crate::{
+    abi::{CallFromHost, GuestFunction},
+    frameworks::foundation::native_http,
+    mem::{ConstVoidPtr, MutPtr},
+    objc::{
+        id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject, NSZonePtr,
+    },
+    Environment,
+};
+use plist::{Dictionary, Value};
+use std::time::Instant;
+#[derive(Default)]
+pub(super) struct State {
+    loader: id,
+    cloud: id,
+    account_store: id,
+    device: id,
+    task: Option<native_http::Task>,
+    started: Option<Instant>,
+    refreshed: Option<Instant>,
+    snapshot: Option<Dictionary>,
+    observing: u32,
+}
+#[derive(Default)]
+struct Loader {
+    bag: id,
+    queue: id,
+    observers: Vec<MutPtr<id>>,
+    last_dictionary: id,
+    last_error: id,
+}
+impl HostObject for Loader {}
+#[derive(Default)]
+struct Access {
+    owner: id,
+    block: ConstVoidPtr,
+}
+impl HostObject for Access {}
+fn shared(env: &mut Environment, kind: u8) -> id {
+    let s = &env.framework_state.private_media.online;
+    let existing = match kind {
+        0 => s.loader,
+        1 => s.cloud,
+        2 => s.account_store,
+        _ => s.device,
+    };
+    if existing != nil {
+        return existing;
+    }
+    let name = match kind {
+        0 => "ISURLBagLoadingController",
+        1 => "MPCloudServiceStatusController",
+        2 => "SSAccountStore",
+        _ => "SSDevice",
+    };
+    let class = env.objc.get_known_class(name, &mut env.mem);
+    let object: id = msg![env;class new];
+    let s = &mut env.framework_state.private_media.online;
+    match kind {
+        0 => s.loader = object,
+        1 => s.cloud = object,
+        2 => s.account_store = object,
+        _ => s.device = object,
+    };
+    object
+}
+fn refresh(env: &mut Environment) {
+    if !env.options.network_access {
+        return;
+    }
+    let state = &mut env.framework_state.private_media.online;
+    if state.task.is_none() && state.refreshed.is_none_or(|t| t.elapsed().as_secs() >= 60) {
+        state.task = native_http::cloud_query();
+        state.started = Some(Instant::now());
+    }
+}
+pub(crate) fn pump(env: &mut Environment) {
+    let state = &mut env.framework_state.private_media.online;
+    if let Some(task) = &state.task {
+        if let Some(value) = task.poll() {
+            state.snapshot = value.into_dictionary();
+            state.task = None;
+            state.refreshed = Some(Instant::now());
+            let snapshot = state.snapshot.as_ref();
+            log!("[CLOUD-SERVICE] public host status authorization={:?} known={:?} capabilities={:?} error={:?}",
+                snapshot.and_then(|d|d.get("authorization")),snapshot.and_then(|d|d.get("capabilitiesKnown")),
+                snapshot.and_then(|d|d.get("capabilities")),snapshot.and_then(|d|d.get("errorCode")));
+            let object = state.cloud;
+            if object != nil {
+                let center: id = msg_class![env;NSNotificationCenter defaultCenter];
+                for name in [
+                    "MPCloudServiceStatusControllerSubscriptionAvailabilityDidChangeNotification",
+                    "MPCloudServiceStatusControllerSubscriptionStatusDidChangeNotification",
+                ] {
+                    let name = crate::frameworks::foundation::ns_string::get_static_str(env, name);
+                    () = msg![env;center postNotificationName:name object:object];
+                }
+            }
+        } else if state.started.is_some_and(|t| t.elapsed().as_secs() > 20) {
+            state.task = None;
+            state.refreshed = Some(Instant::now());
+            log!(
+                "[CLOUD-SERVICE] public host query timed out; subscription status remains unknown"
+            );
+        }
+    }
+    if env.framework_state.private_media.online.observing != 0 {
+        refresh(env);
+    }
+}
+fn available(env: &mut Environment) -> bool {
+    refresh(env);
+    pump(env);
+    let Some(d) = &env.framework_state.private_media.online.snapshot else {
+        return false;
+    };
+    d.get("capabilitiesKnown").and_then(Value::as_boolean) == Some(true)
+        && d.get("capabilities")
+            .and_then(Value::as_unsigned_integer)
+            .is_some_and(|bits| bits & 3 != 0)
+}
+pub(super) fn storefront(env: &mut Environment) -> id {
+    refresh(env);
+    pump(env);
+    let text = env
+        .framework_state
+        .private_media
+        .online
+        .snapshot
+        .as_ref()
+        .and_then(|d| d.get("storefront"))
+        .and_then(Value::as_string)
+        .map(str::to_owned);
+    text.map(|s| {
+        let s = crate::frameworks::foundation::ns_string::from_rust_string(env, s);
+        crate::objc::autorelease(env, s)
+    })
+    .unwrap_or(nil)
+}
+fn observe(env: &mut Environment, begin: bool) {
+    let state = &mut env.framework_state.private_media.online;
+    state.observing = if begin {
+        state.observing.saturating_add(1)
+    } else {
+        state.observing.saturating_sub(1)
+    };
+    if begin {
+        refresh(env);
+    }
+}
+fn schedule(env: &mut Environment, owner: id, block: ConstVoidPtr) {
+    let block = if block.is_null() {
+        block
+    } else {
+        crate::libc::blocks::copy(env, block)
+    };
+    retain(env, owner);
+    let task: id = msg_class![env;_OldNewiOSBagAccess new];
+    *env.objc.borrow_mut::<Access>(task) = Access { owner, block };
+    let queue = env.objc.borrow::<Loader>(owner).queue;
+    let selector = env
+        .objc
+        .register_host_selector("execute:".into(), &mut env.mem);
+    let operation: id = msg_class![env;NSInvocationOperation alloc];
+    let operation: id = msg![env;operation initWithTarget:task selector:selector object:nil];
+    () = msg![env;queue addOperation:operation];
+    release(env, operation);
+    release(env, task);
+}
+fn loaded(env: &mut Environment, owner: id) -> (id, id) {
+    let bag = env.objc.borrow::<Loader>(owner).bag;
+    let (dictionary, error) = super::store_services::load_dictionary(env, bag);
+    let h = env.objc.borrow_mut::<Loader>(owner);
+    let changed = h.last_dictionary != dictionary || h.last_error != error;
+    h.last_dictionary = dictionary;
+    h.last_error = error;
+    let observers = h.observers.clone();
+    if changed {
+        for slot in observers {
+            let object = crate::objc::weak::objc_loadWeakRetained(env, slot);
+            if object != nil
+                && env
+                    .objc
+                    .object_has_method_named(&env.mem, object, "bagDidChange:")
+            {
+                let selector = env
+                    .objc
+                    .register_host_selector("bagDidChange:".into(), &mut env.mem);
+                () = msg![env;object performSelectorOnMainThread:selector withObject:owner waitUntilDone:false];
+            }
+            release(env, object);
+        }
+    }
+    (dictionary, error)
+}
+pub(super) const BAG_CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation ISURLBagLoadingController:NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Loader>::default(),&mut env.mem)}
++ (id)sharedBagLoadingController {shared(env,0)}
+- (id)init {
+    let context:id=msg_class![env;SSURLBagContext contextWithBagType:0i32];
+    let bag:id=msg_class![env;SSURLBag URLBagForContext:context];retain(env,bag);
+    let queue:id=msg_class![env;NSOperationQueue new];()=msg![env;queue setMaxConcurrentOperationCount:1i32];
+    let h=env.objc.borrow_mut::<Loader>(this);let old=(h.bag,h.queue);h.bag=bag;h.queue=queue;
+    release(env,old.0);release(env,old.1);this
+}
+- (id)bagDictionary {let bag=env.objc.borrow::<Loader>(this).bag;msg![env;bag existingBagDictionary]}
+- (())requestAccessToBagUsingBlock:(ConstVoidPtr)block {schedule(env,this,block)}
+- (())addBagObserver:(id)observer {
+    if observer==nil {return;}
+    if env.objc.borrow::<Loader>(this).observers.iter().any(|p|env.mem.read(*p)==observer) {return;}
+    let slot=env.mem.alloc_and_write(nil);
+    crate::objc::weak::objc_initWeak(env,slot,observer);
+    env.objc.borrow_mut::<Loader>(this).observers.push(slot);
+    schedule(env,this,ConstVoidPtr::null());
+}
+- (())removeBagObserver:(id)observer {
+    let slots=env.objc.borrow::<Loader>(this).observers.clone();
+    for slot in slots {
+        if env.mem.read(slot)==observer || env.mem.read(slot)==nil {
+            env.objc.borrow_mut::<Loader>(this).observers.retain(|p|*p!=slot);
+            crate::objc::weak::objc_destroyWeak(env,slot);env.mem.free(slot.cast());
+        }
+    }
+}
+- (())dealloc {
+    let h=env.objc.borrow::<Loader>(this);let (bag,queue,slots)=(h.bag,h.queue,h.observers.clone());
+    for slot in slots {crate::objc::weak::objc_destroyWeak(env,slot);env.mem.free(slot.cast());}
+    release(env,bag);release(env,queue);env.objc.dealloc_object(this,&mut env.mem);
+}
+@end
+@implementation _OldNewiOSBagAccess:NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Access>::default(),&mut env.mem)}
+- (())execute:(id)_argument {
+    let h=env.objc.borrow::<Access>(this);let (owner,block)=(h.owner,h.block);
+    let (dictionary,error)=loaded(env,owner);
+    if !block.is_null() {
+        let address:u32=env.mem.read(block.cast::<u32>()+3);
+        if address!=0 {
+            retain(env,dictionary);retain(env,error);
+            let _:()=GuestFunction::from_addr_with_thumb_bit(address).call_from_host(env,(block,dictionary,error));
+            release(env,dictionary);release(env,error);
+        }
+    }
+}
+- (())dealloc {
+    let h=env.objc.borrow::<Access>(this);let (owner,block)=(h.owner,h.block);
+    if !block.is_null(){crate::libc::blocks::release_block(env,block);}release(env,owner);env.objc.dealloc_object(this,&mut env.mem);
+}
+@end
+};
+pub(crate) const CLOUD_CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation MPCloudServiceStatusController:NSObject
++ (id)sharedController {shared(env,1)}
+- (bool)isSubscriptionAvailable {available(env)}
+- (id)subscriptionStatus {refresh(env);nil} // public capabilities expose no legacy private lease/status object
+- (())beginObservingSubscriptionAvailability {observe(env,true)}
+- (())endObservingSubscriptionAvailability {observe(env,false)}
+- (())beginObservingSubscriptionStatus {observe(env,true)}
+- (())endObservingSubscriptionStatus {observe(env,false)}
+@end
+};
+pub(super) const ACCOUNT_CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation SSDevice:NSObject
++ (id)currentDevice {shared(env,3)}
+- (id)storeFrontIdentifier {storefront(env)}
+@end
+@implementation SSAccountStore:NSObject
++ (id)defaultStore {shared(env,2)}
+- (id)activeAccount {nil} // sandboxed public APIs do not expose the system's private account identity
+- (id)accounts {msg_class![env;NSArray array]}
+@end
+};

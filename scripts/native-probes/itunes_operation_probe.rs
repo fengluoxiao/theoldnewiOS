@@ -87,7 +87,7 @@ pub(crate) fn ci_verify_itunes_operations(env: &mut Environment) {
         let failure: id = msg![env;operation error];
         assert_ne!(failure, nil);
         let code: i32 = msg![env;failure code];
-        assert_eq!(code, 3328);
+        assert_eq!(code, -1009);
         let bag: id = msg![env;operation URLBag];
         assert_eq!(bag, nil);
         release(env, operation);

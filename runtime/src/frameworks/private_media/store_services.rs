@@ -33,6 +33,9 @@ struct Bag {
     context: id,
     queue: id,
     generation: u64,
+    dictionary: id,
+    error: id,
+    last_attempt: Option<std::time::Instant>,
 }
 impl HostObject for Bag {}
 #[derive(Default)]
@@ -42,6 +45,7 @@ struct Job {
     key: id,
     generation: u64,
     plain: bool,
+    trust: bool,
 }
 impl HostObject for Job {}
 
@@ -215,10 +219,90 @@ fn cached_bag(env: &mut Environment, context: id) -> id {
     remember_bag(env, context, bag);
     autorelease(env, bag)
 }
+pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
+    let h = env.objc.borrow::<Bag>(this);
+    let (context, generation, dictionary, last_error, last_attempt) = (
+        h.context,
+        h.generation,
+        h.dictionary,
+        h.error,
+        h.last_attempt,
+    );
+    let flags = env.objc.borrow::<Context>(context).flags;
+    if dictionary != nil
+        && flags & 4 == 0
+        && (flags & 2 != 0 || last_attempt.is_some_and(|t| t.elapsed().as_secs() < 900))
+    {
+        return (dictionary, nil);
+    }
+    if flags & 8 != 0 {
+        return (nil, error(env, false));
+    }
+    if dictionary == nil && last_attempt.is_some_and(|t| t.elapsed().as_secs() < 5) {
+        return (nil, last_error);
+    }
+    let text = ns_string::get_static_str(env, "https://init.itunes.apple.com/bag.xml?ix=6");
+    let url: id = msg_class![env;NSURL URLWithString:text];
+    let request: id = msg_class![env;NSMutableURLRequest requestWithURL:url];
+    let headers = env.objc.borrow::<Context>(context).headers;
+    if headers != nil {
+        () = msg![env;request setAllHTTPHeaderFields:headers];
+    }
+    () = msg![env;request setTimeoutInterval:20.0f64];
+    let (response, data, mut failure) =
+        crate::frameworks::foundation::native_http::perform(env, request, nil);
+    let mut dictionary = nil;
+    if failure == nil {
+        let status: i32 = msg![env;response statusCode];
+        if status == 200 && data != nil {
+            let bytes = crate::frameworks::foundation::ns_data::to_rust_slice(env, data).to_vec();
+            if let Ok(value) = plist::Value::from_reader(std::io::Cursor::new(bytes)) {
+                if let Some(values) = value.as_dictionary() {
+                    log!(
+                        "[STORE-BAG] received real configuration: keys={} legacy_music_tabs={}",
+                        values.len(),
+                        values.contains_key("musicTabs")
+                    );
+                    dictionary=crate::frameworks::foundation::ns_property_list_serialization::deserialize_plist(env,&value,0);
+                }
+            }
+        }
+        if dictionary == nil {
+            failure = crate::frameworks::foundation::native_http::error(
+                env,
+                -1017,
+                "The store returned no valid URL-bag dictionary.",
+            );
+        }
+    }
+    if env.objc.borrow::<Bag>(this).generation != generation {
+        release(env, dictionary);
+        return (nil, error(env, true));
+    }
+    retain(env, failure);
+    let h = env.objc.borrow_mut::<Bag>(this);
+    let old = (h.dictionary, h.error);
+    h.dictionary = dictionary;
+    h.error = failure;
+    h.last_attempt = Some(std::time::Instant::now());
+    release(env, old.0);
+    release(env, old.1);
+    (dictionary, failure)
+}
+pub(super) fn load_context(env: &mut Environment, context: id) -> (id, id) {
+    let bag: id = msg_class![env;SSURLBag URLBagForContext:context];
+    load_dictionary(env, bag)
+}
 fn deliver(env: &mut Environment, this: id) {
     let host = env.objc.borrow_mut::<Job>(this);
     let block = std::mem::take(&mut host.block);
-    let (owner, generation, plain) = (host.owner, host.generation, host.plain);
+    let (owner, generation, plain, key, trust) = (
+        host.owner,
+        host.generation,
+        host.plain,
+        host.key,
+        host.trust,
+    );
     if block.is_null() {
         return;
     }
@@ -229,8 +313,22 @@ fn deliver(env: &mut Environment, this: id) {
             let _: () = function.call_from_host(env, (block,));
         } else {
             let cancelled = env.objc.borrow::<Bag>(owner).generation != generation;
-            let failure = error(env, cancelled);
-            let _: () = function.call_from_host(env, (block, nil, failure));
+            let (value, failure) = if cancelled || trust {
+                (nil, error(env, cancelled))
+            } else {
+                let (dictionary, failure) = load_dictionary(env, owner);
+                let value = if dictionary != nil && key != nil {
+                    msg![env;dictionary objectForKey:key]
+                } else {
+                    dictionary
+                };
+                (value, failure)
+            };
+            retain(env, value);
+            retain(env, failure);
+            let _: () = function.call_from_host(env, (block, value, failure));
+            release(env, value);
+            release(env, failure);
         }
     }
     crate::libc::blocks::release_block(env, block);
@@ -242,6 +340,7 @@ fn schedule(
     key: id,
     plain: bool,
     synchronous: bool,
+    trust: bool,
 ) {
     if block.is_null() {
         return;
@@ -267,6 +366,7 @@ fn schedule(
         key,
         generation,
         plain,
+        trust,
     };
     let selector = env
         .objc
@@ -332,7 +432,21 @@ fn SSVDefaultUserAgent(env: &mut Environment, _context: id) -> id {
     let text = ns_string::from_rust_string(env, text);
     autorelease(env, text)
 }
-pub(super) const FUNCTIONS: FunctionExports = &[export_c_func!(SSVDefaultUserAgent(_))];
+fn SSVStoreFrontIdentifierForAccount(env: &mut Environment, account: id) -> id {
+    if account != nil
+        && env
+            .objc
+            .object_has_method_named(&env.mem, account, "storeFrontIdentifier")
+    {
+        msg![env;account storeFrontIdentifier]
+    } else {
+        super::online_media::storefront(env)
+    }
+}
+pub(super) const FUNCTIONS: FunctionExports = &[
+    export_c_func!(SSVDefaultUserAgent(_)),
+    export_c_func!(SSVStoreFrontIdentifierForAccount(_)),
+];
 
 pub(super) const CLASSES: ClassExports = objc_classes! {
     (env,this,_cmd);
@@ -403,15 +517,15 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
         release(env,old.0);release(env,old.1);this
     }
     - (id)URLBagContext{env.objc.borrow::<Bag>(this).context}
-    - (id)existingBagDictionary{nil}
-    - (id)valueForKey:(id)_key error:(MutPtr<id>)out_error{if !out_error.is_null(){let failure=error(env,false);env.mem.write(out_error,failure);}nil}
-    - (())loadWithCompletionBlock:(ConstVoidPtr)block{schedule(env,this,block,nil,false,false);}
-    - (())loadValueForKey:(id)key completionBlock:(ConstVoidPtr)block{schedule(env,this,block,key,false,false);}
-    - (())getTrustForURL:(id)url completionBlock:(ConstVoidPtr)block{schedule(env,this,block,url,false,false);}
-    - (())dispatchAsync:(ConstVoidPtr)block{schedule(env,this,block,nil,true,false);}
-    - (())dispatchSync:(ConstVoidPtr)block{schedule(env,this,block,nil,true,true);}
-    - (())invalidate{let h=env.objc.borrow_mut::<Bag>(this);h.generation=h.generation.wrapping_add(1);}
-    - (())dealloc{let h=env.objc.borrow::<Bag>(this);let(a,b)=(h.context,h.queue);release(env,a);release(env,b);env.objc.dealloc_object(this,&mut env.mem);}
+    - (id)existingBagDictionary{env.objc.borrow::<Bag>(this).dictionary}
+    - (id)valueForKey:(id)key error:(MutPtr<id>)out_error{let(dictionary,failure)=load_dictionary(env,this);if !out_error.is_null(){env.mem.write(out_error,failure);}msg![env;dictionary objectForKey:key]}
+    - (())loadWithCompletionBlock:(ConstVoidPtr)block{schedule(env,this,block,nil,false,false,false);}
+    - (())loadValueForKey:(id)key completionBlock:(ConstVoidPtr)block{schedule(env,this,block,key,false,false,false);}
+    - (())getTrustForURL:(id)url completionBlock:(ConstVoidPtr)block{schedule(env,this,block,url,false,false,true);}
+    - (())dispatchAsync:(ConstVoidPtr)block{schedule(env,this,block,nil,true,false,false);}
+    - (())dispatchSync:(ConstVoidPtr)block{schedule(env,this,block,nil,true,true,false);}
+    - (())invalidate{let h=env.objc.borrow_mut::<Bag>(this);h.generation=h.generation.wrapping_add(1);h.last_attempt=None;let(a,b)=(std::mem::replace(&mut h.dictionary,nil),std::mem::replace(&mut h.error,nil));release(env,a);release(env,b);}
+    - (())dealloc{let h=env.objc.borrow::<Bag>(this);let(a,b,c,d)=(h.context,h.queue,h.dictionary,h.error);release(env,a);release(env,b);release(env,c);release(env,d);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation _OldNewiOSURLBagJob:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Job>::default(),&mut env.mem)}

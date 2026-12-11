@@ -11,6 +11,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 mod document_view;
 #[derive(Default)]
 pub(crate) struct State {
+    pub(super) online: super::online_media::State,
     controllers: Vec<id>,
     pub(super) store_services: super::store_services::State,
     pub(super) itunes_store: super::itunes_store::State,

@@ -69,5 +69,10 @@
 	<string>Allow the running app to use device tilt, acceleration and rotation for motion controls.</string>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Allow the running app to browse and play music from your media library.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

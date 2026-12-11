@@ -3,6 +3,8 @@
 
 def apply(root, replace_once):
     path = root / 'src/frameworks/foundation/ns_url_connection.rs'
+    if 'OLDNEWIOS_NATIVE_URL_CONNECTION' in path.read_text(encoding='utf-8'):
+        return  # The native overlay owns the complete connection lifecycle.
     replace_once(path, '    delegate: id,', '    delegate: id,\n    original_request: id,\n    delegate_queue: id,')
     replace_once(path, '        delegate: nil,', '        delegate: nil,\n        original_request: nil,\n        delegate_queue: nil,')
     before = '    retain(env, delegate);\n    {'

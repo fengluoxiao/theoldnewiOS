@@ -17,6 +17,7 @@ pub(super) struct State {
 #[derive(Default)]
 struct Extra {
     error: id,
+    bag_dictionary: id,
     context: id,
     delegate: id,
     parent: id,
@@ -184,14 +185,24 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
     - (id)parentOperation{env.framework_state.private_media.itunes_store.operations.get(&this).map_or(nil,|state|state.parent)}
     - (())setParentOperation:(id)parent{env.framework_state.private_media.itunes_store.operations.entry(this).or_default().parent=parent;}
     - (id)uniqueKey{nil}
-    - (id)loadedURLBagWithContext:(id)_context returningError:(MutPtr<id>)out_error{if !out_error.is_null(){let error=super::store_services::error(env,false);env.mem.write(out_error,error);}nil}
-    - (bool)loadURLBagWithContext:(id)_context returningError:(MutPtr<id>)out_error{if !out_error.is_null(){let error=super::store_services::error(env,false);env.mem.write(out_error,error);}false}
-    - (())dealloc{if let Some(extra)=env.framework_state.private_media.itunes_store.operations.remove(&this){release(env,extra.error);release(env,extra.context);}()=msg_super![env;this dealloc];}
+    - (id)loadedURLBagWithContext:(id)context returningError:(MutPtr<id>)out_error{let(bag,error)=super::store_services::load_context(env,context);if !out_error.is_null(){env.mem.write(out_error,error);}bag}
+    - (bool)loadURLBagWithContext:(id)context returningError:(MutPtr<id>)out_error{let bag:id=msg![env;this loadedURLBagWithContext:context returningError:out_error];bag!=nil}
+    - (())dealloc{if let Some(extra)=env.framework_state.private_media.itunes_store.operations.remove(&this){release(env,extra.error);release(env,extra.context);release(env,extra.bag_dictionary);}()=msg_super![env;this dealloc];}
     @end
     @implementation ISLoadURLBagOperation:ISOperation
     - (id)initWithBagContext:(id)context{let result:id=msg_super![env;this init];if result!=nil{let copied:id=msg![env;context copy];let old=std::mem::replace(&mut env.framework_state.private_media.itunes_store.operations.entry(result).or_default().context,copied);release(env,old);}result}
     - (id)context{env.framework_state.private_media.itunes_store.operations.get(&this).map_or(nil,|state|state.context)}
-    - (id)URLBag{nil}
+    - (())run{
+        let cancelled:bool=msg![env;this isCancelled];if cancelled{unavailable(env,this);return;}
+        let context:id=msg![env;this context];
+        let(dictionary,error)=super::store_services::load_context(env,context);
+        let cancelled:bool=msg![env;this isCancelled];if cancelled{unavailable(env,this);return;}
+        retain(env,dictionary);set_error(env,this,error);
+        let extra=env.framework_state.private_media.itunes_store.operations.entry(this).or_default();
+        let old=std::mem::replace(&mut extra.bag_dictionary,dictionary);extra.success=dictionary!=nil && error==nil;
+        release(env,old);
+    }
+    - (id)URLBag{env.framework_state.private_media.itunes_store.operations.get(&this).map_or(nil,|state|state.bag_dictionary)}
     @end
     @implementation ISOperationQueue:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Queue>::default(),&mut env.mem)}
