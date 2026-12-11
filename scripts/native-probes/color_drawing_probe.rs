@@ -32,6 +32,17 @@ pub(crate) fn run(env: &mut Environment) {
         let send_equal: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
             std::mem::transmute(objc_msgSend as *const ());
         let equal = sel_registerName(c"isEqual:".as_ptr());
+        let view=send_object(objc_getClass(c"UIView".as_ptr()),sel_registerName(c"new".as_ptr()));
+        let background=sel_registerName(c"backgroundColor".as_ptr());
+        let set_background=sel_registerName(c"setBackgroundColor:".as_ptr());
+        let send_set:unsafe extern "C" fn(*mut c_void,*mut c_void,*mut c_void)=
+            std::mem::transmute(objc_msgSend as *const ());
+        assert!(send_object(view,background).is_null());
+        send_set(view,set_background,color);
+        assert_ne!(send_equal(send_object(view,background),equal,color),0);
+        send_set(view,set_background,std::ptr::null_mut());
+        assert!(send_object(view,background).is_null());
+        send_void(view,sel_registerName(c"release".as_ptr()));
         let red = send_object(class, sel_registerName(c"redColor".as_ptr()));
         let object = send_object(objc_getClass(c"NSObject".as_ptr()), sel_registerName(c"new".as_ptr()));
         for (other, expected) in [(std::ptr::null_mut(), false), (object, false), (color, true), (red, false)] {
@@ -45,6 +56,16 @@ pub(crate) fn run(env: &mut Environment) {
     }
     assert_eq!(ui_graphics::UIGraphicsGetCurrentContext(env), nil);
     let color: id = msg_class![env;UIColor blueColor];
+    let view:id=msg_class![env;UIView new];
+    let background:id=msg![env;view backgroundColor];assert_eq!(background,nil);
+    for _ in 0..16 {
+        ()=msg![env;view setBackgroundColor:color];
+        let background:id=msg![env;view backgroundColor];assert_ne!(background,nil);
+        let equal:bool=msg![env;background isEqual:color];assert!(equal);
+        ()=msg![env;view setBackgroundColor:nil];
+        let background:id=msg![env;view backgroundColor];assert_eq!(background,nil);
+    }
+    crate::objc::release(env,view);
     let red: id = msg_class![env;UIColor redColor];
     let blue_copy: id = msg_class![env;UIColor colorWithRed:0.0f32 green:0.0f32 blue:1.0f32 alpha:1.0f32];
     let object: id = msg_class![env;NSObject new];

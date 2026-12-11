@@ -2,6 +2,14 @@
 
 
 def apply(root, replace_once):
+    replace_once(root / 'src/frameworks/uikit/ui_view.rs',
+                 '''    let cg_color: CGColorRef = msg![env; layer backgroundColor];
+    msg_class![env; UIColor colorWithCGColor:cg_color]''',
+                 '''    let cg_color: CGColorRef = msg![env; layer backgroundColor];
+    // A view with no layer background has no UIColor. Wrapping a null
+    // CGColor manufactures an invalid color object that cannot be compared.
+    if cg_color == nil { return nil; }
+    msg_class![env; UIColor colorWithCGColor:cg_color]''')
     path = root / 'src/frameworks/uikit/ui_color.rs'
     replace_once(path, '// MARK: - Equality / description', '''// UIColor is an immutable value, including its pattern-image reference.
 - (id)copyWithZone:(NSZonePtr)_zone { retain(env, this) }
