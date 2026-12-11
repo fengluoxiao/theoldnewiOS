@@ -3,6 +3,10 @@
 
 def apply(root, replace_once):
     path = root / 'src/frameworks/uikit/ui_color.rs'
+    replace_once(path, '// MARK: - Equality / description', '''// UIColor is an immutable value, including its pattern-image reference.
+- (id)copyWithZone:(NSZonePtr)_zone { retain(env, this) }
+
+// MARK: - Equality / description''')
     replace_once(path, '''- (bool)isEqual:(id)other {
     if this == other { return true; }
     let (r1, g1, b1, a1) = get_rgba(&env.objc, this);''', '''- (bool)isEqual:(id)other {

@@ -196,6 +196,8 @@ def prepare():
     patch_animation_scope(destination, replace_once)
     from patch_camera_application import apply as patch_camera_application
     patch_camera_application(destination, replace_once)
+    from patch_application_launch import apply as patch_application_launch
+    patch_application_launch(destination, replace_once)
     from patch_music_application import apply as patch_music_application
     patch_music_application(destination, replace_once)
     from patch_native_media import apply as patch_native_media

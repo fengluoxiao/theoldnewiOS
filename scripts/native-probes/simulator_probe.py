@@ -868,7 +868,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory', 'native_integer']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory', 'native_integer', 'application_launch']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         shutil.copy2(ROOT/'neon_fixed_vectors.rs',RUNTIME/'src/oldnewios_ci_neon_fixed_vectors.rs')
@@ -882,7 +882,7 @@ pub(crate) fn ci_color_drawing_state(env:&Environment,context:CGContextRef)->((C
 ''',encoding='utf-8')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
         before='    class_exports: &[';assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,\n        crate::oldnewios_ci_dictionary_exports::CLASSES,'))
+        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,\n        crate::oldnewios_ci_dictionary_exports::CLASSES,\n        crate::oldnewios_ci_application_launch::CLASSES,'))
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_socket_options::run(env);'
         assert source.count(before)==1
@@ -1379,6 +1379,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-SIGNED-HALF-TEST]')
         markers.append('[CI-COLOR-DRAWING-TEST]')
         markers.append('[CI-INSET-LAYOUT-ABI]')
+        markers.append('[CI-APPLICATION-LAUNCH]')
         markers.append('[CI-BULK-MEMORY-TEST]')
         markers.append('[CI-NATIVE-INTEGER-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):

@@ -54,6 +54,9 @@ pub(crate) fn run(env: &mut Environment) {
         assert_eq!(actual, expected, "UIColor equality argument {other:?}");
     }
     crate::objc::release(env, object);
+    let copy:id=msg![env;blue_copy copy];
+    let equal:bool=msg![env;copy isEqual:blue_copy];assert!(equal);
+    crate::objc::release(env,copy);
     () = msg![env;color setFill];
     () = msg![env;color setStroke];
     () = msg![env;color set];
@@ -76,4 +79,5 @@ pub(crate) fn run(env: &mut Environment) {
     cg_color_space::CGColorSpaceRelease(env, space);
     env.mem.free(memory);
     eprintln!("[CI-COLOR-DRAWING-TEST] native UIKit and guest agree on nil/non-color/same/different color equality; guest component equality and no-context drawing/state updates passed");
+    crate::oldnewios_ci_application_launch::run(env);
 }
