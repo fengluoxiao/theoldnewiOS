@@ -243,23 +243,37 @@ def scan(cache, names, runtime):
                     category_selectors.update(cache.string(cache.word(methods + 8 + i * stride)) for i in range(count))
         images.append({'image': image, 'dependencies': dependencies, 'defined_classes': definitions,
                        'selectors': selectors, 'named_class_references': references,
-                       'category_selectors': category_selectors, 'c_stub_imports': cache.stub_imports[image]})
+                       'category_selectors': category_selectors, 'c_stub_imports': cache.stub_imports[image],
+                       'symbol_literals': {word.decode('utf-8', errors='replace') for (_,section),(address,length) in sections.items() if section=='__cstring' for word in cache.data[cache.offset(address):cache.offset(address)+length].split(b'\0') if word}})
     available = set(host) | set(loaded)
     implemented_selectors = {selector for item in [*host.values(), *loaded.values()] for kind in ['+', '-'] for selector in item[kind]}
     implemented_selectors.update(selector for item in images for selector in item['category_selectors'])
     available_symbols = c_exports | set().union(*(cache.export_names[image['image']] for image in images))
+    # dlsym/soft-link helpers embed symbol names in __cstring rather than in
+    # symbol stubs. Match these names against real exports of dependencies;
+    # arbitrary text is not classified as a missing symbol.
+    dependency_exports = set()
+    for dependency in sorted({path for item in images for path in item['dependencies']}):
+        if dependency in cache.images:
+            if dependency not in cache.export_names:
+                cache.sections(dependency)
+            dependency_exports.update(cache.export_names[dependency])
     for item in images:
         item['unresolved_named_classes'] = sorted(item['named_class_references'] - available)
         item['selectors_without_any_inventoried_implementation'] = sorted(item['selectors'] - implemented_selectors)
         item['class_count'] = len(item['defined_classes'])
         item['selector_reference_count'] = len(item['selectors'])
         item['c_stub_imports_without_inventoried_exports'] = sorted(item['c_stub_imports'] - available_symbols)
+        literals = {name if name.startswith('_') else '_'+name for name in item.pop('symbol_literals')}
+        item['dependency_export_symbol_literals'] = sorted(literals & dependency_exports)
+        item['dynamic_literal_symbols_without_inventoried_exports'] = sorted((literals & dependency_exports) - available_symbols)
     return {'evidence': 'static only; no application execution, rendering or UI success established',
             'limits': ['Class references may be guarded/optional, not necessarily startup blockers.',
                        'Selector references have unknown dynamic receivers. Do not replace each with a return-zero stub.',
                        'A selector present on one class does not establish that other receivers implement it.',
                        'Host source inventory includes parsed class declarations; dynamic registration and macro-generated methods require separate review.',
                        'C stub imports are compared with explicit host export declarations and selected guest export tries; generated/dynamic providers require review.',
+                       'Dynamic symbol literals are matched against direct dependency export names; constructed names and transitive-only dependencies may remain unseen.',
                        'Asset catalogs, callback order, ABI correctness and nonzero layout still require dedicated checks.'],
             'host_class_count': len(host), 'loaded_guest_class_count': len(loaded), 'images': images}
 
@@ -282,7 +296,8 @@ def main():
         print(json.dumps({'image': image['image'], 'classes': image['class_count'], 'selector_refs': image['selector_reference_count'],
                           'unresolved_named_classes': len(image['unresolved_named_classes']),
                           'unresolved_selector_candidates': len(image['selectors_without_any_inventoried_implementation']),
-                          'unresolved_c_stub_candidates': len(image['c_stub_imports_without_inventoried_exports'])}))
+                          'unresolved_c_stub_candidates': len(image['c_stub_imports_without_inventoried_exports']),
+                          'unresolved_dynamic_literal_candidates': len(image['dynamic_literal_symbols_without_inventoried_exports'])}))
     print(f'Saved static candidate inventory: {args.output}')
 
 

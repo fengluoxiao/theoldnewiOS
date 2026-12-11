@@ -42,7 +42,11 @@ pub(crate) fn run(env: &mut Environment) {
     ] {
         let symbol = text(env, name);
         let native_name = format!("_{name}");
-        let scope = if name == "UIWindowLevelNormal" { global } else { handle };
+        let scope = if name == "UIWindowLevelNormal" {
+            global
+        } else {
+            handle
+        };
         let pointer: MutVoidPtr = lookup.call_from_host(env, (scope, symbol.cast_const()));
         assert!(!pointer.is_null(), "missing {name}");
         let repeated: MutVoidPtr = lookup.call_from_host(env, (global, symbol.cast_const()));
@@ -75,6 +79,162 @@ pub(crate) fn run(env: &mut Environment) {
     let missing: MutVoidPtr = lookup.call_from_host(env, (global, symbol.cast_const()));
     assert!(missing.is_null());
     env.mem.free(symbol.cast());
+    let core_path = text(
+        env,
+        "/System/Library/Frameworks/CoreText.framework/CoreText",
+    );
+    let core: MutVoidPtr = open.call_from_host(env, (core_path.cast_const(), 1i32));
+    assert!(!core.is_null());
+    for (name, expected) in [
+        (
+            "kCTFontDescriptorTextStyleAttribute",
+            "NSCTFontUIUsageAttribute",
+        ),
+        ("kCTFontDescriptorTextStyleBlack", "CTFontBlackUsage"),
+        ("kCTFontDescriptorTextStyleBody", "UICTFontUsageBody"),
+        ("kCTFontDescriptorTextStyleCallout", "UICTFontUsageCallout"),
+        (
+            "kCTFontDescriptorTextStyleCaption1",
+            "UICTFontUsageCaption1",
+        ),
+        (
+            "kCTFontDescriptorTextStyleCaption2",
+            "UICTFontUsageCaption2",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasized",
+            "CTFontEmphasizedUsage",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasizedBody",
+            "UICTFontUsageEmphasizedBody",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasizedCaption1",
+            "UICTFontUsageEmphasizedCaption1",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasizedCaption2",
+            "UICTFontUsageEmphasizedCaption2",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasizedFootnote",
+            "UICTFontUsageEmphasizedFootnote",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasizedItalicBody",
+            "UICTFontUsageEmphasizedItalicBody",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasizedOblique",
+            "CTFontEmphasizedObliqueUsage",
+        ),
+        (
+            "kCTFontDescriptorTextStyleEmphasizedSubheadline",
+            "UICTFontUsageEmphasizedSubheadline",
+        ),
+        (
+            "kCTFontDescriptorTextStyleFootnote",
+            "UICTFontUsageFootnote",
+        ),
+        (
+            "kCTFontDescriptorTextStyleHeadline1",
+            "UICTFontUsageHeadline1",
+        ),
+        (
+            "kCTFontDescriptorTextStyleHeadline2",
+            "UICTFontUsageHeadline2",
+        ),
+        (
+            "kCTFontDescriptorTextStyleHeadline3",
+            "UICTFontUsageHeadline3",
+        ),
+        ("kCTFontDescriptorTextStyleHeavy", "CTFontHeavyUsage"),
+        (
+            "kCTFontDescriptorTextStyleItalicBody",
+            "UICTFontUsageItalicBody",
+        ),
+        ("kCTFontDescriptorTextStyleLight", "CTFontLightUsage"),
+        ("kCTFontDescriptorTextStyleMedium", "CTFontMediumUsage"),
+        ("kCTFontDescriptorTextStyleOblique", "CTFontObliqueUsage"),
+        ("kCTFontDescriptorTextStyleRegular", "CTFontRegularUsage"),
+        ("kCTFontDescriptorTextStyleSemibold", "CTFontDemiUsage"),
+        (
+            "kCTFontDescriptorTextStyleShortBody",
+            "UICTFontUsageShortBody",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortCaption1",
+            "UICTFontUsageShortCaption1",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortCaption2",
+            "UICTFontUsageShortCaption2",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortEmphasizedBody",
+            "UICTFontUsageEmphasizedShortBody",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortEmphasizedCaption1",
+            "UICTFontUsageShortEmphasizedCaption1",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortEmphasizedCaption2",
+            "UICTFontUsageShortEmphasizedCaption2",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortEmphasizedFootnote",
+            "UICTFontUsageShortEmphasizedFootnote",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortEmphasizedSubheadline",
+            "UICTFontUsageShortEmphasizedSubheadline",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortFootnote",
+            "UICTFontUsageShortFootnote",
+        ),
+        (
+            "kCTFontDescriptorTextStyleShortSubheadline",
+            "UICTFontUsageShortSubheadline",
+        ),
+        (
+            "kCTFontDescriptorTextStyleSubheadline",
+            "UICTFontUsageSubheadline",
+        ),
+        ("kCTFontDescriptorTextStyleThin", "CTFontThinUsage"),
+        (
+            "kCTFontDescriptorTextStyleThinAlways",
+            "CTFontTextStyleThin",
+        ),
+        (
+            "kCTFontDescriptorTextStyleUltraLight",
+            "CTFontUltraLightUsage",
+        ),
+        (
+            "kCTFontDescriptorTextStyleUltraLightAlways",
+            "CTFontTextStyleUltraLight",
+        ),
+    ] {
+        let symbol = text(env, name);
+        let pointer: MutVoidPtr = lookup.call_from_host(env, (core, symbol.cast_const()));
+        assert!(!pointer.is_null(), "missing CoreText style {name}");
+        let global_pointer: MutVoidPtr = lookup.call_from_host(env, (global, symbol.cast_const()));
+        assert_eq!(pointer, global_pointer);
+        let value: id = env.mem.read(pointer.cast());
+        assert_ne!(value, nil);
+        assert_eq!(
+            crate::frameworks::foundation::ns_string::to_rust_string(env, value),
+            expected
+        );
+        let imported = crate::dyld::ci_import_data(env, &format!("_{name}"));
+        assert_eq!(pointer.cast_const(), imported);
+        env.mem.free(symbol.cast());
+    }
+    let closed: i32 = close.call_from_host(env, (core,));
+    assert_eq!(closed, 0);
+    env.mem.free(core_path.cast());
     let result: i32 = close.call_from_host(env, (handle,));
     assert_eq!(result, 0);
     env.mem.free(path.cast());

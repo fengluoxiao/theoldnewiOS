@@ -43,9 +43,13 @@ pub const STORE_SERVICES: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/StoreServices.framework/StoreServices",
     aliases: &[],
     class_exports: &[store_services::CLASSES],
-    constant_exports: &[STORE_SERVICES_NOTIFICATIONS],
+    constant_exports: &[STORE_SERVICES_NOTIFICATIONS, STORE_SERVICES_VALUES],
     function_exports: &[store_services::FUNCTIONS],
 };
+const STORE_SERVICES_VALUES: ConstantExports = &[
+    ("_SSVPlayActivityControllerEndpointIdentifierJingle", HostConstant::NSString("SSVPlayActivityControllerEndpointIdentifierJingle")),
+    ("_SSVPlayActivityControllerEndpointIdentifierPairedDevice", HostConstant::NSString("SSVPlayActivityControllerEndpointIdentifierPairedDevice")),
+];
 const ITUNES_STORE_NOTIFICATIONS: ConstantExports =
     notifications!["ISNetworkTypeChangedNotification"];
 pub const ITUNES_STORE: HostDylib = HostDylib {
