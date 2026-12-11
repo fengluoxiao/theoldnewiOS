@@ -29,6 +29,15 @@ pub(crate) fn run(env: &mut Environment) {
             std::mem::transmute(objc_msgSend as *const ());
         let color = send_object(class, sel_registerName(c"blueColor".as_ptr()));
         assert!(!color.is_null());
+        let send_equal: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i8 =
+            std::mem::transmute(objc_msgSend as *const ());
+        let equal = sel_registerName(c"isEqual:".as_ptr());
+        let red = send_object(class, sel_registerName(c"redColor".as_ptr()));
+        let object = send_object(objc_getClass(c"NSObject".as_ptr()), sel_registerName(c"new".as_ptr()));
+        for (other, expected) in [(std::ptr::null_mut(), false), (object, false), (color, true), (red, false)] {
+            assert_eq!(send_equal(color, equal, other) != 0, expected);
+        }
+        send_void(object, sel_registerName(c"release".as_ptr()));
         for selector in [c"setFill", c"setStroke", c"set"] {
             send_void(color, sel_registerName(selector.as_ptr()));
         }
@@ -36,6 +45,15 @@ pub(crate) fn run(env: &mut Environment) {
     }
     assert_eq!(ui_graphics::UIGraphicsGetCurrentContext(env), nil);
     let color: id = msg_class![env;UIColor blueColor];
+    let red: id = msg_class![env;UIColor redColor];
+    let blue_copy: id = msg_class![env;UIColor colorWithRed:0.0f32 green:0.0f32 blue:1.0f32 alpha:1.0f32];
+    let object: id = msg_class![env;NSObject new];
+    let string = crate::frameworks::foundation::ns_string::get_static_str(env, "not a color");
+    for (other, expected) in [(nil, false), (object, false), (string, false), (color, true), (blue_copy, true), (red, false)] {
+        let actual: bool = msg![env;color isEqual:other];
+        assert_eq!(actual, expected, "UIColor equality argument {other:?}");
+    }
+    crate::objc::release(env, object);
     () = msg![env;color setFill];
     () = msg![env;color setStroke];
     () = msg![env;color set];
@@ -57,5 +75,5 @@ pub(crate) fn run(env: &mut Environment) {
     cg_context::CGContextRelease(env, context);
     cg_color_space::CGColorSpaceRelease(env, space);
     env.mem.free(memory);
-    eprintln!("[CI-COLOR-DRAWING-TEST] actual iOS27 UIKit accepts set/setFill/setStroke without a current context; guest matches and set updates both fill/stroke without inventing a context");
+    eprintln!("[CI-COLOR-DRAWING-TEST] native UIKit and guest agree on nil/non-color/same/different color equality; guest component equality and no-context drawing/state updates passed");
 }

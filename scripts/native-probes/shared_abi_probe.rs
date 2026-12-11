@@ -46,6 +46,7 @@ pub(crate) fn verify_asprintf(env: &mut Environment) {
 }
 pub fn run(env:&mut Environment) {
     let regs=*env.cpu.regs();let cpsr=env.cpu.cpsr();
+    verify_insets_and_layout(env);
     let buffer:MutPtr<u8>=env.mem.alloc(52).cast();
     env.mem.bytes_at_mut(buffer,52).fill(0xa5);
     call(env,"_CMTimeMake",&[buffer.to_bits(),1,0,2]);
@@ -77,4 +78,60 @@ pub fn run(env:&mut Environment) {
     env.mem.free(buffer.cast());
     env.cpu.regs_mut().copy_from_slice(&regs);env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-SHARED-ABI] native charset tables, ARM32 overflow and guest string ownership passed");
+}
+
+fn verify_insets_and_layout(env: &mut Environment) {
+    use crate::{frameworks::uikit::ui_geometry::UIEdgeInsets, objc::{id, msg, msg_class, release}};
+    let guarded: MutPtr<u8> = env.mem.alloc(24).cast();
+    for mask in 0u32..32 {
+        env.mem.bytes_at_mut(guarded, 24).fill(0xa5);
+        call(env, "_UIEdgeInsetsMakeWithEdges", &[guarded.to_bits()+4, mask, (-2.5f32).to_bits()]);
+        let actual = output_words(env, guarded+4u32, 4);
+        let expected: Vec<u32> = [1,2,4,8].map(|bit|if mask & bit != 0 {(-2.5f32).to_bits()}else{0}).to_vec();
+        assert_eq!(actual, expected);
+        assert_eq!(env.mem.bytes_at(guarded, 4), &[0xa5;4]);
+        assert_eq!(env.mem.bytes_at(guarded+20u32, 4), &[0xa5;4]);
+    }
+    let inset = UIEdgeInsets {top:1.25,left:-2.5,bottom:3.75,right:4.5};
+    let scroll:id=msg_class![env;UIScrollView new];
+    ()=msg![env;scroll setContentInset:inset];
+    let result:UIEdgeInsets=msg![env;scroll contentInset];
+    assert_eq!(result,inset);
+    let button:id=msg_class![env;UIButton new];
+    ()=msg![env;button setContentEdgeInsets:inset];
+    let result:UIEdgeInsets=msg![env;button contentEdgeInsets];
+    assert_eq!(result,inset);
+    let value:id=msg_class![env;NSValue valueWithUIEdgeInsets:inset];
+    let result:UIEdgeInsets=msg![env;value UIEdgeInsetsValue];
+    assert_eq!(result,inset);
+    let type_ptr:crate::mem::ConstVoidPtr=msg![env;value objCType];
+    assert_eq!(env.mem.cstr_at_utf8(type_ptr.cast()).unwrap(),"{UIEdgeInsets=ffff}");
+    env.mem.bytes_at_mut(guarded,24).fill(0xa5);
+    let buffer=(guarded+4u32).cast::<std::ffi::c_void>();
+    ()=msg![env;value getValue:buffer];
+    let copied:UIEdgeInsets=env.mem.read(buffer.cast());
+    assert_eq!(copied,inset);
+    assert_eq!(env.mem.bytes_at(guarded,4),&[0xa5;4]);
+    assert_eq!(env.mem.bytes_at(guarded+20u32,4),&[0xa5;4]);
+    release(env,button);release(env,scroll);env.mem.free(guarded.cast());
+    let pairs=[(0.0f32,0.0f32,true),(0.0,f32::EPSILON/2.0,true),
+        (0.0,f32::EPSILON,false),(1.0,2.0,false),(f32::INFINITY,f32::INFINITY,false),(f32::NAN,0.0,false)];
+    for (a,b,expected) in pairs {
+        assert_eq!(call(env,"_MPUFloatEqualToFloat",&[a.to_bits(),b.to_bits()])[0]!=0,expected);
+    }
+    for (a,b,le,ge) in [(1.0f32,2.0f32,true,false),(2.0,1.0,false,true),(1.0,1.0,true,true),(f32::NAN,0.0,false,false)] {
+        assert_eq!(call(env,"_MPUFloatLessThanOrEqualToFloat",&[a.to_bits(),b.to_bits()])[0]!=0,le);
+        assert_eq!(call(env,"_MPUFloatGreaterThanOrEqualToFloat",&[a.to_bits(),b.to_bits()])[0]!=0,ge);
+    }
+    for (symbol,value,scale,expected) in [
+        ("_MPUFloatRoundForScale",1.25f32,2.0f32,1.5f32),
+        ("_MPUFloatRoundForScale",-1.25,2.0,-1.5),
+        ("_MPUFloatCeilForScale",1.01,2.0,1.5),
+        ("_MPUFloatCeilForScale",-1.01,2.0,-1.0),
+        ("_MPUFloatFloorForScale",1.49,2.0,1.0),
+        ("_MPUFloatFloorForScale",-1.01,2.0,-1.5),
+    ] {assert_eq!(f32::from_bits(call(env,symbol,&[value.to_bits(),scale.to_bits()])[0]),expected);}
+    let screen:id=msg_class![env;UIScreen mainScreen];let scale:f32=msg![env;screen scale];
+    assert_eq!(f32::from_bits(call(env,"_MPUFloatGetSafeScaleForValue",&[0])[0]),scale);
+    eprintln!("[CI-INSET-LAYOUT-ABI] native iOS27 interpreter: 32 edge masks, guarded 16-byte sret, scroll/button/NSValue round trips and MPU float epsilon/rounding contracts passed");
 }

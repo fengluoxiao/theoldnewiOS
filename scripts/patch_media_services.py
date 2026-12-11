@@ -16,6 +16,7 @@ def apply(root, replace_once):
                  '    &frameworks::private_media::ITUNES_STORE,\n'
                  '    &frameworks::private_media::RADIO_UI,\n'
                  '    &frameworks::private_media::STORE_KIT_UI,\n'
+                 '    &frameworks::private_media::MPU_FOUNDATION,\n'
                  '    &frameworks::media_services::DYLIB,')
     replace_once(root / 'src/frameworks/media_player.rs', '    constant_exports: &[',
                  '    constant_exports: &[\n        super::private_media::MEDIA_PLAYER_NOTIFICATIONS,\n'

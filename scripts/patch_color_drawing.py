@@ -3,6 +3,17 @@
 
 def apply(root, replace_once):
     path = root / 'src/frameworks/uikit/ui_color.rs'
+    replace_once(path, '''- (bool)isEqual:(id)other {
+    if this == other { return true; }
+    let (r1, g1, b1, a1) = get_rgba(&env.objc, this);''', '''- (bool)isEqual:(id)other {
+    if this == other { return true; }
+    // NSObject equality accepts arbitrary objects, including nil. Only read
+    // UIColor storage after validating the argument's class hierarchy.
+    if other == nil { return false; }
+    let color_class = env.objc.get_known_class("UIColor", &mut env.mem);
+    let is_color: bool = msg![env; other isKindOfClass:color_class];
+    if !is_color { return false; }
+    let (r1, g1, b1, a1) = get_rgba(&env.objc, this);''')
     replace_once(path, '''- (())set {
     msg![env; this setFill]
 }''', '''- (())set {

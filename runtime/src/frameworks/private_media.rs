@@ -5,6 +5,15 @@ use crate::dyld::{ConstantExports, HostConstant, HostDylib};
 mod application_options;
 mod store_services;
 mod itunes_store;
+pub(crate) mod mpu_geometry;
+
+pub const MPU_FOUNDATION: HostDylib = HostDylib {
+    path: "/System/Library/PrivateFrameworks/MPUFoundation.framework/MPUFoundation",
+    aliases: &[],
+    class_exports: &[],
+    constant_exports: &[],
+    function_exports: &[mpu_geometry::FUNCTIONS],
+};
 
 macro_rules! notifications {
     ($($name:literal),* $(,)?) => { &[$(

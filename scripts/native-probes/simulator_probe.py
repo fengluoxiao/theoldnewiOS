@@ -1378,6 +1378,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-NEON-FIXED-TEST]')
         markers.append('[CI-SIGNED-HALF-TEST]')
         markers.append('[CI-COLOR-DRAWING-TEST]')
+        markers.append('[CI-INSET-LAYOUT-ABI]')
         markers.append('[CI-BULK-MEMORY-TEST]')
         markers.append('[CI-NATIVE-INTEGER-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
