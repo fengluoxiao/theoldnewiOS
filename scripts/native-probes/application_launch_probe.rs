@@ -111,6 +111,7 @@ pub(crate) fn run(env:&mut Environment) {
     assert!(notify(env,application,modern));
     assert_eq!(env.objc.borrow::<Launch>(modern).calls,[2]);release(env,modern);
     verify_layout_callbacks(env);
+    crate::oldnewios_ci_collection_view::run(env);
     eprintln!("[CI-APPLICATION-LAUNCH] native iOS27 will/did callback order, shared options identity, false return continuing launch, window/root visibility and optional/legacy delegates passed");
 }
 

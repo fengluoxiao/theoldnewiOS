@@ -101,19 +101,30 @@ pub(super) fn file(env: &mut Environment, this: id, path: id) -> id {
 }
 
 pub(super) fn named(env: &mut Environment, class: id, name: id) -> id {
+    named_in_bundle(env, class, name, nil, nil)
+}
+
+pub(super) fn named_in_bundle(env: &mut Environment, class: id, name: id, bundle: id, traits: id) -> id {
     if name == nil {
         return nil;
     }
+    let bundle: id = if bundle == nil {msg_class![env;NSBundle mainBundle]} else {bundle};
+    let bundle_path:id=msg![env;bundle bundlePath];
+    let bundle_path=ns_string::to_rust_string(env,bundle_path).into_owned();
     let name = ns_string::to_rust_string(env, name).into_owned();
-    if let Some(&image) = State::get(env).cached_images.get(&name) {
+    let screen: id = msg_class![env; UIScreen mainScreen];
+    let mut preferred: CGFloat = msg![env; screen scale];
+    if traits!=nil && env.objc.object_has_method_named(&env.mem,traits,"displayScale") {
+        let scale:CGFloat=msg![env;traits displayScale];
+        if scale.is_finite() && scale>0.0 {preferred=scale;}
+    }
+    let key=format!("{bundle_path}\0{name}\0{}",preferred.to_bits());
+    if let Some(&image) = State::get(env).cached_images.get(&key) {
         // An autoreleased return remains valid even if a nested lookup evicts
         // the cache in the same autorelease pool.
         let image = retain(env, image);
         return autorelease(env, image);
     }
-    let bundle: id = msg_class![env; NSBundle mainBundle];
-    let screen: id = msg_class![env; UIScreen mainScreen];
-    let preferred: CGFloat = msg![env; screen scale];
     for candidate in candidates(&name, preferred.round() as u32) {
         let candidate_ns = ns_string::from_rust_string(env, candidate.clone());
         let path: id = msg![env; bundle pathForResource:candidate_ns ofType:nil];
@@ -132,7 +143,7 @@ pub(super) fn named(env: &mut Environment, class: id, name: id) -> id {
             }
         }
         retain(env, image);
-        State::get_mut(env).cached_images.insert(name, image);
+        State::get_mut(env).cached_images.insert(key, image);
         return image;
     }
     failed(env, &name);

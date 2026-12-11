@@ -20,6 +20,9 @@ def apply(root, replace_once):
     source = source[:start] + '''+ (id)imageNamed:(id)name {
     oldnewios_images::named(env, this, name)
 }
++ (id)imageNamed:(id)name inBundle:(id)bundle compatibleWithTraitCollection:(id)traits {
+    oldnewios_images::named_in_bundle(env, this, name, bundle, traits)
+}
 
 ''' + source[end:]
     start = source.index('+ (id)imageWithCGImage:(CGImageRef)cg_image scale:')

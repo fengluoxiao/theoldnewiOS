@@ -136,6 +136,10 @@ def prepare():
     patch_buttons(destination, replace_once)
     from patch_inset_geometry import apply as patch_inset_geometry
     patch_inset_geometry(destination, replace_once)
+    from patch_collection_views import apply as patch_collection_views
+    patch_collection_views(destination, replace_once)
+    from patch_bar_item_values import apply as patch_bar_item_values
+    patch_bar_item_values(destination, replace_once)
     from patch_sqlite_capabilities import apply as patch_sqlite_capabilities
     patch_sqlite_capabilities(destination, replace_once)
     from patch_eagl_readback import apply as patch_eagl_readback

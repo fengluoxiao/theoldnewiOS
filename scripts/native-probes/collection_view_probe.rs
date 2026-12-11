@@ -1,0 +1,131 @@
+//! Native iOS27 execution of shared collection registration and viewport reuse.
+use crate::{
+    frameworks::{
+        core_graphics::{CGPoint, CGRect, CGSize},
+        foundation::{ns_string, NSInteger, NSUInteger},
+    },
+    objc::{id, msg, msg_class, msg_super, nil, objc_classes, release, ClassExports},
+    Environment,
+};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+static CREATED: AtomicU32 = AtomicU32::new(0);
+static REUSED: AtomicU32 = AtomicU32::new(0);
+pub const CLASSES: ClassExports = objc_classes! {
+(env,this,_cmd);
+@implementation OldNewiOSReusableCellProbe: UICollectionViewCell
+- (id)initWithFrame:(CGRect)frame {CREATED.fetch_add(1,SeqCst);msg_super![env;this initWithFrame:frame]}
+- (())prepareForReuse {REUSED.fetch_add(1,SeqCst);()=msg_super![env;this prepareForReuse];}
+@end
+@implementation OldNewiOSCollectionDataProbe: NSObject
+- (NSInteger)collectionView:(id)_view numberOfItemsInSection:(NSInteger)_section {100}
+- (id)collectionView:(id)view cellForItemAtIndexPath:(id)path {
+    let identifier=ns_string::get_static_str(env,"shared-reusable");
+    msg![env;view dequeueReusableCellWithReuseIdentifier:identifier forIndexPath:path]
+}
+- (CGSize)collectionView:(id)view layout:(id)_layout sizeForItemAtIndexPath:(id)_path {
+    let bounds:CGRect=msg![env;view bounds];bounds.size
+}
+@end
+@implementation OldNewiOSCustomCollectionLayoutProbe: UICollectionViewLayout
+- (id)layoutAttributesForElementsInRect:(CGRect)_rect {
+    let path:id=msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
+    let attr:id=msg_class![env;UICollectionViewLayoutAttributes layoutAttributesForCellWithIndexPath:path];
+    let frame=CGRect{origin:CGPoint{x:0.0,y:0.0},size:CGSize{width:50.0,height:40.0}};
+    ()=msg![env;attr setFrame:frame];msg_class![env;NSArray arrayWithObject:attr]
+}
+- (CGSize)collectionViewContentSize {CGSize{width:100.0,height:40.0}}
+@end
+};
+pub(crate) fn run(env: &mut Environment) {
+    CREATED.store(0, SeqCst);
+    REUSED.store(0, SeqCst);
+    let delegate: id = msg_class![env;OldNewiOSCollectionDataProbe new];
+    let cell_class = env
+        .objc
+        .get_known_class("OldNewiOSReusableCellProbe", &mut env.mem);
+    let identifier = ns_string::get_static_str(env, "shared-reusable");
+    let flow: id = msg_class![env;UICollectionViewFlowLayout new];
+    () = msg![env;flow setScrollDirection:1i32];
+    () = msg![env;flow setMinimumInteritemSpacing:0.0f32];
+    () = msg![env;flow setMinimumLineSpacing:0.0f32];
+    let bounds = CGRect {
+        origin: CGPoint { x: 0.0, y: 0.0 },
+        size: CGSize {
+            width: 320.0,
+            height: 480.0,
+        },
+    };
+    let view: id = msg_class![env;UICollectionView alloc];
+    let view: id = msg![env;view initWithFrame:bounds collectionViewLayout:flow];
+    let owner: id = msg![env;flow collectionView];
+    assert_eq!(owner, view);
+    () = msg![env;view registerClass:cell_class forCellWithReuseIdentifier:identifier];
+    () = msg![env;view setDataSource:delegate];
+    () = msg![env;view setDelegate:delegate];
+    () = msg![env;view layoutIfNeeded];
+    let visible: id = msg![env;view visibleCells];
+    let count: NSUInteger = msg![env;visible count];
+    assert_eq!(count, 1);
+    let first: id = msg![env;visible firstObject];
+    assert_ne!(first, nil);
+    let isa: bool = msg![env;first isKindOfClass:cell_class];
+    assert!(isa);
+    let frame: CGRect = msg![env;first frame];
+    assert_eq!(frame, bounds);
+    let content: CGSize = msg![env;view contentSize];
+    assert_eq!((content.width, content.height), (32000.0, 480.0));
+    assert_eq!(
+        CREATED.load(SeqCst),
+        1,
+        "offscreen pages must not allocate cells"
+    );
+    let far: id = msg_class![env;NSIndexPath indexPathForItem:50u32 inSection:0u32];
+    let attr: id = msg![env;flow layoutAttributesForItemAtIndexPath:far];
+    let frame: CGRect = msg![env;attr frame];
+    assert_eq!((frame.origin.x, frame.size.width), (16000.0, 320.0));
+    () = msg![env;view scrollToItemAtIndexPath:far atScrollPosition:8i32 animated:false];
+    let selected: id = msg![env;view cellForItemAtIndexPath:far];
+    assert_eq!(selected, first);
+    assert_eq!(CREATED.load(SeqCst), 1);
+    assert!(REUSED.load(SeqCst) >= 1);
+    let paths: id = msg![env;view indexPathsForVisibleItems];
+    let count: NSUInteger = msg![env;paths count];
+    assert_eq!(count, 1);
+    let path: id = msg![env;paths firstObject];
+    let item: NSUInteger = msg![env;path item];
+    assert_eq!(item, 50);
+    let content_view: id = msg![env;selected contentView];
+    () = msg![env;selected layoutIfNeeded];
+    let frame: CGRect = msg![env;content_view frame];
+    assert_eq!(frame, bounds);
+    () = msg![env;view reloadData];
+    () = msg![env;view layoutIfNeeded];
+    assert_eq!(CREATED.load(SeqCst), 1);
+    release(env, view);
+    let owner: id = msg![env;flow collectionView];
+    assert_eq!(owner, nil);
+    release(env, flow);
+    let layout: id = msg_class![env;OldNewiOSCustomCollectionLayoutProbe new];
+    let custom: id = msg_class![env;UICollectionView alloc];
+    let custom: id = msg![env;custom initWithFrame:bounds collectionViewLayout:layout];
+    () = msg![env;custom registerClass:cell_class forCellWithReuseIdentifier:identifier];
+    () = msg![env;custom setDataSource:delegate];
+    () = msg![env;custom layoutIfNeeded];
+    let visible: id = msg![env;custom visibleCells];
+    let cell: id = msg![env;visible firstObject];
+    assert_ne!(cell, nil);
+    let frame: CGRect = msg![env;cell frame];
+    assert_eq!((frame.size.width, frame.size.height), (50.0, 40.0));
+    let size: CGSize = msg![env;custom contentSize];
+    assert_eq!((size.width, size.height), (100.0, 40.0));
+    release(env, custom);
+    release(env, layout);
+    release(env, delegate);
+    let title = ns_string::get_static_str(env, "Library");
+    let tab: id = msg_class![env;UITabBarItem alloc];
+    let tab: id = msg![env;tab initWithTitle:title image:nil tag:0i32];
+    let actual: id = msg![env;tab _internalTitle];
+    assert_eq!(actual, title);
+    release(env, tab);
+    eprintln!("[CI-COLLECTION-VIEW] native iOS27 real registered subclasses, 100-page horizontal delegate sizing, viewport-only cells, reuse on scroll/reload, layout attributes/backlink, custom layout and tab title contracts passed");
+}

@@ -37,6 +37,15 @@ pub fn run(env: &mut Environment) {
     let scale: f32 = msg![env; stretch scale];
     assert_eq!(scale, 2.0);
     let bundle: id = msg_class![env; NSBundle mainBundle];
+    let scoped:id=msg_class![env;UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:nil];
+    assert_eq!(scoped,image);
+    let base:id=msg![env;bundle bundlePath];
+    let nested_name=ns_string::get_static_str(env,"ci-images.bundle");
+    let nested_path:id=msg![env;base stringByAppendingPathComponent:nested_name];
+    let nested:id=msg_class![env;NSBundle bundleWithPath:nested_path];assert_ne!(nested,nil);
+    let scoped:id=msg_class![env;UIImage imageNamed:name inBundle:nested compatibleWithTraitCollection:nil];
+    assert_ne!(scoped,nil);assert_ne!(scoped,image);
+    let size:CGSize=msg![env;scoped size];assert_eq!((size.width,size.height),(6.0,4.0));
     let explicit = ns_string::get_static_str(env, "ci-image-0@2x~iphone.png");
     let path: id = msg![env; bundle pathForResource:explicit ofType:nil];
     let direct: id = msg_class![env; UIImage imageWithContentsOfFile:path];

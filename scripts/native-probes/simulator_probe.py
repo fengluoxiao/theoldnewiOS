@@ -868,7 +868,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_socket_options::run(env);'))
     if (ROOT/'connection_queue_probe.rs').exists():
-        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory', 'native_integer', 'application_launch']:
+        for name in ['connection_queue', 'dictionary_exports', 'malloc_statistics', 'ifaddrs', 'dynamic_data', 'dispatch_workers', 'dynamic_guest', 'mmap_ranges', 'once_completion', 'neon_fixed', 'signed_half', 'color_drawing', 'bulk_memory', 'native_integer', 'application_launch', 'collection_view']:
             shutil.copy2(ROOT/(name+'_probe.rs'),RUNTIME/('src/oldnewios_ci_'+name+'.rs'))
             path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_'+name+';\n')
         shutil.copy2(ROOT/'neon_fixed_vectors.rs',RUNTIME/'src/oldnewios_ci_neon_fixed_vectors.rs')
@@ -882,7 +882,7 @@ pub(crate) fn ci_color_drawing_state(env:&Environment,context:CGContextRef)->((C
 ''',encoding='utf-8')
         path=RUNTIME/'src/frameworks/uikit.rs';source=path.read_text()
         before='    class_exports: &[';assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,\n        crate::oldnewios_ci_dictionary_exports::CLASSES,\n        crate::oldnewios_ci_application_launch::CLASSES,'))
+        path.write_text(source.replace(before,before+'\n        crate::oldnewios_ci_connection_queue::CLASSES,\n        crate::oldnewios_ci_dictionary_exports::CLASSES,\n        crate::oldnewios_ci_application_launch::CLASSES,\n        crate::oldnewios_ci_collection_view::CLASSES,'))
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_socket_options::run(env);'
         assert source.count(before)==1
@@ -1381,6 +1381,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-INSET-LAYOUT-ABI]')
         markers.append('[CI-APPLICATION-LAUNCH]')
         markers.append('[CI-CONTROLLER-LAYOUT]')
+        markers.append('[CI-COLLECTION-VIEW]')
         markers.append('[CI-BULK-MEMORY-TEST]')
         markers.append('[CI-NATIVE-INTEGER-TEST]')
     if suite=='filesystem' and 'verify_rotation_hooks(env)' in (ROOT/'host_imp_probe.rs').read_text(encoding='utf-8'):
@@ -1415,6 +1416,9 @@ def synthetic_selftest(suite):
         for index in range(14):
             (bundle/f'ci-image-{index}@2x~iphone.png').write_bytes(png)
         (bundle/'ci-image-invalid.png').write_bytes(b'not an image')
+        nested=bundle/'ci-images.bundle';nested.mkdir()
+        (nested/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'oldnewios.ci.images','CFBundleName':'CI Images','CFBundlePackageType':'BNDL'}))
+        (nested/'ci-image-0.png').write_bytes(png)
     token=uuid.uuid4().hex
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN=token)
