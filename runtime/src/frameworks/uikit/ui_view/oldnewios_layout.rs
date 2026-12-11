@@ -48,7 +48,20 @@ pub(crate) fn layout_subtree(env: &mut Environment, view: id) {
             host.needs_layout = false;
             host.layout_active = true;
         }
+        let controller = env.objc.borrow::<UIViewHostObject>(view).view_controller;
+        retain(env, controller);
+        if controller != nil {
+            () = msg![env; controller viewWillLayoutSubviews];
+        }
         () = msg![env; view layoutSubviews];
+        // The will/layout callbacks can replace a controller's root view.
+        // Only complete this ownership's layout if the association survived.
+        if controller != nil
+            && env.objc.borrow::<UIViewHostObject>(view).view_controller == controller
+        {
+            () = msg![env; controller viewDidLayoutSubviews];
+        }
+        release(env, controller);
         env.objc.borrow_mut::<UIViewHostObject>(view).layout_active = false;
     }
     let children = env.objc.borrow::<UIViewHostObject>(view).subviews.clone();
