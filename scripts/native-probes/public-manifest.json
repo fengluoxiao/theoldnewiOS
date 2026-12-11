@@ -577,6 +577,6 @@
     "observation": 30,
     "install_original_ipa": true,
     "trace_startup": true,
-    "resource_pack": "Music-iOS9.3.2-original-frameworks.zip"
+    "resource_pack": "Music-iOS9.3.2-original-frameworks-v2.zip"
   }
 ]

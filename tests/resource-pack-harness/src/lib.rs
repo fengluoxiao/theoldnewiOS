@@ -18,6 +18,39 @@ enum FsNode {
 mod resource_pack;
 
 #[test]
+#[ignore = "requires an explicitly selected local original-framework fixture"]
+fn original_framework_fixture_passes_the_production_importer() {
+    let source =
+        PathBuf::from(std::env::var_os("OLDNEWIOS_RESOURCE_PACK_FIXTURE").expect("fixture path"));
+    let base = PathBuf::from(
+        std::env::var_os("OLDNEWIOS_RESOURCE_PACK_VALIDATION_ROOT").expect("validation root"),
+    );
+    std::fs::create_dir_all(&base).unwrap();
+    let destination = base.join(format!("import-{}", std::process::id()));
+    let count = resource_pack::import_pack(&source, &destination).unwrap();
+    assert!(count > 1000);
+    assert!(destination
+        .join("Library/MusicUISupport/manifest.json")
+        .is_file());
+    assert!(destination
+        .join("System/Library/dyld/OldNewiOSFrameworks.plist")
+        .is_file());
+    assert!(
+        std::fs::metadata(destination.join("System/Library/dyld/dyld_shared_cache_armv7"))
+            .unwrap()
+            .len()
+            > 500_000_000
+    );
+    assert!(std::fs::read_dir(&destination)
+        .unwrap()
+        .all(|entry| matches!(
+            entry.unwrap().file_name().to_str(),
+            Some("Library" | "System")
+        )));
+    println!("Production resource import accepted {count} files at {}; file/import evidence only, no iOS application claim",destination.display());
+}
+
+#[test]
 fn zip_folder_roundtrip_and_readonly_mount() {
     use std::io::Write;
     let base = std::env::temp_dir().join(format!("resource-pack-roundtrip-{}", std::process::id()));
