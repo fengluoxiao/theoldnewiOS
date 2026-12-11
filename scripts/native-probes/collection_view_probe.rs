@@ -54,6 +54,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 };
 pub(crate) fn run(env: &mut Environment) {
+    verify_autoresizing(env);
     CREATED.store(0, SeqCst);
     REUSED.store(0, SeqCst);
     REQUESTED.store(0, SeqCst);
@@ -200,4 +201,89 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(actual, title);
     release(env, tab);
     eprintln!("[CI-COLLECTION-VIEW] native iOS27 registered subclasses, viewport reuse, balanced display callbacks, stable nested page during invalidation, custom FlowLayout frame/alpha/content-size overrides and tab title contracts passed");
+}
+
+fn verify_autoresizing(env: &mut Environment) {
+    let zero = CGRect::default();
+    let size = CGSize {
+        width: 320.0,
+        height: 92.0,
+    };
+    let full = CGRect {
+        origin: CGPoint::default(),
+        size,
+    };
+    let parent: id = msg_class![env;UIView alloc];
+    let parent: id = msg![env;parent initWithFrame:zero];
+    let child: id = msg_class![env;UIView alloc];
+    let child: id = msg![env;child initWithFrame:zero];
+    () = msg![env;child setAutoresizingMask:18u32];
+    () = msg![env;parent addSubview:child];
+    () = msg![env;parent setFrame:full];
+    let frame: CGRect = msg![env;child frame];
+    assert_eq!(
+        frame, full,
+        "zero-sized flexible child must grow with parent"
+    );
+    () = msg![env;parent layoutIfNeeded];
+    () = msg![env;parent setNeedsLayout];
+    () = msg![env;parent layoutIfNeeded];
+    let frame: CGRect = msg![env;child frame];
+    assert_eq!(
+        frame, full,
+        "a clean layout must not reapply the size delta"
+    );
+    () = msg![env;parent setAutoresizesSubviews:false];
+    let larger = CGRect {
+        origin: CGPoint::default(),
+        size: CGSize {
+            width: 400.0,
+            height: 200.0,
+        },
+    };
+    () = msg![env;parent setFrame:larger];
+    let frame: CGRect = msg![env;child frame];
+    assert_eq!(frame, full);
+    release(env, child);
+    release(env, parent);
+    let initial = CGRect {
+        origin: CGPoint::default(),
+        size: CGSize {
+            width: 200.0,
+            height: 100.0,
+        },
+    };
+    let parent: id = msg_class![env;UIView alloc];
+    let parent: id = msg![env;parent initWithFrame:initial];
+    let child: id = msg_class![env;UIView alloc];
+    let rect = CGRect {
+        origin: CGPoint { x: 20.0, y: 10.0 },
+        size: CGSize {
+            width: 40.0,
+            height: 30.0,
+        },
+    };
+    let child: id = msg![env;child initWithFrame:rect];
+    () = msg![env;child setAutoresizingMask:5u32];
+    () = msg![env;parent addSubview:child];
+    () = msg![env;parent setFrame:larger];
+    let resized: CGRect = msg![env;child frame];
+    assert_eq!(
+        (resized.origin.x, resized.size.width),
+        (45.0, 40.0),
+        "flexible margins preserve their original proportion"
+    );
+    let shifted = CGRect {
+        origin: CGPoint { x: 10.0, y: 30.0 },
+        size: larger.size,
+    };
+    () = msg![env;parent setBounds:shifted];
+    let same: CGRect = msg![env;child frame];
+    assert_eq!(
+        same, resized,
+        "bounds origin changes must not resize children"
+    );
+    release(env, child);
+    release(env, parent);
+    eprintln!("[CI-AUTORESIZING] native iOS27 zero-size recovery, width/height springs, proportional margins, disabled resizing, repeated layout and bounds-origin isolation passed");
 }

@@ -244,6 +244,8 @@ def prepare():
     patch_dispatch_depth(destination, replace_once)
     from patch_host_imps import apply as patch_host_imps
     patch_host_imps(destination, replace_once)
+    from patch_super_stret import apply as patch_super_stret
+    patch_super_stret(destination, replace_once)
     from patch_class_method_handles import apply as patch_class_method_handles
     patch_class_method_handles(destination, replace_once)
     from patch_bitmap_formats import apply as patch_bitmap_formats

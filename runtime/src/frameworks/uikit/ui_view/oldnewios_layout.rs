@@ -3,8 +3,85 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 //! Deferred view layout shared by all guest UIKit controls.
 use super::UIViewHostObject;
+use crate::frameworks::core_graphics::CGRect;
 use crate::objc::{id, msg, nil, release, retain, ObjC};
 use crate::Environment;
+
+/// Distribute the parent's size delta among the flexible springs/strut.
+/// Fixed margins retain their old lengths. Zero-length flexible segments
+/// share equally, so a child installed in a zero-sized parent can grow.
+fn resize_axis(origin: f32, size: f32, old: f32, new: f32, mask: u32) -> (f32, f32) {
+    let delta = new - old;
+    if delta == 0.0 || mask & 7 == 0 {
+        return (origin, size);
+    }
+    let lengths = [origin, size, old - origin - size];
+    let mut weights = [0.0; 3];
+    let mut total = 0.0;
+    let mut count = 0;
+    for i in 0..3 {
+        if mask & (1 << i) != 0 {
+            weights[i] = lengths[i].max(0.0);
+            total += weights[i];
+            count += 1;
+        }
+    }
+    if total == 0.0 {
+        for i in 0..3 {
+            if mask & (1 << i) != 0 {
+                weights[i] = 1.0;
+            }
+        }
+        total = count as f32;
+    }
+    (
+        origin + delta * weights[0] / total,
+        (size + delta * weights[1] / total).max(0.0),
+    )
+}
+
+pub(crate) fn resize_subviews(env: &mut Environment, view: id, old: CGRect, new: CGRect) {
+    if old.size == new.size
+        || !env
+            .objc
+            .borrow::<UIViewHostObject>(view)
+            .autoresizes_subviews
+    {
+        return;
+    }
+    let children = env.objc.borrow::<UIViewHostObject>(view).subviews.clone();
+    // A child's setFrame implementation may remove a sibling during resize.
+    let mut snapshots = Vec::new();
+    for child in children {
+        retain(env, child);
+        let frame: CGRect = msg![env;child frame];
+        let mask = env.objc.borrow::<UIViewHostObject>(child).autoresizing_mask;
+        snapshots.push((child, frame, mask));
+    }
+    for (child, mut frame, mask) in snapshots {
+        if env.objc.borrow::<UIViewHostObject>(child).superview == view {
+            (frame.origin.x, frame.size.width) = resize_axis(
+                frame.origin.x,
+                frame.size.width,
+                old.size.width,
+                new.size.width,
+                mask,
+            );
+            (frame.origin.y, frame.size.height) = resize_axis(
+                frame.origin.y,
+                frame.size.height,
+                old.size.height,
+                new.size.height,
+                mask >> 3,
+            );
+            let current: CGRect = msg![env;child frame];
+            if current != frame {
+                () = msg![env;child setFrame:frame];
+            }
+        }
+        release(env, child);
+    }
+}
 
 pub(crate) fn invalidate(env: &mut Environment, view: id) {
     env.objc.borrow_mut::<UIViewHostObject>(view).needs_layout = true;

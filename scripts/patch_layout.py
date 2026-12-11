@@ -33,9 +33,27 @@ def apply(destination, replace_once):
     let old_bounds: CGRect = msg![env; layer bounds];
     () = msg![env; layer set{property}:{value}];
     let new_bounds: CGRect = msg![env; layer bounds];
-    if old_bounds != new_bounds {{ oldnewios_layout::geometry_changed(env, this); }}
+    if old_bounds != new_bounds {{
+        oldnewios_layout::resize_subviews(env,this,old_bounds,new_bounds);
+        oldnewios_layout::geometry_changed(env, this);
+    }}
 }}'''
         replace_once(path, before, after)
+    # Autoresizing is driven by the bounds delta, before subclass layout.
+    # Recomputing margins against the new size makes flexible widths/heights
+    # algebraic no-ops and leaves initially zero-sized child controllers blank.
+    source=path.read_text(encoding='utf-8')
+    a=source.index('- (())layoutSubviews {')
+    b=source.index('- (())setNeedsLayout {',a)
+    # Preserve any methods between the default layout body and setNeedsLayout.
+    brace=source.index('{',a);level=1;end=brace+1
+    while level:
+        if source[end]=='{':level+=1
+        elif source[end]=='}':level-=1
+        end+=1
+    assert end<=b
+    source=source[:a]+'- (())layoutSubviews { }'+source[end:]
+    path.write_text(source,encoding='utf-8',newline='\n')
     replace_once(path, '        let this_layer = this_obj.layer;\n        () = msg![env; this_layer addSublayer:subview_layer];',
                  '        let this_layer = this_obj.layer;\n        () = msg![env; this_layer addSublayer:subview_layer];\n        oldnewios_layout::invalidate(env, this);')
     for selector in ['atIndex:(NSInteger)index', 'belowSubview:(id)sibling', 'aboveSubview:(id)sibling']:

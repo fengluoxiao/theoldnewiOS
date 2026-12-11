@@ -1383,6 +1383,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-APPLICATION-LAUNCH]')
         markers.append('[CI-CONTROLLER-LAYOUT]')
         markers.append('[CI-COLLECTION-VIEW]')
+        markers.append('[CI-AUTORESIZING]')
+        markers.append('[CI-SUPER-STRET]')
         markers.append('[CI-FONT-DESCRIPTOR]')
         markers.append('[CI-TAB-NAVIGATION]')
         markers.append('[CI-HTTP-TRANSPORT]')
