@@ -18,6 +18,10 @@ on:
         description: Validate native APIs while the separate full game batch continues
         type: boolean
         default: false
+      probe_input_driver:
+        description: Build the native UI input driver when the selected observations need it
+        type: boolean
+        default: true
       probe_cases:
         description: Optional JSON subset of verified original fixtures
         required: false
@@ -145,7 +149,7 @@ jobs:
         working-directory: build/native-probes
         run: python3 -u remote_logs_probe.py
       - name: Build native input driver for the real score-upload alert
-        if: ${{ !inputs.probe_api_only }}
+        if: ${{ !inputs.probe_api_only && inputs.probe_input_driver }}
         id: alertdriver
         timeout-minutes: 3
         continue-on-error: true

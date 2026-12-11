@@ -19,6 +19,25 @@ use std::{
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
+pub(crate) fn restore_import_stub(mem: &mut Mem, address: u32, size: u32) -> io::Result<()> {
+    if !matches!(size, 12 | 16) {
+        return Err(invalid("unsupported original ARM32 import-stub encoding"));
+    }
+    let pointer = mem.alloc(4).cast::<u32>();
+    mem.write(pointer, 0u32);
+    let code = Ptr::<u32, true>::from_bits(address);
+    if size == 12 {
+        mem.write(code, 0xe59fc000u32);
+        mem.write(code + 1, 0xe59cf000u32);
+        mem.write(code + 2, pointer.to_bits());
+    } else {
+        mem.write(code, 0xe59fc004u32);
+        mem.write(code + 1, 0xe08fc00cu32);
+        mem.write(code + 2, 0xe59cf000u32);
+        mem.write(code + 3, pointer.to_bits().wrapping_sub(address + 12));
+    }
+    Ok(())
+}
 fn host_symbol(name: &str) -> bool {
     if name.starts_with("_OBJC_CLASS_$_") || name.starts_with("_OBJC_METACLASS_$_") {
         return true;
@@ -68,8 +87,10 @@ pub(crate) fn load(imports: &[String], mem: &mut Mem) -> Result<Vec<MachO>, Stri
     if !manifest.is_file() {
         return Ok(vec![]);
     }
-    load_pack(root, &manifest, imports, mem)
-        .map_err(|error| format!("Original framework pack: {error}"))
+    load_pack(root, &manifest, imports, mem).map_err(|error| {
+        log!("[CACHED-FRAMEWORK-FAILURE] {}", error);
+        format!("Original framework pack: {error}")
+    })
 }
 fn load_pack(
     root: &Path,
@@ -101,6 +122,10 @@ fn load_pack(
     }
     let mut source = File::open(root.join("System/Library/dyld/dyld_shared_cache_armv7"))?;
     let index = Index::read(&mut source)?;
+    log!(
+        "[CACHED-FRAMEWORK] indexed {} cache install names",
+        index.images.len()
+    );
     let mut pending: VecDeque<String> = imports
         .iter()
         .filter(|path| allowed.contains(*path))
@@ -217,7 +242,7 @@ fn load_pack(
             .iter()
             .filter(|section| section.flags & 0xff == 8)
         {
-            if source_section.reserved2 != 12 {
+            if !matches!(source_section.reserved2, 12 | 16) {
                 return Err(invalid("unsupported original ARM32 import-stub encoding"));
             }
             let stubs: Vec<_> = original
@@ -243,7 +268,7 @@ fn load_pack(
                 .unwrap();
             target.type_ = SectionType::SymbolStubs;
             target.dyld_indirect_symbol_info = Some(DyldIndirectSymbolInfo {
-                entry_size: 12,
+                entry_size: source_section.reserved2,
                 indirect_undef_symbols: stubs.iter().map(|stub| stub.symbol.clone()).collect(),
             });
             for stub in stubs {
@@ -251,12 +276,7 @@ fn load_pack(
                 // relative branch to the old libobjc/libSystem. Restore a
                 // normal linker stub so the existing dyld path can select a
                 // modern host API or an actual selected guest export.
-                let pointer = mem.alloc(4).cast::<u32>();
-                mem.write(pointer, 0u32);
-                let code = Ptr::<u32, true>::from_bits(stub.address + slide);
-                mem.write(code, 0xe59fc000u32);
-                mem.write(code + 1, 0xe59cf000u32);
-                mem.write(code + 2, pointer.to_bits());
+                restore_import_stub(mem, stub.address + slide, stub.size)?;
             }
         }
         bin.last_segment_end = bin

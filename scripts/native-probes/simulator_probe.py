@@ -120,7 +120,7 @@ def sign_host():
     marker.write_text('signed in this job\n')
 
 def native_receipt(log, process_alive, expected_checks=()):
-    fatal=any(marker in log for marker in ['Guest execution stopped','panicked at','emulator returned 2'])
+    fatal=any(marker in log for marker in ['Guest execution stopped','panicked at','emulator returned 2','[CACHED-FRAMEWORK-FAILURE]'])
     first_frame=any(marker in log for marker in ['[EAGLContext presentRenderbuffer:] first call','[UIKIT-PRESENT] first guest UI frame'])
     render_loop=any(marker in log for marker in ['frame 60 reached','frame 120 reached'])
     checks={marker:marker in log for marker in expected_checks}
@@ -1041,6 +1041,15 @@ impl Drop for CiGuestCall {
         text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
         assert text.count(before)==1
         path.write_text(text.replace(before,before+'\n    crate::mem::ci_verify_cache_mapping();'),encoding='utf-8')
+    if (ROOT/'cache_import_probe.rs').exists():
+        path=RUNTIME/'src/mach_o.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'cache_import_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/dyld.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) fn ci_prepare_cache_imports(env:&mut Environment,index:usize) { env.dyld.setup_lazy_linking(&env.bins[index],&mut env.mem); }\n',encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::mach_o::ci_verify_cache_imports(env);'),encoding='utf-8')
     if (ROOT/'camera_application_probe.rs').exists():
         path=RUNTIME/'src/frameworks/camera_ui.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_application_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1265,6 +1274,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-FRAMEWORK-CLASSES-TEST]')
     if suite=='filesystem' and (ROOT/'cache_mapping_probe.rs').exists():
         markers.append('[CI-CACHE-MAPPING-TEST]')
+    if suite=='filesystem' and (ROOT/'cache_import_probe.rs').exists():
+        markers.append('[CI-CACHE-IMPORT-TEST]')
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
         markers.append('[CI-CAMERA-DEVICES-TEST]')
         markers.append('[CI-CAMERA-PERMISSION-DELIVERY]')
