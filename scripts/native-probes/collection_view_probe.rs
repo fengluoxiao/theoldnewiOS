@@ -10,6 +10,9 @@ use crate::{
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 static CREATED: AtomicU32 = AtomicU32::new(0);
 static REUSED: AtomicU32 = AtomicU32::new(0);
+static REQUESTED: AtomicU32 = AtomicU32::new(0);
+static SHOWN: AtomicU32 = AtomicU32::new(0);
+static ENDED: AtomicU32 = AtomicU32::new(0);
 pub const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation OldNewiOSReusableCellProbe: UICollectionViewCell
@@ -19,12 +22,15 @@ pub const CLASSES: ClassExports = objc_classes! {
 @implementation OldNewiOSCollectionDataProbe: NSObject
 - (NSInteger)collectionView:(id)_view numberOfItemsInSection:(NSInteger)_section {100}
 - (id)collectionView:(id)view cellForItemAtIndexPath:(id)path {
+    REQUESTED.fetch_add(1,SeqCst);
     let identifier=ns_string::get_static_str(env,"shared-reusable");
     msg![env;view dequeueReusableCellWithReuseIdentifier:identifier forIndexPath:path]
 }
 - (CGSize)collectionView:(id)view layout:(id)_layout sizeForItemAtIndexPath:(id)_path {
     let bounds:CGRect=msg![env;view bounds];bounds.size
 }
+- (())collectionView:(id)_view willDisplayCell:(id)_cell forItemAtIndexPath:(id)_path { SHOWN.fetch_add(1,SeqCst); }
+- (())collectionView:(id)_view didEndDisplayingCell:(id)_cell forItemAtIndexPath:(id)_path { ENDED.fetch_add(1,SeqCst); }
 @end
 @implementation OldNewiOSCustomCollectionLayoutProbe: UICollectionViewLayout
 - (id)layoutAttributesForElementsInRect:(CGRect)_rect {
@@ -35,10 +41,24 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 - (CGSize)collectionViewContentSize {CGSize{width:100.0,height:40.0}}
 @end
+@implementation OldNewiOSCustomFlowLayoutProbe: UICollectionViewFlowLayout
+- (id)layoutAttributesForElementsInRect:(CGRect)rect {
+    let attrs:id=msg_super![env;this layoutAttributesForElementsInRect:rect];
+    let attr:id=msg![env;attrs firstObject];
+    let mut frame:CGRect=msg![env;attr frame];frame.size.width=111.0;
+    ()=msg![env;attr setFrame:frame];()=msg![env;attr setAlpha:0.4f32];attrs
+}
+- (CGSize)collectionViewContentSize {
+    let mut size:CGSize=msg_super![env;this collectionViewContentSize];size.width+=37.0;size
+}
+@end
 };
 pub(crate) fn run(env: &mut Environment) {
     CREATED.store(0, SeqCst);
     REUSED.store(0, SeqCst);
+    REQUESTED.store(0, SeqCst);
+    SHOWN.store(0, SeqCst);
+    ENDED.store(0, SeqCst);
     let delegate: id = msg_class![env;OldNewiOSCollectionDataProbe new];
     let cell_class = env
         .objc
@@ -72,6 +92,22 @@ pub(crate) fn run(env: &mut Environment) {
     assert!(isa);
     let frame: CGRect = msg![env;first frame];
     assert_eq!(frame, bounds);
+    // Geometry-only invalidation must keep the page object and its display
+    // lifetime. Reconfiguring it through prepareForReuse loses nested controllers.
+    let marker: id = msg_class![env;UIView new];
+    let page_content: id = msg![env;first contentView];
+    () = msg![env;page_content addSubview:marker];
+    () = msg![env;flow invalidateLayout];
+    () = msg![env;view layoutIfNeeded];
+    let first_path: id = msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
+    let same: id = msg![env;view cellForItemAtIndexPath:first_path];
+    assert_eq!(same, first);
+    let parent: id = msg![env;marker superview];
+    assert_eq!(parent, page_content);
+    assert_eq!(REQUESTED.load(SeqCst), 1);
+    assert_eq!(REUSED.load(SeqCst), 0);
+    assert_eq!((SHOWN.load(SeqCst), ENDED.load(SeqCst)), (1, 0));
+    release(env, marker);
     let content: CGSize = msg![env;view contentSize];
     assert_eq!((content.width, content.height), (32000.0, 480.0));
     assert_eq!(
@@ -105,6 +141,7 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(selected, first);
     assert_eq!(CREATED.load(SeqCst), 1);
     assert!(REUSED.load(SeqCst) >= 1);
+    assert_eq!((SHOWN.load(SeqCst), ENDED.load(SeqCst)), (2, 1));
     let paths: id = msg![env;view indexPathsForVisibleItems];
     let count: NSUInteger = msg![env;paths count];
     assert_eq!(count, 1);
@@ -118,6 +155,7 @@ pub(crate) fn run(env: &mut Environment) {
     () = msg![env;view reloadData];
     () = msg![env;view layoutIfNeeded];
     assert_eq!(CREATED.load(SeqCst), 1);
+    assert_eq!((SHOWN.load(SeqCst), ENDED.load(SeqCst)), (3, 2));
     release(env, view);
     let owner: id = msg![env;flow collectionView];
     assert_eq!(owner, nil);
@@ -137,6 +175,23 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!((size.width, size.height), (100.0, 40.0));
     release(env, custom);
     release(env, layout);
+    let layout: id = msg_class![env;OldNewiOSCustomFlowLayoutProbe new];
+    let custom: id = msg_class![env;UICollectionView alloc];
+    let custom: id = msg![env;custom initWithFrame:bounds collectionViewLayout:layout];
+    () = msg![env;custom registerClass:cell_class forCellWithReuseIdentifier:identifier];
+    () = msg![env;custom setDataSource:delegate];
+    () = msg![env;custom setDelegate:delegate];
+    () = msg![env;custom layoutIfNeeded];
+    let visible: id = msg![env;custom visibleCells];
+    let cell: id = msg![env;visible firstObject];
+    let frame: CGRect = msg![env;cell frame];
+    assert_eq!({ frame.size.width }, 111.0);
+    let alpha: f32 = msg![env;cell alpha];
+    assert!((alpha - 0.4).abs() < 0.001);
+    let size: CGSize = msg![env;custom contentSize];
+    assert_eq!({ size.width }, 357.0);
+    release(env, custom);
+    release(env, layout);
     release(env, delegate);
     let title = ns_string::get_static_str(env, "Library");
     let tab: id = msg_class![env;UITabBarItem alloc];
@@ -144,5 +199,5 @@ pub(crate) fn run(env: &mut Environment) {
     let actual: id = msg![env;tab _internalTitle];
     assert_eq!(actual, title);
     release(env, tab);
-    eprintln!("[CI-COLLECTION-VIEW] native iOS27 real registered subclasses, 100-page horizontal delegate sizing, viewport-only cells, reuse on scroll/reload, layout attributes/backlink, custom layout and tab title contracts passed");
+    eprintln!("[CI-COLLECTION-VIEW] native iOS27 registered subclasses, viewport reuse, balanced display callbacks, stable nested page during invalidation, custom FlowLayout frame/alpha/content-size overrides and tab title contracts passed");
 }

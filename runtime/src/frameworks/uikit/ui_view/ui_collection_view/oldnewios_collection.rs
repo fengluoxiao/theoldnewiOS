@@ -16,8 +16,11 @@ pub(super) struct State {
     registered: HashMap<String, Registration>,
     pool: HashMap<String, Vec<id>>,
     frames: BTreeMap<Key, CGRect>,
+    base_frames: BTreeMap<Key, CGRect>,
+    base_content: CGSize,
     paths: HashMap<id, Key>,
     dirty: bool,
+    reload: bool,
     busy: bool,
     bounds: CGRect,
 }
@@ -27,8 +30,11 @@ impl Default for State {
             registered: Default::default(),
             pool: Default::default(),
             frames: Default::default(),
+            base_frames: Default::default(),
+            base_content: Default::default(),
             paths: Default::default(),
             dirty: true,
+            reload: true,
             busy: false,
             bounds: CGRect::default(),
         }
@@ -46,6 +52,19 @@ pub(super) fn invalidate(env: &mut Environment, view: id) {
         .collection
         .dirty = true;
     () = msg![env;view setNeedsLayout];
+}
+pub(super) fn reload(env: &mut Environment, view: id) {
+    env.objc
+        .borrow_mut::<UICollectionViewHostObject>(view)
+        .collection
+        .reload = true;
+    invalidate(env, view);
+}
+pub(super) fn base_content(env: &Environment, view: id) -> CGSize {
+    env.objc
+        .borrow::<UICollectionViewHostObject>(view)
+        .collection
+        .base_content
 }
 pub(super) fn attach(env: &mut Environment, view: id, layout: id) {
     if layout != nil {
@@ -263,7 +282,7 @@ pub(super) fn attributes(env: &mut Environment, view: id, index_path: id) -> id 
         .objc
         .borrow::<UICollectionViewHostObject>(view)
         .collection
-        .frames
+        .base_frames
         .get(&k)
         .copied();
     let Some(frame) = frame else {
@@ -278,7 +297,7 @@ pub(super) fn attributes_in_rect(env: &mut Environment, view: id, rect: CGRect) 
         .objc
         .borrow::<UICollectionViewHostObject>(view)
         .collection
-        .frames
+        .base_frames
         .iter()
         .filter_map(|(&k, &frame)| {
             if intersects(frame, rect) {
@@ -420,23 +439,17 @@ pub(super) fn layout(env: &mut Environment, view: id) {
     if busy || (!dirty && previous == bounds) {
         return;
     }
-    env.objc
-        .borrow_mut::<UICollectionViewHostObject>(view)
-        .collection
-        .busy = true;
-    env.objc
-        .borrow_mut::<UICollectionViewHostObject>(view)
-        .collection
-        .dirty = false;
-    if layout != nil {
-        () = msg![env;layout prepareLayout];
+    let reload = {
+        let h = env.objc.borrow_mut::<UICollectionViewHostObject>(view);
+        h.collection.busy = true;
+        h.collection.dirty = false;
+        std::mem::take(&mut h.collection.reload)
+    };
+    // Application callbacks may change the data source or layout. Keep this
+    // transaction's snapshot alive; reentrant invalidations run on the next pass.
+    for object in [source, delegate, layout] {
+        retain(env, object);
     }
-    clear_cells(env, view, true);
-    env.objc
-        .borrow_mut::<UICollectionViewHostObject>(view)
-        .collection
-        .paths
-        .clear();
     let flow_class = env
         .objc
         .get_known_class("UICollectionViewFlowLayout", &mut env.mem);
@@ -444,42 +457,101 @@ pub(super) fn layout(env: &mut Environment, view: id) {
         let isa = ObjC::read_isa(layout, &env.mem);
         env.objc.class_is_subclass_of(isa, flow_class)
     };
-    let (frames, content) = if source == nil {
+    let (base_frames, base_content) = if source == nil || !flow {
         (BTreeMap::new(), CGSize::default())
-    } else if flow {
-        flow_frames(env, view, layout, bounds, delegate)
     } else {
-        let attrs: id = msg![env;layout layoutAttributesForElementsInRect:bounds];
-        let count: NSUInteger = msg![env;attrs count];
-        let mut frames = BTreeMap::new();
-        for i in 0..count {
-            let attr: id = msg![env;attrs objectAtIndex:i];
-            let category: NSInteger = msg![env;attr representedElementCategory];
-            if category != 0 {
-                continue;
-            }
-            let p: id = msg![env;attr indexPath];
-            let frame: CGRect = msg![env;attr frame];
-            frames.insert(key(env, p), frame);
-        }
-        let size: CGSize = msg![env;layout collectionViewContentSize];
-        (frames, size)
+        flow_frames(env, view, layout, bounds, delegate)
     };
-    env.objc
-        .borrow_mut::<UICollectionViewHostObject>(view)
+    {
+        let h = env.objc.borrow_mut::<UICollectionViewHostObject>(view);
+        h.collection.base_frames = base_frames;
+        h.collection.base_content = base_content;
+    }
+    if layout != nil {
+        () = msg![env;layout prepareLayout];
+    }
+    // Query the actual layout, including subclasses of FlowLayout. Their
+    // overrides may move/resize/hide attributes returned by super.
+    let attrs: id = if source == nil {
+        nil
+    } else if layout == nil {
+        attributes_in_rect(env, view, bounds)
+    } else {
+        msg![env;layout layoutAttributesForElementsInRect:bounds]
+    };
+    let count: NSUInteger = msg![env;attrs count];
+    let mut visible = BTreeMap::new();
+    let mut frames = env
+        .objc
+        .borrow::<UICollectionViewHostObject>(view)
         .collection
-        .frames = frames.clone();
-    for (k, frame) in frames {
-        if !intersects(frame, bounds) {
+        .base_frames
+        .clone();
+    for i in 0..count {
+        let attr: id = msg![env;attrs objectAtIndex:i];
+        let category: NSInteger = msg![env;attr representedElementCategory];
+        if category != 0 {
             continue;
         }
+        let p: id = msg![env;attr indexPath];
+        let frame: CGRect = msg![env;attr frame];
+        let k = key(env, p);
+        frames.insert(k, frame);
+        if intersects(frame, bounds) {
+            retain(env, attr);
+            if let Some(old) = visible.insert(k, attr) {
+                release(env, old);
+            }
+        }
+    }
+    let content: CGSize = if layout == nil {
+        base_content
+    } else {
+        msg![env;layout collectionViewContentSize]
+    };
+    let (old_cells, mut old_paths) = {
+        let h = env.objc.borrow_mut::<UICollectionViewHostObject>(view);
+        h.collection.frames = frames;
+        (
+            std::mem::take(&mut h.cells),
+            std::mem::take(&mut h.collection.paths),
+        )
+    };
+    let mut retained = HashMap::new();
+    for cell in old_cells {
+        let k = old_paths
+            .remove(&cell)
+            .expect("visible cell has an index path");
+        if !reload && visible.contains_key(&k) {
+            retained.insert(k, cell);
+        } else {
+            () = msg![env;cell removeFromSuperview];
+            if supports(
+                env,
+                delegate,
+                "collectionView:didEndDisplayingCell:forItemAtIndexPath:",
+            ) {
+                let p = path(env, k);
+                () = msg![env;delegate collectionView:view didEndDisplayingCell:cell forItemAtIndexPath:p];
+            }
+            // Transfer the visible-list ownership to the pool, not a second retain.
+            recycle(env, view, cell);
+        }
+    }
+    for (k, attr) in visible {
         let index_path = path(env, k);
-        let cell: id = msg![env;source collectionView:view cellForItemAtIndexPath:index_path];
+        let old = retained.remove(&k);
+        let appearing = old.is_none();
+        let cell: id = if let Some(cell) = old {
+            cell
+        } else {
+            let cell: id = msg![env;source collectionView:view cellForItemAtIndexPath:index_path];
+            retain(env, cell)
+        };
         assert_ne!(
             cell, nil,
             "collection data source returned nil for a visible item"
         );
-        retain(env, cell);
         // A data source may retain and return its old cell directly. It must
         // leave the reuse pool before becoming visible again.
         let mut removed = 0;
@@ -497,20 +569,23 @@ pub(super) fn layout(env: &mut Environment, view: id) {
         for _ in 0..removed {
             release(env, cell);
         }
-        () = msg![env;cell setFrame:frame];
-        () = msg![env;view addSubview:cell];
-        let attr = attributes(env, view, index_path);
+        if appearing {
+            () = msg![env;view addSubview:cell];
+        }
         () = msg![env;cell applyLayoutAttributes:attr];
+        release(env, attr);
         {
             let host = env.objc.borrow_mut::<UICollectionViewHostObject>(view);
             host.cells.push(cell);
             host.collection.paths.insert(cell, k);
         }
-        if supports(
-            env,
-            delegate,
-            "collectionView:willDisplayCell:forItemAtIndexPath:",
-        ) {
+        if appearing
+            && supports(
+                env,
+                delegate,
+                "collectionView:willDisplayCell:forItemAtIndexPath:",
+            )
+        {
             () = msg![env;delegate collectionView:view willDisplayCell:cell forItemAtIndexPath:index_path];
         }
     }
@@ -518,6 +593,9 @@ pub(super) fn layout(env: &mut Environment, view: id) {
     let h = env.objc.borrow_mut::<UICollectionViewHostObject>(view);
     h.collection.bounds = bounds;
     h.collection.busy = false;
+    for object in [source, delegate, layout] {
+        release(env, object);
+    }
 }
 pub(super) fn scroll(
     env: &mut Environment,

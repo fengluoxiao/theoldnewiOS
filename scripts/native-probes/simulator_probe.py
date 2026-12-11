@@ -1623,6 +1623,10 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
     widgets=documents/'widget-bitmaps'
+    if record.get('trace_layout_trees',False):
+        env['SIMCTL_CHILD_OLDNEWIOS_TRACE_LAYOUT_TREES']='1'
+    else:
+        env.pop('SIMCTL_CHILD_OLDNEWIOS_TRACE_LAYOUT_TREES',None)
     if widgets.exists():shutil.rmtree(widgets)
     env['SIMCTL_CHILD_OLDNEWIOS_WIDGET_CAPTURE_DIR']=str(widgets)
     if record.get('trace_startup',False):
@@ -1696,7 +1700,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
         target=folder/f'frame-{seconds}s.png'
         attempt=dict(planned_seconds=seconds,started_seconds=time.monotonic()-started,file=target.name)
         try:
-            call('xcrun','simctl','io',device,'screenshot',str(target),timeout=20)
+            call('xcrun','simctl','io',device,'screenshot',str(target),timeout=max(20,min(60,int(record.get('capture_timeout',20)))))
             attempt['captured']=target.exists()
         except (OSError,subprocess.SubprocessError) as error:
             attempt.update(captured=False,error=str(error),stderr=error_text(error,'stderr'))

@@ -17,7 +17,7 @@ def apply(root, replace_once):
                  '        if remove_subviews { oldnewios_collection::recycle(env, this, cell); } else { release(env, cell); }\n    }\n}\n\npub const CLASSES:')
     replace_once(path,'    clear_cells(env, this, false);','    clear_cells(env, this, false);\n    oldnewios_collection::cleanup(env, this);')
     replace_once(path,'    env.objc.borrow_mut::<UICollectionViewHostObject>(this).data_source = ds;',
-                 '    env.objc.borrow_mut::<UICollectionViewHostObject>(this).data_source = ds;\n    oldnewios_collection::invalidate(env, this);')
+                 '    env.objc.borrow_mut::<UICollectionViewHostObject>(this).data_source = ds;\n    oldnewios_collection::reload(env, this);')
     replace_once(path,'- (())invalidateLayout {}', '''- (())invalidateLayout {
     let collection = env.objc.borrow::<UICollectionViewLayoutHostObject>(this).collection_view;
     oldnewios_collection::invalidate(env, collection);
@@ -87,7 +87,7 @@ def apply(root, replace_once):
     start=source.index('- (())reloadData {')
     stop=source.index('- (())reloadSections:',start)
     source=source[:start]+'''- (())reloadData {
-    oldnewios_collection::invalidate(env,this);
+    oldnewios_collection::reload(env,this);
 }
 - (())layoutSubviews {
     ()=msg_super![env;this layoutSubviews];
@@ -111,7 +111,7 @@ def apply(root, replace_once):
 }''','''- (CGSize)collectionViewContentSize {
     let collection=env.objc.borrow::<UICollectionViewLayoutHostObject>(this).collection_view;
     if collection==nil {return CGSize::default();}
-    msg![env;collection contentSize]
+    oldnewios_collection::base_content(env,collection)
 }''')
     replace_once(path,'- (id)indexPathsForVisibleItems {\n    msg_class![env; NSArray new]\n}',
                  '- (id)indexPathsForVisibleItems { oldnewios_collection::visible_paths(env,this) }')

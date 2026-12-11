@@ -90,6 +90,7 @@ pub(crate) fn flush(env: &mut Environment) {
         }
         release(env, window);
     }
+    super::oldnewios_trace::after_layout(env);
 }
 
 #[cfg(test)]
