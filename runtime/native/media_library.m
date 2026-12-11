@@ -21,19 +21,41 @@ static id propertyValue(MPMediaEntity *entity, NSString *key) {
     return nil;
 }
 static NSDictionary *itemRecord(MPMediaItem *item) {
-    NSMutableDictionary *record=[NSMutableDictionary new];
-    for(NSString *key in @[@"persistentID",@"albumPersistentID",@"artistPersistentID",@"albumArtistPersistentID",@"genrePersistentID",@"composerPersistentID",@"podcastPersistentID",@"mediaType",@"title",@"albumTitle",@"artist",@"albumArtist",@"genre",@"composer",@"playbackDuration",@"albumTrackNumber",@"albumTrackCount",@"discNumber",@"discCount",@"lyrics",@"isCompilation",@"releaseDate",@"beatsPerMinute",@"comments",@"assetURL",@"isCloudItem",@"hasProtectedAsset",@"podcastTitle",@"playCount",@"skipCount",@"rating",@"lastPlayedDate",@"userGrouping",@"bookmarkTime",@"isExplicit",@"dateAdded",@"playbackStoreID"]){
-        id value=propertyValue(item,key);if(value)record[key]=value;
-    }
-    if(item.artwork){CGRect bounds=item.artwork.bounds;record[@"_artworkBounds"]=@{@"x":@(bounds.origin.x),@"y":@(bounds.origin.y),@"width":@(bounds.size.width),@"height":@(bounds.size.height)};}
-    return record;
+    // Query results carry identity. Fetch individual fields only when guest
+    // code asks: eagerly reading every lyric/date/artwork for the entire
+    // library can exhaust the device before its first library view appears.
+    return @{@"persistentID":@(item.persistentID),@"_nativeItem":@YES};
 }
 static NSArray *itemRecords(NSArray<MPMediaItem *> *items) {
-    NSMutableArray *result=[NSMutableArray new];for(MPMediaItem *item in items)[result addObject:itemRecord(item)];return result;
+    NSMutableArray *result=[NSMutableArray new];for(MPMediaItem *item in items){@autoreleasepool{[result addObject:itemRecord(item)];}}return result;
+}
+// Keep a small working set, rather than recreating a MediaLibrary SQL query
+// for every property of the same song. Never retain the entire user's library.
+static NSCache<NSNumber *,MPMediaItem *> *itemCache(void) {
+    static NSCache *cache;static dispatch_once_t once;
+    dispatch_once(&once,^{cache=[NSCache new];cache.countLimit=128;});return cache;
+}
+static MPMediaItem *itemWithID(uint64_t identifier) {
+    NSCache *cache=itemCache();MPMediaItem *item=[cache objectForKey:@(identifier)];
+    if(item)return item;
+    MPMediaQuery *query=[MPMediaQuery new];
+    [query addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:@(identifier) forProperty:MPMediaItemPropertyPersistentID]];
+    item=query.items.firstObject;if(item)[cache setObject:item forKey:@(identifier)];return item;
+}
+void *oldnewios_media_item_property_copy(uint64_t identifier,const char *property,uint32_t *length) {
+    @autoreleasepool{@try{
+        if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)return copyPlist(@{@"error":@"Media library access is not authorized"},length);
+        MPMediaItem *item=itemWithID(identifier);if(!item)return copyPlist(@{},length);
+        if(!property)return copyPlist(@{},length);
+        NSString *key=[NSString stringWithUTF8String:property];id value;
+        if([key isEqualToString:@"_artworkBounds"]){MPMediaItemArtwork *art=item.artwork;if(art){CGRect b=art.bounds;value=@{@"x":@(b.origin.x),@"y":@(b.origin.y),@"width":@(b.size.width),@"height":@(b.size.height)};}}
+        else value=propertyValue(item,key);
+        return copyPlist(value?@{@"value":value}:@{},length);
+    }@catch(NSException *e){return copyPlist(@{@"error":e.reason?:@"Media property query failed"},length);}}
 }
 int32_t oldnewios_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
 void oldnewios_media_bytes_free(void *bytes){free(bytes);}
-void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *predicates,uint32_t size,uint32_t *length) {
+void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *predicates,uint32_t size,int32_t fields,uint32_t *length) {
     @autoreleasepool {@try {
         if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)
             return copyPlist(@{@"authorization":@(MPMediaLibrary.authorizationStatus)},length);
@@ -52,8 +74,8 @@ void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *pr
             for(NSDictionary *p in list)[query addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:p[@"value"] forProperty:p[@"property"] comparisonType:[p[@"comparison"] integerValue]]];
         }
         NSMutableDictionary *result=[@{@"authorization":@(MPMediaLibrary.authorizationStatus),@"grouping":@(query.groupingType)} mutableCopy];
-        NSArray *items=query.items;if(items)result[@"items"]=itemRecords(items);
-        NSArray *collections=query.collections;
+        if(fields&1){NSArray *items=query.items;if(items)result[@"items"]=itemRecords(items);}
+        NSArray *collections=(fields&2)?query.collections:nil;
         if(collections){
             NSMutableArray *groups=[NSMutableArray new];
             for(MPMediaItemCollection *collection in collections){
@@ -94,13 +116,12 @@ int32_t oldnewios_media_player_command(int32_t kind,int32_t command,double value
             case 10:{
                 if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)return -2;
                 NSMutableArray *items=[NSMutableArray new];
-                NSMutableDictionary *byID=[NSMutableDictionary new];for(MPMediaItem *item in MPMediaQuery.songsQuery.items)byID[@(item.persistentID)]=item;
                 for(uint32_t i=0;i<count;i++){
-                    MPMediaItem *item=byID[@(ids[i])];if(!item)return -3;[items addObject:item];
+                    MPMediaItem *item=itemWithID(ids[i]);if(!item)return -3;[items addObject:item];
                 }
                 [p setQueueWithItemCollection:[MPMediaItemCollection collectionWithItems:items]];break;
             }
-            case 11:{MPMediaQuery *q=MPMediaQuery.songsQuery;[q addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:@(count?ids[0]:0) forProperty:MPMediaItemPropertyPersistentID]];MPMediaItem *item=q.items.firstObject;if(!item)return -3;p.nowPlayingItem=item;break;}
+            case 11:{if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)return -2;MPMediaItem *item=count?itemWithID(ids[0]):nil;if(!item)return -3;p.nowPlayingItem=item;break;}
             case 12:[p beginSeekingForward];break;case 13:[p beginSeekingBackward];break;case 14:[p endSeeking];break;
             default:return -4;
         }
@@ -115,8 +136,7 @@ void *oldnewios_media_library_copy(uint32_t *length){
 void *oldnewios_media_artwork_copy(uint64_t persistentID,double width,double height,uint32_t *length){
     @autoreleasepool{@try{
         if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized){*length=0;return NULL;}
-        MPMediaQuery *q=MPMediaQuery.songsQuery;[q addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:@(persistentID) forProperty:MPMediaItemPropertyPersistentID]];
-        MPMediaItemArtwork *art=q.items.firstObject.artwork;UIImage *image=[art imageWithSize:CGSizeMake(width,height)];if(!image){*length=0;return NULL;}
+        MPMediaItemArtwork *art=itemWithID(persistentID).artwork;UIImage *image=[art imageWithSize:CGSizeMake(width,height)];if(!image){*length=0;return NULL;}
         NSData *png=UIImagePNGRepresentation(image);if(!png){*length=0;return NULL;}
         return copyPlist(@{@"png":png,@"orientation":@(image.imageOrientation),@"scale":@(image.scale)},length);
     }@catch(NSException *e){NSLog(@"[MEDIA-ARTWORK] %@",e.reason);*length=0;return NULL;}}
@@ -141,6 +161,7 @@ void oldnewios_media_notifications(int32_t kind,int32_t enabled){
 }
 void *oldnewios_media_events_copy(uint32_t *length){NSMutableArray *e=events();@synchronized(e){if(!e.count){*length=0;return NULL;}void *bytes=copyPlist([e copy],length);[e removeAllObjects];return bytes;}}
 void oldnewios_media_end_guest(void){
+    [itemCache() removeAllObjects];
     for(int32_t kind=0;kind<3;kind++)oldnewios_media_notifications(kind,0);
     NSMutableDictionary *r=observers();@synchronized(r){notificationEpoch++;NSMutableArray *e=events();@synchronized(e){[e removeAllObjects];}}
     if(applicationPlayerUsed){applicationPlayerUsed=NO;@try{[player(1) stop];[player(1) setQueueWithItemCollection:[MPMediaItemCollection collectionWithItems:@[]]];}@catch(NSException *e){NSLog(@"[MEDIA-PLAYER] application queue cleanup: %@",e.reason);}}

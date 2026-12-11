@@ -1,11 +1,12 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
-//! Imported data-only trees, shared by every application. Never load native code.
+//! Imported resource trees, shared by every application. Optional ARM32 cache
+//! images are interpreted as guest code; never loaded as native host libraries.
 use super::{FileLocation, FsNode};
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-const MAX_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_FILES: usize = 100_000;
 
 fn relative(name: &str) -> Result<PathBuf, String> {
@@ -36,7 +37,7 @@ fn copy_file(mut input: impl Read, destination: &Path, remaining: &mut u64) -> R
         .map_err(|e| e.to_string())?;
     *remaining = remaining
         .checked_sub(size)
-        .ok_or("资源包解压后超过512 MB")?;
+        .ok_or("资源包解压后超过1 GB")?;
     output.flush().map_err(|e| e.to_string())
 }
 
@@ -111,7 +112,7 @@ pub fn import_pack(source: &Path, destination: &Path) -> Result<usize, String> {
                     fs::create_dir_all(target).map_err(|e| e.to_string())?;
                 } else {
                     if file.size() > remaining {
-                        return Err("资源包解压后超过512 MB".into());
+                        return Err("资源包解压后超过1 GB".into());
                     }
                     copy_file(&mut file, &target, &mut remaining)?;
                     count += 1;

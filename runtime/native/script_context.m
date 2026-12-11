@@ -6,6 +6,7 @@
 #import <StoreKit/StoreKit.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #include <stdint.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
@@ -29,8 +30,9 @@
 @end
 #include "script_cookies.h"
 #include "script_metrics.h"
-extern void *oldnewios_media_query_copy(int32_t,int32_t,const uint8_t *,uint32_t,uint32_t *);
+extern void *oldnewios_media_query_copy(int32_t,int32_t,const uint8_t *,uint32_t,int32_t,uint32_t *);
 extern void *oldnewios_media_player_copy(int32_t,uint32_t *);
+extern void *oldnewios_media_item_property_copy(uint64_t,const char *,uint32_t *);
 extern void oldnewios_media_bytes_free(void *);
 extern int32_t oldnewios_media_player_command(int32_t,int32_t,double,const uint64_t *,uint32_t);
 static id mediaResult(void *bytes,uint32_t length){
@@ -79,9 +81,18 @@ void *oldnewios_script_context_create(void) {
         native[@"mediaQuery"]=^id(int32_t kind,int32_t grouping,JSValue *predicates){
             NSArray *list=predicates.isArray?predicates.toArray:@[];
             NSData *data=[NSPropertyListSerialization dataWithPropertyList:list format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];uint32_t length=0;
-            void *bytes=oldnewios_media_query_copy(kind,grouping,data.bytes,(uint32_t)data.length,&length);return javascriptMediaIDs(mediaResult(bytes,length));
+            void *bytes=oldnewios_media_query_copy(kind,grouping,data.bytes,(uint32_t)data.length,kind==3?2:1,&length);return javascriptMediaIDs(mediaResult(bytes,length));
         };
         native[@"mediaPlayer"]=^id(int32_t kind){uint32_t length=0;void *bytes=oldnewios_media_player_copy(kind,&length);return javascriptMediaIDs(mediaResult(bytes,length));};
+        native[@"mediaItemProperty"]=^id(NSString *identifier,NSString *property){
+            const char *text=identifier.UTF8String;char *end=NULL;
+            if(!text||!*text||strspn(text,"0123456789")!=strlen(text))return @{@"error":@"Invalid media identifier"};
+            errno=0;uint64_t mediaID=strtoull(text,&end,10);if(errno||*end)return @{@"error":@"Invalid media identifier"};
+            uint32_t length=0;void *bytes=oldnewios_media_item_property_copy(mediaID,property.UTF8String,&length);
+            id result=mediaResult(bytes,length);
+            if([property hasSuffix:@"ID"]&&[result[@"value"] isKindOfClass:NSNumber.class])return @{@"value":[result[@"value"] stringValue]};
+            return javascriptMediaIDs(result);
+        };
         native[@"mediaCommand"]=^NSNumber *(int32_t kind,int32_t command,double value,JSValue *identifiers){
             NSArray *values=identifiers.isArray?identifiers.toArray:@[];if(values.count>100000)return @(-4);
             uint64_t *ids=calloc(values.count?:1,sizeof(uint64_t));if(!ids)return @(-1);

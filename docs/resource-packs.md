@@ -11,7 +11,7 @@ chosen file or application saves.
 Guest paths preserve their original layout. A tree such as
 `Library/SomeSupport/manifest.json` is exposed as
 `/Library/SomeSupport/manifest.json`. Imported data is read-only and cannot
-replace the runtime libraries or the guest sandbox. ZIP traversal, duplicate
+replace native host libraries or the guest sandbox. ZIP traversal, duplicate
 files, symbolic links, unsupported roots and excessive size/count/depth fail
 the import; a failed replacement preserves the preceding selection.
 
@@ -30,9 +30,10 @@ documents do not satisfy that condition.
 
 The shared client context now has XML DOM/events/navigation, a subset of CSS
 and guest UIKit document controls. Public MediaPlayer queries, permission and
-player controls use native iOS services. The Music client context supplies
-basic translated local-library documents; this is not evidence that the original
-Music interface, store/cloud documents or private native-view factories work.
+player controls use native iOS services. The simplified Music local-library
+documents have been removed because they did not reproduce the requested
+original native interface. Original Music controllers, store/cloud documents
+and private native-view factories are not yet verified.
 Full ITML/CSS, login and purchase services remain incomplete. New source awaits
 iOS27 compilation and original-application review; importing resources or
 evaluating JavaScript alone is not proof of a working application. No original
@@ -43,3 +44,12 @@ suite separately tests resource import/read-only paths, Foundation domains,
 actual JavaScript state/lifecycle/exceptions and guest manifest-to-script
 loading. Device picker/settings UI and original Music require their own
 native application evidence.
+
+The in-progress original-framework path accepts a manifest at
+`System/Library/dyld/OldNewiOSFrameworks.plist`, whose `Images` array contains
+exact cache install paths, alongside `dyld_shared_cache_armv7` in the same
+directory. Only listed images reachable from the application's imports are
+selected. It maps the source privately as non-executable guest data and
+interprets ARM32 instructions; it does not boot a system, use JIT or compile
+guest AOT code. Imported data is bounded to 1 GiB and copied as a stream. A
+manifest/cache being accepted is not proof that its framework APIs or UI work.

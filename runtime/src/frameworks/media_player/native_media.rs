@@ -13,7 +13,7 @@ use crate::objc::{
 use crate::Environment;
 use plist::{Dictionary, Value};
 use std::collections::{HashMap, VecDeque};
-use std::ffi::c_void;
+use std::ffi::{c_void, CString};
 
 #[cfg(target_os = "ios")]
 extern "C" {
@@ -23,6 +23,12 @@ extern "C" {
         grouping: i32,
         predicates: *const u8,
         size: u32,
+        fields: i32,
+        length: *mut u32,
+    ) -> *mut c_void;
+    fn oldnewios_media_item_property_copy(
+        identifier: u64,
+        property: *const std::ffi::c_char,
         length: *mut u32,
     ) -> *mut c_void;
     fn oldnewios_media_library_copy(length: *mut u32) -> *mut c_void;
@@ -86,6 +92,8 @@ pub(crate) fn claim(env: &mut Environment) {
 struct Entity {
     properties: id,
     items: id,
+    native_item: Option<u64>,
+    property_cache: HashMap<String, id>,
 }
 impl HostObject for Entity {}
 struct Query {
@@ -148,6 +156,11 @@ fn entity(env: &mut Environment, record: &Dictionary, class: &str) -> id {
     let object: id = msg![env;object new];
     let properties = property_list::deserialize_plist(env, &Value::Dictionary(record.clone()), 0);
     env.objc.borrow_mut::<Entity>(object).properties = properties;
+    if record.get("_nativeItem").and_then(Value::as_boolean) == Some(true) {
+        env.objc.borrow_mut::<Entity>(object).native_item = record
+            .get("persistentID")
+            .and_then(Value::as_unsigned_integer);
+    }
     object
 }
 fn collection(env: &mut Environment, record: &Dictionary) -> id {
@@ -180,7 +193,7 @@ fn query(env: &mut Environment, kind: i32) -> id {
     env.objc.borrow_mut::<Query>(result).kind = kind;
     autorelease(env, result)
 }
-fn query_snapshot(env: &mut Environment, this: id) -> Option<Value> {
+fn query_snapshot(env: &mut Environment, this: id, groups: bool) -> Option<Value> {
     claim(env);
     let host = env.objc.borrow::<Query>(this);
     let (kind, grouping, predicates) = (host.kind, host.grouping, host.predicates.clone());
@@ -210,24 +223,29 @@ fn query_snapshot(env: &mut Environment, this: id) -> Option<Value> {
     Value::Array(filters).to_writer_binary(&mut bytes).ok()?;
     #[cfg(target_os = "ios")]
     unsafe {
-        let mut len = 0;
-        let data = oldnewios_media_query_copy(
-            kind,
-            grouping,
-            bytes.as_ptr(),
-            bytes.len().try_into().ok()?,
-            &mut len,
-        );
-        decode(data, len)
+        let size = bytes.len().try_into().ok()?;
+        let (data, len) = native_call(env, move || {
+            let mut len = 0;
+            let data = oldnewios_media_query_copy(
+                kind,
+                grouping,
+                bytes.as_ptr(),
+                size,
+                if groups { 2 } else { 1 },
+                &mut len,
+            );
+            (data as usize, len)
+        });
+        decode(data as *mut c_void, len)
     }
     #[cfg(not(target_os = "ios"))]
     {
-        let _ = (kind, grouping);
+        let _ = (kind, grouping, groups);
         None
     }
 }
 fn results(env: &mut Environment, this: id, groups: bool) -> id {
-    let Some(snapshot) = query_snapshot(env, this) else {
+    let Some(snapshot) = query_snapshot(env, this, groups) else {
         return nil;
     };
     let Some(record) = snapshot.as_dictionary() else {
@@ -254,6 +272,14 @@ fn results(env: &mut Environment, this: id, groups: bool) -> id {
     let result = ns_array::from_vec(env, result);
     autorelease(env, result)
 }
+#[cfg(target_os = "ios")]
+fn native_call<R>(env: &mut Environment, f: impl FnOnce() -> R + Send) -> R {
+    if env.window.is_some() {
+        env.on_parent_stack_in_coroutine(move |_, _| f())
+    } else {
+        f()
+    }
+}
 fn value(env: &mut Environment, this: id, key: &str) -> id {
     if this == nil {
         return nil;
@@ -262,10 +288,57 @@ fn value(env: &mut Environment, this: id, key: &str) -> id {
     if properties == nil {
         return nil;
     }
-    let key = ns_string::from_rust_string(env, key.to_owned());
-    let result: id = msg![env;properties objectForKey:key];
-    release(env, key);
-    result
+    let name = ns_string::from_rust_string(env, key.to_owned());
+    let result: id = msg![env;properties objectForKey:name];
+    release(env, name);
+    if result != nil {
+        return result;
+    }
+    let host = env.objc.borrow::<Entity>(this);
+    if let Some(&cached) = host.property_cache.get(key) {
+        return cached;
+    }
+    let Some(identifier) = host.native_item else {
+        return nil;
+    };
+    #[cfg(target_os = "ios")]
+    unsafe {
+        let Ok(property) = CString::new(key) else {
+            return nil;
+        };
+        let (bytes, length) = native_call(env, move || {
+            let mut length = 0;
+            let bytes =
+                oldnewios_media_item_property_copy(identifier, property.as_ptr(), &mut length);
+            (bytes as usize, length)
+        });
+        let Some(snapshot) = decode(bytes as *mut c_void, length) else {
+            return nil;
+        };
+        let Some(record) = snapshot.as_dictionary() else {
+            return nil;
+        };
+        if let Some(error) = record.get("error") {
+            log!("[MEDIA-ITEM] property query failed: {:?}", error);
+            return nil;
+        }
+        let value = record
+            .get("value")
+            .map_or(nil, |v| property_list::deserialize_plist(env, v, 0));
+        if env.objc.borrow::<Entity>(this).property_cache.len() < 64 {
+            env.objc
+                .borrow_mut::<Entity>(this)
+                .property_cache
+                .insert(key.to_owned(), value);
+            return value;
+        }
+        return autorelease(env, value);
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = identifier;
+        nil
+    }
 }
 fn integer(env: &mut Environment, this: id, key: &str) -> u64 {
     let object = value(env, this, key);
@@ -321,14 +394,17 @@ pub(crate) fn artwork_image(env: &mut Environment, persistent_id: u64, size: CGS
     }
     #[cfg(target_os = "ios")]
     let payload = unsafe {
-        let mut len = 0;
-        let bytes = oldnewios_media_artwork_copy(
-            persistent_id,
-            size.width as f64,
-            size.height as f64,
-            &mut len,
-        );
-        decode(bytes, len)
+        let (bytes, len) = native_call(env, move || {
+            let mut len = 0;
+            let bytes = oldnewios_media_artwork_copy(
+                persistent_id,
+                size.width as f64,
+                size.height as f64,
+                &mut len,
+            );
+            (bytes as usize, len)
+        });
+        decode(bytes as *mut c_void, len)
     };
     #[cfg(not(target_os = "ios"))]
     let payload: Option<Value> = None;
@@ -393,9 +469,12 @@ fn player_snapshot(env: &mut Environment, this: id) -> Option<Value> {
     let kind = env.objc.borrow::<Player>(this).kind;
     #[cfg(target_os = "ios")]
     unsafe {
-        let mut len = 0;
-        let data = oldnewios_media_player_copy(kind, &mut len);
-        decode(data, len)
+        let (data, len) = native_call(env, move || {
+            let mut len = 0;
+            let data = oldnewios_media_player_copy(kind, &mut len);
+            (data as usize, len)
+        });
+        decode(data as *mut c_void, len)
     }
     #[cfg(not(target_os = "ios"))]
     {
@@ -420,8 +499,9 @@ fn command(env: &mut Environment, this: id, command: i32, value: f64, ids: &[u64
     let kind = env.objc.borrow::<Player>(this).kind;
     #[cfg(target_os = "ios")]
     unsafe {
-        let status =
-            oldnewios_media_player_command(kind, command, value, ids.as_ptr(), ids.len() as u32);
+        let status = native_call(env, move || {
+            oldnewios_media_player_command(kind, command, value, ids.as_ptr(), ids.len() as u32)
+        });
         if status != 0 {
             log!(
                 "[MEDIA-PLAYER] native command {} failed with {}",
@@ -442,7 +522,9 @@ fn generate(env: &mut Environment, this: id, enabled: bool, library: bool) {
     };
     #[cfg(target_os = "ios")]
     unsafe {
-        oldnewios_media_notifications(kind, enabled as i32);
+        native_call(env, move || {
+            oldnewios_media_notifications(kind, enabled as i32)
+        });
     }
     #[cfg(not(target_os = "ios"))]
     let _ = (kind, enabled);
@@ -511,7 +593,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Entity>::default(),&mut env.mem)}
     - (id)valueForProperty:(id)property{let key=ns_string::to_rust_string(env,property).into_owned();match key.as_str(){"artwork"=>artwork(env,this),"assetURL"=>{let text=value(env,this,"assetURL");if text==nil{nil}else{msg_class![env;NSURL URLWithString:text]}},_=>value(env,this,&key)}}
     - (u64)persistentID{integer(env,this,"persistentID")}
-    - (())dealloc{let p=env.objc.borrow::<Entity>(this);let(props,items)=(p.properties,p.items);release(env,props);release(env,items);env.objc.dealloc_object(this,&mut env.mem);}
+    - (())dealloc{let p=env.objc.borrow::<Entity>(this);let(props,items)=(p.properties,p.items);let cache=std::mem::take(&mut env.objc.borrow_mut::<Entity>(this).property_cache);for (_,value) in cache{release(env,value);}release(env,props);release(env,items);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation MPMediaItem:MPMediaEntity
     - (id)title{value(env,this,"title")}
@@ -580,14 +662,14 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
         if handler.is_null(){return;}
         claim(env);
         let block=crate::libc::blocks::copy(env,handler);
-        #[cfg(target_os="ios")]let token=unsafe{oldnewios_media_request_authorization()};
+        #[cfg(target_os="ios")]let token=native_call(env,||unsafe{oldnewios_media_request_authorization()});
         #[cfg(not(target_os="ios"))]let token=0;
         env.framework_state.media_player.native_media.pending.push(Permission{token,block});
     }
     - (())beginGeneratingLibraryChangeNotifications{generate(env,this,true,true);}
     - (())endGeneratingLibraryChangeNotifications{generate(env,this,false,true);}
     - (id)lastModifiedDate{
-        #[cfg(target_os="ios")]unsafe{let mut length=0;let bytes=oldnewios_media_library_copy(&mut length);if let Some(v)=decode(bytes,length){if let Some(date)=v.as_dictionary().and_then(|r|r.get("modified")){let value=property_list::deserialize_plist(env,date,0);return autorelease(env,value);}}}
+        #[cfg(target_os="ios")]unsafe{let (bytes,length)=native_call(env,||{let mut length=0;let bytes=oldnewios_media_library_copy(&mut length);(bytes as usize,length)});if let Some(v)=decode(bytes as *mut c_void,length){if let Some(date)=v.as_dictionary().and_then(|r|r.get("modified")){let value=property_list::deserialize_plist(env,date,0);return autorelease(env,value);}}}
         nil
     }
     @end

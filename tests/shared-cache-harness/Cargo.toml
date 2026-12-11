@@ -1,0 +1,9 @@
+[package]
+name = "oldnewios-shared-cache-tests"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "cache-index"
+path = "src/main.rs"

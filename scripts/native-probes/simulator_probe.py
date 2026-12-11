@@ -782,7 +782,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
     shutil.copy2(ROOT/'tree_probe.rs',RUNTIME/'src/oldnewios_ci_tree.rs')
     path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_tree;\n')
     path=RUNTIME/'src/dyld.rs';source=path.read_text()
-    before='        objc.register_bin_classes(bundle, &bins[0], mem);';assert source.count(before)==1
+    before='        objc.register_bins_classes(bundle, bins, mem);';assert source.count(before)==1
     path.write_text(source.replace(before,'        crate::oldnewios_ci_tree::register(bins);\n'+before))
     path=RUNTIME/'src/cpu/interpreter/mod.rs';source=path.read_text()
     before='        self.last_pc = pc;';assert source.count(before)==1
@@ -1023,6 +1023,24 @@ impl Drop for CiGuestCall {
         text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
         assert text.count(before)==1
         path.write_text(text.replace(before,before+'\n    crate::frameworks::private_media::ci_verify_script(env);'),encoding='utf-8')
+    if (ROOT/'framework_classes_probe.rs').exists():
+        path=RUNTIME/'src/objc/classes.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'framework_classes_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/objc.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) fn ci_verify_framework_classes(env: &mut crate::Environment) { classes::ci_verify_framework_classes(env); }\n',encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::objc::ci_verify_framework_classes(env);'),encoding='utf-8')
+    if (ROOT/'cache_mapping_probe.rs').exists():
+        path=RUNTIME/'src/mem/cache_file.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'cache_mapping_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/mem.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) fn ci_verify_cache_mapping() { cache_file::ci_verify_cache_mapping(); }\n',encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::mem::ci_verify_cache_mapping();'),encoding='utf-8')
     if (ROOT/'camera_application_probe.rs').exists():
         path=RUNTIME/'src/frameworks/camera_ui.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_application_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1243,6 +1261,10 @@ def synthetic_selftest(suite):
         markers.append('[CI-NATIVE-MEDIA-TEST]')
     if suite=='filesystem' and (ROOT/'application_script_probe.rs').exists():
         markers.append('[CI-APPLICATION-SCRIPT-TEST]')
+    if suite=='filesystem' and (ROOT/'framework_classes_probe.rs').exists():
+        markers.append('[CI-FRAMEWORK-CLASSES-TEST]')
+    if suite=='filesystem' and (ROOT/'cache_mapping_probe.rs').exists():
+        markers.append('[CI-CACHE-MAPPING-TEST]')
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
         markers.append('[CI-CAMERA-DEVICES-TEST]')
         markers.append('[CI-CAMERA-PERMISSION-DELIVERY]')

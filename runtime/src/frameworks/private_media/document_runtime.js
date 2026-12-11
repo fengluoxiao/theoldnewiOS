@@ -277,6 +277,7 @@
             requestAuthorization: function (callback) { ONNative.requestMediaAuthorization(callback); },
             query: function (kind, grouping, filters) { return ONNative.mediaQuery(kind, grouping, filters || []); },
             player: function (kind) { return ONNative.mediaPlayer(kind || 0); },
+            itemProperty: function (identifier, property) { return ONNative.mediaItemProperty(String(identifier), String(property)); },
             command: function (kind, command, value, ids) { return ONNative.mediaCommand(kind, command, value || 0, ids || []); }
         };
         g.UserInterfaceStatusController = {

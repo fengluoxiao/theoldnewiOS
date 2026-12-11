@@ -12,7 +12,6 @@ pub(super) struct Context {
     pub(super) controller: id,
     pub(super) manifest: Option<plist::Value>,
     pub(super) root: String,
-    pub(super) native_media: bool,
 }
 impl HostObject for Context {}
 fn configuration(env: &mut Environment, this: id, key: id) -> id {
@@ -74,7 +73,7 @@ pub(super) const STORE_CLASSES: ClassExports = objc_classes! {
 pub(super) const FUSE_CLASSES: ClassExports = objc_classes! {
     (env,this,_cmd);
     @implementation MusicClientContext:SKUIClientContext
-    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::new(Context{native_media:true,..Default::default()}),&mut env.mem)}
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Context>::default(),&mut env.mem)}
     - (id)JSONObjectForUpdatableAssetWithManifestExtraInfoKey:(id)key{json(env,this,key)}
     @end
 };

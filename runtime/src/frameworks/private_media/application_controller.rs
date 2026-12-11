@@ -396,28 +396,6 @@ fn load(env: &mut Environment, this: id, options: id) -> Result<(), String> {
     );
     script.configure(env, &plist::Value::Dictionary(configuration))?;
     let result = script.evaluate(env, &bytes, &format!("file://{}", main.as_str()), true);
-    let result = result.and_then(|()| {
-        if context != nil
-            && env
-                .objc
-                .borrow::<super::application_context::Context>(context)
-                .native_media
-        {
-            script.evaluate(
-                env,
-                include_bytes!("media_documents.js"),
-                "oldnewios://native-media-document-provider",
-                false,
-            )?;
-            script.evaluate(
-                env,
-                b"__ONInstallMediaLibraryDocuments();",
-                "oldnewios://native-media-documents",
-                false,
-            )?;
-        }
-        Ok(())
-    });
     env.objc.borrow_mut::<Controller>(this).script = Some(script);
     result?;
     if !env

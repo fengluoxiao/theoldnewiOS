@@ -108,8 +108,10 @@ The public MediaPlayer provider now delegates authorization, queries, grouping,
 filtering, artwork and playback commands to native iOS27. Nil query results
 remain unavailable, unsigned persistent IDs survive ARM32 and JavaScript
 transport, and notifications enter the guest run loop. System and application
-players have separate lifetimes. The Music client supplies basic translated
-local-library documents, not a verified reproduction of Apple's original UI.
+players have separate lifetimes. The previously injected local-library
+documents have been removed: they were a replacement interface, not Apple's
+original Music UI. The unmodified script does not create the My Music native
+controllers, so successful script evaluation cannot certify Music launch.
 
 These additions are not yet native build/application evidence. Full ITML/CSS,
 native-view factories, service login/purchases and privileged cloud account
@@ -147,3 +149,33 @@ This mode avoids needing another hosted runner when the separate native job
 fails allocation. Native API receipts and original-app screenshots still require
 review, and application failures remain failures. The default separate jobs are
 preserved when this input is false.
+
+## Original native UI work in progress
+
+The 13F69 cache contains MusicMyMusicViewController, MusicTabBarController and
+their SKUI superclasses. The original script deliberately leaves library tabs
+to these native controllers. A resource-only ZIP cannot supply their code.
+Current source adds optional ARM32 cache-image loading from a resource pack:
+private file-backed guest mappings, slide-v1 pointer relocation, reconstructed
+host imports, and original image exports/classes/categories/constant strings.
+Unlisted frameworks keep their translated providers. The cache source is never
+mapped executable by the host, and guest code stays interpreted. This path
+still needs native compilation and original-application validation; it is not
+evidence that Music's original UI is working.
+
+Class definitions are predeclared across images before imports are linked,
+then all definitions are registered before inheritance reconciliation. The
+runtime also removes objc4's low method-list flag bits from the stride. All
+517 FuseUI, 1090 StoreKitUI and 138 MediaPlayerUI method lists inspected in
+the reference use 0xF, meaning a 12-byte entry plus flags. Member reconciliation
+now updates the contents of the guest offset cell with log2 alignment, rather
+than moving the pointer to that cell. Native tests are required for these
+shared ABI changes.
+
+The e1fbf1a device log after media authorization reports ML3DatabaseErrorDomain
+Code 7 (out of memory). No matching device crash report establishes the exact
+termination cause. Queries now return item identities and fetch properties
+on demand, with bounded caches; item-only queries avoid collection scans and
+queue construction avoids enumerating the full library. Native media queries,
+artwork, playback commands and permission requests use the native parent stack.
+These are candidate corrections, not a confirmed fix for the reported crash.

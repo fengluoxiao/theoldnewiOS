@@ -112,6 +112,8 @@ def prepare():
     patch_dynamic_data(destination, replace_once)
     from patch_dynamic_guest_exports import apply as patch_dynamic_guest_exports
     patch_dynamic_guest_exports(destination, replace_once)
+    from patch_framework_classes import apply as patch_framework_classes
+    patch_framework_classes(destination, replace_once)
     from patch_gles_extensions import apply as patch_gles_extensions
     patch_gles_extensions(destination, replace_once)
     from patch_compressed_subimages import apply as patch_compressed_subimages
