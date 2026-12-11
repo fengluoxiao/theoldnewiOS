@@ -42,6 +42,26 @@ fn make_request(env: &mut Environment, base: &str, path: &str) -> id {
     request
 }
 pub(crate) fn run(env: &mut Environment) {
+    let mut status = plist::Dictionary::new();
+    status.insert("authorization".into(), plist::Value::Integer(3u32.into()));
+    status.insert("capabilities".into(), plist::Value::Integer(1u32.into()));
+    for known in [
+        plist::Value::Boolean(true),
+        plist::Value::Integer(1u32.into()),
+    ] {
+        status.insert("capabilitiesKnown".into(), known);
+        assert!(crate::frameworks::private_media::online_media::subscription_available(&status));
+    }
+    for known in [
+        plist::Value::Boolean(false),
+        plist::Value::Integer(0u32.into()),
+    ] {
+        status.insert("capabilitiesKnown".into(), known);
+        assert!(!crate::frameworks::private_media::online_media::subscription_available(&status));
+    }
+    status.insert("capabilitiesKnown".into(), plist::Value::Boolean(true));
+    status.insert("authorization".into(), plist::Value::Integer(2u32.into()));
+    assert!(!crate::frameworks::private_media::online_media::subscription_available(&status));
     let base = std::env::var("OLDNEWIOS_HTTP_FIXTURE").expect("HTTP fixture was not started");
     let saved = env.options.network_access;
     let pool: id = msg_class![env;NSAutoreleasePool new];

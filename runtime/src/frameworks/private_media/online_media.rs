@@ -84,9 +84,10 @@ pub(crate) fn pump(env: &mut Environment) {
             state.task = None;
             state.refreshed = Some(Instant::now());
             let snapshot = state.snapshot.as_ref();
-            log!("[CLOUD-SERVICE] public host status authorization={:?} known={:?} capabilities={:?} error={:?}",
+            log!("[CLOUD-SERVICE] public host status authorization={:?} known={:?} capabilities={:?} error={:?} domain={:?} description={:?}",
                 snapshot.and_then(|d|d.get("authorization")),snapshot.and_then(|d|d.get("capabilitiesKnown")),
-                snapshot.and_then(|d|d.get("capabilities")),snapshot.and_then(|d|d.get("errorCode")));
+                snapshot.and_then(|d|d.get("capabilities")),snapshot.and_then(|d|d.get("errorCode")),
+                snapshot.and_then(|d|d.get("errorDomain")),snapshot.and_then(|d|d.get("errorDescription")));
             let object = state.cloud;
             if object != nil {
                 let center: id = msg_class![env;NSNotificationCenter defaultCenter];
@@ -116,7 +117,18 @@ fn available(env: &mut Environment) -> bool {
     let Some(d) = &env.framework_state.private_media.online.snapshot else {
         return false;
     };
-    d.get("capabilitiesKnown").and_then(Value::as_boolean) == Some(true)
+    subscription_available(d)
+}
+pub(crate) fn subscription_available(d: &Dictionary) -> bool {
+    // Objective-C boxes a !expression as NSNumber<int>; other producers use
+    // CFBoolean. Both encodings are valid, while unknown/unauthorized stay false.
+    let known = d.get("capabilitiesKnown").and_then(|value| {
+        value
+            .as_boolean()
+            .or_else(|| value.as_signed_integer().map(|n| n != 0))
+    });
+    d.get("authorization").and_then(Value::as_unsigned_integer) == Some(3)
+        && known == Some(true)
         && d.get("capabilities")
             .and_then(Value::as_unsigned_integer)
             .is_some_and(|bits| bits & 3 != 0)
