@@ -87,6 +87,9 @@ pub(crate) fn invalidate(env: &mut Environment, view: id) {
     env.objc.borrow_mut::<UIViewHostObject>(view).needs_layout = true;
     env.framework_state.uikit.ui_view.layout_pending = true;
 }
+pub(crate) fn needs(env: &Environment, view: id) -> bool {
+    env.objc.borrow::<UIViewHostObject>(view).needs_layout
+}
 
 pub(crate) fn geometry_changed(env: &mut Environment, view: id) {
     invalidate(env, view);

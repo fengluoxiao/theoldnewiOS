@@ -79,8 +79,8 @@ def apply(root, replace_once):
 '''+source[stop:]
     start=source.index('- (id)dequeueReusableCellWithReuseIdentifier:')
     stop=source.index('- (id)dequeueReusableSupplementaryViewOfKind:',start)
-    source=source[:start]+'''- (id)dequeueReusableCellWithReuseIdentifier:(id)identifier forIndexPath:(id)_path {
-    oldnewios_collection::dequeue(env,this,identifier)
+    source=source[:start]+'''- (id)dequeueReusableCellWithReuseIdentifier:(id)identifier forIndexPath:(id)path {
+    oldnewios_collection::dequeue(env,this,identifier,path)
 }
 
 '''+source[stop:]
@@ -137,6 +137,8 @@ def apply(root, replace_once):
     replace_once(path,'    release(env, content_view);', '''    let identifier=env.objc.borrow::<UICollectionViewCellHostObject>(this).reuse_identifier;
     release(env,identifier);
     release(env, content_view);''')
+    replace_once(path,'    () = msg![env; this addSubview:content_view];',
+                 '    () = msg![env;content_view setAutoresizingMask:18u32];\n    () = msg![env; this addSubview:content_view];')
     replace_once(path, '- (CGRect)sectionInset {', '- (crate::frameworks::uikit::ui_geometry::UIEdgeInsets)sectionInset {')
     replace_once(path, '''    CGRect {
         origin: CGPoint { x: host.section_inset_top, y: host.section_inset_left },

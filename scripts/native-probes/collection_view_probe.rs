@@ -13,18 +13,26 @@ static REUSED: AtomicU32 = AtomicU32::new(0);
 static REQUESTED: AtomicU32 = AtomicU32::new(0);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
 static ENDED: AtomicU32 = AtomicU32::new(0);
+static LAYER_LAYOUTS: AtomicU32 = AtomicU32::new(0);
 pub const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation OldNewiOSReusableCellProbe: UICollectionViewCell
 - (id)initWithFrame:(CGRect)frame {CREATED.fetch_add(1,SeqCst);msg_super![env;this initWithFrame:frame]}
 - (())prepareForReuse {REUSED.fetch_add(1,SeqCst);()=msg_super![env;this prepareForReuse];}
 @end
+@implementation OldNewiOSLayerLayoutDelegateProbe: NSObject
+- (())layoutSublayersOfLayer:(id)_layer {LAYER_LAYOUTS.fetch_add(1,SeqCst);}
+@end
 @implementation OldNewiOSCollectionDataProbe: NSObject
 - (NSInteger)collectionView:(id)_view numberOfItemsInSection:(NSInteger)_section {100}
 - (id)collectionView:(id)view cellForItemAtIndexPath:(id)path {
     REQUESTED.fetch_add(1,SeqCst);
     let identifier=ns_string::get_static_str(env,"shared-reusable");
-    msg![env;view dequeueReusableCellWithReuseIdentifier:identifier forIndexPath:path]
+    let cell:id=msg![env;view dequeueReusableCellWithReuseIdentifier:identifier forIndexPath:path];
+    let bounds:CGRect=msg![env;cell bounds];
+    assert!(bounds.size.width>0.0 && bounds.size.height>0.0,"the data source must receive the cell's prepared layout size");
+    let content:id=msg![env;cell contentView];let content_bounds:CGRect=msg![env;content bounds];
+    assert_eq!(content_bounds.size,bounds.size,"contentView must resize before the data source configures a nested page");cell
 }
 - (CGSize)collectionView:(id)view layout:(id)_layout sizeForItemAtIndexPath:(id)_path {
     let bounds:CGRect=msg![env;view bounds];bounds.size
@@ -233,6 +241,13 @@ fn verify_autoresizing(env: &mut Environment) {
         frame, full,
         "a clean layout must not reapply the size delta"
     );
+    let layer: id = msg![env;parent layer];
+    () = msg![env;parent setNeedsLayout];
+    let dirty: bool = msg![env;layer needsLayout];
+    assert!(dirty);
+    () = msg![env;layer layoutIfNeeded];
+    let dirty: bool = msg![env;layer needsLayout];
+    assert!(!dirty, "view and layer layout flags must agree");
     () = msg![env;parent setAutoresizesSubviews:false];
     let larger = CGRect {
         origin: CGPoint::default(),
@@ -246,6 +261,19 @@ fn verify_autoresizing(env: &mut Environment) {
     assert_eq!(frame, full);
     release(env, child);
     release(env, parent);
+    LAYER_LAYOUTS.store(0, SeqCst);
+    let delegate: id = msg_class![env;OldNewiOSLayerLayoutDelegateProbe new];
+    let layer: id = msg_class![env;CALayer new];
+    () = msg![env;layer setDelegate:delegate];
+    () = msg![env;layer setNeedsLayout];
+    () = msg![env;layer setNeedsLayout];
+    let dirty: bool = msg![env;layer needsLayout];
+    assert!(dirty);
+    () = msg![env;layer layoutIfNeeded];
+    () = msg![env;layer layoutIfNeeded];
+    assert_eq!(LAYER_LAYOUTS.load(SeqCst), 1);
+    release(env, layer);
+    release(env, delegate);
     let initial = CGRect {
         origin: CGPoint::default(),
         size: CGSize {

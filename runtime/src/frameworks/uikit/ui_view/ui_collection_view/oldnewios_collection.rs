@@ -124,7 +124,20 @@ pub(super) fn register(env: &mut Environment, view: id, identifier: id, value: i
             .insert(key, next);
     }
 }
-pub(super) fn dequeue(env: &mut Environment, view: id, identifier: id) -> id {
+fn prepare_frame(env: &mut Environment, view: id, cell: id, index_path: id) {
+    let k = key(env, index_path);
+    let frame = env
+        .objc
+        .borrow::<UICollectionViewHostObject>(view)
+        .collection
+        .frames
+        .get(&k)
+        .copied();
+    if let Some(frame) = frame {
+        () = msg![env;cell setFrame:frame];
+    }
+}
+pub(super) fn dequeue(env: &mut Environment, view: id, identifier: id, index_path: id) -> id {
     let key = ns_string::to_rust_string(env, identifier).into_owned();
     if let Some(cell) = env
         .objc
@@ -135,6 +148,7 @@ pub(super) fn dequeue(env: &mut Environment, view: id, identifier: id) -> id {
         .and_then(Vec::pop)
     {
         () = msg![env;cell prepareForReuse];
+        prepare_frame(env, view, cell, index_path);
         return autorelease(env, cell);
     }
     let registration = env
@@ -178,6 +192,7 @@ pub(super) fn dequeue(env: &mut Environment, view: id, identifier: id) -> id {
         copy,
     );
     release(env, old);
+    prepare_frame(env, view, cell, index_path);
     autorelease(env, cell)
 }
 pub(super) fn recycle(env: &mut Environment, view: id, cell: id) {

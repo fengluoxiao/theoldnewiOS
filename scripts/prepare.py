@@ -222,6 +222,8 @@ def prepare():
     patch_online_media(destination, replace_once)
     from patch_table_contracts import apply as patch_table_contracts
     patch_table_contracts(destination, replace_once)
+    from patch_button_attributed import apply as patch_button_attributed
+    patch_button_attributed(destination, replace_once)
     from patch_shared_system_resources import apply as patch_shared_system_resources
     patch_shared_system_resources(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions
@@ -230,6 +232,8 @@ def prepare():
     patch_glkit(destination, replace_once)
     from patch_layer_display import apply as patch_layer_display
     patch_layer_display(destination, replace_once)
+    from patch_layer_layout import apply as patch_layer_layout
+    patch_layer_layout(destination, replace_once)
     from patch_layer_scale import apply as patch_layer_scale
     patch_layer_scale(destination, replace_once)
     from patch_operations import apply as patch_operations

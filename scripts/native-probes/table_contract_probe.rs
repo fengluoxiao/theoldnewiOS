@@ -188,6 +188,27 @@ pub(crate) fn run(env: &mut Environment) {
     assert!(baseline.is_finite() && baseline > 0.0 && baseline < frame.size.height);
     let size: CGSize = msg![env;snapshot size];
     assert!(size.width > 0.0 && size.height > 0.0);
+    let button: id = msg_class![env;UIButton buttonWithType:0i32];
+    let plain = ns_string::get_static_str(env, "plain");
+    () = msg![env;button setTitle:plain forState:0u32];
+    () = msg![env;button setAttributedTitle:snapshot forState:0u32];
+    () = msg![env;button sizeToFit];
+    let button_title: id = msg![env;button currentTitle];
+    assert_eq!(ns_string::to_rust_string(env, button_title), "音乐🎵");
+    let title_label: id = msg![env;button titleLabel];
+    let title_font: id = msg![env;title_label font];
+    let title_size: f32 = msg![env;title_font pointSize];
+    assert_eq!(title_size, 23.0);
+    let button_bounds: CGRect = msg![env;button bounds];
+    assert!(button_bounds.size.width >= size.width && button_bounds.size.height >= size.height);
+    let selected: id = msg![env;button attributedTitleForState:1u32];
+    assert_ne!(
+        selected, nil,
+        "other control states fall back to normal attributed text"
+    );
+    () = msg![env;button setAttributedTitle:nil forState:0u32];
+    let button_title: id = msg![env;button currentTitle];
+    assert_eq!(button_title, plain);
     let key = ns_string::get_static_str(env, "NSFont");
     let out = env.mem.alloc_and_write(NSRange {
         location: 0,
