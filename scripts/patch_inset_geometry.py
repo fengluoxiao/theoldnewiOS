@@ -44,14 +44,15 @@ use oldnewios_insets::UIEdgeInsetsMakeWithEdges;''')
     autorelease(env, new)
 }
 
-- (crate::frameworks::uikit::ui_geometry::UIEdgeInsets)UIEdgeInsetsValue {
++ (id)valueWithCGRect:(CGRect)value {''')
+    replace_once(path, '- (CGPoint)CGPointValue {', '''- (crate::frameworks::uikit::ui_geometry::UIEdgeInsets)UIEdgeInsetsValue {
     match env.objc.borrow::<NSValueHostObject>(this) {
         NSValueHostObject::UIEdgeInsets(value) => *value,
         _ => panic!("UIEdgeInsetsValue sent to an NSValue with another type"),
     }
 }
 
-+ (id)valueWithCGRect:(CGRect)value {''')
+- (CGPoint)CGPointValue {''')
     replace_once(path, '    match (host_a, b) {', '''    match (host_a, b) {
         (NSValueHostObject::UIEdgeInsets(a), NSValueHostObject::UIEdgeInsets(b)) => a == b,''')
     replace_once(path, '    let s = match env.objc.borrow::<NSValueHostObject>(this) {', '''    let s = match env.objc.borrow::<NSValueHostObject>(this) {
