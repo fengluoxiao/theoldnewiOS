@@ -5,8 +5,8 @@ def apply(root, replace_once):
     path = root / 'src/frameworks/uikit/ui_application.rs'
     replace_once(path, 'use crate::Environment;',
                  'use crate::Environment;\npub(crate) mod oldnewios_launch;')
-    replace_once(path, '        "applicationDidFinishLaunching:",',
-                 '        "applicationDidFinishLaunching:",\n        "application:willFinishLaunchingWithOptions:",')
+    replace_once(path, '\n        "applicationDidFinishLaunching:",',
+                 '\n        "applicationDidFinishLaunching:",\n        "application:willFinishLaunchingWithOptions:",')
     replace_once(path, '''        if env.objc.object_has_method_named(
             &env.mem,
             delegate,
