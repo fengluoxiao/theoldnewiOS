@@ -43,6 +43,10 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
         let frame=CGRect::default();let this:id=msg![env;this initWithFrame:frame];
         env.objc.borrow_mut::<Backdrop>(this).style=style;this
     }
+    - (id)initWithFrame:(CGRect)frame privateStyle:(i32)style{
+        let this:id=msg![env;this initWithFrame:frame];
+        env.objc.borrow_mut::<Backdrop>(this).style=style;this
+    }
     - (id)contentView{content(env,this)}
     - (i32)style{env.objc.borrow::<Backdrop>(this).style}
     - (())layoutSubviews{
