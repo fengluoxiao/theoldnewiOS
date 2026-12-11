@@ -37,16 +37,39 @@ pub fn run(env: &mut Environment) {
     let scale: f32 = msg![env; stretch scale];
     assert_eq!(scale, 2.0);
     let bundle: id = msg_class![env; NSBundle mainBundle];
-    let scoped:id=msg_class![env;UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:nil];
-    assert_eq!(scoped,image);
-    let base:id=msg![env;bundle bundlePath];
-    let nested_name=ns_string::get_static_str(env,"ci-images.bundle");
-    let nested_path:id=msg![env;base stringByAppendingPathComponent:nested_name];
-    let nested:id=msg_class![env;NSBundle bundleWithPath:nested_path];assert_ne!(nested,nil);
-    let scoped:id=msg_class![env;UIImage imageNamed:name inBundle:nested compatibleWithTraitCollection:nil];
-    assert_ne!(scoped,nil);assert_ne!(scoped,image);
-    let size:CGSize=msg![env;scoped size];assert_eq!((size.width,size.height),(6.0,4.0));
+    let scoped: id =
+        msg_class![env;UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:nil];
+    assert_eq!(scoped, image);
+    let base: id = msg![env;bundle bundlePath];
+    let nested_name = ns_string::get_static_str(env, "ci-images.bundle");
+    let nested_path: id = msg![env;base stringByAppendingPathComponent:nested_name];
+    let nested: id = msg_class![env;NSBundle bundleWithPath:nested_path];
+    assert_ne!(nested, nil);
+    let scoped: id =
+        msg_class![env;UIImage imageNamed:name inBundle:nested compatibleWithTraitCollection:nil];
+    assert_ne!(scoped, nil);
+    assert_ne!(scoped, image);
+    let size: CGSize = msg![env;scoped size];
+    assert_eq!((size.width, size.height), (6.0, 4.0));
     let explicit = ns_string::get_static_str(env, "ci-image-0@2x~iphone.png");
+    let catalog_name = ns_string::get_static_str(env, "ci-catalog.bundle");
+    let catalog_path: id = msg![env;base stringByAppendingPathComponent:catalog_name];
+    let catalog: id = msg_class![env;NSBundle bundleWithPath:catalog_path];
+    let catalog_asset = ns_string::get_static_str(env, "catalog-only");
+    let traits: id = msg_class![env;UITraitCollection traitCollectionWithDisplayScale:2.0f32];
+    let asset: id = msg_class![env;UIImage imageNamed:catalog_asset inBundle:catalog compatibleWithTraitCollection:traits];
+    assert_ne!(
+        asset, nil,
+        "native-compiled catalog must be decoded by modern UIKit"
+    );
+    let asset_size: CGSize = msg![env;asset size];
+    assert_eq!((asset_size.width, asset_size.height), (3.0, 2.0));
+    let asset_scale: f32 = msg![env;asset scale];
+    assert_eq!(asset_scale, 2.0);
+    let repeated: id = msg_class![env;UIImage imageNamed:catalog_asset inBundle:catalog compatibleWithTraitCollection:traits];
+    assert_eq!(asset, repeated);
+    let absent: id = msg_class![env;UIImage imageNamed:catalog_asset inBundle:nested compatibleWithTraitCollection:traits];
+    assert_eq!(absent, nil, "catalog lookup must not search another bundle");
     let path: id = msg![env; bundle pathForResource:explicit ofType:nil];
     let direct: id = msg_class![env; UIImage imageWithContentsOfFile:path];
     let size: CGSize = msg![env; direct size];

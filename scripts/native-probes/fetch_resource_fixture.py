@@ -8,13 +8,13 @@ records=json.loads((ROOT/'scripts/native-probes/public-manifest.json').read_text
 wanted={r['resource_pack'] for r in records if r['fixture'] in selected and r.get('resource_pack')}
 if os.environ.get('OLDNEWIOS_API_ONLY')=='1' or not wanted:
     print('No private resource fixture required for this selection.');raise SystemExit(0)
-assert wanted=={'Music-iOS9.3.2-original-frameworks-v3.zip'},'No unpinned resource imports'
+assert wanted=={'Music-iOS9.3.2-original-frameworks-v4.zip'},'No unpinned resource imports'
 key=os.environ.get('OLDNEWIOS_PRIVATE_FIXTURE_KEY')
 if not key:raise SystemExit('Missing read-only fixture credential; cannot claim an original-resource regression')
-commit='2b8db0ee3bead6034875cf749283e7ca95da8a56'
-digest='a3e940d56a0577827c72d8ca68c8b2a53038de6bc6ac2bfb072748e09c088733'
-parts=[(94371840, '5bbd18b17ba27f581ab6032925264f4ef47603ec0c8670a9788b042b6190b5a0'), (94371840, 'f7cf3b0792ca40d87cf9c5a5366102f6ffff6c0a575329b61e0d81241e29d1f1'), (45979727, '94eb6a32169b78b34a80debb264bed294c1a70fee0740a50f16c4a62671b86d8')]
-destination=ROOT/'build/native-probes/resource-packs/Music-iOS9.3.2-original-frameworks-v3.zip'
+commit='26e1d0b7918f73455b76b5c02142053205c55743'
+digest='6050a4d8d9717dda64d5be1fdb91d017292c73909b6e037f1276b7dccf366759'
+parts=[(94371840, '9e353b35c179bffe40abca2e351dbd9baf238bce90e72607bb40ba352bce91b5'), (94371840, '2306191655ce75939e594c2ba2be315f3622f997e890282e9d6fff208d7458df'), (44996322, '0ee5b91ac9215a0844d6cc51c78e21c1e67a04f4aa2c034e315e291d0478b4c5')]
+destination=ROOT/'build/native-probes/resource-packs/Music-iOS9.3.2-original-frameworks-v4.zip'
 destination.parent.mkdir(parents=True,exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='oldnewios-private-resources-') as temporary:
     temporary=Path(temporary);private=temporary/'deploy-key';private.write_text(key);private.chmod(0o600)

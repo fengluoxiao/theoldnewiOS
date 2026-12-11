@@ -73,6 +73,20 @@ pub(crate) fn run(env: &mut Environment) {
         }
     }
     env.bins.truncate(bins);
+    for (input, language, upper, lower) in [
+        ("iı", "tr_TR", "İI", "iı"),
+        ("Straße", "de_DE", "STRASSE", "straße"),
+    ] {
+        let input = ns_string::get_static_str(env, input);
+        let language = ns_string::get_static_str(env, language);
+        let locale: id = msg_class![env;NSLocale alloc];
+        let locale: id = msg![env;locale initWithLocaleIdentifier:language];
+        let value: id = msg![env;input uppercaseStringWithLocale:locale];
+        assert_eq!(ns_string::to_rust_string(env, value), upper);
+        let value: id = msg![env;input lowercaseStringWithLocale:locale];
+        assert_eq!(ns_string::to_rust_string(env, value), lower);
+        release(env, locale);
+    }
     let screen: id = msg_class![env;UIScreen mainScreen];
     let scale: CGFloat = msg![env;screen scale];
     let view: id = msg_class![env;UIView new];

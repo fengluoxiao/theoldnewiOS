@@ -35,9 +35,7 @@ fn copy_file(mut input: impl Read, destination: &Path, remaining: &mut u64) -> R
         .map_err(|e| e.to_string())?;
     let size = io::copy(&mut input.by_ref().take(*remaining + 1), &mut output)
         .map_err(|e| e.to_string())?;
-    *remaining = remaining
-        .checked_sub(size)
-        .ok_or("资源包解压后超过1 GB")?;
+    *remaining = remaining.checked_sub(size).ok_or("资源包解压后超过1 GB")?;
     output.flush().map_err(|e| e.to_string())
 }
 
@@ -215,5 +213,93 @@ pub(super) fn mount(root: &mut FsNode, source: &Path) -> Result<(), String> {
             target.insert(name.to_owned(), node);
         }
     }
+    Ok(())
+}
+
+/// Optional app resources are keyed by their real bundle ID. Existing IPA
+/// content wins, and the original Info.plist/executable are never replaced.
+pub(super) fn mount_application(
+    root: &mut FsNode,
+    source: &Path,
+    bundle_id: &str,
+    bundle_path: &super::GuestPath,
+) -> Result<(), String> {
+    if bundle_id.is_empty()
+        || matches!(bundle_id, "." | "..")
+        || !bundle_id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b'_'))
+    {
+        return Err("invalid application resource identifier".into());
+    }
+    let source = source
+        .join("Library/OldNewiOS/ApplicationResources")
+        .join(bundle_id);
+    if !source.exists() {
+        return Ok(());
+    }
+    let info = plist::Value::from_file(source.join("Info.plist"))
+        .map_err(|_| "application resources have no valid Info.plist")?;
+    let info = info
+        .as_dictionary()
+        .ok_or("application resource Info.plist is not a dictionary")?;
+    if info
+        .get("CFBundleIdentifier")
+        .and_then(plist::Value::as_string)
+        != Some(bundle_id)
+    {
+        return Err("application resource identifier does not match guest".into());
+    }
+    let executable = info
+        .get("CFBundleExecutable")
+        .and_then(plist::Value::as_string);
+    let FsNode::Directory { mut children, .. } = tree(&source, 0)? else {
+        return Err("application resources are not a directory".into());
+    };
+    children.remove("Info.plist");
+    children.remove("_CodeSignature");
+    children.remove("embedded.mobileprovision");
+    if let Some(executable) = executable {
+        children.remove(executable);
+    }
+    let mut target = root;
+    for component in bundle_path
+        .as_str()
+        .split('/')
+        .filter(|part| !part.is_empty())
+    {
+        let FsNode::Directory { children, .. } = target else {
+            return Err("invalid app resource mount target".into());
+        };
+        target = children
+            .get_mut(component)
+            .ok_or("app resource mount target is missing")?;
+    }
+    fn merge(target: &mut FsNode, source: FsNode) {
+        if let (
+            FsNode::Directory {
+                children: target, ..
+            },
+            FsNode::Directory {
+                children: source, ..
+            },
+        ) = (target, source)
+        {
+            for (name, node) in source {
+                if let Some(existing) = target.get_mut(&name) {
+                    merge(existing, node);
+                } else {
+                    target.insert(name, node);
+                }
+            }
+        }
+    }
+    merge(
+        target,
+        FsNode::Directory {
+            children,
+            writeable: None,
+        },
+    );
     Ok(())
 }

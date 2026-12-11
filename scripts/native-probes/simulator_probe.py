@@ -1422,6 +1422,15 @@ def synthetic_selftest(suite):
         nested=bundle/'ci-images.bundle';nested.mkdir()
         (nested/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'oldnewios.ci.images','CFBundleName':'CI Images','CFBundlePackageType':'BNDL'}))
         (nested/'ci-image-0.png').write_bytes(png)
+        # Build a real modern catalog as a native UIImage bridge fixture. The
+        # source PNG remains outside the guest bundle; only Assets.car is read.
+        catalog=bundle/'ci-catalog.bundle';catalog.mkdir()
+        (catalog/'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier':'oldnewios.ci.catalog','CFBundlePackageType':'BNDL'}))
+        assets=ROOT/'ci-native-catalog.xcassets';images=assets/'catalog-only.imageset';images.mkdir(parents=True,exist_ok=True)
+        (assets/'Contents.json').write_text(json.dumps({'info':{'version':1,'author':'xcode'}}))
+        (images/'sample.png').write_bytes(png)
+        (images/'Contents.json').write_text(json.dumps({'images':[{'idiom':'universal','filename':'sample.png','scale':'2x'}],'info':{'version':1,'author':'xcode'}}))
+        call('xcrun','actool','--compile',str(catalog),'--platform','iphonesimulator','--minimum-deployment-target','27.0','--target-device','iphone','--target-device','ipad',str(assets),timeout=60)
     token=uuid.uuid4().hex
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN=token)

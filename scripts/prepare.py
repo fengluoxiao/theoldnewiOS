@@ -138,6 +138,8 @@ def prepare():
     patch_resource_packs(destination, replace_once)
     from patch_ui_images import apply as patch_ui_images
     patch_ui_images(destination, replace_once)
+    from patch_catalog_casing import apply as patch_catalog_casing
+    patch_catalog_casing(destination, replace_once)
     from patch_buttons import apply as patch_buttons
     patch_buttons(destination, replace_once)
     from patch_inset_geometry import apply as patch_inset_geometry

@@ -59,7 +59,7 @@ fn candidates(name: &str, preferred: u32) -> Vec<String> {
     result
 }
 
-fn load(env: &mut Environment, this: id, bytes: &[u8], scale: CGFloat) -> id {
+pub(super) fn load(env: &mut Environment, this: id, bytes: &[u8], scale: CGFloat) -> id {
     if scale.is_finite() && scale > 0.0 {
         if let Ok(image) = Image::from_bytes(bytes) {
             let image = cg_image::from_image(env, image);
@@ -145,6 +145,13 @@ pub(super) fn named_in_bundle(env: &mut Environment, class: id, name: id, bundle
         retain(env, image);
         State::get_mut(env).cached_images.insert(key, image);
         return image;
+    }
+    let image=super::oldnewios_catalog::named(env,class,&bundle_path,&name,preferred);
+    if image!=nil {
+        if State::get(env).cached_images.len()>=CACHE_SIZE {
+            for (_,old) in std::mem::take(&mut State::get_mut(env).cached_images){release(env,old);}
+        }
+        retain(env,image);State::get_mut(env).cached_images.insert(key,image);return image;
     }
     failed(env, &name);
     nil
