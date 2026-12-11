@@ -71,7 +71,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 };
 pub(crate) fn run(env:&mut Environment) {
     use crate::frameworks::uikit::ui_application::oldnewios_launch::notify;
-    let saved_key=env.framework_state.uikit.ui_view.ui_window.key_window;
+    let saved_key:id=msg_class![env;UIWindow keyWindow];
     let application:id=msg_class![env;UIApplication sharedApplication];
     let delegate:id=msg_class![env;OldNewiOSLaunchProbe new];
     assert!(!notify(env,application,delegate));
@@ -79,7 +79,7 @@ pub(crate) fn run(env:&mut Environment) {
     let window=env.objc.borrow::<Launch>(delegate).window;
     let key:id=msg_class![env;UIWindow keyWindow];assert_eq!(key,window);
     release(env,delegate);
-    env.framework_state.uikit.ui_view.ui_window.key_window=saved_key;
+    if saved_key!=nil { ()=msg![env;saved_key makeKeyAndVisible]; }
     let legacy:id=msg_class![env;OldNewiOSLegacyLaunchProbe new];
     assert!(notify(env,application,legacy));
     assert_eq!(env.objc.borrow::<Launch>(legacy).calls,[3]);release(env,legacy);
