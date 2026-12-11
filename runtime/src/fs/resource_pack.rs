@@ -222,7 +222,7 @@ pub(super) fn mount_application(
     root: &mut FsNode,
     source: &Path,
     bundle_id: &str,
-    bundle_path: &super::GuestPath,
+    bundle_path: &str,
 ) -> Result<(), String> {
     if bundle_id.is_empty()
         || matches!(bundle_id, "." | "..")
@@ -263,11 +263,7 @@ pub(super) fn mount_application(
         children.remove(executable);
     }
     let mut target = root;
-    for component in bundle_path
-        .as_str()
-        .split('/')
-        .filter(|part| !part.is_empty())
-    {
+    for component in bundle_path.split('/').filter(|part| !part.is_empty()) {
         let FsNode::Directory { children, .. } = target else {
             return Err("invalid app resource mount target".into());
         };

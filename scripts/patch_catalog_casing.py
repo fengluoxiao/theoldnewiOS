@@ -19,7 +19,7 @@ def apply(root, replace_once):
 - (id)lowercaseString {''')
     path = root / 'src/fs.rs'
     replace_once(path, '                Ok(()) => log!("[RESOURCE-PACK] mounted read-only Library/System resources"),', '''                Ok(()) => {
-                    if let Err(error)=resource_pack::mount_application(&mut root,Path::new(&source),bundle_id,&bundle_guest_path){
+                    if let Err(error)=resource_pack::mount_application(&mut root,Path::new(&source),bundle_id,bundle_guest_path.as_str()){
                         log!("[RESOURCE-PACK] application resources not mounted: {}",error);
                     }
                     log!("[RESOURCE-PACK] mounted read-only resources");

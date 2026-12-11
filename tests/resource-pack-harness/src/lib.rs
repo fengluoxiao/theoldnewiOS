@@ -18,6 +18,68 @@ enum FsNode {
 mod resource_pack;
 
 #[test]
+fn application_resources_require_matching_identity_and_preserve_original_files() {
+    let base = std::env::temp_dir().join(format!("resource-app-{}", std::process::id()));
+    let source = base.join("Library/OldNewiOS/ApplicationResources/org.example.app");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(source.join("Info.plist"),b"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>org.example.app</string><key>CFBundleExecutable</key><string>Binary</string></dict></plist>").unwrap();
+    std::fs::write(source.join("Assets.car"), b"original-resource").unwrap();
+    std::fs::write(source.join("Binary"), b"must-not-mount").unwrap();
+    std::fs::write(source.join("keep.png"), b"supplement-must-not-win").unwrap();
+    let existing = base.join("existing");
+    std::fs::write(&existing, b"existing-app-file").unwrap();
+    let mut root = FsNode::Directory {
+        children: HashMap::from([(
+            "Guest.app".into(),
+            FsNode::Directory {
+                children: HashMap::from([(
+                    "keep.png".into(),
+                    FsNode::File {
+                        location: FileLocation::Path(existing.clone()),
+                        writeable: false,
+                    },
+                )]),
+                writeable: None,
+            },
+        )]),
+        writeable: None,
+    };
+    resource_pack::mount_application(&mut root, &base, "org.example.app", "/Guest.app").unwrap();
+    let FsNode::Directory { children, .. } = &root else {
+        unreachable!()
+    };
+    let FsNode::Directory { children, .. } = children.get("Guest.app").unwrap() else {
+        unreachable!()
+    };
+    assert!(!children.contains_key("Info.plist"));
+    assert!(!children.contains_key("Binary"));
+    let FsNode::File {
+        location: FileLocation::Path(path),
+        writeable,
+    } = children.get("Assets.car").unwrap()
+    else {
+        unreachable!()
+    };
+    assert!(!writeable);
+    assert_eq!(std::fs::read(path).unwrap(), b"original-resource");
+    let FsNode::File {
+        location: FileLocation::Path(path),
+        ..
+    } = children.get("keep.png").unwrap()
+    else {
+        unreachable!()
+    };
+    assert_eq!(path, &existing);
+    assert!(resource_pack::mount_application(&mut root, &base, "..", "/Guest.app").is_err());
+    std::fs::write(source.join("Info.plist"),b"<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>org.other.app</string></dict></plist>").unwrap();
+    assert!(
+        resource_pack::mount_application(&mut root, &base, "org.example.app", "/Guest.app")
+            .is_err()
+    );
+    std::fs::remove_dir_all(base).unwrap();
+}
+
+#[test]
 #[ignore = "requires an explicitly selected local original-framework fixture"]
 fn original_framework_fixture_passes_the_production_importer() {
     let source =

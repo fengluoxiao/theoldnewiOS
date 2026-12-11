@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory(prefix='oldnewios-private-resources-') as tempo
                 current.update(chunk);combined.update(chunk);count+=len(chunk);output.write(chunk)
             assert process.wait()==0 and count==size and current.hexdigest()==expected,'Private framework part mismatch'
             total+=count
-assert combined.hexdigest()==digest and total==234723407
+assert combined.hexdigest()==digest and total==sum(size for size,_ in parts)
 with zipfile.ZipFile(destination) as archive:
     entries=archive.infolist();names=[entry.filename for entry in entries]
     assert len(names)==len(set(names)),'Duplicate resource paths'
