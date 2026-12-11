@@ -20,6 +20,9 @@ fn ci_bag_completion(env: &mut Environment, block: ConstVoidPtr, result: id, fai
 static CI_BAG_CALLBACKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static CI_BAG_QUEUE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static CI_BAG_ERROR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(3328);
+fn ci_play_activity_completion(env: &mut Environment, block: ConstVoidPtr, failure: id) {
+    ci_bag_completion(env, block, nil, failure);
+}
 pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     use std::{
         sync::atomic::Ordering::SeqCst,
@@ -127,6 +130,59 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     for object in [context, snapshot, other] {
         release(env, object);
     }
+    let recorder: id = msg_class![env;SSVPlayActivityController alloc];
+    let recorder: id = msg![env;recorder initWithWritingStyle:7u32];
+    let style: u32 = msg![env;recorder writingStyle];
+    assert_eq!(style, 7);
+    let queue = env.objc.borrow::<PlayActivityController>(recorder).queue;
+    retain(env, queue);
+    CI_BAG_QUEUE.store(queue.to_bits(), SeqCst);
+    CI_BAG_ERROR.store(3328, SeqCst);
+    let function = env.dyld.create_guest_function(
+        &mut env.mem,
+        "__CIPlayActivityCompletion",
+        &(ci_play_activity_completion as fn(&mut Environment, ConstVoidPtr, id)),
+    );
+    let descriptor = env.mem.alloc(8).cast::<u32>();
+    env.mem.write(descriptor, 0u32);
+    env.mem.write(descriptor + 1, 24u32);
+    let literal = env.mem.alloc(24).cast::<u32>();
+    for (i, word) in [
+        class.to_bits(),
+        0,
+        0,
+        function.addr_with_thumb_bit(),
+        descriptor.to_bits(),
+        0x9532ac71,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        env.mem.write(literal + i as u32, word);
+    }
+    let count = CI_BAG_CALLBACKS.load(SeqCst);
+    () = msg![env;queue setSuspended:true];
+    () = msg![env;recorder recordPlayActivityEvents:nil withCompletionHandler:literal.cast_const().cast::<std::ffi::c_void>()];
+    assert_eq!(CI_BAG_CALLBACKS.load(SeqCst), count);
+    env.mem.write(literal + 5, 0u32);
+    env.mem.free(literal.cast());
+    release(env, recorder);
+    // Queue/operation ownership must keep the copied callback alive even after
+    // the controller is released.
+    () = msg![env;queue setSuspended:false];
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        crate::frameworks::foundation::ns_operation::pump(env);
+        let pending: u32 = msg![env;queue operationCount];
+        if pending == 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        env.sleep(Duration::from_millis(2));
+    }
+    assert_eq!(CI_BAG_CALLBACKS.load(SeqCst), count + 1);
+    env.mem.free(descriptor.cast());
+    release(env, queue);
     release(env, pool);
     env.cpu.regs_mut().copy_from_slice(&saved);
     env.cpu.set_cpsr(cpsr);

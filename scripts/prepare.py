@@ -60,6 +60,8 @@ def prepare():
     patch_text_input(destination, replace_once)
     from patch_printf import apply as patch_printf
     patch_printf(destination, replace_once)
+    from patch_font_descriptor import apply as patch_font_descriptor
+    patch_font_descriptor(destination, replace_once)
     from patch_scalar_math import apply as patch_scalar_math
     patch_scalar_math(destination, replace_once)
     from patch_math_leaf_contract import apply as patch_math_leaf_contract

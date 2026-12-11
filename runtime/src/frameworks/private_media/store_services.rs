@@ -45,6 +45,45 @@ struct Job {
 }
 impl HostObject for Job {}
 
+#[derive(Default)]
+struct PlayActivityController {
+    writing_style: u32,
+    queue: id,
+}
+impl HostObject for PlayActivityController {}
+#[derive(Default)]
+struct PlayActivityJob {
+    block: ConstVoidPtr,
+    owner: id,
+}
+impl HostObject for PlayActivityJob {}
+
+// StoreServices' recording completion takes one NSError (verified from the
+// ARMv7 reference's empty-events block invoke). There is no host store daemon
+// available to commit these records: complete asynchronously with a failure,
+// rather than inventing a successful write or leaving a caller waiting.
+fn schedule_play_activity_error(env: &mut Environment, this: id, block: ConstVoidPtr) {
+    if block.is_null() {
+        return;
+    }
+    let queue = env.objc.borrow::<PlayActivityController>(this).queue;
+    let owned = crate::libc::blocks::copy(env, block);
+    let job: id = msg_class![env;_OldNewiOSPlayActivityJob new];
+    retain(env, this);
+    *env.objc.borrow_mut::<PlayActivityJob>(job) = PlayActivityJob {
+        block: owned,
+        owner: this,
+    };
+    let selector = env
+        .objc
+        .register_host_selector("execute:".into(), &mut env.mem);
+    let operation: id = msg_class![env;NSInvocationOperation alloc];
+    let operation: id = msg![env;operation initWithTarget:job selector:selector object:nil];
+    release(env, job);
+    () = msg![env;queue addOperation:operation];
+    release(env, operation);
+}
+
 pub(super) fn error(env: &mut Environment, cancelled: bool) -> id {
     let domain = ns_string::get_static_str(
         env,
@@ -297,6 +336,34 @@ pub(super) const FUNCTIONS: FunctionExports = &[export_c_func!(SSVDefaultUserAge
 
 pub(super) const CLASSES: ClassExports = objc_classes! {
     (env,this,_cmd);
+    @implementation SSVPlayActivityController:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<PlayActivityController>::default(),&mut env.mem)}
+    - (id)init{msg![env;this initWithWritingStyle:0u32]}
+    - (id)initWithWritingStyle:(u32)style{
+        let queue:id=msg_class![env;NSOperationQueue new];
+        ()=msg![env;queue setMaxConcurrentOperationCount:1i32];
+        let host=env.objc.borrow_mut::<PlayActivityController>(this);
+        let old=std::mem::replace(&mut host.queue,queue);host.writing_style=style;
+        release(env,old);this
+    }
+    - (u32)writingStyle{env.objc.borrow::<PlayActivityController>(this).writing_style}
+    - (())recordPlayActivityEvents:(id)_events withCompletionHandler:(ConstVoidPtr)block{
+        schedule_play_activity_error(env,this,block);
+    }
+    - (())dealloc{let queue=env.objc.borrow::<PlayActivityController>(this).queue;release(env,queue);env.objc.dealloc_object(this,&mut env.mem);}
+    @end
+    @implementation _OldNewiOSPlayActivityJob:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<PlayActivityJob>::default(),&mut env.mem)}
+    - (())execute:(id)_argument{
+        let block=std::mem::take(&mut env.objc.borrow_mut::<PlayActivityJob>(this).block);
+        if !block.is_null(){
+            let invoke:u32=env.mem.read(block.cast::<u32>()+3);
+            if invoke!=0{let failure=error(env,false);let _:()=GuestFunction::from_addr_with_thumb_bit(invoke).call_from_host(env,(block,failure));}
+            crate::libc::blocks::release_block(env,block);
+        }
+    }
+    - (())dealloc{let host=env.objc.borrow_mut::<PlayActivityJob>(this);let block=std::mem::take(&mut host.block);let owner=host.owner;if !block.is_null(){crate::libc::blocks::release_block(env,block);}release(env,owner);env.objc.dealloc_object(this,&mut env.mem);}
+    @end
     @implementation SSURLBagContext:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Context>::default(),&mut env.mem)}
     + (id)contextWithBagType:(i32)kind{let value:id=msg![env;this new];env.objc.borrow_mut::<Context>(value).kind=kind;autorelease(env,value)}

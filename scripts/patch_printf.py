@@ -3,6 +3,19 @@
 
 def apply(destination, replace_once):
     path = destination / 'src/libc/stdio/printf.rs'
+    replace_once(path, 'fn printf(env:', '''// Darwin declares abort_report_np noreturn. Returning here would execute
+// unrelated instructions after the caller's fatal-error branch.
+fn abort_report_np(env: &mut Environment, format: ConstPtr<u8>, args: DotDotDot) {
+    let report = printf_inner::<false, _>(env, |mem, i| mem.read(format + i), args.start());
+    let report = String::from_utf8_lossy(&report);
+    echo!("Guest abort_report_np: {}", report);
+    env.stack_trace_current();
+    panic!("Guest abort_report_np: {}", report);
+}
+
+fn printf(env:''')
+    replace_once(path, '    export_c_func!(printf(_, _)),',
+                 '    export_c_func!(abort_report_np(_, _)),\n    export_c_func!(printf(_, _)),')
     replace_once(path, 'fn vasprintf(', '''fn asprintf(env: &mut Environment, ret: MutPtr<MutPtr<u8>>, format: ConstPtr<u8>, args: DotDotDot) -> i32 {
     vasprintf(env, ret, format, args.start())
 }
