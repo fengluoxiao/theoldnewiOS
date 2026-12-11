@@ -62,6 +62,8 @@ def prepare():
     patch_printf(destination, replace_once)
     from patch_font_descriptor import apply as patch_font_descriptor
     patch_font_descriptor(destination, replace_once)
+    from patch_traits_backdrop import apply as patch_traits_backdrop
+    patch_traits_backdrop(destination, replace_once)
     from patch_scalar_math import apply as patch_scalar_math
     patch_scalar_math(destination, replace_once)
     from patch_math_leaf_contract import apply as patch_math_leaf_contract

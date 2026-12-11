@@ -181,6 +181,27 @@ pub(super) fn descriptor(env: &mut Environment, this: id) -> id {
     result
 }
 
+// The ARMv7 UIFoundation implementation returns the original value when the
+// font has no text style. Styled fonts use the ratio of current/default body
+// leading; neither the argument nor a missing descriptor is a zero dimension.
+pub(super) fn scaled_value(env: &mut Environment, this: id, value: CGFloat) -> CGFloat {
+    let descriptor = descriptor(env, this);
+    let attributes: id = msg![env;descriptor fontAttributes];
+    let style = get(env, attributes, "NSCTFontUIUsageAttribute");
+    if style == nil {
+        return value;
+    }
+    let baseline: id = msg_class![env;UIFontDescriptor defaultFontDescriptorWithTextStyle:style];
+    let font: id = msg_class![env;UIFont fontWithDescriptor:baseline size:0.0f32];
+    let normal: CGFloat = msg![env;font _bodyLeading];
+    let actual: CGFloat = msg![env;this _bodyLeading];
+    if normal.is_finite() && normal > 0.0 && actual.is_finite() && actual > 0.0 {
+        value * actual / normal
+    } else {
+        value
+    }
+}
+
 pub(crate) const CLASSES: ClassExports = objc_classes! {
     (env, this, _cmd);
     @implementation UIFontDescriptor:NSObject

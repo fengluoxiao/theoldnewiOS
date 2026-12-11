@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""Read-only ARM32 cache/class/selector inventory against a prepared runtime.
+
+This is static dependency evidence, not application execution or a UI pass.
+Named class references can be optional. Selector references do not identify a
+receiver, so an absent selector is a candidate gap, never proof of execution.
+"""
+from pathlib import Path
+import argparse
+import hashlib
+import json
+import mmap
+import re
+import struct
+
+
+class Cache:
+    def __init__(self, path):
+        self.file = path.open('rb')
+        self.data = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
+        if self.data[:7] != b'dyld_v1':
+            raise ValueError('Expected a dyld shared cache')
+        mo, mc, io, ic = struct.unpack_from('<4I', self.data, 16)
+        self.mappings = [struct.unpack_from('<QQQII', self.data, mo + i * 32)[:3] for i in range(mc)]
+        self.images = {}
+        for i in range(ic):
+            address, _, _, name, _ = struct.unpack_from('<QQQII', self.data, io + i * 32)
+            self.images[self.file_string(name)] = address
+
+    def file_string(self, offset):
+        end = self.data.find(b'\0', offset)
+        if end < 0:
+            raise ValueError('Unterminated string')
+        return self.data[offset:end].decode('utf-8', errors='replace')
+
+    def offset(self, address):
+        for start, size, offset in self.mappings:
+            if start <= address < start + size:
+                return offset + address - start
+        raise ValueError(f'Unmapped cache address {address:#x}')
+
+    def word(self, address):
+        return struct.unpack_from('<I', self.data, self.offset(address))[0]
+
+    def string(self, address):
+        return self.file_string(self.offset(address))
+
+    def sections(self, image):
+        base = self.images[image]
+        offset = self.offset(base)
+        magic, _, _, _, count, _, _ = struct.unpack_from('<7I', self.data, offset)
+        if magic != 0xfeedface:
+            raise ValueError('Only ARM32 Mach-O cache images are supported')
+        offset += 28
+        sections, dependencies = {}, []
+        for _ in range(count):
+            command, size = struct.unpack_from('<II', self.data, offset)
+            if size < 8:
+                raise ValueError('Invalid Mach-O load command')
+            if command == 1:
+                section_count = struct.unpack_from('<I', self.data, offset + 48)[0]
+                for index in range(section_count):
+                    item = offset + 56 + index * 68
+                    name = self.data[item:item + 16].split(b'\0')[0].decode()
+                    segment = self.data[item + 16:item + 32].split(b'\0')[0].decode()
+                    address, length = struct.unpack_from('<II', self.data, item + 32)
+                    sections[(segment, name)] = (address, length)
+            elif command in (12, 0x80000018, 0x8000001f, 0x80000023):
+                name_offset = struct.unpack_from('<I', self.data, offset + 8)[0]
+                dependencies.append(self.file_string(offset + name_offset))
+            offset += size
+        return sections, dependencies
+
+    def pointers(self, sections, section):
+        for (_, name), (address, length) in sections.items():
+            if name == section:
+                if length % 4:
+                    raise ValueError(f'Unaligned pointer section {section}')
+                for offset in range(0, length, 4):
+                    value = self.word(address + offset)
+                    if value:
+                        yield value
+
+    def class_name(self, address):
+        ro = self.word(address + 16) & ~3
+        return self.string(self.word(ro + 16))
+
+    def methods(self, address):
+        result = {'+': set(), '-': set()}
+        for kind, pointer in [('-', address), ('+', self.word(address))]:
+            ro = self.word(pointer + 16) & ~3
+            methods = self.word(ro + 20)
+            if not methods:
+                continue
+            stride, count = self.word(methods) & 0xfffc, self.word(methods + 4)
+            if stride < 12 or stride > 64 or count > 100000:
+                raise ValueError('Invalid Objective-C method list')
+            for index in range(count):
+                result[kind].add(self.string(self.word(methods + 8 + index * stride)))
+        return result
+
+
+def host_classes(root):
+    classes = {}
+    # Read prepared production sources: patches have already supplied new
+    # methods, while CI-only probe classes have not been injected yet.
+    for path in sorted((root / 'src').rglob('*.rs')):
+        source = path.read_text(encoding='utf-8')
+        source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+        for match in re.finditer(r'@implementation\s+(\w+)(?:\s*:\s*(\w+))?(.*?)@end', source, re.S):
+            name, superclass, body = match.groups()
+            item = classes.setdefault(name, {'superclass': superclass, '+': set(), '-': set(), 'sources': []})
+            item['sources'].append(str(path.relative_to(root)))
+            for method in re.finditer(r'^[ \t]*([+-])\s*\((?:[^()]|\([^()]*\))*\)\s*(\w+)(.*?)(?=\{)', body, re.S | re.M):
+                kind, first, arguments = method.groups()
+                if re.match(r'\s*:', arguments):
+                    # Skip the first unnamed colon; subsequent named parts
+                    # appear outside each argument's Rust type parentheses.
+                    selector = first + ':' + ''.join(part + ':' for part in re.findall(r'\b(\w+)\s*:\s*\(', arguments))
+                else:
+                    selector = first
+                item[kind].add(selector)
+    return classes
+
+
+def scan(cache, names, runtime):
+    host = host_classes(runtime)
+    loaded = {}
+    images = []
+    for name in names:
+        matches = [path for path in cache.images if path == name or path.endswith('/' + name)]
+        if len(matches) > 1 and '/' not in name:
+            matches = [path for path in matches if f'/{name}.framework/' in path]
+        if len(matches) != 1:
+            raise ValueError(f'Expected exactly one image for {name}: {matches}')
+        image = matches[0]
+        sections, dependencies = cache.sections(image)
+        definitions = {}
+        for address in cache.pointers(sections, '__objc_classlist'):
+            class_name = cache.class_name(address)
+            superclass = cache.word(address + 4)
+            methods = cache.methods(address)
+            definitions[class_name] = {'superclass': cache.class_name(superclass) if superclass else None, **methods}
+        loaded.update(definitions)
+        selectors = {cache.string(pointer) for pointer in cache.pointers(sections, '__objc_selrefs')}
+        references = {cache.class_name(pointer) for pointer in cache.pointers(sections, '__objc_classrefs')}
+        # Superclass edges are also hard dependencies even without classrefs.
+        references.update(item['superclass'] for item in definitions.values() if item['superclass'])
+        # Categories can supply otherwise missing selectors on existing classes.
+        category_selectors = set()
+        for category in cache.pointers(sections, '__objc_catlist'):
+            for offset in [8, 12]:
+                methods = cache.word(category + offset)
+                if methods:
+                    stride, count = cache.word(methods) & 0xfffc, cache.word(methods + 4)
+                    if not 12 <= stride <= 64 or count > 100000:
+                        raise ValueError('Invalid category method list')
+                    category_selectors.update(cache.string(cache.word(methods + 8 + i * stride)) for i in range(count))
+        images.append({'image': image, 'dependencies': dependencies, 'defined_classes': definitions,
+                       'selectors': selectors, 'named_class_references': references,
+                       'category_selectors': category_selectors})
+    available = set(host) | set(loaded)
+    implemented_selectors = {selector for item in [*host.values(), *loaded.values()] for kind in ['+', '-'] for selector in item[kind]}
+    implemented_selectors.update(selector for item in images for selector in item['category_selectors'])
+    for item in images:
+        item['unresolved_named_classes'] = sorted(item['named_class_references'] - available)
+        item['selectors_without_any_inventoried_implementation'] = sorted(item['selectors'] - implemented_selectors)
+        item['class_count'] = len(item['defined_classes'])
+        item['selector_reference_count'] = len(item['selectors'])
+    return {'evidence': 'static only; no application execution, rendering or UI success established',
+            'limits': ['Class references may be guarded/optional, not necessarily startup blockers.',
+                       'Selector references have unknown dynamic receivers. Do not replace each with a return-zero stub.',
+                       'A selector present on one class does not establish that other receivers implement it.',
+                       'Host source inventory includes parsed class declarations; dynamic registration and macro-generated methods require separate review.',
+                       'Asset catalogs, callback order, ABI correctness and nonzero layout still require dedicated checks.'],
+            'host_class_count': len(host), 'loaded_guest_class_count': len(loaded), 'images': images}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--cache', type=Path, required=True)
+    parser.add_argument('--runtime', type=Path, required=True)
+    parser.add_argument('--framework', action='append', required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    cache = Cache(args.cache)
+    report = scan(cache, args.framework, args.runtime)
+    report['cache_sha256'] = hashlib.sha256(cache.data).hexdigest()
+    report['runtime'] = str(args.runtime.resolve())
+    report['source_commit'] = json.loads((args.runtime / 'oldnewios-build.json').read_text()).get('commit') if (args.runtime / 'oldnewios-build.json').exists() else None
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=lambda value: sorted(value)) + '\n', encoding='utf-8')
+    for image in report['images']:
+        print(json.dumps({'image': image['image'], 'classes': image['class_count'], 'selector_refs': image['selector_reference_count'],
+                          'unresolved_named_classes': len(image['unresolved_named_classes']),
+                          'unresolved_selector_candidates': len(image['selectors_without_any_inventoried_implementation'])}))
+    print(f'Saved static candidate inventory: {args.output}')
+
+
+if __name__ == '__main__':
+    main()

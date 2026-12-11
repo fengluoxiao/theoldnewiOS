@@ -31,6 +31,22 @@ def apply(destination, replace_once):
 
 - (id)fontDescriptor { oldnewios_descriptor::descriptor(env, this) }
 
+- (CGFloat)_leading {
+    let host = env.objc.borrow::<UIFontHostObject>(this);
+    let (kind, size) = (host.kind, host.size);
+    env.framework_state.uikit.ui_font.get_font_by_kind(kind).line_gap(size)
+}
+
+- (CGFloat)_bodyLeading {
+    let height: CGFloat = msg![env;this lineHeight];
+    let leading: CGFloat = msg![env;this _leading];
+    height + leading
+}
+
+- (CGFloat)_scaledValueForValue:(CGFloat)value {
+    oldnewios_descriptor::scaled_value(env, this, value)
+}
+
 - (())dealloc {
     let descriptor = env.objc.borrow::<UIFontHostObject>(this).descriptor;
     crate::objc::release(env, descriptor);

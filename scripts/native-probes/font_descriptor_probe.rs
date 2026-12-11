@@ -99,6 +99,66 @@ pub(crate) fn run(env: &mut Environment) {
     let equal: bool = msg![env;desc isEqual:other];
     assert!(!equal);
     release(env, other);
+    let ordinary: id = msg_class![env;UIFont systemFontOfSize:19.0f32];
+    let style = get_static_str(env, "UICTFontTextStyleBody");
+    let standard: id = msg_class![env;UIFont preferredFontForTextStyle:style];
+    let styled_desc: id =
+        msg_class![env;UIFontDescriptor preferredFontDescriptorWithTextStyle:style];
+    let styled: id = msg_class![env;UIFont fontWithDescriptor:styled_desc size:0.0f32];
+    for value in [-20.0f32, 0.0, 11.5, 70.0] {
+        for font in [ordinary, standard, styled] {
+            let actual: f32 = msg![env;font _scaledValueForValue:value];
+            assert!(
+                (actual - value).abs() < 0.001,
+                "standard font scaling must not erase dimensions"
+            );
+        }
+    }
+    let view: id = msg_class![env;_UIBackdropView alloc];
+    let view: id = msg![env;view initWithPrivateStyle:2020i32];
+    let frame = crate::frameworks::core_graphics::CGRect {
+        origin: Default::default(),
+        size: crate::frameworks::core_graphics::CGSize {
+            width: 213.0,
+            height: 127.0,
+        },
+    };
+    () = msg![env;view setFrame:frame];
+    () = msg![env;view layoutIfNeeded];
+    let content: id = msg![env;view contentView];
+    assert_ne!(content, nil);
+    let again: id = msg![env;view contentView];
+    assert_eq!(content, again);
+    let bounds: crate::frameworks::core_graphics::CGRect = msg![env;content bounds];
+    assert_eq!(bounds.size, frame.size);
+    let child: id = msg_class![env;UILabel new];
+    () = msg![env;content addSubview:child];
+    let attached: bool = msg![env;child isDescendantOfView:view];
+    assert!(attached);
+    let attached: bool = msg![env;view isDescendantOfView:child];
+    assert!(!attached);
+    let traits: id = msg![env;view traitCollection];
+    assert_ne!(traits, nil);
+    let device: id = msg_class![env;UIDevice currentDevice];
+    let idiom: i32 = msg![env;device userInterfaceIdiom];
+    let actual: i32 = msg![env;traits userInterfaceIdiom];
+    assert_eq!(actual, idiom);
+    let horizontal: i32 = msg![env;traits horizontalSizeClass];
+    assert_eq!(horizontal, if idiom == 1 { 2 } else { 1 });
+    let compact: id = msg_class![env;UITraitCollection traitCollectionWithHorizontalSizeClass:1i32];
+    let regular: id = msg_class![env;UITraitCollection traitCollectionWithVerticalSizeClass:2i32];
+    let array: id = msg_class![env;NSMutableArray array];
+    () = msg![env;array addObject:compact];
+    () = msg![env;array addObject:regular];
+    let merged: id =
+        msg_class![env;UITraitCollection traitCollectionWithTraitsFromCollections:array];
+    let has: bool = msg![env;merged containsTraitsInCollection:compact];
+    assert!(has);
+    let actual: i32 = msg![env;merged verticalSizeClass];
+    assert_eq!(actual, 2);
+    release(env, child);
+    release(env, view);
     release(env, pool);
+    eprintln!("[CI-TRAIT-BACKDROP] guest size/idiom traits, trait composition, backdrop content ownership/resizing, descendant queries and unchanged standard font scaling passed; blur rendering not certified");
     eprintln!("[CI-FONT-DESCRIPTOR] native UIKit oracle and guest immutable attributes, symbolic traits, zero/explicit sizing, descriptor preservation on resize passed; exact system font glyph equivalence not certified");
 }
