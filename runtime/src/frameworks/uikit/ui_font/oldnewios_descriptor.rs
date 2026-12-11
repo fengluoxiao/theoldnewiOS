@@ -9,11 +9,11 @@ struct Descriptor {
 }
 impl HostObject for Descriptor {}
 
-fn get(env: &mut Environment, attributes: id, key: &str) -> id {
+fn get(env: &mut Environment, attributes: id, key: &'static str) -> id {
     let key = get_static_str(env, key);
     msg![env;attributes objectForKey:key]
 }
-fn set(env: &mut Environment, attributes: id, key: &str, value: id) {
+fn set(env: &mut Environment, attributes: id, key: &'static str, value: id) {
     let key = get_static_str(env, key);
     if value != nil {
         () = msg![env;attributes setObject:value forKey:key];
@@ -37,7 +37,7 @@ fn updated(env: &mut Environment, this: id, additions: id) -> id {
     release(env, result);
     value
 }
-fn with_value(env: &mut Environment, this: id, key: &str, value: id) -> id {
+fn with_value(env: &mut Environment, this: id, key: &'static str, value: id) -> id {
     let additions: id = msg_class![env;NSMutableDictionary dictionary];
     set(env, additions, key, value);
     updated(env, this, additions)

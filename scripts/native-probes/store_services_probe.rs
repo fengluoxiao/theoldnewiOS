@@ -162,7 +162,8 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     }
     let count = CI_BAG_CALLBACKS.load(SeqCst);
     () = msg![env;queue setSuspended:true];
-    () = msg![env;recorder recordPlayActivityEvents:nil withCompletionHandler:literal.cast_const().cast::<std::ffi::c_void>()];
+    let block = literal.cast_const().cast::<std::ffi::c_void>();
+    () = msg![env;recorder recordPlayActivityEvents:nil withCompletionHandler:block];
     assert_eq!(CI_BAG_CALLBACKS.load(SeqCst), count);
     env.mem.write(literal + 5, 0u32);
     env.mem.free(literal.cast());
