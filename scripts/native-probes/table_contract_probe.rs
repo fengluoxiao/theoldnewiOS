@@ -76,7 +76,7 @@ pub(crate) fn run(env: &mut Environment) {
         for i in 0..count {
             let cell: id = msg![env;paths objectAtIndex:i];
             let frame: CGRect = msg![env;cell frame];
-            assert_eq!(frame.size.height, 44.0);
+            assert_eq!({ frame.size.height }, 44.0);
             let label: id = msg![env;cell textLabel];
             let text: id = msg![env;label text];
             assert_eq!(ns_string::to_rust_string(env, text), "真实列表内容");
