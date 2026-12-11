@@ -23,6 +23,8 @@ class Cache:
         mo, mc, io, ic = struct.unpack_from('<4I', self.data, 16)
         self.mappings = [struct.unpack_from('<QQQII', self.data, mo + i * 32)[:3] for i in range(mc)]
         self.images = {}
+        self.stub_imports = {}
+        self.export_names = {}
         for i in range(ic):
             address, _, _, name, _ = struct.unpack_from('<QQQII', self.data, io + i * 32)
             self.images[self.file_string(name)] = address
@@ -53,6 +55,8 @@ class Cache:
             raise ValueError('Only ARM32 Mach-O cache images are supported')
         offset += 28
         sections, dependencies = {}, []
+        symtab = indirect = export_range = None
+        stub_indices = []
         for _ in range(count):
             command, size = struct.unpack_from('<II', self.data, offset)
             if size < 8:
@@ -65,10 +69,79 @@ class Cache:
                     segment = self.data[item + 16:item + 32].split(b'\0')[0].decode()
                     address, length = struct.unpack_from('<II', self.data, item + 32)
                     sections[(segment, name)] = (address, length)
+                    flags, first, stride = struct.unpack_from('<III', self.data, item + 56)
+                    if flags & 0xff == 8:
+                        if not stride or length % stride:
+                            raise ValueError('Invalid symbol stub stride')
+                        stub_indices.extend(range(first, first + length // stride))
+            elif command == 2:
+                symtab = struct.unpack_from('<4I', self.data, offset + 8)
+            elif command == 11:
+                indirect = struct.unpack_from('<2I', self.data, offset + 56)
+            elif command in (0x22, 0x80000022):
+                export_range = struct.unpack_from('<2I', self.data, offset + 40)
             elif command in (12, 0x80000018, 0x8000001f, 0x80000023):
                 name_offset = struct.unpack_from('<I', self.data, offset + 8)[0]
                 dependencies.append(self.file_string(offset + name_offset))
             offset += size
+        imports = set()
+        if symtab and indirect:
+            symbols, count, strings, string_size = symtab
+            indices, index_count = indirect
+            for index in stub_indices:
+                if index >= index_count:
+                    raise ValueError('Stub exceeds indirect table')
+                symbol = struct.unpack_from('<I', self.data, indices + index * 4)[0]
+                if symbol & 0xc0000000:
+                    continue
+                if symbol >= count:
+                    raise ValueError('Indirect symbol exceeds nlist table')
+                string = struct.unpack_from('<I', self.data, symbols + symbol * 12)[0]
+                if string >= string_size:
+                    raise ValueError('Symbol string exceeds table')
+                imports.add(self.file_string(strings + string))
+        self.stub_imports[image] = imports
+        exports = set()
+        if export_range:
+            begin, length = export_range
+            trie = self.data[begin:begin + length]
+            visited = set()
+
+            def leb(position):
+                result = shift = 0
+                while True:
+                    byte = trie[position]
+                    position += 1
+                    result |= (byte & 127) << shift
+                    if not byte & 128:
+                        return result, position
+                    shift += 7
+                    if shift > 63:
+                        raise ValueError('Invalid export trie integer')
+
+            def node(position, prefix):
+                if (position, prefix) in visited:
+                    raise ValueError('Cyclic export trie')
+                visited.add((position, prefix))
+                terminal_size, cursor = leb(position)
+                if terminal_size:
+                    flags, _ = leb(cursor)
+                    # A re-export is a forwarding claim, not a code/data
+                    # definition supplied by the selected guest image itself.
+                    if not flags & 8:
+                        exports.add(prefix)
+                end = cursor + terminal_size
+                count = trie[end]
+                cursor = end + 1
+                for _ in range(count):
+                    stop = trie.index(0, cursor)
+                    suffix = trie[cursor:stop].decode()
+                    child, cursor = leb(stop + 1)
+                    node(child, prefix + suffix)
+
+            if trie:
+                node(0, '')
+        self.export_names[image] = exports
         return sections, dependencies
 
     def pointers(self, sections, section):
@@ -123,8 +196,20 @@ def host_classes(root):
     return classes
 
 
+def host_c_exports(root):
+    exports = set()
+    for path in (root / 'src').rglob('*.rs'):
+        source = path.read_text(encoding='utf-8')
+        source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+        exports.update('_' + name for name in re.findall(r'export_c_func!\(\s*(\w+)\s*\(', source))
+        exports.update('_' + name for name in re.findall(r'export_c_func_aliased!\(\s*"([^"]+)"', source))
+        exports.update(re.findall(r'\(\s*"([^"]+)"\s*,\s*(?:&|HostConstant::)', source))
+    return exports
+
+
 def scan(cache, names, runtime):
     host = host_classes(runtime)
+    c_exports = host_c_exports(runtime)
     loaded = {}
     images = []
     for name in names:
@@ -158,20 +243,23 @@ def scan(cache, names, runtime):
                     category_selectors.update(cache.string(cache.word(methods + 8 + i * stride)) for i in range(count))
         images.append({'image': image, 'dependencies': dependencies, 'defined_classes': definitions,
                        'selectors': selectors, 'named_class_references': references,
-                       'category_selectors': category_selectors})
+                       'category_selectors': category_selectors, 'c_stub_imports': cache.stub_imports[image]})
     available = set(host) | set(loaded)
     implemented_selectors = {selector for item in [*host.values(), *loaded.values()] for kind in ['+', '-'] for selector in item[kind]}
     implemented_selectors.update(selector for item in images for selector in item['category_selectors'])
+    available_symbols = c_exports | set().union(*(cache.export_names[image['image']] for image in images))
     for item in images:
         item['unresolved_named_classes'] = sorted(item['named_class_references'] - available)
         item['selectors_without_any_inventoried_implementation'] = sorted(item['selectors'] - implemented_selectors)
         item['class_count'] = len(item['defined_classes'])
         item['selector_reference_count'] = len(item['selectors'])
+        item['c_stub_imports_without_inventoried_exports'] = sorted(item['c_stub_imports'] - available_symbols)
     return {'evidence': 'static only; no application execution, rendering or UI success established',
             'limits': ['Class references may be guarded/optional, not necessarily startup blockers.',
                        'Selector references have unknown dynamic receivers. Do not replace each with a return-zero stub.',
                        'A selector present on one class does not establish that other receivers implement it.',
                        'Host source inventory includes parsed class declarations; dynamic registration and macro-generated methods require separate review.',
+                       'C stub imports are compared with explicit host export declarations and selected guest export tries; generated/dynamic providers require review.',
                        'Asset catalogs, callback order, ABI correctness and nonzero layout still require dedicated checks.'],
             'host_class_count': len(host), 'loaded_guest_class_count': len(loaded), 'images': images}
 
@@ -193,7 +281,8 @@ def main():
     for image in report['images']:
         print(json.dumps({'image': image['image'], 'classes': image['class_count'], 'selector_refs': image['selector_reference_count'],
                           'unresolved_named_classes': len(image['unresolved_named_classes']),
-                          'unresolved_selector_candidates': len(image['selectors_without_any_inventoried_implementation'])}))
+                          'unresolved_selector_candidates': len(image['selectors_without_any_inventoried_implementation']),
+                          'unresolved_c_stub_candidates': len(image['c_stub_imports_without_inventoried_exports'])}))
     print(f'Saved static candidate inventory: {args.output}')
 
 
