@@ -45,7 +45,7 @@ struct Job {
 }
 impl HostObject for Job {}
 
-fn error(env: &mut Environment, cancelled: bool) -> id {
+pub(super) fn error(env: &mut Environment, cancelled: bool) -> id {
     let domain = ns_string::get_static_str(
         env,
         if cancelled {
@@ -58,9 +58,9 @@ fn error(env: &mut Environment, cancelled: bool) -> id {
     let description = ns_string::get_static_str(
         env,
         if cancelled {
-            "The URL bag was invalidated"
+            "The request was cancelled."
         } else {
-            "The private store URL-bag service is unavailable in this host"
+            "The store service is unavailable."
         },
     );
     let info: id = msg_class![env;NSDictionary dictionaryWithObject:description forKey:key];

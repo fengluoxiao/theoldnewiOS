@@ -78,14 +78,19 @@ fn section(section: &super::shared_cache::Section, slide: u32) -> Section {
 /// The pack declares which original frameworks should supersede translation
 /// providers. Unlisted dependencies keep their modern/HLE implementations.
 /// This is framework-level policy, never an application/version/PC exception.
-pub(crate) fn load(imports: &[String], mem: &mut Mem) -> Result<Vec<MachO>, String> {
+#[derive(Default)]
+pub(crate) struct ImageSet {
+    pub images: Vec<MachO>,
+    pub constant_strings: Vec<MachO>,
+}
+pub(crate) fn load(imports: &[String], mem: &mut Mem) -> Result<ImageSet, String> {
     let Some(root) = std::env::var_os("OLDNEWIOS_RESOURCE_ROOT") else {
-        return Ok(vec![]);
+        return Ok(ImageSet::default());
     };
     let root = Path::new(&root);
     let manifest = root.join("System/Library/dyld/OldNewiOSFrameworks.plist");
     if !manifest.is_file() {
-        return Ok(vec![]);
+        return Ok(ImageSet::default());
     }
     load_pack(root, &manifest, imports, mem).map_err(|error| {
         log!("[CACHED-FRAMEWORK-FAILURE] {}", error);
@@ -97,7 +102,7 @@ fn load_pack(
     manifest: &Path,
     imports: &[String],
     mem: &mut Mem,
-) -> io::Result<Vec<MachO>> {
+) -> io::Result<ImageSet> {
     let metadata = plist::Value::from_reader(File::open(manifest)?)
         .map_err(|_| invalid("invalid framework manifest"))?;
     let images = metadata
@@ -118,7 +123,7 @@ fn load_pack(
         })
         .collect::<Result<_, _>>()?;
     if !imports.iter().any(|import| allowed.contains(import)) {
-        return Ok(vec![]);
+        return Ok(ImageSet::default());
     }
     let mut source = File::open(root.join("System/Library/dyld/dyld_shared_cache_armv7"))?;
     let index = Index::read(&mut source)?;
@@ -212,6 +217,7 @@ fn load_pack(
         }
     }
     let mut bins = Vec::new();
+    let mut constant_strings = Vec::new();
     // Every CF constant string referenced from cached metadata must be known
     // to the guest ObjC runtime, even when its owning image uses host APIs.
     for layout in all_layouts {
@@ -225,7 +231,7 @@ fn load_pack(
             if !strings.is_empty() {
                 let mut bin = blank(format!("{} [constant strings]", layout.image.path));
                 bin.sections = strings;
-                bins.push(bin)
+                constant_strings.push(bin)
             }
             continue;
         };
@@ -316,5 +322,8 @@ fn load_pack(
         log!("[CACHED-FRAMEWORK] original {}: {} classes-section bytes, {} reconstructed host imports; UI compatibility is not established",bin.name,original.sections.iter().filter(|s|s.name=="__objc_classlist").map(|s|s.size).sum::<u32>(),bin.external_relocations.len());
         bins.push(bin);
     }
-    Ok(bins)
+    Ok(ImageSet {
+        images: bins,
+        constant_strings,
+    })
 }

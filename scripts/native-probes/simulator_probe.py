@@ -1059,6 +1059,17 @@ impl Drop for CiGuestCall {
         text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
         assert text.count(before)==1
         path.write_text(text.replace(before,before+'\n    crate::frameworks::private_media::ci_verify_store_services(env);'),encoding='utf-8')
+    if (ROOT/'itunes_operation_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/private_media/itunes_store.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'itunes_operation_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/private_media.rs'
+        text=path.read_text(encoding='utf-8');before='class_exports: &[itunes_store::CLASSES],'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,'class_exports: &[itunes_store::CLASSES, itunes_store::CI_CLASSES],')+'\npub(crate) fn ci_verify_itunes_operations(env:&mut crate::Environment) {itunes_store::ci_verify_itunes_operations(env);}\n',encoding='utf-8')
+        path=RUNTIME/'src/oldnewios_ci_bundle.rs'
+        text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
+        assert text.count(before)==1
+        path.write_text(text.replace(before,before+'\n    crate::frameworks::private_media::ci_verify_itunes_operations(env);'),encoding='utf-8')
     if (ROOT/'camera_application_probe.rs').exists():
         path=RUNTIME/'src/frameworks/camera_ui.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'camera_application_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1287,6 +1298,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-CACHE-IMPORT-TEST]')
     if suite=='filesystem' and (ROOT/'store_services_probe.rs').exists():
         markers.append('[CI-STORE-SERVICES-TEST]')
+    if suite=='filesystem' and (ROOT/'itunes_operation_probe.rs').exists():
+        markers.append('[CI-ITUNES-OPERATION-TEST]')
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
         markers.append('[CI-CAMERA-DEVICES-TEST]')
         markers.append('[CI-CAMERA-PERMISSION-DELIVERY]')

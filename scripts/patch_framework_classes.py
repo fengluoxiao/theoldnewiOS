@@ -45,9 +45,18 @@ def apply(root, replace_once):
         'pub(crate) mod shared_cache;\npub(crate) mod cached_images;\n\nconst VM_PROT_READ: vm_prot_t = 1;')
     replace_once(root / 'src/mem.rs', 'mod allocator;', 'mod allocator;\nmod cache_file;')
     replace_once(root / 'src/environment.rs', '        let mut dylibs = Vec::new();',
-        '        let mut dylibs = crate::mach_o::cached_images::load(&executable.dynamic_libraries, &mut mem)?;')
+        '''        let cached_images = crate::mach_o::cached_images::load(&executable.dynamic_libraries, &mut mem)?;
+        let mut dylibs = cached_images.images;''')
     replace_once(root / 'src/environment.rs', '        let mut seen_dylibs = HashSet::new();', '''        pending_dylibs.extend(dylibs.iter().flat_map(|image|image.dynamic_libraries.iter().cloned()));
         let mut seen_dylibs: HashSet<String> = dylibs.iter().map(|image|image.name.clone()).collect();''')
+    replace_once(root / 'src/environment.rs',
+        '        dyld.do_initial_linking(&bundle, &bins, &mut mem, &mut objc);',
+        '''        dyld.do_initial_linking(&bundle, &bins, &mut mem, &mut objc);
+        // Shared constant strings are metadata for linked images, not extra
+        // executable images with null Mach-O headers in the dyld catalogue.
+        for image in &cached_images.constant_strings {
+            crate::frameworks::foundation::ns_string::register_constant_strings(image, &mut mem, &mut objc);
+        }''')
     replace_once(root / 'src/frameworks/foundation/ns_bundle.rs', '''+ (id)bundleForClass:(id)_aClass {
     // Return the main bundle. For single-bundle iPhone apps this is always
     // correct.
