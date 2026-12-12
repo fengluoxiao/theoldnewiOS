@@ -123,19 +123,19 @@ jobs:
         continue-on-error: true
         run: python3 -u scripts/native-probes/replay_host.py recover
       - name: Check GLKit and drawable formats in a separate native process
-        if: ${{ always() && steps.build.outcome == 'success' }}
+        if: ${{ always() && steps.build.outcome == 'success' && !inputs.replay_source_run }}
         id: glkit
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py glkit-selftest
       - name: Check filesystem and bundle APIs independently of GLKit
-        if: ${{ always() && steps.build.outcome == 'success' }}
+        if: ${{ always() && steps.build.outcome == 'success' && !inputs.replay_source_run }}
         id: filesystem
         continue-on-error: true
         working-directory: build/native-probes
         run: python3 -u simulator_probe.py filesystem-selftest
       - name: Publish native API receipts before lengthy game observations
-        if: ${{ always() && steps.build.outcome == 'success' }}
+        if: ${{ always() && steps.build.outcome == 'success' && !inputs.replay_source_run }}
         uses: actions/upload-artifact@v4
         with:
           name: native-api-${{ github.run_number }}-${{ github.run_attempt }}
@@ -143,7 +143,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Verify the actual iOS27 remote sender and Python receiver
-        if: ${{ always() && steps.build.outcome == 'success' }}
+        if: ${{ always() && steps.build.outcome == 'success' && !inputs.replay_source_run }}
         id: remotelogs
         continue-on-error: true
         working-directory: build/native-probes

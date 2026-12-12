@@ -8,10 +8,10 @@ records=json.loads((ROOT/'scripts/native-probes/public-manifest.json').read_text
 wanted={r['resource_pack'] for r in records if r['fixture'] in selected and r.get('resource_pack')}
 if os.environ.get('OLDNEWIOS_API_ONLY')=='1' or not wanted:
     print('No private resource fixture required for this selection.');raise SystemExit(0)
-assert wanted=={'Music-iOS9.3.2-original-frameworks-v5.zip'},'No unpinned resource imports'
+assert wanted=={'Music-iOS9.3.2-original-frameworks-v6.zip'},'No unpinned resource imports'
 key=os.environ.get('OLDNEWIOS_PRIVATE_FIXTURE_KEY')
 if not key:raise SystemExit('Missing read-only fixture credential; cannot claim an original-resource regression')
-commit='19271bece7dae80c0d7e0dcaa360f63574cda2f9'
+commit='474a5623fea9db83aa615a70f9e0a208b6c2a32d'
 digest='6050a4d8d9717dda64d5be1fdb91d017292c73909b6e037f1276b7dccf366759'
 parts=[(94371840, '9e353b35c179bffe40abca2e351dbd9baf238bce90e72607bb40ba352bce91b5'), (94371840, '2306191655ce75939e594c2ba2be315f3622f997e890282e9d6fff208d7458df'), (44996322, '0ee5b91ac9215a0844d6cc51c78e21c1e67a04f4aa2c034e315e291d0478b4c5')]
 destination=ROOT/'build/native-probes/resource-packs/Music-iOS9.3.2-original-frameworks-v4.zip'
@@ -40,9 +40,9 @@ with tempfile.TemporaryDirectory(prefix='oldnewios-private-resources-') as tempo
                 current.update(chunk);combined.update(chunk);count+=len(chunk);output.write(chunk)
             assert process.wait()==0 and count==size and current.hexdigest()==expected,'Private framework part mismatch'
             total+=count
-    overlay=destination.with_name('Music-iOS9.3.2-online-ui-overlay-v5.zip')
+    overlay=destination.with_name('Music-iOS9.3.2-online-ui-overlay-v6.zip')
     data=subprocess.check_output(['git','-C',str(checkout),'show',commit+':resources/original-ui/'+overlay.name],env=env)
-    assert len(data)==758815 and hashlib.sha256(data).hexdigest()=='e3cf1facac55e59ccf279673e0ceab5106f079b63f402b7cc18eac25f94dc83a'
+    assert len(data)==995574 and hashlib.sha256(data).hexdigest()=='e276b8a85e39eec13ae0577316eb7dfd3ca101a8a9c8c509d6d5895682444332'
     overlay.write_bytes(data)
 assert combined.hexdigest()==digest and total==sum(size for size,_ in parts)
 with zipfile.ZipFile(destination) as archive:
@@ -52,7 +52,7 @@ with zipfile.ZipFile(destination) as archive:
     assert sum(entry.file_size for entry in entries)<=1024**3,'Resource fixture exceeds production import bound'
     assert archive.getinfo('System/Library/dyld/dyld_shared_cache_armv7').file_size==526370818
 from merge_resource_fixture import merge, tree_digest
-merged=destination.with_name('Music-iOS9.3.2-original-frameworks-v5.zip')
+merged=destination.with_name('Music-iOS9.3.2-original-frameworks-v6.zip')
 merge(destination,overlay,merged)
-assert tree_digest(merged)=='ca046de19ab74b52a5353e62e5877f06cfdc6ab308fd8f614719fb6edd105790'
+assert tree_digest(merged)=='997be879dd1316e4304cd4bb24c4dcc4711ab1f62f371f0168939a0f872af704'
 print('Verified private original framework/cache resource fixture; payload is excluded from public artifacts. Original UI still requires application evidence.')
