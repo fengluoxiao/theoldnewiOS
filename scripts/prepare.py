@@ -262,6 +262,8 @@ def prepare():
     patch_dispatch_main(destination, replace_once)
     from patch_dispatch_workers import apply as patch_dispatch_workers
     patch_dispatch_workers(destination, replace_once)
+    from patch_javascript_core import apply as patch_javascript_core
+    patch_javascript_core(destination, replace_once)
     from patch_arc import apply as patch_arc
     patch_arc(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth

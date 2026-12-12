@@ -197,6 +197,12 @@ impl Parser<'_> {
 }
 
 pub fn method_types(encoding: &str) -> Result<Vec<Type>, String> {
+    signature_types(encoding, 3)
+}
+pub fn block_types(encoding: &str) -> Result<Vec<Type>, String> {
+    signature_types(encoding, 2)
+}
+fn signature_types(encoding: &str, minimum: usize) -> Result<Vec<Type>, String> {
     let mut parser = Parser {
         bytes: encoding.as_bytes(),
         pos: 0,
@@ -209,7 +215,7 @@ pub fn method_types(encoding: &str) -> Result<Vec<Type>, String> {
         }
         parser.number()?; // Compiler-supplied frame sizes / argument offsets.
     }
-    if types.len() < 3 {
+    if types.len() < minimum {
         return Err("Method encoding requires return, self and selector types".into());
     }
     Ok(types)

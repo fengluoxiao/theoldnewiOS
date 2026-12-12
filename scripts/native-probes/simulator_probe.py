@@ -853,6 +853,20 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_main_dispatch::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'))
+    if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
+        shutil.copy2(ROOT/'javascript_core_probe.rs',RUNTIME/'src/oldnewios_ci_javascript.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_javascript;\n')
+        path=RUNTIME/'src/frameworks/javascript_core.rs'
+        source=path.read_text();before='class_exports: &[CLASSES],';assert source.count(before)==1
+        path.write_text(source.replace(before,'class_exports: &[CLASSES,crate::oldnewios_ci_javascript::CLASSES],'))
+        path=RUNTIME/'src/objc/js_export.rs'
+        path.write_text(path.read_text()+'''\npub(crate) fn ci_attach_protocols(env:&mut Environment,class:id,list:u32) {
+    env.objc.borrow_mut::<ClassHostObject>(class).binary_protocols=ConstVoidPtr::from_bits(list);
+}\n''')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_javascript::run(env);'))
     if (RUNTIME/'src/frameworks/foundation/ns_calendar/oldnewios_range.rs').exists():
         shutil.copy2(ROOT/'calendar_range_probe.rs',RUNTIME/'src/oldnewios_ci_calendar_range.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_calendar_range;\n')
@@ -1342,6 +1356,9 @@ def synthetic_selftest(suite):
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
         if (RUNTIME/'src/frameworks/core_foundation/cf_run_loop/oldnewios_sources.rs').exists():
             markers.append('[CI-RUNLOOP-SOURCE-TEST]')
+        if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
+            markers.append('[CI-JAVASCRIPT-CORE-TEST]')
+            markers.append('[CI-JAVASCRIPT-C-API-TEST]')
         markers.append('[CI-NETWORK-CLASS-TEST]')
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
