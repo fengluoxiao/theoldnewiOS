@@ -83,7 +83,7 @@ pub(crate) fn run(env: &mut Environment) {
     );
     let root: id = msg![env;vc view];
     let frame: CGRect = msg![env;root frame];
-    assert_eq!(frame.origin.y, 44.0);
+    assert_eq!({ frame.origin.y }, 44.0);
     let navigation_item: id = msg![env;vc navigationItem];
     let displayed: id = msg![env;bar topItem];
     assert_eq!(displayed, navigation_item);
@@ -103,7 +103,7 @@ pub(crate) fn run(env: &mut Environment) {
     );
     () = msg![env;nav setNavigationBarHidden:true];
     let frame: CGRect = msg![env;root frame];
-    assert_eq!(frame.origin.y, 0.0);
+    assert_eq!({ frame.origin.y }, 0.0);
     () = msg![env;nav setNavigationBarHidden:false];
     () = msg![env;navigation_item setTitleView:nil];
     () = msg![env;container layoutIfNeeded];
