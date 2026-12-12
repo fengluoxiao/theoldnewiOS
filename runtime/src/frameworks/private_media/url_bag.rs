@@ -85,6 +85,9 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation ISURLBag:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Bag>::default(),&mut env.mem)}
++ (id)urlBagForContext:(id)context {let cache=shared(env);lookup(env,cache,context)}
++ (id)valueForKey:(id)key inBagContext:(id)context {let bag:id=msg![env;this urlBagForContext:context];msg![env;bag valueForKey:key]}
++ (id)urlForKey:(id)key inBagContext:(id)context {let bag:id=msg![env;this urlBagForContext:context];msg![env;bag urlForKey:key]}
 - (id)initWithRawDictionary:(id)dictionary {
     let copy:id=msg![env;dictionary copy];let old=std::mem::replace(&mut env.objc.borrow_mut::<Bag>(this).dictionary,copy);release(env,old);this
 }
@@ -102,9 +105,6 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
 - (())setInvalidationTimeWithExprationInterval:(f64)interval {let now:f64=msg_class![env;NSDate timeIntervalSinceReferenceDate];env.objc.borrow_mut::<Bag>(this).expires=now+interval;}
 - (bool)loadedFromDiskCache {env.objc.borrow::<Bag>(this).disk}
 - (())setLoadedFromDiskCache:(bool)value {env.objc.borrow_mut::<Bag>(this).disk=value;}
-+ (id)urlBagForContext:(id)context {let cache=shared(env);lookup(env,cache,context)}
-+ (id)valueForKey:(id)key inBagContext:(id)context {let bag:id=msg![env;this urlBagForContext:context];msg![env;bag valueForKey:key]}
-+ (id)urlForKey:(id)key inBagContext:(id)context {let bag:id=msg![env;this urlBagForContext:context];msg![env;bag urlForKey:key]}
 - (bool)loadFromDictionary:(id)dictionary returningError:(MutPtr<id>)out {
     if !out.is_null(){env.mem.write(out,nil);}let _:id=msg![env;this initWithRawDictionary:dictionary];dictionary!=nil
 }
