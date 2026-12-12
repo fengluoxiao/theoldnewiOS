@@ -23,6 +23,24 @@ struct Attributed {
     runs: Vec<Run>,
 }
 impl HostObject for Attributed {}
+/// NSString's UIKit drawing defaults are independent of UILabel defaults.
+pub(crate) fn from_drawing_string(env: &mut Environment, text: id, attrs: id) -> id {
+    let attrs: id = if attrs == nil {
+        msg_class![env;NSMutableDictionary new]
+    } else {
+        msg![env;attrs mutableCopy]
+    };
+    let key = ns_string::get_static_str(env, "NSFont");
+    let font: id = msg![env;attrs objectForKey:key];
+    if font == nil {
+        let font: id = msg_class![env;UIFont systemFontOfSize:12.0f32];
+        () = msg![env;attrs setObject:font forKey:key];
+    }
+    let value: id = msg_class![env;NSAttributedString alloc];
+    let value: id = msg![env;value initWithString:text attributes:attrs];
+    release(env, attrs);
+    value
+}
 fn clear(env: &mut Environment, this: id) {
     let h = env.objc.borrow_mut::<Attributed>(this);
     let old = std::mem::take(h);

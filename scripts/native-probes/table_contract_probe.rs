@@ -188,6 +188,24 @@ pub(crate) fn run(env: &mut Environment) {
     assert!(baseline.is_finite() && baseline > 0.0 && baseline < frame.size.height);
     let size: CGSize = msg![env;snapshot size];
     assert!(size.width > 0.0 && size.height > 0.0);
+    let font_key = ns_string::get_static_str(env, "NSFont");
+    let attrs: id = msg_class![env;NSDictionary dictionaryWithObject:font forKey:font_key];
+    let modern: CGSize = msg![env;text sizeWithAttributes:attrs];
+    let legacy: CGSize = msg![env;text sizeWithFont:font];
+    assert_eq!(
+        modern, legacy,
+        "NSString attribute sizing must initialize both ARM32 return words"
+    );
+    let limit = CGSize {
+        width: 320.0,
+        height: 480.0,
+    };
+    let rect: CGRect =
+        msg![env;text boundingRectWithSize:limit options:1u32 attributes:attrs context:nil];
+    assert!(rect.size.width > 0.0 && rect.size.height > 0.0 && rect.size.width <= 320.0);
+    let empty = ns_string::get_static_str(env, "");
+    let empty_size: CGSize = msg![env;empty sizeWithAttributes:attrs];
+    assert_eq!(empty_size, CGSize::default());
     let button: id = msg_class![env;UIButton buttonWithType:0i32];
     let plain = ns_string::get_static_str(env, "plain");
     () = msg![env;button setTitle:plain forState:0u32];

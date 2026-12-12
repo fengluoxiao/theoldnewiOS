@@ -219,6 +219,36 @@ fn cached_bag(env: &mut Environment, context: id) -> id {
     remember_bag(env, context, bag);
     autorelease(env, bag)
 }
+fn configuration_request(env: &mut Environment, context: id) -> id {
+    let text = ns_string::get_static_str(env, "https://init.itunes.apple.com/bag.xml?ix=6");
+    let url: id = msg_class![env;NSURL URLWithString:text];
+    let request: id = msg_class![env;NSMutableURLRequest requestWithURL:url];
+    let headers = if context == nil {
+        nil
+    } else {
+        env.objc.borrow::<Context>(context).headers
+    };
+    if headers != nil {
+        () = msg![env;request setAllHTTPHeaderFields:headers];
+    }
+    for name in ["User-Agent", "X-Apple-Store-Front"] {
+        let key = ns_string::get_static_str(env, name);
+        let existing: id = msg![env;request valueForHTTPHeaderField:key];
+        if existing != nil {
+            continue;
+        }
+        let value = if name == "User-Agent" {
+            super::online_media::user_agent(env, None, None)
+        } else {
+            super::online_media::storefront(env)
+        };
+        if value != nil {
+            () = msg![env;request setValue:value forHTTPHeaderField:key];
+        }
+    }
+    () = msg![env;request setTimeoutInterval:20.0f64];
+    request
+}
 pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
     let h = env.objc.borrow::<Bag>(this);
     let (context, generation, dictionary, last_error, last_attempt) = (
@@ -241,14 +271,7 @@ pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
     if dictionary == nil && last_attempt.is_some_and(|t| t.elapsed().as_secs() < 5) {
         return (nil, last_error);
     }
-    let text = ns_string::get_static_str(env, "https://init.itunes.apple.com/bag.xml?ix=6");
-    let url: id = msg_class![env;NSURL URLWithString:text];
-    let request: id = msg_class![env;NSMutableURLRequest requestWithURL:url];
-    let headers = env.objc.borrow::<Context>(context).headers;
-    if headers != nil {
-        () = msg![env;request setAllHTTPHeaderFields:headers];
-    }
-    () = msg![env;request setTimeoutInterval:20.0f64];
+    let request = configuration_request(env, context);
     let (response, data, mut failure) =
         crate::frameworks::foundation::native_http::perform(env, request, nil);
     let mut dictionary = nil;

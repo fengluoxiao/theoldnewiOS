@@ -31,6 +31,33 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     let saved = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
     let pool: id = msg_class![env;NSAutoreleasePool new];
+    let agent_context: id = msg_class![env;SSURLBagContext new];
+    let request = configuration_request(env, agent_context);
+    let agent_key = ns_string::get_static_str(env, "user-agent");
+    let agent: id = msg![env;request valueForHTTPHeaderField:agent_key];
+    let agent = ns_string::to_rust_string(env, agent).into_owned();
+    assert!(agent.contains(" iOS/") && agent.contains(" model/"));
+    let explicit = ns_string::get_static_str(env, "client/7.0");
+    () = msg![env;agent_context setValue:explicit forHTTPHeaderField:agent_key];
+    let request = configuration_request(env, agent_context);
+    let upper = ns_string::get_static_str(env, "User-Agent");
+    let actual: id = msg![env;request valueForHTTPHeaderField:upper];
+    assert_eq!(
+        ns_string::to_rust_string(env, actual),
+        "client/7.0",
+        "default transport metadata must preserve caller headers"
+    );
+    () = msg![env;request setValue:actual forHTTPHeaderField:upper];
+    () = msg![env;request addValue:explicit forHTTPHeaderField:agent_key];
+    let actual: id = msg![env;request valueForHTTPHeaderField:upper];
+    assert_eq!(
+        ns_string::to_rust_string(env, actual),
+        "client/7.0, client/7.0"
+    );
+    () = msg![env;request setValue:nil forHTTPHeaderField:upper];
+    let removed: id = msg![env;request valueForHTTPHeaderField:agent_key];
+    assert_eq!(removed, nil);
+    release(env, agent_context);
     let context: id = msg_class![env;SSURLBagContext new];
     () = msg![env;context setBagType:2i32];
     () = msg![env;context setAllowedRetryCount:3i32];

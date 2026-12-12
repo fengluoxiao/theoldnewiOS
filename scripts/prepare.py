@@ -220,8 +220,12 @@ def prepare():
     patch_native_media(destination, replace_once)
     from patch_online_media import apply as patch_online_media
     patch_online_media(destination, replace_once)
+    from patch_http_headers import apply as patch_http_headers
+    patch_http_headers(destination, replace_once)
     from patch_table_contracts import apply as patch_table_contracts
     patch_table_contracts(destination, replace_once)
+    from patch_string_drawing import apply as patch_string_drawing
+    patch_string_drawing(destination, replace_once)
     from patch_button_attributed import apply as patch_button_attributed
     patch_button_attributed(destination, replace_once)
     from patch_shared_system_resources import apply as patch_shared_system_resources

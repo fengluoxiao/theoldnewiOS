@@ -119,6 +119,61 @@ fn available(env: &mut Environment) -> bool {
     };
     subscription_available(d)
 }
+fn info_text(env: &mut Environment, key: &str) -> Option<String> {
+    let bundle: id = msg_class![env;NSBundle mainBundle];
+    let key = crate::frameworks::foundation::ns_string::get_static_str(env, key);
+    let value: id = msg![env;bundle objectForInfoDictionaryKey:key];
+    if value == nil {
+        None
+    } else {
+        let text: id = msg![env;value description];
+        Some(crate::frameworks::foundation::ns_string::to_rust_string(env, text).into_owned())
+    }
+}
+fn agent_token(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ',') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+pub(super) fn user_agent(
+    env: &mut Environment,
+    client: Option<String>,
+    version: Option<String>,
+) -> id {
+    // Preserve the guest client's product/version and recorded platform context.
+    // The modern host app's NSURLSession user agent selects a different bag.
+    let name = client
+        .or_else(|| info_text(env, "CFBundleExecutable"))
+        .unwrap_or_else(|| env.bundle.bundle_identifier().to_owned());
+    let version = version
+        .or_else(|| info_text(env, "CFBundleShortVersionString"))
+        .unwrap_or_else(|| env.bundle.bundle_version().to_owned());
+    let device: id = msg_class![env;UIDevice currentDevice];
+    let os = info_text(env, "DTPlatformVersion")
+        .or_else(|| env.bundle.minimum_os_version())
+        .unwrap_or_else(|| {
+            let os: id = msg![env;device systemVersion];
+            crate::frameworks::foundation::ns_string::to_rust_string(env, os).into_owned()
+        });
+    let model: id = msg![env;device model];
+    let model = crate::frameworks::foundation::ns_string::to_rust_string(env, model).into_owned();
+    let text = format!(
+        "{}/{} iOS/{} model/{}",
+        agent_token(&name),
+        agent_token(&version),
+        agent_token(&os),
+        agent_token(&model)
+    );
+    let text = crate::frameworks::foundation::ns_string::from_rust_string(env, text);
+    crate::objc::autorelease(env, text)
+}
 pub(crate) fn subscription_available(d: &Dictionary) -> bool {
     // Objective-C boxes a !expression as NSNumber<int>; other producers use
     // CFBoolean. Both encodings are valid, while unknown/unauthorized stay false.
@@ -281,6 +336,13 @@ pub(super) const ACCOUNT_CLASSES: ClassExports = objc_classes! {
 @implementation SSDevice:NSObject
 + (id)currentDevice {shared(env,3)}
 - (id)storeFrontIdentifier {storefront(env)}
+- (id)userAgent {user_agent(env,None,None)}
+- (id)legacyUserAgent {user_agent(env,None,None)}
+- (id)userAgentWithClientName:(id)client version:(id)version {
+    let client=if client==nil {None}else{Some(crate::frameworks::foundation::ns_string::to_rust_string(env,client).into_owned())};
+    let version=if version==nil {None}else{Some(crate::frameworks::foundation::ns_string::to_rust_string(env,version).into_owned())};
+    user_agent(env,client,version)
+}
 @end
 @implementation SSAccountStore:NSObject
 + (id)defaultStore {shared(env,2)}
