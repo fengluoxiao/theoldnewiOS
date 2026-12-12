@@ -37,3 +37,5 @@
 - 2026-12-10 最新范围更新：用户确认无尽之刃已经可以运行，停止新增其测试。当前批次保留 Story Mode（真机1.1，原包1.4另作对照）、Subway1.41/1.59、新 Fruit Ninja Free2.3.2.4 和 Bad Piggies1.6.0；用户再次明确要求查看 Bad Piggies。dfc60b4 真机 Bad Piggies 最新记录为呈现2帧后停滞，仍有 Mono 泛型方法查找异常；不能把历史闪退覆盖成当前每次必闪退，也不能标为修复。
 
 - 2026-12-10 后续：用户真机 c5d741a 的新 Fruit Ninja 仍闪退、间歇卡顿且多点触控不正常；动效卡顿也须通用排查。多点链路不得写死2/5/10个触点上限，应传递宿主实际交付的全部触点，保留应用的 UIView 接收语义；模拟注入触点数不能冒充硬件最大触点验证。Minecraft PE各版本必须继续，0.12.3/0.14.0 的最新原生回放有C++异常后abort，不能称已通过。c5真机水果日志显示 openURL("ShowAd") 触发错误的客体退出并在清理时崩溃；尚待后续通用URL修复验证。
+
+- 2026-12-12 最新 Music 真机结果：25516f2 在蜂窝联网后仍整屏白屏，用户再次确认，不能标为修复。该批通用 CFRunLoopSource 回调/生命周期和蜂窝网络分类已通过 iOS27 原生 API 检查；真实原版线程现已到 _startWithScript:scriptUrl:，但 JSContext alloc、JSValue、JSManagedValue 未实现，evaluateScript:withSourceURL: 接收 nil。下一步需要通用 JavaScriptCore/JSExport 对象、ABI 和回调桥接；不能以 JS 空实现或本地页面截图当作在线 UI 成功。原生截图仅显示本地空库和播放列表，未复现整屏蜂窝白屏，也无有效广播页截图。
