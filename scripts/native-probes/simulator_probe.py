@@ -983,7 +983,14 @@ pub(crate) fn ci_color_drawing_state(env:&Environment,context:CGContextRef)->((C
         path=RUNTIME/'src/environment.rs';source=path.read_text()
         before='                        crate::oldnewios_ci_dynamic_data::run(env);'
         assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);\n                        crate::oldnewios_ci_once_completion::run(env);\n                        crate::oldnewios_ci_neon_fixed::run(env);\n                        crate::oldnewios_ci_signed_half::run(env);\n                        crate::oldnewios_ci_color_drawing::run(env);\n                        crate::oldnewios_ci_font_descriptor::run(env);\n                        crate::oldnewios_ci_tab_navigation::run(env);\n                        crate::oldnewios_ci_http_transport::run(env);\n                        crate::oldnewios_ci_table_contract::run(env);\n                        crate::oldnewios_ci_framework_resource::run(env);\n                        crate::oldnewios_ci_bulk_memory::run(env);\n                        crate::oldnewios_ci_native_integer::run(env);'))
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::foundation::ci_verify_archive_graph(env);\n                        crate::oldnewios_ci_dispatch_workers::run(env);\n                        crate::oldnewios_ci_dynamic_guest::run(env);\n                        crate::oldnewios_ci_mmap_ranges::run(env);\n                        crate::oldnewios_ci_once_completion::run(env);\n                        crate::oldnewios_ci_neon_fixed::run(env);\n                        crate::oldnewios_ci_signed_half::run(env);\n                        crate::oldnewios_ci_color_drawing::run(env);\n                        crate::oldnewios_ci_font_descriptor::run(env);\n                        crate::oldnewios_ci_tab_navigation::run(env);\n                        crate::oldnewios_ci_table_contract::run(env);\n                        crate::oldnewios_ci_framework_resource::run(env);\n                        crate::oldnewios_ci_bulk_memory::run(env);\n                        crate::oldnewios_ci_native_integer::run(env);'))
+        # Exercise local contracts even when the simulator loopback server times out.
+        source=path.read_text()
+        last='                        crate::oldnewios_ci_javascript::run(env);'
+        if last not in source:
+            last='                        crate::oldnewios_ci_native_integer::run(env);'
+        assert source.count(last)==1
+        path.write_text(source.replace(last,last+'\n                        crate::oldnewios_ci_http_transport::run(env);'))
         path=RUNTIME/'src/dyld.rs'
         path.write_text(path.read_text()+'''
 pub(crate) fn ci_import_data(env: &mut Environment, name: &str) -> ConstVoidPtr {
@@ -1426,6 +1433,8 @@ def synthetic_selftest(suite):
             markers.append('[CI-RUNLOOP-SOURCE-TEST]')
         if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
             markers.append('[CI-HTTP-COOKIE-TEST]')
+            markers.append('[CI-DATE-COOKIE-TEST]')
+            markers.append('[CI-JS-OWNER-TEST]')
             markers.append('[CI-XML-TREE-ABI-TEST]')
             markers.append('[CI-XML-XPATH-ABI-TEST]')
             markers.append('[CI-XML-ERROR-ABI-TEST]')

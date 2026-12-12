@@ -183,6 +183,8 @@ def host_classes(root):
         for match in re.finditer(r'@implementation\s+(\w+)(?:\s*:\s*(\w+))?(.*?)@end', source, re.S):
             name, superclass, body = match.groups()
             item = classes.setdefault(name, {'superclass': superclass, '+': set(), '-': set(), 'sources': []})
+            if superclass:
+                item['superclass'] = superclass
             item['sources'].append(str(path.relative_to(root)))
             for method in re.finditer(r'^[ \t]*([+-])\s*\((?:[^()]|\([^()]*\))*\)\s*(\w+)(.*?)(?=\{)', body, re.S | re.M):
                 kind, first, arguments = method.groups()
@@ -193,6 +195,8 @@ def host_classes(root):
                 else:
                     selector = first
                 item[kind].add(selector)
+                if re.match(r'\{\s*(?:nil|false|0|\(\))?\s*\}', body[method.end():]):
+                    item.setdefault('constant_body', set()).add(kind + selector)
     return classes
 
 
@@ -207,7 +211,66 @@ def host_c_exports(root):
     return exports
 
 
-def scan(cache, names, runtime):
+def receiver_contract(classes, receiver, kind, selector):
+    seen = set()
+    while receiver and receiver not in seen:
+        seen.add(receiver)
+        info = classes.get(receiver)
+        if not info:
+            return 'unknown_receiver_or_ancestor'
+        if selector in info[kind]:
+            if kind + selector in info.get('constant_body', ()):
+                return 'constant_body'
+            return 'declared'
+        receiver = info['superclass']
+    return 'not_declared'
+
+
+def compare_traces(paths, classes, symbols):
+    # Recheck historical misses against *this* source tree. Never copy log
+    # lines, command arguments, URLs, cookies or JS exception text to a report.
+    methods = [
+        (re.compile(r'Object \S+ \(class "(\w+)", \S+\) does not respond to selector "([\w:]+)"'), '-'),
+        (re.compile(r'Class "(\w+)" \(\S+\) is unimplemented\. Call to class method "([\w:]+)"'), '+'),
+        (re.compile(r'Class "(\w+)" \(\S+\) does not respond to selector "([\w:]+)"'), '+'),
+    ]
+    function = re.compile(r'call to unimplemented function (\w+) at ')
+    misses = {}
+    summaries = []
+    for run, path in enumerate(paths):
+        summary = {'trace': run, 'js_exceptions': 0, 'cookie_sets': 0, 'cookie_query_counts': []}
+        with path.open(encoding='utf-8', errors='replace') as lines:
+            for number, line in enumerate(lines, 1):
+                if '[JAVASCRIPT-EXCEPTION]' in line:
+                    summary['js_exceptions'] += 1
+                if '[CI-COOKIE-TRANSFER]' in line:
+                    op = re.search(r'operation=(\w+) created=\w+ cookies=(\d+)', line)
+                    if op and op[1] == 'set':
+                        summary['cookie_sets'] += 1
+                    elif op and op[1] in ('get', 'storeQuery'):
+                        summary['cookie_query_counts'].append(int(op[2]))
+                symbol = function.search(line)
+                if symbol:
+                    key = symbol[1]
+                    status = 'declared' if key in symbols else 'not_declared'
+                else:
+                    for pattern, kind in methods:
+                        match = pattern.search(line)
+                        if match:
+                            receiver, selector = match.groups()
+                            key = f'{kind}[{receiver} {selector}]'
+                            status = receiver_contract(classes, receiver, kind, selector)
+                            break
+                    else:
+                        continue
+                item = misses.setdefault(key, {'current_inventory': status, 'observations': {}})
+                occurrence = item['observations'].setdefault(run, {'first_line': number, 'count': 0})
+                occurrence['count'] += 1
+        summaries.append(summary)
+    return {'traces': summaries, 'observed_misses': misses}
+
+
+def scan(cache, names, runtime, traces=()):
     host = host_classes(runtime)
     c_exports = host_c_exports(runtime)
     loaded = {}
@@ -259,6 +322,13 @@ def scan(cache, names, runtime):
                 cache.sections(dependency)
             dependency_exports.update(cache.export_names[dependency])
     for item in images:
+        # Unlike globally absent selector names, these partial implementations
+        # warrant semantic tests even before a first launch.
+        item['host_constant_body_candidates'] = sorted(
+            f'{entry[0]}[{name} {entry[1:]}]'
+            for name in item['named_class_references'] & host.keys()
+            for entry in host[name].get('constant_body', ())
+            if entry[1:] in item['selectors'])
         item['unresolved_named_classes'] = sorted(item['named_class_references'] - available)
         item['selectors_without_any_inventoried_implementation'] = sorted(item['selectors'] - implemented_selectors)
         item['class_count'] = len(item['defined_classes'])
@@ -267,8 +337,11 @@ def scan(cache, names, runtime):
         literals = {name if name.startswith('_') else '_'+name for name in item.pop('symbol_literals')}
         item['dependency_export_symbol_literals'] = sorted(literals & dependency_exports)
         item['dynamic_literal_symbols_without_inventoried_exports'] = sorted((literals & dependency_exports) - available_symbols)
-    return {'evidence': 'static only; no application execution, rendering or UI success established',
+    return {'evidence': 'source inventory; optional historical observations are not a new run or UI pass',
+            'historical': compare_traces(traces, {**host, **loaded}, available_symbols),
             'limits': ['Class references may be guarded/optional, not necessarily startup blockers.',
+                       'Constant returns can be legitimate. Class and selector co-occurrence does not prove a call.',
+                       'Historical receiver lookups may miss categories and dynamic resolution. Declaration does not establish behavior.',
                        'Selector references have unknown dynamic receivers. Do not replace each with a return-zero stub.',
                        'A selector present on one class does not establish that other receivers implement it.',
                        'Host source inventory includes parsed class declarations; dynamic registration and macro-generated methods require separate review.',
@@ -283,10 +356,12 @@ def main():
     parser.add_argument('--cache', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--framework', action='append', required=True)
+    parser.add_argument('--trace', type=Path, action='append', default=[],
+                        help='Optional historical native log; repeat in launch order')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     cache = Cache(args.cache)
-    report = scan(cache, args.framework, args.runtime)
+    report = scan(cache, args.framework, args.runtime, args.trace)
     report['cache_sha256'] = hashlib.sha256(cache.data).hexdigest()
     report['runtime'] = str(args.runtime.resolve())
     report['source_commit'] = json.loads((args.runtime / 'oldnewios-build.json').read_text()).get('commit') if (args.runtime / 'oldnewios-build.json').exists() else None
@@ -295,9 +370,13 @@ def main():
     for image in report['images']:
         print(json.dumps({'image': image['image'], 'classes': image['class_count'], 'selector_refs': image['selector_reference_count'],
                           'unresolved_named_classes': len(image['unresolved_named_classes']),
+                          'constant_body_candidates': len(image['host_constant_body_candidates']),
                           'unresolved_selector_candidates': len(image['selectors_without_any_inventoried_implementation']),
                           'unresolved_c_stub_candidates': len(image['c_stub_imports_without_inventoried_exports']),
                           'unresolved_dynamic_literal_candidates': len(image['dynamic_literal_symbols_without_inventoried_exports'])}))
+    if args.trace:
+        print('Historical receiver/symbol misses:', len(report['historical']['observed_misses']))
+        print(json.dumps(report['historical']['traces']))
     print(f'Saved static candidate inventory: {args.output}')
 
 

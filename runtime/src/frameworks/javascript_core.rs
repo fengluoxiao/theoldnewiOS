@@ -784,27 +784,55 @@ fn managed_reference(env: &mut Environment, vm: id, value: id, owner: id, add: b
     if value == nil || owner == nil {
         return;
     }
-    let h = env.objc.borrow::<Managed>(value);
-    let (c, t, expected_vm) = (h.context_token, h.token, h.vm);
-    if expected_vm != vm {
-        log!("[JAVASCRIPT-BRIDGE] managed reference belongs to a different VM");
-        return;
+    // WebKit accepts arbitrary ObjC graph nodes. A JSValue only represents
+    // such a node when it wraps an exported ObjC object.
+    let Some(owner) = external_object(env, vm, owner) else { return };
+    let mut fields = dict([("owner", integer(owner.to_bits() as u64))]);
+    let managed = env.objc.get_host_object(value)
+        .and_then(|h| h.as_any().downcast_ref::<Managed>())
+        .map(|h| (h.vm, h.token));
+    if let Some((expected, token)) = managed {
+        if expected != vm || token == 0 {
+            log!("[JAVASCRIPT-BRIDGE] invalid or cross-VM managed reference");
+            return;
+        }
+        fields.insert("target".into(), integer(token));
+    } else {
+        let Some(object) = external_object(env, vm, value) else { return };
+        if add { watch_external(env, vm, object); }
+        fields.insert("object".into(), integer(object.to_bits() as u64));
     }
-    if add && !env.objc.borrow::<VM>(vm).owners.contains_key(&owner) {
-        let slot = env.mem.alloc_and_write(nil);
-        crate::objc::weak::objc_storeWeak(env, slot, owner);
-        env.objc.borrow_mut::<VM>(vm).owners.insert(owner, slot);
-    }
+    if add { watch_external(env, vm, owner); }
     let _ = request(
         env,
         vm,
-        c,
+        0,
         if add { "managedAdd" } else { "managedRemove" },
-        dict([
-            ("target", integer(t)),
-            ("owner", integer(owner.to_bits() as u64)),
-        ]),
+        fields,
     );
+}
+fn external_object(env: &mut Environment, vm: id, object: id) -> Option<id> {
+    let Some(value) = env.objc.get_host_object(object)
+        .and_then(|h| h.as_any().downcast_ref::<Value>()) else { return Some(object) };
+    if env.objc.borrow::<Context>(value.context).vm != vm {
+        return None;
+    }
+    let (_, result) = value_command(env, object, "guestIdentity", Dictionary::new());
+    let guest = id::from_bits(token(&result, "id") as u32);
+    (guest != nil).then_some(guest)
+}
+fn watch_external(env: &mut Environment, vm: id, object: id) {
+    if let Some(&slot) = env.objc.borrow::<VM>(vm).owners.get(&object) {
+        if env.mem.read(slot) != nil { return; }
+        // A zeroed weak slot can already have had its guest address reused.
+        env.objc.borrow_mut::<VM>(vm).owners.remove(&object);
+        crate::objc::weak::objc_destroyWeak(env, slot);
+        env.mem.free(slot.cast());
+        let _ = request(env,vm,0,"ownerRelease",dict([("owner",integer(object.to_bits() as u64))]));
+    }
+    let slot = env.mem.alloc_and_write(nil);
+    crate::objc::weak::objc_storeWeak(env, slot, object);
+    env.objc.borrow_mut::<VM>(vm).owners.insert(object, slot);
 }
 fn JSContextGetGlobalContext(_env: &mut Environment, context: MutVoidPtr) -> MutVoidPtr {
     context

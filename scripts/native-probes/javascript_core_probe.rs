@@ -175,6 +175,25 @@ pub(crate) fn run(env: &mut Environment) {
     let value=evaluate(env,context,"globalThis.b=new Bridge(7);b.value+=2;if(b.add(3,4)!==7)throw Error('double ABI');if(b.echo({a:[1,true,'ok']}).a[2]!=='ok')throw Error('Foundation graph');if(b.stringEcho(42)!=='42')throw Error('typed NSString');if(!(b instanceof Bridge))throw Error('constructor prototype');if(b.rect.width!==30||b.rect.y!==2)throw Error('struct return');if(!Object.keys(b).includes('value'))throw Error('property enumeration');b.roundtripValue(x=>x+b.value,10)");
     let number: f64 = msg![env;value toDouble];
     assert_eq!(number, 19.0);
+    let vm: id = msg![env;context virtualMachine];
+    let proxy = evaluate(env, context, "b");
+    let guest: id = msg![env;proxy toObject];
+    let owner: id = msg_class![env;NSObject new];
+    let managed: id = msg_class![env;JSManagedValue managedValueWithValue:proxy];
+    for target in [guest, proxy, managed] {
+        () = msg![env;vm addManagedReference:target withOwner:owner];
+        () = msg![env;vm addManagedReference:target withOwner:owner];
+        () = msg![env;vm removeManagedReference:target withOwner:owner];
+    }
+    let held: id = msg![env;managed value];
+    let object: id = msg![env;held toObject];
+    assert_eq!(object, guest);
+    () = msg![env;vm removeManagedReference:proxy withOwner:owner];
+    release(env, owner);
+    let after = evaluate(env, context, "b.value");
+    let number: i32 = msg![env;after toInt32];
+    assert_eq!(number, 9);
+    eprintln!("[CI-JS-OWNER-TEST] ObjC, proxy and managed add/remove and owner release passed");
     extern "C" {
         fn oldnewios_ci_js_nil_kinds() -> u32;
     }

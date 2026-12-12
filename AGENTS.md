@@ -63,3 +63,5 @@
 - 2026-12-13：原生366因新增测试代码对原始id使用dot属性导致编译失败，已取消，无可交付IPA；1971832修正测试转换及取全部Cookie时缺省URL语义。公开367（48997839198）设备包已成功，下载校验并交付D:/OldNewiOS/outputs/OldNewiOS-1971832-build/OldNewiOS-1971832.ipa，SHA256=1dbba83d1afba18cc31840c7017ab751afe235df99ffdfbcd1c96b864cbc5f27；iOS27原生API与Music两次启动结果仍待返回，不能称白屏修复。用户再次确认同一份原始Music在真机也白屏。
 
 - 原生367结果：GLKit通过，UIKit appearance、SSVCookieStorage共享/显式用户隔离/自定义响应头与HTTP Cookie检查均通过。新增JSC nil对照在oldnewios_ci_js_nil_kinds直接从协程栈创建VM导致JSC::sanitizeStackForVM退出；这是测试oracle错误，生产worker与客体nilObject调用已执行，后续JSC检查尚未完成，不能归为生产桥接崩溃。已改对照为真实pthread。原版1603.4.2及保留缓存1710.5.1两次180秒仍广播白屏，每次5个[JAVASCRIPT-EXCEPTION]，cookieOwnerObject异常未消失；脚本此前确实两次set cookie，需查真实写入/读回链。WebKit Safari-601.1.56与当前源码均将ObjC nil转换为undefined，不得用null或假Cookie绕过。新增仅CI的Foundation返回寄存器及Cookie属性键/数量观察，不输出Cookie值、不改客体行为；下一轮不重复打相同生产IPA。
+
+- 2026-12-13：368/9d8ce2c 仅测试插桩编译失败，无应用结果。369/b8fc663 的 GLKit 通过，HTTP 回环 /echo 超时阻塞了后续 Cookie/JSC 断言。首次和缓存重启 180 秒均为广播白屏，均有两次 set、两次空查询和 5 条 JS 异常。不要逐个缺口反复构建；先对准备好的源码执行跨框架静态扫描，可给 scripts/scan_cached_framework_contracts.py 重复传 --trace 复用历史接收类/方法及返回零的 C 函数记录。缺失候选不等于实际阻塞，已声明不等于语义正确。日期解析、StoreServices 分区和 JSC 引用的合并修复需要 iOS27 行为验证及两次在线页面截图。

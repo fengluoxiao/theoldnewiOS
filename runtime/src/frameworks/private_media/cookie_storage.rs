@@ -35,8 +35,6 @@ fn scope(env: &mut Environment, this: id, user: id) -> Option<String> {
         let value: id = msg![env;user description];
         ns_string::to_rust_string(env, value).into_owned()
     };
-    // Reference StoreServices uses -1 for global X-Apple-Set-Cookie values.
-    let user = if user == "-1" { "" } else { &user };
     if location.is_empty() && user.is_empty() {
         None
     } else {
@@ -57,12 +55,24 @@ fn operation(
     cookie::operation(env, name, fields)
 }
 fn cookies(env: &mut Environment, this: id, user: id, target: id) -> id {
-    let fields = if target == nil {
-        Vec::new()
+    let result = if target == nil {
+        operation(env, this, user, "get", [])
     } else {
-        vec![("url", cookie::url(env, target))]
+        let location = location(env, this);
+        let global = format!("store:{}:{}:-1", location.len(), location);
+        let url = cookie::url(env, target);
+        operation(
+            env,
+            this,
+            user,
+            "storeQuery",
+            [
+                ("url", url),
+                ("global", Value::String(global)),
+                ("includeDefault", Value::Boolean(location.is_empty())),
+            ],
+        )
     };
-    let result = operation(env, this, user, "get", fields);
     cookie::list_result(env, result)
 }
 fn set(env: &mut Environment, this: id, user: id, values: id) {
@@ -119,7 +129,9 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
         if header==nil {continue;}
         let copy:id=msg![env;headers mutableCopy];let key=ns_string::get_static_str(env,"Set-Cookie");()=msg![env;copy setObject:header forKey:key];
         let values:id=msg_class![env;NSHTTPCookie cookiesWithResponseHeaderFields:copy forURL:target];
-        set(env,this,if name=="X-Apple-Set-Cookie" {nil}else{user},values);release(env,copy);
+        let global = -1i32;
+        let owner:id=if name=="X-Apple-Set-Cookie" {msg_class![env;NSNumber numberWithInt:global]}else{user};
+        set(env,this,owner,values);release(env,copy);
     }
 }
 - (())setCookiesFromCookieStorage:(id)source {

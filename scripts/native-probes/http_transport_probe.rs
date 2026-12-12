@@ -38,7 +38,7 @@ fn make_request(env: &mut Environment, base: &str, path: &str) -> id {
     let url: id = msg_class![env;NSURL URLWithString:text];
     release(env, text);
     let request: id = msg_class![env;NSMutableURLRequest requestWithURL:url];
-    () = msg![env;request setTimeoutInterval:5.0f64];
+    () = msg![env;request setTimeoutInterval:15.0f64];
     request
 }
 pub(crate) fn run(env: &mut Environment) {

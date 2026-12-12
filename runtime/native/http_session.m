@@ -198,6 +198,46 @@ static NSHTTPCookieStorage *cookieStorage(NSURLSession *session,NSString *scope)
         return storage;
     }
 }
+// StoreServices treats explicitly stored domains as parent domains. Keep
+// this separate from the transport jar's host-only cookies and URL policy.
+static BOOL storeCookieMatches(NSHTTPCookie *cookie, NSURL *url) {
+    if (cookie.secure && ![url.scheme.lowercaseString isEqual:@"https"]) return NO;
+    if (cookie.expiresDate && cookie.expiresDate.timeIntervalSinceNow <= 0) return NO;
+    NSString *host = url.host.lowercaseString;
+    NSString *domain = cookie.domain.lowercaseString;
+    if ([domain hasPrefix:@"."]) domain = [domain substringFromIndex:1];
+    if (!host.length || !domain.length) return NO;
+    if (![host isEqual:domain] && (![domain containsString:@"."] ||
+            ![host hasSuffix:[@"." stringByAppendingString:domain]])) return NO;
+    NSString *path = url.path.length ? url.path : @"/";
+    return [path hasPrefix:cookie.path];
+}
+static NSArray *storeCookies(NSURLSession *session, NSDictionary *input) {
+    NSURL *url = [NSURL URLWithString:input[@"url"]];
+    if (!url.host.length) return @[];
+    NSMutableDictionary<NSString *, NSHTTPCookie *> *selected = [NSMutableDictionary new];
+    if ([input[@"includeDefault"] boolValue]) {
+        for (NSHTTPCookie *cookie in [cookieStorage(session,nil) cookiesForURL:url]) {
+            if (!selected[cookie.name]) selected[cookie.name] = cookie;
+        }
+    }
+    // User-specific entries override global entries, which override Foundation.
+    NSMutableArray *scopes = [NSMutableArray arrayWithObject:input[@"global"]];
+    if ([input[@"scope"] length] && ![input[@"scope"] isEqual:input[@"global"]])
+        [scopes addObject:input[@"scope"]];
+    for (NSString *scope in scopes) {
+        NSMutableDictionary<NSString *, NSHTTPCookie *> *matches = [NSMutableDictionary new];
+        for (NSHTTPCookie *cookie in cookieStorage(session,scope).cookies) {
+            if (!storeCookieMatches(cookie,url)) continue;
+            NSHTTPCookie *other = matches[cookie.name];
+            if (!other || cookie.path.length > other.path.length ||
+                (cookie.path.length == other.path.length && cookie.domain.length > other.domain.length))
+                matches[cookie.name] = cookie;
+        }
+        [selected addEntriesFromDictionary:matches];
+    }
+    return selected.allValues;
+}
 void *oldnewios_http_cookies(void *sessionHandle,const uint8_t *bytes,uint32_t length,uint32_t *outLength) {
     @autoreleasepool {
         NSDictionary *input=[NSPropertyListSerialization propertyListWithData:
@@ -224,10 +264,11 @@ void *oldnewios_http_cookies(void *sessionHandle,const uint8_t *bytes,uint32_t l
                     if(cookie)[cookies addObject:cookie];
                 }
                 result[@"headers"]=[NSHTTPCookie requestHeaderFieldsWithCookies:cookies];
-            } else if([operation isEqualToString:@"get"]) {
+            } else if([operation isEqualToString:@"get"] || [operation isEqualToString:@"storeQuery"]) {
                 NSString *query=input[@"url"];
                 NSURL *url=query ? [NSURL URLWithString:query] : nil;
-                NSArray *cookies=query ? (url ? [storage cookiesForURL:url] : @[]) : storage.cookies;
+                NSArray *cookies = [operation isEqualToString:@"storeQuery"] ? storeCookies(session,input)
+                    : (query ? (url ? [storage cookiesForURL:url] : @[]) : storage.cookies);
                 NSMutableArray *values=[NSMutableArray new];
                 for(NSHTTPCookie *cookie in cookies)[values addObject:cookieDescription(cookie)];
                 result[@"cookies"]=values;

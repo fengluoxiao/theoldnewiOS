@@ -38,7 +38,7 @@
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,NSNumber *> *identities;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,ONJSReply *> *replies;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,NSObject *> *owners;
-@property(nonatomic,strong) NSMutableDictionary<NSNumber *,NSMutableSet<JSManagedValue *> *> *ownerValues;
+@property(nonatomic,strong) NSMutableDictionary<NSNumber *,NSCountedSet<NSObject *> *> *ownerValues;
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,JSValue *> *factories;
 @property(nonatomic,strong) NSMapTable<JSContext *,NSNumber *> *contexts;
 @property(nonatomic,strong) NSMapTable<JSContext *,NSMutableDictionary<NSNumber *,JSManagedValue *> *> *proxies;
@@ -84,6 +84,37 @@ static JSValue *guestCall(ONJSWorker *worker,JSContext *ctx,NSNumber *target,NSS
     if(response[@"error"]){ctx.exception=[JSValue valueWithNewErrorFromMessage:response[@"error"] inContext:ctx];return [JSValue valueWithUndefinedInContext:ctx];}
     return decode(worker,ctx,response[@"value"]?:@{@"kind":@"undefined"});
 }
+// A proxy's JS lifetime makes the corresponding external ObjC node reachable
+// to JSC. Its ARM address stays internal; the weak map is private to the VM.
+static NSObject *externalNode(ONJSWorker *worker, NSNumber *key) {
+    NSObject *node=worker.owners[key];
+    if (node) return node;
+    node=[NSObject new];
+    worker.owners[key]=node;
+    for (JSContext *ctx in worker.proxies.keyEnumerator) {
+        JSManagedValue *managed=[worker.proxies objectForKey:ctx][key];
+        JSValue *value=managed.value;
+        if (value) [worker.factories[[worker.contexts objectForKey:ctx]]
+                    invokeMethod:@"anchor" withArguments:@[value,node]];
+    }
+    return node;
+}
+static void releaseExternal(ONJSWorker *worker, NSNumber *key) {
+    NSObject *node=worker.owners[key];
+    if (!node) return;
+    for (NSNumber *source in worker.ownerValues.allKeys) {
+        NSCountedSet *edges=worker.ownerValues[source];
+        NSArray *targets=[source isEqual:key] ? edges.allObjects : @[node];
+        for (NSObject *target in targets) {
+            while ([edges countForObject:target]) {
+                [worker.vm removeManagedReference:target withOwner:worker.owners[source]];
+                [edges removeObject:target];
+            }
+        }
+        if (!edges.count) [worker.ownerValues removeObjectForKey:source];
+    }
+    [worker.owners removeObjectForKey:key];
+}
 static JSValue *proxy(ONJSWorker *worker,JSContext *ctx,NSDictionary *description) {
     NSNumber *target=description[@"id"];
     NSMutableDictionary<NSNumber *,JSManagedValue *> *cache=[worker.proxies objectForKey:ctx];
@@ -98,6 +129,7 @@ static JSValue *proxy(ONJSWorker *worker,JSContext *ctx,NSDictionary *descriptio
     JSValue *factory=worker.factories[[worker.contexts objectForKey:ctx]];
     JSValue *value=[factory invokeMethod:@"wrap" withArguments:@[description,invoke]];
     cache[target]=[JSManagedValue managedValueWithValue:value];
+    if (worker.owners[target]) [factory invokeMethod:@"anchor" withArguments:@[value,worker.owners[target]]];
     return value;
 }
 static JSValue *decodeGraph(ONJSWorker *worker,JSContext *ctx,NSDictionary *wire,NSMutableDictionary *memo) {
@@ -145,17 +177,42 @@ static NSDictionary *perform(ONJSWorker *worker,NSDictionary *command) {
     if([operation isEqual:@"release"]){[worker.references removeObjectForKey:command[@"target"]];return @{};}
     if([operation isEqual:@"context"]){
         JSContext *ctx=[[JSContext alloc]initWithVirtualMachine:worker.vm];NSNumber *token=store(worker,ctx);[worker.contexts setObject:token forKey:ctx];
-        JSValue *factory=[ctx evaluateScript:@"(function(){const ids=new WeakMap(),prototypes=new Map();function proto(n,ancestors){if(!prototypes.has(n))prototypes.set(n,Object.create(ancestors&&ancestors.length?proto(ancestors[0],ancestors.slice(1)):Object.prototype));return prototypes.get(n)}return {identity:x=>ids.get(x),wrap:function(d,invoke){const methods=new Set(d.methods),properties=d.properties,cache=new Map();const target=(d.class||d.callable)?function(){}:Object.create(proto(d.name,d.ancestry));if(d.class)target.prototype=proto(d.name,d.ancestry);let p;const handler={get(t,k,r){if(typeof k==='symbol')return Reflect.get(t,k,r);if(Object.prototype.hasOwnProperty.call(properties,k))return invoke('get',k,[],p,undefined);if(methods.has(k)){if(!cache.has(k)){const f=function(...args){return invoke('call',k,args,this,f)};cache.set(k,f)}return cache.get(k)}return Reflect.get(t,k,r)},set(t,k,v,r){if(Object.prototype.hasOwnProperty.call(properties,k)){if(!properties[k])return false;invoke('set',k,[v],p,undefined);return true}return Reflect.set(t,k,v,r)},has(t,k){return methods.has(k)||Object.prototype.hasOwnProperty.call(properties,k)||Reflect.has(t,k)},ownKeys(t){return [...new Set([...Reflect.ownKeys(t),...methods,...Object.keys(properties)])]},getOwnPropertyDescriptor(t,k){return Reflect.getOwnPropertyDescriptor(t,k)||((methods.has(k)||Object.prototype.hasOwnProperty.call(properties,k))?{enumerable:true,configurable:true}:undefined)},apply(t,r,args){return invoke('block','',args,r,p)},construct(t,args){if(!d.class)throw new TypeError('Block is not a constructor');return invoke('construct','',args,undefined,p)}};p=new Proxy(target,handler);if(d.class)Object.defineProperty(target.prototype,'constructor',{value:p,writable:true,configurable:true});ids.set(p,d.id);return p}}})()"];
+        JSValue *factory=[ctx evaluateScript:@"(function(){const ids=new WeakMap(),anchors=new WeakMap(),prototypes=new Map();function proto(n,ancestors){if(!prototypes.has(n))prototypes.set(n,Object.create(ancestors&&ancestors.length?proto(ancestors[0],ancestors.slice(1)):Object.prototype));return prototypes.get(n)}return {identity:x=>ids.get(x),anchor:(p,a)=>{anchors.set(p,a)},wrap:function(d,invoke){const methods=new Set(d.methods),properties=d.properties,cache=new Map();const target=(d.class||d.callable)?function(){}:Object.create(proto(d.name,d.ancestry));if(d.class)target.prototype=proto(d.name,d.ancestry);let p;const handler={get(t,k,r){if(typeof k==='symbol')return Reflect.get(t,k,r);if(Object.prototype.hasOwnProperty.call(properties,k))return invoke('get',k,[],p,undefined);if(methods.has(k)){if(!cache.has(k)){const f=function(...args){return invoke('call',k,args,this,f)};cache.set(k,f)}return cache.get(k)}return Reflect.get(t,k,r)},set(t,k,v,r){if(Object.prototype.hasOwnProperty.call(properties,k)){if(!properties[k])return false;invoke('set',k,[v],p,undefined);return true}return Reflect.set(t,k,v,r)},has(t,k){return methods.has(k)||Object.prototype.hasOwnProperty.call(properties,k)||Reflect.has(t,k)},ownKeys(t){return [...new Set([...Reflect.ownKeys(t),...methods,...Object.keys(properties)])]},getOwnPropertyDescriptor(t,k){return Reflect.getOwnPropertyDescriptor(t,k)||((methods.has(k)||Object.prototype.hasOwnProperty.call(properties,k))?{enumerable:true,configurable:true}:undefined)},apply(t,r,args){return invoke('block','',args,r,p)},construct(t,args){if(!d.class)throw new TypeError('Block is not a constructor');return invoke('construct','',args,undefined,p)}};p=new Proxy(target,handler);if(d.class)Object.defineProperty(target.prototype,'constructor',{value:p,writable:true,configurable:true});ids.set(p,d.id);return p}}})()"];
         if(ctx.exception)@throw [NSException exceptionWithName:NSInternalInconsistencyException reason:ctx.exception.toString userInfo:nil];
         JSValue *nilSource=[JSValue valueWithObject:[ONJSNilValue new] inContext:ctx];
         factory[@"nilReturnValue"]=[nilSource invokeMethod:@"nilResult" withArguments:@[]];
         worker.factories[token]=factory;[worker.proxies setObject:[NSMutableDictionary new] forKey:ctx];return @{@"value":token};
     }
-    if([operation isEqual:@"ownerRelease"]){NSNumber *key=command[@"owner"];NSObject *owner=worker.owners[key];if(owner){for(JSManagedValue *value in worker.ownerValues[key])[worker.vm removeManagedReference:value withOwner:owner];[worker.ownerValues removeObjectForKey:key];[worker.owners removeObjectForKey:key];}return @{};}
-    if([operation isEqual:@"managedAdd"]||[operation isEqual:@"managedRemove"]){JSManagedValue *value=worker.references[command[@"target"]];if(![value isKindOfClass:JSManagedValue.class])return @{};NSNumber *key=command[@"owner"];NSObject *owner=worker.owners[key];if([operation isEqual:@"managedAdd"]){if(!owner){owner=[NSObject new];worker.owners[key]=owner;worker.ownerValues[key]=[NSMutableSet new];}[worker.ownerValues[key] addObject:value];[worker.vm addManagedReference:value withOwner:owner];}else if(owner){[worker.vm removeManagedReference:value withOwner:owner];[worker.ownerValues[key] removeObject:value];if(![worker.ownerValues[key] count]){[worker.ownerValues removeObjectForKey:key];[worker.owners removeObjectForKey:key];}}return @{};}
+    if ([operation isEqual:@"ownerRelease"]) {
+        releaseExternal(worker,command[@"owner"]);
+        return @{};
+    }
+    if ([operation isEqual:@"managedAdd"] || [operation isEqual:@"managedRemove"]) {
+        BOOL add=[operation isEqual:@"managedAdd"];
+        NSNumber *key=command[@"owner"], *object=command[@"object"];
+        NSObject *owner=add ? externalNode(worker,key) : worker.owners[key];
+        NSObject *value=object ? (add ? externalNode(worker,object) : worker.owners[object])
+                               : worker.references[command[@"target"]];
+        if (!owner || !value) return @{};
+        NSCountedSet *edges=worker.ownerValues[key];
+        if (add) {
+            if (!edges) worker.ownerValues[key]=edges=[NSCountedSet new];
+            [edges addObject:value];
+            [worker.vm addManagedReference:value withOwner:owner];
+        } else if ([edges countForObject:value]) {
+            [worker.vm removeManagedReference:value withOwner:owner];
+            [edges removeObject:value];
+            if (!edges.count) [worker.ownerValues removeObjectForKey:key];
+        }
+        return @{};
+    }
     JSContext *ctx=context(worker,command);JSValue *value=worker.references[command[@"target"]];if(!value)value=[JSValue valueWithUndefinedInContext:ctx];JSValue *result;
     if([operation isEqual:@"evaluate"])result=[ctx evaluateScript:command[@"script"]?:@"" withSourceURL:[NSURL URLWithString:command[@"url"]?:@"oldnewios://script"]];
     else if([operation isEqual:@"make"])result=decode(worker,ctx,command[@"value"]);
+    else if([operation isEqual:@"guestIdentity"]){
+        JSValue *guest=[worker.factories[command[@"context"]] invokeMethod:@"identity" withArguments:@[value]];
+        return @{@"id":@(guest.toUInt32)};
+    }
     else if([operation isEqual:@"collect"]){JSGarbageCollect(ctx.JSGlobalContextRef);return @{};}
     else if([operation isEqual:@"identity"]){NSNumber *key=@((uint64_t)(uintptr_t)value.JSValueRef);NSNumber *identity=worker.identities[key];if(!identity){identity=@(++worker.nextReference);worker.identities[key]=identity;}return @{@"id":identity};}
     else if([operation isEqual:@"clone"])result=value;
