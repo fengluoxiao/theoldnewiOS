@@ -646,7 +646,6 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 @implementation JSValue:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Value>::default(),&mut env.mem)}
-- (id)initWithValue:(MutVoidPtr)value inContext:(id)context {let source=c_api::objc_value(env,value,context);if source==nil{release(env,this);return nil;}let(_,result)=value_command(env,source,"clone",Dictionary::new());retain(env,context);*env.objc.borrow_mut::<Value>(this)=Value{context,token:token_value(&result)};this}
 + (id)valueWithObject:(id)object inContext:(id)context {let value=wire(env,context,object);make(env,context,value)}
 + (id)valueWithBool:(bool)value inContext:(id)context {make(env,context,Wire::Dictionary(dict([("kind",Wire::String("bool".into())),("value",Wire::Boolean(value))])))}
 + (id)valueWithDouble:(f64)value inContext:(id)context {make(env,context,Wire::Dictionary(dict([("kind",Wire::String("number".into())),("value",Wire::Real(value))])))}
@@ -663,6 +662,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 + (id)valueWithSize:(CGSize)value inContext:(id)context {public_api::geometry(env,context,&[("width",value.width as f64),("height",value.height as f64)])}
 + (id)valueWithRect:(CGRect)value inContext:(id)context {public_api::geometry(env,context,&[("x",value.origin.x as f64),("y",value.origin.y as f64),("width",value.size.width as f64),("height",value.size.height as f64)])}
 + (id)valueWithRange:(NSRange)value inContext:(id)context {public_api::geometry(env,context,&[("location",value.location as f64),("length",value.length as f64)])}
+- (id)initWithValue:(MutVoidPtr)value inContext:(id)context {let source=c_api::objc_value(env,value,context);if source==nil{release(env,this);return nil;}let(_,result)=value_command(env,source,"clone",Dictionary::new());retain(env,context);*env.objc.borrow_mut::<Value>(this)=Value{context,token:token_value(&result)};this}
 - (id)context {env.objc.borrow::<Value>(this).context}
 - (MutVoidPtr)JSValueRef {c_api::value_ref(env,this)}
 - (id)toObject {object_value(env,this)}
@@ -714,13 +714,13 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 @implementation JSManagedValue:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Managed>::default(),&mut env.mem)}
++ (id)managedValueWithValue:(id)value {managed(env,value)}
++ (id)managedValueWithValue:(id)value andOwner:(id)owner {let result=managed(env,value);if result!=nil{let context=env.objc.borrow::<Managed>(result).context;let vm=env.objc.borrow::<Context>(context).vm;managed_reference(env,vm,result,owner,true);}result}
 - (id)initWithValue:(id)value {
     if value==nil{return this;}
     let(context,result)=value_command(env,value,"managed",Dictionary::new());let h=env.objc.borrow::<Context>(context);let(vm,context_token)=(h.vm,h.token);retain(env,vm);
     *env.objc.borrow_mut::<Managed>(this)=Managed{context,vm,context_token,token:token_value(&result)};this
 }
-+ (id)managedValueWithValue:(id)value {managed(env,value)}
-+ (id)managedValueWithValue:(id)value andOwner:(id)owner {let result=managed(env,value);if result!=nil{let context=env.objc.borrow::<Managed>(result).context;let vm=env.objc.borrow::<Context>(context).vm;managed_reference(env,vm,result,owner,true);}result}
 - (id)value {
     let h=env.objc.borrow::<Managed>(this);let(c,t,ct,vm)=(h.context,h.token,h.context_token,h.vm);
     if c==nil||!env.objc.get_host_object(c).and_then(|o|o.as_any().downcast_ref::<Context>()).is_some_and(|h|h.token==ct&&h.vm==vm){return nil;}
