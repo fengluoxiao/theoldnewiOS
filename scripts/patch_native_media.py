@@ -2,7 +2,20 @@
 
 def apply(root, replace_once):
     path=root/'src/frameworks/media_player.rs'
-    replace_once(path,'mod media_entity;', 'mod media_entity;\npub(crate) mod native_media;')
+    replace_once(path,'mod media_entity;', 'mod media_entity;\npub(crate) mod native_media;\nmod media_properties;')
+    replace_once(path,'    constant_exports: &[','    constant_exports: &[\n        media_properties::CONSTANTS,')
+    # Replace the partial/guessed property tables, preserving their unrelated
+    # notifications. Static imports and dlsym must share the same verified keys.
+    import re
+    verified = set(re.findall(r'"(_MPMedia(?:Item|Entity|Playlist)Property[^\"]+)"',
+                             (root/'src/frameworks/media_player/media_properties.rs').read_text(encoding='utf-8')))
+    for name in ['music_player', 'media_playlist']:
+        constants = root/f'src/frameworks/media_player/{name}.rs'
+        source = constants.read_text(encoding='utf-8')
+        source, count = re.subn(r'\s*\(\s*"(_MPMedia(?:Item|Playlist)Property[^\"]+)",\s*HostConstant::NSString\([^)]+\),\s*\),',
+                               lambda match: '' if match[1] in verified else match[0], source)
+        assert count > 0, name
+        constants.write_text(source, encoding='utf-8', newline='\n')
     for name in ['music_player','media_entity','media_item_collection','media_library','media_playlist','media_query']:
         replace_once(path,f'        {name}::CLASSES,', '' if name!='music_player' else '        native_media::CLASSES,')
     replace_once(path,'    movie_player: movie_player::State,','    movie_player: movie_player::State,\n    native_media: native_media::State,')

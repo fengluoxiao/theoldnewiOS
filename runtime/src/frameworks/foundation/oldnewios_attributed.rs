@@ -4,7 +4,8 @@
 use super::{ns_string, NSRange, NSUInteger};
 use crate::frameworks::core_graphics::{CGPoint, CGRect, CGSize};
 use crate::{
-    mem::MutPtr,
+    abi::{CallFromHost, GuestFunction},
+    mem::{ConstVoidPtr, MutPtr},
     objc::{
         autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports,
         HostObject, NSZonePtr,
@@ -248,6 +249,68 @@ fn drawing(env: &mut Environment, this: id) -> (id, id, id, i32, i32) {
     let line_break: i32 = msg![env;paragraph lineBreakMode];
     (text, font, color, alignment, line_break)
 }
+fn enumerate(
+    env: &mut Environment,
+    this: id,
+    key: Option<id>,
+    range: NSRange,
+    options: u32,
+    block: ConstVoidPtr,
+) {
+    let (start, end) = checked_range(env, this, &range);
+    assert!(
+        !block.is_null(),
+        "NSAttributedString enumeration requires a block"
+    );
+    let invoke: u32 = env.mem.read(block.cast::<u32>() + 3);
+    assert_ne!(invoke, 0);
+    let invoke = GuestFunction::from_addr_with_thumb_bit(invoke);
+    // Retain each callback value before entering guest code: reentrant edits
+    // to a mutable string must not release the runs still being enumerated.
+    let runs = env.objc.borrow::<Attributed>(this).runs.clone();
+    let mut segments: Vec<(u32, u32, id)> = Vec::new();
+    for run in runs {
+        let (lo, hi) = (run.start.max(start), run.end.min(end));
+        if lo >= hi {
+            continue;
+        }
+        let value = if let Some(key) = key {
+            msg![env;(run.attributes) objectForKey:key]
+        } else {
+            run.attributes
+        };
+        if options & (1 << 20) == 0 {
+            if let Some(&(_, previous_end, previous)) = segments.last() {
+                let equal = previous == value
+                    || (previous != nil && value != nil && msg![env;previous isEqual:value]);
+                if previous_end == lo && equal {
+                    segments.last_mut().unwrap().1 = hi;
+                    continue;
+                }
+            }
+        }
+        retain(env, value);
+        segments.push((lo, hi, value));
+    }
+    if options & 2 != 0 {
+        segments.reverse();
+    }
+    let stop: MutPtr<u8> = env.mem.alloc_and_write(0u8);
+    for &(lo, hi, value) in &segments {
+        let range = NSRange {
+            location: lo,
+            length: hi - lo,
+        };
+        let _: () = invoke.call_from_host(env, (block, value, range, stop));
+        if env.mem.read(stop) != 0 {
+            break;
+        }
+    }
+    env.mem.free(stop.cast());
+    for (_, _, value) in segments {
+        release(env, value);
+    }
+}
 pub(crate) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation NSAttributedString:NSObject
@@ -265,6 +328,8 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())drawInRect:(CGRect)rect {let(text,font,color,alignment,mode)=drawing(env,this);()=msg![env;color setFill];let _:CGSize=msg![env;text drawInRect:rect withFont:font lineBreakMode:mode alignment:alignment];}
 - (id)attributesAtIndex:(NSUInteger)index effectiveRange:(MutPtr<NSRange>)out {attributes(env,this,index,out)}
 - (id)attribute:(id)key atIndex:(NSUInteger)index effectiveRange:(MutPtr<NSRange>)out {let attrs=attributes(env,this,index,out);msg![env;attrs objectForKey:key]}
+- (())enumerateAttribute:(id)key inRange:(NSRange)range options:(NSUInteger)options usingBlock:(ConstVoidPtr)block {enumerate(env,this,Some(key),range,options,block)}
+- (())enumerateAttributesInRange:(NSRange)range options:(NSUInteger)options usingBlock:(ConstVoidPtr)block {enumerate(env,this,None,range,options,block)}
 - (id)attributedSubstringFromRange:(NSRange)r {
     let(a,b)=checked_range(env,this,&r);let text=env.objc.borrow::<Attributed>(this).text;
     let substring:id=msg![env;text substringWithRange:r];let value:id=msg_class![env;NSMutableAttributedString alloc];

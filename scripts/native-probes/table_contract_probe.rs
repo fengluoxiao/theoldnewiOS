@@ -11,6 +11,155 @@ use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 static CREATED: AtomicU32 = AtomicU32::new(0);
 static REUSED: AtomicU32 = AtomicU32::new(0);
 static INITIALIZED: AtomicU32 = AtomicU32::new(0);
+static ENUMERATED: std::sync::Mutex<Vec<(u32, u32, u32)>> = std::sync::Mutex::new(Vec::new());
+static MATCH_INDEX: AtomicU32 = AtomicU32::new(1);
+static STOP_AFTER: AtomicU32 = AtomicU32::new(u32::MAX);
+fn predicate_callback(
+    env: &mut Environment,
+    _block: crate::mem::ConstVoidPtr,
+    object: id,
+    index: u32,
+    stop: crate::mem::MutPtr<u8>,
+) -> bool {
+    let mut calls = ENUMERATED.lock().unwrap();
+    calls.push((index, 1, object.to_bits()));
+    if calls.len() as u32 >= STOP_AFTER.load(SeqCst) {
+        env.mem.write(stop, 1u8);
+    }
+    index == MATCH_INDEX.load(SeqCst)
+}
+fn attribute_callback(
+    env: &mut Environment,
+    _block: crate::mem::ConstVoidPtr,
+    value: id,
+    range: NSRange,
+    stop: crate::mem::MutPtr<u8>,
+) {
+    let mut calls = ENUMERATED.lock().unwrap();
+    calls.push((range.location, range.length, value.to_bits()));
+    if calls.len() as u32 >= STOP_AFTER.load(SeqCst) {
+        env.mem.write(stop, 1u8);
+    }
+}
+fn verify_enumeration(env: &mut Environment) {
+    use crate::{
+        abi::GuestFunction,
+        dyld::HostFunction,
+        mem::{ConstVoidPtr, MutPtr},
+    };
+    let pred: HostFunction =
+        &(predicate_callback as fn(&mut Environment, ConstVoidPtr, id, u32, MutPtr<u8>) -> bool);
+    let pred: GuestFunction =
+        env.dyld
+            .create_guest_function(&mut env.mem, "__CI_PredicateEnumeration", pred);
+    let attr: HostFunction =
+        &(attribute_callback as fn(&mut Environment, ConstVoidPtr, id, NSRange, MutPtr<u8>));
+    let attr: GuestFunction =
+        env.dyld
+            .create_guest_function(&mut env.mem, "__CI_AttributedEnumeration", attr);
+    let block = env.mem.alloc(20).cast::<u32>();
+    let isa = env.objc.get_known_class("__NSGlobalBlock", &mut env.mem);
+    for (i, v) in [isa.to_bits(), 1u32 << 28, 0, pred.addr_with_thumb_bit(), 0]
+        .into_iter()
+        .enumerate()
+    {
+        env.mem.write(block + i as u32, v);
+    }
+    let value = ns_string::get_static_str(env, "value");
+    for _ in 0..3 {
+        retain(env, value);
+    }
+    let array = crate::frameworks::foundation::ns_array::from_vec(env, vec![value, value, value]);
+    ENUMERATED.lock().unwrap().clear();
+    let index: u32 = msg![env;array indexOfObjectPassingTest:(block.cast::<std::ffi::c_void>())];
+    assert_eq!(index, 1);
+    assert_eq!(
+        ENUMERATED
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|x| x.0)
+            .collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    ENUMERATED.lock().unwrap().clear();
+    let index: u32 = msg![env;array indexOfObjectWithOptions:2u32 passingTest:(block.cast::<std::ffi::c_void>())];
+    assert_eq!(index, 1);
+    assert_eq!(
+        ENUMERATED
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|x| x.0)
+            .collect::<Vec<_>>(),
+        vec![2, 1]
+    );
+    MATCH_INDEX.store(u32::MAX, SeqCst);
+    STOP_AFTER.store(1, SeqCst);
+    ENUMERATED.lock().unwrap().clear();
+    let index: u32 = msg![env;array indexOfObjectPassingTest:(block.cast::<std::ffi::c_void>())];
+    assert_eq!(index, crate::frameworks::foundation::NSNotFound);
+    assert_eq!(ENUMERATED.lock().unwrap().len(), 1);
+    let empty: id = msg_class![env;NSArray array];
+    ENUMERATED.lock().unwrap().clear();
+    let index: u32 = msg![env;empty indexOfObjectPassingTest:(block.cast::<std::ffi::c_void>())];
+    assert_eq!(index, crate::frameworks::foundation::NSNotFound);
+    assert!(ENUMERATED.lock().unwrap().is_empty());
+    env.mem.write(block + 3, attr.addr_with_thumb_bit());
+    STOP_AFTER.store(u32::MAX, SeqCst);
+    let text = ns_string::get_static_str(env, "A🎵BC");
+    let attributed: id = msg_class![env;NSMutableAttributedString alloc];
+    let attributed: id = msg![env;attributed initWithString:text];
+    let key = ns_string::get_static_str(env, "probe-key");
+    let other_key = ns_string::get_static_str(env, "other-key");
+    let middle = NSRange {
+        location: 1,
+        length: 3,
+    };
+    () = msg![env;attributed addAttribute:key value:value range:middle];
+    let split = NSRange {
+        location: 3,
+        length: 1,
+    };
+    () = msg![env;attributed addAttribute:other_key value:value range:split];
+    let full = NSRange {
+        location: 0,
+        length: 5,
+    };
+    let b = block.cast::<std::ffi::c_void>().cast_const();
+    ENUMERATED.lock().unwrap().clear();
+    () = msg![env;attributed enumerateAttribute:key inRange:full options:0u32 usingBlock:b];
+    assert_eq!(
+        *ENUMERATED.lock().unwrap(),
+        vec![(0, 1, 0), (1, 3, value.to_bits()), (4, 1, 0)]
+    );
+    let clipped = NSRange {
+        location: 1,
+        length: 3,
+    };
+    ENUMERATED.lock().unwrap().clear();
+    () = msg![env;attributed enumerateAttribute:key inRange:clipped options:2u32 usingBlock:b];
+    assert_eq!(*ENUMERATED.lock().unwrap(), vec![(1, 3, value.to_bits())]);
+    ENUMERATED.lock().unwrap().clear();
+    () = msg![env;attributed enumerateAttributesInRange:full options:2u32 usingBlock:b];
+    assert_eq!(
+        ENUMERATED
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|x| (x.0, x.1))
+            .collect::<Vec<_>>(),
+        vec![(4, 1), (3, 1), (1, 2), (0, 1)]
+    );
+    STOP_AFTER.store(1, SeqCst);
+    ENUMERATED.lock().unwrap().clear();
+    () = msg![env;attributed enumerateAttribute:key inRange:full options:0u32 usingBlock:b];
+    assert_eq!(ENUMERATED.lock().unwrap().len(), 1);
+    release(env, attributed);
+    release(env, array);
+    env.mem.free(block.cast());
+    STOP_AFTER.store(u32::MAX, SeqCst);
+}
 pub(crate) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation OldNewiOSControllerInitializerProbe:UIViewController
@@ -40,6 +189,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 @end
 };
 pub(crate) fn run(env: &mut Environment) {
+    verify_enumeration(env);
     let pool: id = msg_class![env;NSAutoreleasePool new];
     INITIALIZED.store(0, SeqCst);
     let initialized: id = msg_class![env;OldNewiOSControllerInitializerProbe new];

@@ -12,9 +12,27 @@ static void *copyPlist(id object, uint32_t *length) {
     void *bytes=malloc(data.length);if(!bytes){*length=0;return NULL;}
     memcpy(bytes,data.bytes,data.length);*length=(uint32_t)data.length;return bytes;
 }
+static NSString *nativePropertyKey(NSString *key) {
+    // Preserve the original ABI spelling while using the host SDK's keys.
+    if([key isEqualToString:@"albumPID"])return MPMediaItemPropertyAlbumPersistentID;
+    if([key isEqualToString:@"artistPID"])return MPMediaItemPropertyArtistPersistentID;
+    if([key isEqualToString:@"albumArtistPID"])return MPMediaItemPropertyAlbumArtistPersistentID;
+    if([key isEqualToString:@"genrePID"])return MPMediaItemPropertyGenrePersistentID;
+    if([key isEqualToString:@"composerPID"])return MPMediaItemPropertyComposerPersistentID;
+    if([key isEqualToString:@"podcastPID"])return MPMediaItemPropertyPodcastPersistentID;
+    if([key isEqualToString:@"playlistPersistentID"])return MPMediaPlaylistPropertyPersistentID;
+    if([key isEqualToString:@"externalVendorDisplayName"])return MPMediaPlaylistPropertyAuthorDisplayName;
+    if([key isEqualToString:@"descriptionInfo"])return MPMediaPlaylistPropertyDescriptionText;
+    return key;
+}
 static id propertyValue(MPMediaEntity *entity, NSString *key) {
     @try {
-        id value=[entity valueForProperty:key];
+        // iOS 9 exposes isLocal; the public modern equivalent is the inverse
+        // of isCloudItem (items available only in iCloud). Do not infer it from
+        // assetURL: protected local items can have no publicly readable URL.
+        if([key isEqualToString:@"isLocal"] && [entity isKindOfClass:MPMediaItem.class])
+            return @(![(MPMediaItem *)entity isCloudItem]);
+        id value=[entity valueForProperty:nativePropertyKey(key)];
         if([value isKindOfClass:NSURL.class])return [value absoluteString];
         if([value isKindOfClass:NSString.class]||[value isKindOfClass:NSNumber.class]||[value isKindOfClass:NSDate.class])return value;
     } @catch(NSException *e) { NSLog(@"[MEDIA-LIBRARY] unavailable property %@: %@",key,e.reason); }
@@ -71,7 +89,13 @@ void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *pr
         if(predicates&&size){
             id list=[NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:predicates length:size] options:0 format:NULL error:NULL];
             if(![list isKindOfClass:NSArray.class])return copyPlist(@{@"error":@"Invalid query predicates"},length);
-            for(NSDictionary *p in list)[query addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:p[@"value"] forProperty:p[@"property"] comparisonType:[p[@"comparison"] integerValue]]];
+            for(NSDictionary *p in list){
+                NSString *key=p[@"property"];id value=p[@"value"];
+                if([key isEqualToString:@"isLocal"] && [value isKindOfClass:NSNumber.class]){
+                    key=MPMediaItemPropertyIsCloudItem;value=@(![value boolValue]);
+                }else key=nativePropertyKey(key);
+                [query addFilterPredicate:[MPMediaPropertyPredicate predicateWithValue:value forProperty:key comparisonType:[p[@"comparison"] integerValue]]];
+            }
         }
         NSMutableDictionary *result=[@{@"authorization":@(MPMediaLibrary.authorizationStatus),@"grouping":@(query.groupingType)} mutableCopy];
         if(fields&1){NSArray *items=query.items;if(items)result[@"items"]=itemRecords(items);}
@@ -81,7 +105,7 @@ void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *pr
             for(MPMediaItemCollection *collection in collections){
                 NSMutableDictionary *group=[@{@"mediaType":@(collection.mediaTypes),@"playlist":@([collection isKindOfClass:MPMediaPlaylist.class])} mutableCopy];
                 NSArray *collectionItems=collection.items;if(collectionItems)group[@"items"]=itemRecords(collectionItems);
-                for(NSString *key in @[@"persistentID",@"name",@"authorDisplayName",@"descriptionText",@"playlistAttributes",@"cloudGlobalID"]){id value=propertyValue(collection,key);if(value)group[key]=value;}
+                for(NSString *key in @[@"persistentID",@"name",@"playlistPersistentID",@"externalVendorDisplayName",@"descriptionInfo",@"playlistAttributes",@"cloudGlobalID"]){id value=propertyValue(collection,key);if(value)group[key]=value;}
                 [groups addObject:group];
             }
             result[@"collections"]=groups;

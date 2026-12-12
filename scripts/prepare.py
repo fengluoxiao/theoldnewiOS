@@ -234,6 +234,8 @@ def prepare():
     patch_json_lifetime(destination, replace_once)
     from patch_foundation_removal import apply as patch_foundation_removal
     patch_foundation_removal(destination, replace_once)
+    from patch_foundation_enumeration import apply as patch_foundation_enumeration
+    patch_foundation_enumeration(destination, replace_once)
     from patch_table_contracts import apply as patch_table_contracts
     patch_table_contracts(destination, replace_once)
     from patch_counted_set import apply as patch_counted_set

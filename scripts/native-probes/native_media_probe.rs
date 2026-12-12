@@ -1,16 +1,18 @@
 extern "C" {
     fn oldnewios_ci_media_authorization() -> i32;
     fn oldnewios_ci_media_song_count() -> i64;
+    fn oldnewios_ci_media_property_adapter() -> i32;
 }
 pub(crate) fn ci_verify_media(env: &mut Environment) {
     let saved = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
     let pool: id = msg_class![env;NSAutoreleasePool new];
+    assert_eq!(unsafe { oldnewios_ci_media_property_adapter() }, 0);
     let library: id = msg_class![env;MPMediaLibrary defaultMediaLibrary];
     let same: id = msg_class![env;MPMediaLibrary defaultMediaLibrary];
     assert_eq!(library, same);
-    let device:id=msg_class![env;MPMediaLibrary deviceMediaLibrary];
-    assert_eq!(device,library);
+    let device: id = msg_class![env;MPMediaLibrary deviceMediaLibrary];
+    assert_eq!(device, library);
     let status: i32 = msg_class![env;MPMediaLibrary authorizationStatus];
     assert_eq!(status, unsafe { oldnewios_ci_media_authorization() });
     let query: id = msg_class![env;MPMediaQuery songsQuery];

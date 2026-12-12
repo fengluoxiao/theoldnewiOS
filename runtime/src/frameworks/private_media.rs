@@ -167,34 +167,6 @@ pub const MEDIA_PLAYER_VALUES: ConstantExports = &[
         HostConstant::NSString("MPAVControllerItemParameter"),
     ),
     (
-        "_MPMediaItemPropertyAlbumArtistPersistentID",
-        HostConstant::NSString("albumArtistPID"),
-    ),
-    (
-        "_MPMediaItemPropertyAlbumPersistentID",
-        HostConstant::NSString("albumPID"),
-    ),
-    (
-        "_MPMediaItemPropertyArtistPersistentID",
-        HostConstant::NSString("artistPID"),
-    ),
-    (
-        "_MPMediaItemPropertyIsMusicVideo",
-        HostConstant::NSString("isMusicVideo"),
-    ),
-    (
-        "_MPMediaItemPropertyMediaType",
-        HostConstant::NSString("mediaType"),
-    ),
-    (
-        "_MPMediaItemPropertyStoreID",
-        HostConstant::NSString("storeItemAdamID"),
-    ),
-    (
-        "_MPMediaItemPropertyStorePlaylistID",
-        HostConstant::NSString("storePlaylistAdamID"),
-    ),
-    (
         "_MPStoreAVItemErrorDomain",
         HostConstant::NSString("MPStoreAVItemErrorDomain"),
     ),

@@ -232,6 +232,452 @@ pub(crate) fn run(env: &mut Environment) {
         assert_eq!(pointer.cast_const(), imported);
         env.mem.free(symbol.cast());
     }
+    let media_path = text(
+        env,
+        "/System/Library/Frameworks/MediaPlayer.framework/MediaPlayer",
+    );
+    let media: MutVoidPtr = open.call_from_host(env, (media_path.cast_const(), 1i32));
+    assert!(!media.is_null());
+    for (name, expected) in [
+        ("MPMediaEntityPropertyEntityRevision", "entityRevision"),
+        ("MPMediaEntityPropertyKeepLocal", "keepLocal"),
+        ("MPMediaEntityPropertyKeepLocalStatus", "keepLocalStatus"),
+        ("MPMediaEntityPropertyPersistentID", "persistentID"),
+        ("MPMediaItemPropertyAlbumArtist", "albumArtist"),
+        (
+            "MPMediaItemPropertyAlbumArtistKeepLocal",
+            "albumArtistKeepLocal",
+        ),
+        (
+            "MPMediaItemPropertyAlbumArtistPersistentID",
+            "albumArtistPID",
+        ),
+        ("MPMediaItemPropertyAlbumKeepLocal", "albumKeepLocal"),
+        ("MPMediaItemPropertyAlbumPersistentID", "albumPID"),
+        ("MPMediaItemPropertyAlbumTitle", "albumTitle"),
+        ("MPMediaItemPropertyAlbumTrackCount", "albumTrackCount"),
+        ("MPMediaItemPropertyAlbumTrackNumber", "albumTrackNumber"),
+        ("MPMediaItemPropertyAlbumYear", "albumYear"),
+        ("MPMediaItemPropertyArtist", "artist"),
+        ("MPMediaItemPropertyArtistKeepLocal", "artistKeepLocal"),
+        (
+            "MPMediaItemPropertyArtistOrderSection",
+            "artistOrderSection",
+        ),
+        ("MPMediaItemPropertyArtistPersistentID", "artistPID"),
+        ("MPMediaItemPropertyArtwork", "artwork"),
+        ("MPMediaItemPropertyAssetURL", "assetURL"),
+        ("MPMediaItemPropertyAudioTrackID", "audioTrackID"),
+        ("MPMediaItemPropertyBeatsPerMinute", "beatsPerMinute"),
+        ("MPMediaItemPropertyBookmarkTime", "bookmarkTime"),
+        (
+            "MPMediaItemPropertyChapterArtworkTimes",
+            "chapterArtworkTimes",
+        ),
+        ("MPMediaItemPropertyChapters", "chapters"),
+        ("MPMediaItemPropertyChosenByAutoFill", "chosenByAutoFill"),
+        (
+            "MPMediaItemPropertyCollectionDescription",
+            "collectionDescription",
+        ),
+        ("MPMediaItemPropertyComments", "comments"),
+        ("MPMediaItemPropertyComposer", "composer"),
+        ("MPMediaItemPropertyComposerOrArtist", "composerOrArtist"),
+        ("MPMediaItemPropertyComposerPersistentID", "composerPID"),
+        ("MPMediaItemPropertyContentRating", "contentRating"),
+        ("MPMediaItemPropertyCopyright", "copyright"),
+        ("MPMediaItemPropertyDateAccessed", "dateAccessed"),
+        ("MPMediaItemPropertyDateAdded", "dateAdded"),
+        ("MPMediaItemPropertyDescriptionInfo", "descriptionInfo"),
+        ("MPMediaItemPropertyDiscCount", "discCount"),
+        ("MPMediaItemPropertyDiscNumber", "discNumber"),
+        (
+            "MPMediaItemPropertyDownloadIdentifier",
+            "downloadIdentifier",
+        ),
+        ("MPMediaItemPropertyDurationInSamples", "durationInSamples"),
+        ("MPMediaItemPropertyEQPreset", "eqPreset"),
+        ("MPMediaItemPropertyEntityRevision", "entityRevision"),
+        ("MPMediaItemPropertyEpisodeNumber", "episodeNumber"),
+        ("MPMediaItemPropertyFilePath", "filePath"),
+        ("MPMediaItemPropertyFileSize", "fileSize"),
+        (
+            "MPMediaItemPropertyGaplessEncodingDelay",
+            "gaplessEncodingDelay",
+        ),
+        (
+            "MPMediaItemPropertyGaplessEncodingDrain",
+            "gaplessEncodingDrain",
+        ),
+        (
+            "MPMediaItemPropertyGaplessHeuristicInfo",
+            "gaplessHeuristicInfo",
+        ),
+        (
+            "MPMediaItemPropertyGaplessLastFrameResync",
+            "gaplessLastFrameResync",
+        ),
+        ("MPMediaItemPropertyGenre", "genre"),
+        ("MPMediaItemPropertyGenreKeepLocal", "genreKeepLocal"),
+        ("MPMediaItemPropertyGenrePersistentID", "genrePID"),
+        ("MPMediaItemPropertyGlobalID", "globalID"),
+        ("MPMediaItemPropertyHasAlternateAudio", "hasAlternateAudio"),
+        ("MPMediaItemPropertyHasAppleMusicDRM", "hasAppleMusicDRM"),
+        (
+            "MPMediaItemPropertyHasAvailableItemArtwork",
+            "hasAvailableItemArtwork",
+        ),
+        ("MPMediaItemPropertyHasBeenPlayed", "hasBeenPlayed"),
+        (
+            "MPMediaItemPropertyHasNonPurgeableAsset",
+            "hasNonPurgeableAsset",
+        ),
+        ("MPMediaItemPropertyHasProtectedAsset", "hasProtectedAsset"),
+        ("MPMediaItemPropertyHasSubtitles", "hasSubtitles"),
+        ("MPMediaItemPropertyHomeSharingID", "homeSharingID"),
+        ("MPMediaItemPropertyIncludeInShuffle", "includeInShuffle"),
+        ("MPMediaItemPropertyIsAlarm", "isAlarm"),
+        ("MPMediaItemPropertyIsAudible", "isAudible"),
+        ("MPMediaItemPropertyIsCloudItem", "isCloudItem"),
+        ("MPMediaItemPropertyIsCompilation", "isCompilation"),
+        ("MPMediaItemPropertyIsDemoRental", "isDemoRental"),
+        ("MPMediaItemPropertyIsDeprotected", "isDeprotected"),
+        ("MPMediaItemPropertyIsExplicit", "isExplicit"),
+        ("MPMediaItemPropertyIsHD", "isHD"),
+        ("MPMediaItemPropertyIsHidden", "isHidden"),
+        ("MPMediaItemPropertyIsITunesU", "isITunesU"),
+        ("MPMediaItemPropertyIsInMyLibrary", "isInMyLibrary"),
+        ("MPMediaItemPropertyIsLocal", "isLocal"),
+        ("MPMediaItemPropertyIsMatchAudio", "isMatchAudio"),
+        ("MPMediaItemPropertyIsMusicVideo", "isMusicVideo"),
+        (
+            "MPMediaItemPropertyIsNonLibraryOwnedSubscriptionContent",
+            "isNonLibraryOwnedSubscriptionContent",
+        ),
+        ("MPMediaItemPropertyIsOTAPurchased", "isOTAPurchased"),
+        ("MPMediaItemPropertyIsPendingSync", "isPendingSync"),
+        ("MPMediaItemPropertyIsPlayable", "isPlayable"),
+        ("MPMediaItemPropertyIsRental", "isRental"),
+        (
+            "MPMediaItemPropertyIsStoreRedownloadable",
+            "isStoreRedownloadable",
+        ),
+        (
+            "MPMediaItemPropertyIsStreamingQuality",
+            "isStreamingQuality",
+        ),
+        (
+            "MPMediaItemPropertyIsTemporaryCloudDownload",
+            "isTemporaryCloudDownload",
+        ),
+        ("MPMediaItemPropertyLastPlayedDate", "lastPlayedDate"),
+        ("MPMediaItemPropertyLastSkippedDate", "lastSkippedDate"),
+        ("MPMediaItemPropertyLikedState", "likedState"),
+        ("MPMediaItemPropertyLikedStateChanged", "likedStateChanged"),
+        ("MPMediaItemPropertyLocationFileName", "locationFileName"),
+        ("MPMediaItemPropertyLyrics", "lyrics"),
+        ("MPMediaItemPropertyMediaType", "mediaType"),
+        ("MPMediaItemPropertyMovieInfo", "movieInfo"),
+        ("MPMediaItemPropertyNeedsRestore", "needsRestore"),
+        ("MPMediaItemPropertyPersistentID", "persistentID"),
+        ("MPMediaItemPropertyPlayCount", "playCount"),
+        (
+            "MPMediaItemPropertyPlayCountSinceSync",
+            "playCountSinceSync",
+        ),
+        ("MPMediaItemPropertyPlaybackDuration", "playbackDuration"),
+        ("MPMediaItemPropertyPlaylistKeepLocal", "playlistKeepLocal"),
+        (
+            "MPMediaItemPropertyPlaylistPhysicalOrder",
+            "playlistPhysicalOrder",
+        ),
+        ("MPMediaItemPropertyPodcastGUID", "podcastGUID"),
+        ("MPMediaItemPropertyPodcastPersistentID", "podcastPID"),
+        ("MPMediaItemPropertyPodcastTitle", "podcastTitle"),
+        ("MPMediaItemPropertyPodcastURL", "podcastURL"),
+        ("MPMediaItemPropertyPurchaseHistoryID", "purchaseHistoryID"),
+        ("MPMediaItemPropertyRating", "rating"),
+        ("MPMediaItemPropertyReleaseDate", "releaseDate"),
+        (
+            "MPMediaItemPropertyRememberBookmarkTime",
+            "rememberBookmarkTime",
+        ),
+        ("MPMediaItemPropertyRemoteLocationId", "remoteLocationId"),
+        ("MPMediaItemPropertyRentalDuration", "rentalDuration"),
+        (
+            "MPMediaItemPropertyRentalPlaybackDuration",
+            "rentalPlaybackDuration",
+        ),
+        (
+            "MPMediaItemPropertyRentalPlaybackStartTime",
+            "rentalPlaybackStartTime",
+        ),
+        ("MPMediaItemPropertyRentalStartTime", "rentalStartTime"),
+        ("MPMediaItemPropertyRestricted", "restricted"),
+        ("MPMediaItemPropertySeasonName", "seasonName"),
+        ("MPMediaItemPropertySeasonNumber", "seasonNumber"),
+        ("MPMediaItemPropertySeriesName", "seriesName"),
+        (
+            "MPMediaItemPropertyShortDescriptionInfo",
+            "shortDescriptionInfo",
+        ),
+        ("MPMediaItemPropertyShowComposer", "showComposer"),
+        (
+            "MPMediaItemPropertySignificantAmountHasBeenPlayed",
+            "significantAmountHasBeenPlayed",
+        ),
+        ("MPMediaItemPropertySkipCount", "skipCount"),
+        (
+            "MPMediaItemPropertySkipCountSinceSync",
+            "skipCountSinceSync",
+        ),
+        ("MPMediaItemPropertySortAlbumArtist", "sortAlbumArtist"),
+        ("MPMediaItemPropertySortAlbumTitle", "sortAlbumTitle"),
+        ("MPMediaItemPropertySortArtist", "sortArtist"),
+        ("MPMediaItemPropertySortComposer", "sortComposer"),
+        ("MPMediaItemPropertySortTitle", "sortTitle"),
+        ("MPMediaItemPropertyStartTime", "startTime"),
+        ("MPMediaItemPropertyStopTime", "stopTime"),
+        ("MPMediaItemPropertyStoreAccountID", "storeAccountID"),
+        (
+            "MPMediaItemPropertyStoreAdvertisementType",
+            "advertisementType",
+        ),
+        (
+            "MPMediaItemPropertyStoreAdvertisementUniqueID",
+            "advertisementUniqueID",
+        ),
+        (
+            "MPMediaItemPropertyStoreAlbumArtistID",
+            "storeAlbumArtistAdamID",
+        ),
+        ("MPMediaItemPropertyStoreArtistID", "storeArtistAdamID"),
+        (
+            "MPMediaItemPropertyStoreAssetProtectionType",
+            "storeAssetProtectionType",
+        ),
+        (
+            "MPMediaItemPropertyStoreBookmarkMetadataEntityRevision",
+            "storeBookmarkEntityRevision",
+        ),
+        (
+            "MPMediaItemPropertyStoreBookmarkMetadataIdentifier",
+            "storeBookmarkIdentifier",
+        ),
+        (
+            "MPMediaItemPropertyStoreBookmarkMetadataTimestamp",
+            "storeBookmarkTimestamp",
+        ),
+        (
+            "MPMediaItemPropertyStoreCloudAssetAvailable",
+            "storeCloudAssetAvailable",
+        ),
+        (
+            "MPMediaItemPropertyStoreCloudIsInMyLibrary",
+            "cloudIsInMyLibrary",
+        ),
+        ("MPMediaItemPropertyStoreCloudStatus", "storeCloudStatus"),
+        ("MPMediaItemPropertyStoreComposerID", "storeComposerAdamID"),
+        (
+            "MPMediaItemPropertyStoreDatePurchased",
+            "storeDatePurchased",
+        ),
+        (
+            "MPMediaItemPropertyStoreDownloaderAccountID",
+            "storeDownloaderAccountID",
+        ),
+        ("MPMediaItemPropertyStoreExtrasURL", "storeExtrasURL"),
+        (
+            "MPMediaItemPropertyStoreFamilyAccountID",
+            "storeFamilyAccountID",
+        ),
+        ("MPMediaItemPropertyStoreGenreID", "storeGenreAdamID"),
+        ("MPMediaItemPropertyStoreID", "storeItemAdamID"),
+        (
+            "MPMediaItemPropertyStoreIsArtistUploadedContent",
+            "isArtistUploadedContent",
+        ),
+        (
+            "MPMediaItemPropertyStoreNeedsReporting",
+            "storeNeedsReporting",
+        ),
+        (
+            "MPMediaItemPropertyStorePlaybackEndpointType",
+            "storePlaybackEndpointType",
+        ),
+        ("MPMediaItemPropertyStorePlaylistID", "storePlaylistAdamID"),
+        ("MPMediaItemPropertyStoreRadioStationID", "radioStationID"),
+        (
+            "MPMediaItemPropertyStoreRedownloadParameters",
+            "storeRedownloadParameters",
+        ),
+        ("MPMediaItemPropertyStoreRentalID", "storeRentalID"),
+        ("MPMediaItemPropertyStoreSagaID", "storeSagaID"),
+        ("MPMediaItemPropertyStoreURL", "storeItemURL"),
+        (
+            "MPMediaItemPropertySubscriptionStoreItemID",
+            "subscriptionStoreItemAdamID",
+        ),
+        ("MPMediaItemPropertySyncID", "syncID"),
+        ("MPMediaItemPropertyTitle", "title"),
+        ("MPMediaItemPropertyUserGrouping", "userGrouping"),
+        ("MPMediaItemPropertyVerifiedIntegrity", "verifiedIntegrity"),
+        ("MPMediaItemPropertyVolumeAdjustment", "volumeAdjustment"),
+        (
+            "MPMediaItemPropertyVolumeNormalization",
+            "volumeNormalization",
+        ),
+        ("MPMediaItemPropertyYear", "year"),
+        (
+            "MPMediaPlaylistPropertyAuthorDisplayName",
+            "externalVendorDisplayName",
+        ),
+        (
+            "MPMediaPlaylistPropertyCloudAuthorDisplayName",
+            "cloudAuthorDisplayName",
+        ),
+        (
+            "MPMediaPlaylistPropertyCloudAuthorStoreID",
+            "cloudAuthorStoreID",
+        ),
+        (
+            "MPMediaPlaylistPropertyCloudAuthorStoreURL",
+            "cloudAuthorStoreURL",
+        ),
+        ("MPMediaPlaylistPropertyCloudGlobalID", "cloudGlobalID"),
+        (
+            "MPMediaPlaylistPropertyCloudGlobalLikeCount",
+            "cloudGlobalLikeCount",
+        ),
+        (
+            "MPMediaPlaylistPropertyCloudGlobalPlayCount",
+            "cloudGlobalPlayCount",
+        ),
+        (
+            "MPMediaPlaylistPropertyCloudIsCuratorPlaylist",
+            "cloudIsCuratorPlaylist",
+        ),
+        ("MPMediaPlaylistPropertyCloudIsPublic", "cloudIsPublic"),
+        (
+            "MPMediaPlaylistPropertyCloudIsSubscribed",
+            "cloudIsSubscribed",
+        ),
+        ("MPMediaPlaylistPropertyCloudIsVisible", "cloudIsVisible"),
+        ("MPMediaPlaylistPropertyCloudShareURL", "cloudShareURL"),
+        ("MPMediaPlaylistPropertyCloudUserCount", "cloudUserCount"),
+        ("MPMediaPlaylistPropertyDateCreated", "dateCreated"),
+        ("MPMediaPlaylistPropertyDateModified", "dateModified"),
+        ("MPMediaPlaylistPropertyDatePlayed", "datePlayed"),
+        ("MPMediaPlaylistPropertyDescriptionInfo", "descriptionInfo"),
+        ("MPMediaPlaylistPropertyDescriptionText", "descriptionInfo"),
+        (
+            "MPMediaPlaylistPropertyDistinguishedKind",
+            "distinguishedKind",
+        ),
+        (
+            "MPMediaPlaylistPropertyExternalVendorContainerTag",
+            "externalVendorContainerTag",
+        ),
+        (
+            "MPMediaPlaylistPropertyExternalVendorIdentifier",
+            "externalVendorIdentifier",
+        ),
+        (
+            "MPMediaPlaylistPropertyGeniusMixRepresentativeArtists",
+            "geniusMixRepresentativeArtists",
+        ),
+        ("MPMediaPlaylistPropertyHasItems", "hasItems"),
+        (
+            "MPMediaPlaylistPropertyIsActiveGeniusPlaylist",
+            "isActiveGeniusPlaylist",
+        ),
+        (
+            "MPMediaPlaylistPropertyIsActiveOnTheGoPlaylist",
+            "isActiveOnTheGoPlaylist",
+        ),
+        (
+            "MPMediaPlaylistPropertyIsActivePlaylist",
+            "isActivePlaylist",
+        ),
+        (
+            "MPMediaPlaylistPropertyIsCurrentDevicePurchasesPlaylist",
+            "isCurrentDevicePurchasesPlaylist",
+        ),
+        ("MPMediaPlaylistPropertyIsDeletable", "isDeletable"),
+        ("MPMediaPlaylistPropertyIsEditable", "isEditable"),
+        (
+            "MPMediaPlaylistPropertyIsExternalVendorPlaylist",
+            "isExternalVendorPlaylist",
+        ),
+        ("MPMediaPlaylistPropertyIsFolder", "isFolder"),
+        ("MPMediaPlaylistPropertyIsGeniusMix", "isGeniusMix"),
+        (
+            "MPMediaPlaylistPropertyIsGeniusPlaylist",
+            "isGeniusPlaylist",
+        ),
+        ("MPMediaPlaylistPropertyIsHidden", "isHidden"),
+        ("MPMediaPlaylistPropertyIsITunesSynced", "isITunesSynced"),
+        (
+            "MPMediaPlaylistPropertyIsIgnoredSyncing",
+            "isIgnoredSyncing",
+        ),
+        (
+            "MPMediaPlaylistPropertyIsLimitedDynamicSmartPlaylist",
+            "isLimitedDynamicSmartPlaylist",
+        ),
+        ("MPMediaPlaylistPropertyIsOwner", "iO"),
+        (
+            "MPMediaPlaylistPropertyIsPlaybackHistoryPlaylist",
+            "isPlaybackHistoryPlaylist",
+        ),
+        (
+            "MPMediaPlaylistPropertyIsPurchasesPlaylist",
+            "isPurchasesPlaylist",
+        ),
+        ("MPMediaPlaylistPropertyIsUserEditable", "isUserEditable"),
+        ("MPMediaPlaylistPropertyIsVoiceMemos", "isVoiceMemos"),
+        ("MPMediaPlaylistPropertyIsWorkoutMix", "isWorkoutMix"),
+        ("MPMediaPlaylistPropertyLikedState", "likedState"),
+        ("MPMediaPlaylistPropertyMediaType", "mediaType"),
+        ("MPMediaPlaylistPropertyName", "name"),
+        (
+            "MPMediaPlaylistPropertyParentPersistentID",
+            "parentPersistentID",
+        ),
+        (
+            "MPMediaPlaylistPropertyPersistentID",
+            "playlistPersistentID",
+        ),
+        ("MPMediaPlaylistPropertyPlayCount", "playCount"),
+        (
+            "MPMediaPlaylistPropertyPlayCountSinceSync",
+            "playCountSinceSync",
+        ),
+        (
+            "MPMediaPlaylistPropertyPlaylistAttributes",
+            "playlistAttributes",
+        ),
+        ("MPMediaPlaylistPropertySeedItems", "seedItems"),
+        ("MPMediaPlaylistPropertyStoreCloudID", "storeCloudID"),
+    ] {
+        let symbol = text(env, name);
+        let pointer: MutVoidPtr = lookup.call_from_host(env, (media, symbol.cast_const()));
+        assert!(!pointer.is_null(), "missing media property {name}");
+        let repeated: MutVoidPtr = lookup.call_from_host(env, (global, symbol.cast_const()));
+        assert_eq!(pointer, repeated);
+        let imported = crate::dyld::ci_import_data(env, &format!("_{name}"));
+        assert_eq!(pointer.cast_const(), imported);
+        let value: id = env.mem.read(pointer.cast());
+        assert_ne!(value, nil);
+        assert_eq!(
+            crate::frameworks::foundation::ns_string::to_rust_string(env, value),
+            expected
+        );
+        env.mem.free(symbol.cast());
+    }
+    let closed: i32 = close.call_from_host(env, (media,));
+    assert_eq!(closed, 0);
+    env.mem.free(media_path.cast());
     let closed: i32 = close.call_from_host(env, (core,));
     assert_eq!(closed, 0);
     env.mem.free(core_path.cast());
