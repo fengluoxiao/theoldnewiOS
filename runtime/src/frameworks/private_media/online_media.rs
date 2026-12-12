@@ -119,7 +119,7 @@ fn available(env: &mut Environment) -> bool {
     };
     subscription_available(d)
 }
-fn info_text(env: &mut Environment, key: &str) -> Option<String> {
+fn info_text(env: &mut Environment, key: &'static str) -> Option<String> {
     let bundle: id = msg_class![env;NSBundle mainBundle];
     let key = crate::frameworks::foundation::ns_string::get_static_str(env, key);
     let value: id = msg![env;bundle objectForInfoDictionaryKey:key];
