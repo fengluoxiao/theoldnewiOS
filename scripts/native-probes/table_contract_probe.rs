@@ -122,13 +122,13 @@ fn verify_enumeration(env: &mut Environment) {
         length: 1,
     };
     () = msg![env;attributed addAttribute:other_key value:value range:split];
-    let full = NSRange {
+    let full = || NSRange {
         location: 0,
         length: 5,
     };
     let b = block.cast::<std::ffi::c_void>().cast_const();
     ENUMERATED.lock().unwrap().clear();
-    () = msg![env;attributed enumerateAttribute:key inRange:full options:0u32 usingBlock:b];
+    () = msg![env;attributed enumerateAttribute:key inRange:(full()) options:0u32 usingBlock:b];
     assert_eq!(
         *ENUMERATED.lock().unwrap(),
         vec![(0, 1, 0), (1, 3, value.to_bits()), (4, 1, 0)]
@@ -141,7 +141,7 @@ fn verify_enumeration(env: &mut Environment) {
     () = msg![env;attributed enumerateAttribute:key inRange:clipped options:2u32 usingBlock:b];
     assert_eq!(*ENUMERATED.lock().unwrap(), vec![(1, 3, value.to_bits())]);
     ENUMERATED.lock().unwrap().clear();
-    () = msg![env;attributed enumerateAttributesInRange:full options:2u32 usingBlock:b];
+    () = msg![env;attributed enumerateAttributesInRange:(full()) options:2u32 usingBlock:b];
     assert_eq!(
         ENUMERATED
             .lock()
@@ -153,7 +153,7 @@ fn verify_enumeration(env: &mut Environment) {
     );
     STOP_AFTER.store(1, SeqCst);
     ENUMERATED.lock().unwrap().clear();
-    () = msg![env;attributed enumerateAttribute:key inRange:full options:0u32 usingBlock:b];
+    () = msg![env;attributed enumerateAttribute:key inRange:(full()) options:0u32 usingBlock:b];
     assert_eq!(ENUMERATED.lock().unwrap().len(), 1);
     release(env, attributed);
     release(env, array);
