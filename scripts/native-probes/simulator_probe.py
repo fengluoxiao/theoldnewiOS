@@ -1635,7 +1635,7 @@ def ensure_fixtures(cases):
         assert hashlib.sha256(original.read_bytes()).hexdigest()==record['sha256']
 
 
-def run_case(device, filename, aspect, observation, selection, core_commit):
+def run_case(device, filename, aspect, observation, selection, core_commit, pass_index=1):
     if os.environ.get('OLDNEWIOS_PROBE_SECONDS'):
         observation=int(os.environ['OLDNEWIOS_PROBE_SECONDS'])
         assert 30<=observation<=1200, 'Observation duration must be bounded'
@@ -1646,6 +1646,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     for name in ['touchhle-host.log','touchHLE_log.txt']:
         (documents/name).unlink(missing_ok=True)
     for relative in ['touchHLE_apps','touchHLE_sandbox']:
+        if relative=='touchHLE_sandbox' and pass_index>1:
+            continue
         target=(documents/relative).resolve()
         assert target.is_relative_to(data)
         if target.exists(): shutil.rmtree(target)
@@ -1733,7 +1735,14 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     if filename=='PvZ.ipa':
         actions=[{'seconds':t,'start':[0.5,y]} for t,y in [(60,0.94),(420,0.94),(440,0.42),(540,0.94),(550,0.42)]]
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_INPUT']=json.dumps(actions)
-    folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
+    folder=REPORTS/Path(filename).stem
+    if pass_index>1:folder=folder/f'relaunch-{pass_index}'
+    folder.mkdir(parents=True,exist_ok=True)
+    sandbox=documents/'touchHLE_sandbox'
+    cached_indexes=[dict(path=str(path.relative_to(sandbox)),generation=path.read_text(errors='replace')[:64])
+                    for path in sandbox.rglob('current') if 'OldNewiOSAssets' in path.parts] if sandbox.exists() else []
+    (folder/'prelaunch-cache.json').write_text(json.dumps(dict(pass_index=pass_index,
+        preserved_guest_sandbox=pass_index>1,asset_cache_indexes=cached_indexes),indent=2)+'\n')
     authorizations=[]
     for service in record.get('simulator_authorizations', []):
         assert service in {'media-library', 'microphone', 'camera', 'photos', 'motion'}
@@ -1835,6 +1844,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
     receipt['visual_evidence_available']=any(attempt['captured'] for attempt in capture_attempts)
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
     receipt.update(app=filename,core_commit=core_commit,
+                   observation_pass=pass_index,preserved_guest_sandbox=pass_index>1,
                    installation_mode="original-ipa" if record.get("install_original_ipa",False) else "original-payload-directory",
                    diagnostic_gl_errors=trace_gl,
                    diagnostic_gpu_state=diagnostic_gpu,
@@ -1843,7 +1853,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit):
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
-    (folder/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
+    (folder/('result.json' if pass_index==1 else 'receipt.json')).write_text(json.dumps(receipt,indent=2)+'\n')
     stop_host()
     return receipt
 
@@ -1864,6 +1874,15 @@ def run():
     for filename, aspect, observation in cases:
         try:
             receipt=run_case(device,filename,aspect,observation,selection,core_commit)
+            record=next(item for item in json.loads((ROOT/'public-manifest.json').read_text()) if item['fixture']==filename)
+            passes=int(record.get('observation_passes',1));assert 1<=passes<=3
+            if passes>1:
+                receipt['relaunch_results']=[]
+                for pass_index in range(2,passes+1):
+                    repeated=run_case(device,filename,aspect,observation,selection,core_commit,pass_index)
+                    receipt['relaunch_results'].append(repeated)
+                    receipt['execution_receipt_passed'] &= repeated['execution_receipt_passed']
+                    (REPORTS/Path(filename).stem/'result.json').write_text(json.dumps(receipt,indent=2)+'\n')
         except Exception as error:
             folder=REPORTS/Path(filename).stem;folder.mkdir(exist_ok=True)
             # A launch/install timeout is infrastructure evidence. Retain any
