@@ -12,6 +12,9 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct State {
     queue: id,
+    pub(super) bag_cache: id,
+    pub(super) network_observer: id,
+    pub(super) network_poll: Option<std::time::Instant>,
     operations: HashMap<id, Extra>,
 }
 #[derive(Default)]
@@ -185,7 +188,7 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
     - (id)parentOperation{env.framework_state.private_media.itunes_store.operations.get(&this).map_or(nil,|state|state.parent)}
     - (())setParentOperation:(id)parent{env.framework_state.private_media.itunes_store.operations.entry(this).or_default().parent=parent;}
     - (id)uniqueKey{nil}
-    - (id)loadedURLBagWithContext:(id)context returningError:(MutPtr<id>)out_error{let(bag,error)=super::store_services::load_context(env,context);if !out_error.is_null(){env.mem.write(out_error,error);}bag}
+    - (id)loadedURLBagWithContext:(id)context returningError:(MutPtr<id>)out_error{let(bag,error)=super::url_bag::loaded(env,context);if !out_error.is_null(){env.mem.write(out_error,error);}bag}
     - (bool)loadURLBagWithContext:(id)context returningError:(MutPtr<id>)out_error{let bag:id=msg![env;this loadedURLBagWithContext:context returningError:out_error];bag!=nil}
     - (())dealloc{if let Some(extra)=env.framework_state.private_media.itunes_store.operations.remove(&this){release(env,extra.error);release(env,extra.context);release(env,extra.bag_dictionary);}()=msg_super![env;this dealloc];}
     @end
@@ -195,7 +198,7 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
     - (())run{
         let cancelled:bool=msg![env;this isCancelled];if cancelled{unavailable(env,this);return;}
         let context:id=msg![env;this context];
-        let(dictionary,error)=super::store_services::load_context(env,context);
+        let(dictionary,error)=super::url_bag::loaded(env,context);
         let cancelled:bool=msg![env;this isCancelled];if cancelled{unavailable(env,this);return;}
         retain(env,dictionary);set_error(env,this,error);
         let extra=env.framework_state.private_media.itunes_store.operations.entry(this).or_default();

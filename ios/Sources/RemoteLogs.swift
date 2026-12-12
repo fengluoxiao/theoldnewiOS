@@ -19,15 +19,36 @@ enum DiagnosticReport {
            let receipt = try? String(contentsOf: url, encoding: .utf8) {
             lines.append("\nBUILD\n\(receipt)")
         }
+        for key in ["OLDNEWIOS_RESOURCE_ROOT", "OLDNEWIOS_SYSTEM_RESOURCE_ROOT"] {
+            guard let value = getenv(key) else { lines.append("\(key): none"); continue }
+            let root = URL(fileURLWithPath: String(cString: value))
+            let manifest = root.appendingPathComponent("System/Library/dyld/OldNewiOSFrameworks.plist")
+            let data = try? Data(contentsOf: manifest)
+            let record = data.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any] }
+            let images = record?["Images"] as? [String] ?? []
+            lines.append("\(key): framework manifest=\(data != nil); images=\(images.map { URL(fileURLWithPath: $0).lastPathComponent }.joined(separator: ","))")
+        }
         return lines.joined(separator: "\n")
     }
 
     static func render(header: String, documents: URL) -> String {
         var parts = [header]
         for name in ["touchHLE_log.txt", "touchhle-host.log", "touchhle-host-previous.log"] {
-            parts.append("\n===== \(name) (last 64 KiB) =====\n" + tail(documents.appendingPathComponent(name)))
+            let url = documents.appendingPathComponent(name)
+            if name != "touchhle-host-previous.log" {
+                parts.append("\n===== \(name) (first 16 KiB: launch provenance) =====\n" + head(url))
+            }
+            parts.append("\n===== \(name) (last 64 KiB) =====\n" + tail(url))
         }
         return parts.joined(separator: "\n")
+    }
+
+    private static func head(_ url: URL) -> String {
+        do {
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            return String(decoding: try handle.read(upToCount: 16384) ?? Data(), as: UTF8.self)
+        } catch { return "(unavailable: \(error.localizedDescription))" }
     }
 
     private static func tail(_ url: URL) -> String {

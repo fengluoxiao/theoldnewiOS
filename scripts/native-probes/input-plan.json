@@ -1256,9 +1256,9 @@
   ],
   "MusicIOS9.3.ipa": [
     {"seconds": 10, "kind": "click", "start": [0.50, 0.50]},
-    {"seconds": 40, "kind": "click", "start": [0.30, 0.95]},
-    {"seconds": 80, "kind": "click", "start": [0.54, 0.95]},
-    {"seconds": 110, "kind": "click", "start": [0.90, 0.95]},
-    {"seconds": 140, "kind": "click", "start": [0.10, 0.95]}
+    {"seconds": 40, "kind": "click", "start": [0.50, 0.95]},
+    {"seconds": 80, "kind": "click", "start": [0.90, 0.95]},
+    {"seconds": 120, "kind": "click", "start": [0.10, 0.95]},
+    {"seconds": 160, "kind": "click", "start": [0.50, 0.95]}
   ]
 }

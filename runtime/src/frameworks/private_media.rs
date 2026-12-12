@@ -5,6 +5,8 @@ use crate::dyld::{ConstantExports, HostConstant, HostDylib};
 mod application_options;
 mod store_services;
 mod itunes_store;
+mod url_bag;
+mod network;
 pub(crate) mod mpu_geometry;
 
 pub const MPU_FOUNDATION: HostDylib = HostDylib {
@@ -55,7 +57,7 @@ const ITUNES_STORE_NOTIFICATIONS: ConstantExports =
 pub const ITUNES_STORE: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/iTunesStore.framework/iTunesStore",
     aliases: &[],
-    class_exports: &[itunes_store::CLASSES],
+    class_exports: &[itunes_store::CLASSES, url_bag::CLASSES, network::CLASSES],
     constant_exports: &[ITUNES_STORE_NOTIFICATIONS],
     function_exports: &[],
 };

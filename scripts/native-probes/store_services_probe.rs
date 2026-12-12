@@ -31,6 +31,64 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     let saved = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
     let pool: id = msg_class![env;NSAutoreleasePool new];
+    let key = ns_string::get_static_str(env, "endpoint");
+    let endpoint = ns_string::get_static_str(env, "https://example.invalid/catalog");
+    let dictionary: id = msg_class![env;NSDictionary dictionaryWithObject:endpoint forKey:key];
+    let wrapper: id = msg_class![env;ISURLBag alloc];
+    let wrapper: id = msg![env;wrapper initWithRawDictionary:dictionary];
+    let raw: id = msg![env;wrapper URLBagDictionary];
+    assert_eq!(raw, dictionary);
+    let value: id = msg![env;wrapper valueForKey:key];
+    assert_eq!(value, endpoint);
+    let url: id = msg![env;wrapper urlForKey:key];
+    let absolute: id = msg![env;url absoluteString];
+    assert_eq!(
+        ns_string::to_rust_string(env, absolute),
+        "https://example.invalid/catalog"
+    );
+    let valid: bool = msg![env;wrapper isValid];
+    assert!(valid);
+    let context: id = msg_class![env;SSURLBagContext new];
+    () = msg![env;context setBagType:7i32];
+    () = msg![env;wrapper setURLBagContext:context];
+    let snapshot: id = msg![env;context copy];
+    let cache: id = msg_class![env;ISURLBagCache new];
+    () = msg![env;cache addURLBag:wrapper];
+    let cached: id = msg![env;cache URLBagForContext:snapshot];
+    assert_eq!(cached, wrapper);
+    () = msg![env;context setBagType:8i32];
+    let absent: id = msg![env;cache URLBagForContext:context];
+    assert_eq!(absent, nil, "cache context must be copied");
+    () = msg![env;cache invalidateURLBagForContext:snapshot];
+    let absent: id = msg![env;cache URLBagForContext:snapshot];
+    assert_eq!(absent, nil);
+    release(env, cache);
+    release(env, snapshot);
+    release(env, context);
+    release(env, wrapper);
+    let network_allowed = env.options.network_access;
+    env.options.network_access = false;
+    let observer: id = msg_class![env;ISNetworkObserver sharedInstance];
+    () = msg![env;observer reloadNetworkType];
+    let flags: u32 = msg![env;observer networkReachabilityFlags];
+    assert_eq!(flags, 0);
+    () = msg![env;observer beginUsingNetwork];
+    () = msg![env;observer beginUsingNetwork];
+    () = msg![env;observer endUsingNetwork];
+    let using: bool = msg![env;observer isUsingNetwork];
+    assert!(using);
+    () = msg![env;observer endUsingNetwork];
+    () = msg![env;observer endUsingNetwork];
+    let using: bool = msg![env;observer isUsingNetwork];
+    assert!(!using);
+    let reachable: bool =
+        msg_class![env;ISNetworkObserver isLikelyToReachRemoteServerWithReachabilityFlags:2u32];
+    assert!(reachable);
+    let unreachable: bool =
+        msg_class![env;ISNetworkObserver isLikelyToReachRemoteServerWithReachabilityFlags:6u32];
+    assert!(!unreachable);
+    env.options.network_access = network_allowed;
+    () = msg![env;observer reloadNetworkType];
     let agent_context: id = msg_class![env;SSURLBagContext new];
     let request = configuration_request(env, agent_context);
     let agent_key = ns_string::get_static_str(env, "user-agent");

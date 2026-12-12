@@ -77,6 +77,7 @@ fn refresh(env: &mut Environment) {
     }
 }
 pub(crate) fn pump(env: &mut Environment) {
+    super::network::pump(env);
     let state = &mut env.framework_state.private_media.online;
     if let Some(task) = &state.task {
         if let Some(value) = task.poll() {

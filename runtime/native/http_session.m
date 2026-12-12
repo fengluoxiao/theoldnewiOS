@@ -1,9 +1,19 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
 #import <Foundation/Foundation.h>
 #import <StoreKit/StoreKit.h>
+#import <SystemConfiguration/SystemConfiguration.h>
+#include <netinet/in.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+uint32_t oldnewios_network_route_flags(void) {
+    struct sockaddr_in address={0};address.sin_len=sizeof(address);address.sin_family=AF_INET;
+    SCNetworkReachabilityRef route=SCNetworkReachabilityCreateWithAddress(NULL,(const struct sockaddr *)&address);
+    SCNetworkReachabilityFlags flags=0;
+    if(route){if(!SCNetworkReachabilityGetFlags(route,&flags))flags=0;CFRelease(route);}
+    return (uint32_t)flags;
+}
 
 @interface ONHTTPResult : NSObject
 @property(nonatomic) NSLock *lock;

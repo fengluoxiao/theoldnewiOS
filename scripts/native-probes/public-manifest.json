@@ -566,6 +566,7 @@
   },
   {
     "fixture": "MusicIOS9.3.ipa",
+    "capture_seconds": [30, 65, 105, 145, 180],
     "trace_layout_trees": true,
     "capture_timeout": 60,
     "url": "https://archive.org/download/music-i-os-9/Music%20iOS%209.ipa",

@@ -84,18 +84,22 @@ pub(crate) struct ImageSet {
     pub constant_strings: Vec<MachO>,
 }
 pub(crate) fn load(imports: &[String], mem: &mut Mem) -> Result<ImageSet, String> {
-    let Some(root) = std::env::var_os("OLDNEWIOS_RESOURCE_ROOT") else {
-        return Ok(ImageSet::default());
-    };
-    let root = Path::new(&root);
-    let manifest = root.join("System/Library/dyld/OldNewiOSFrameworks.plist");
-    if !manifest.is_file() {
-        return Ok(ImageSet::default());
+    for key in ["OLDNEWIOS_RESOURCE_ROOT", "OLDNEWIOS_SYSTEM_RESOURCE_ROOT"] {
+        let Some(root) = std::env::var_os(key) else {
+            continue;
+        };
+        let root = Path::new(&root);
+        let manifest = root.join("System/Library/dyld/OldNewiOSFrameworks.plist");
+        if !manifest.is_file() {
+            continue;
+        }
+        log!("[CACHED-FRAMEWORK] selected manifest from {}", key);
+        return load_pack(root, &manifest, imports, mem).map_err(|error| {
+            log!("[CACHED-FRAMEWORK-FAILURE] {}", error);
+            format!("Original framework pack: {error}")
+        });
     }
-    load_pack(root, &manifest, imports, mem).map_err(|error| {
-        log!("[CACHED-FRAMEWORK-FAILURE] {}", error);
-        format!("Original framework pack: {error}")
-    })
+    Ok(ImageSet::default())
 }
 fn load_pack(
     root: &Path,
