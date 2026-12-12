@@ -84,9 +84,14 @@ pub(crate) fn run(env: &mut Environment) {
     let http_only: bool = msg![env;parsed_cookie isHTTPOnly];
     assert!(http_only);
     () = msg![env;storage setCookieAcceptPolicy:1i32];
+    let policy: i32 = msg![env;storage cookieAcceptPolicy];
+    assert_eq!(policy, 1);
     () = msg![env;storage setCookie:parsed_cookie];
     let found: id = msg![env;storage cookiesForURL:origin];
-    assert_eq!(count(env, found), 0);
+    // Native iOS permits this explicit insertion even when automatic response
+    // acceptance is disabled. Preserve the host contract rather than treating
+    // the automatic-accept policy as a ban on the explicit setter.
+    assert_eq!(count(env, found), 1);
     () = msg![env;storage setCookieAcceptPolicy:0i32];
     () = msg![env;storage setCookies:parsed forURL:origin mainDocumentURL:origin];
     let found: id = msg![env;storage cookiesForURL:origin];

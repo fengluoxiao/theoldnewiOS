@@ -43,3 +43,5 @@
 - 2026-12-12 后续 Music 真机结果：4f1d43a 仍白屏，自动日志确认安装提交。原版约 1.1 MB 的 index.js 已在宿主 JavaScriptCore 执行并输出 Music init:1603.4.2；真机及原生350均因 NSHTTPCookie alloc 未实现而报 failed to create cookie，随后 MusicApplicationController 初始化失败。新增通用 Cookie/宿主共享网络存储、JS Class 对象转换及 VM 清理修复待原生验证。API350测试的 roundtrip:value: 用例名称错误已修成 roundtripValue，后续检查尚不能算通过。资源包仍用v6，不要以HTTP200、本地空库截图或进程存活认定原版在线UI恢复。
 
 - 最新：cc47040 真机仍白屏，但当前日志的 Cookie 创建异常已消失；不要误读 previous.log 的旧异常。原生354的 JSC 回归在 currentThis.toObject 返回 nil 处失败；原版 Music 读取 App 后同样没有进入 onLaunch。根因线索已落实为 objectWire 将 guest ID 以 NSNumber<double> 编码，Rust 仅接受整数 token 导致ID=0。修复使用整数装箱，须重跑原生回归。Cookie测试先前被JSC断言挡住，尚未执行；已调整顺序。SSVCookieStorage/订阅状态仍有缺失日志，但未证明它们是当前停点，勿盲目扩展或伪造订阅。
+
+- 最新真机8b20a13仍白屏，自动日志确认提交；原生355证实对象身份修复已让原版进入onLaunch及TabBar的onSelect/onNeedsContent。新的原版异常为DOMParser之后documentElement返回空，导致undefined.childNodes；现有libxml2只返回不透明编号，原版直接读取ARM32节点字段，缺少可读结构ABI。新增通用树结构桥接及环境内句柄表、节点回调，103个树相关入口包装器已通过Windows离线类型检查（仅局部逻辑证据），待iOS27原生回归。原生355的Cookie测试在拒收策略下显式setCookie的预期错误，宿主实际允许显式插入，新增policy读回检查并修正断言；其后JSC检查尚未执行。资源包仍v6。

@@ -860,6 +860,12 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_http_cookies::run(env);'))
+        shutil.copy2(ROOT/'xml_tree_probe.rs',RUNTIME/'src/oldnewios_ci_xml_tree.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_xml_tree;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_http_cookies::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_xml_tree::run(env);'))
         shutil.copy2(ROOT/'javascript_core_probe.rs',RUNTIME/'src/oldnewios_ci_javascript.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_javascript;\n')
         path=RUNTIME/'src/frameworks/javascript_core.rs'
@@ -893,7 +899,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
     env.objc.borrow_mut::<ClassHostObject>(class).binary_protocols=ConstVoidPtr::from_bits(list);
 }\n''')
         path=RUNTIME/'src/environment.rs';source=path.read_text()
-        before='                        crate::oldnewios_ci_http_cookies::run(env);'
+        before='                        crate::oldnewios_ci_xml_tree::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_javascript::run(env);'))
     if (RUNTIME/'src/frameworks/foundation/ns_calendar/oldnewios_range.rs').exists():
@@ -1387,6 +1393,7 @@ def synthetic_selftest(suite):
             markers.append('[CI-RUNLOOP-SOURCE-TEST]')
         if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
             markers.append('[CI-HTTP-COOKIE-TEST]')
+            markers.append('[CI-XML-TREE-ABI-TEST]')
             markers.append('[CI-JAVASCRIPT-CORE-TEST]')
             markers.append('[CI-JAVASCRIPT-C-API-TEST]')
         markers.append('[CI-NETWORK-CLASS-TEST]')

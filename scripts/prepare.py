@@ -224,6 +224,8 @@ def prepare():
     patch_online_media(destination, replace_once)
     from patch_http_cookies import apply as patch_http_cookies
     patch_http_cookies(destination, replace_once)
+    from patch_xml_tree_abi import apply as patch_xml_tree_abi
+    patch_xml_tree_abi(destination, replace_once)
     from patch_http_headers import apply as patch_http_headers
     patch_http_headers(destination, replace_once)
     from patch_url_resolution import apply as patch_url_resolution
