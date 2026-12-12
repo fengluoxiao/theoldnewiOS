@@ -582,6 +582,6 @@
     "simulator_authorizations": ["media-library"],
     "launch_options": ["--preferred-languages=zh-Hans"],
     "network_access": true,
-    "resource_pack": "Music-iOS9.3.2-original-frameworks-v4.zip"
+    "resource_pack": "Music-iOS9.3.2-original-frameworks-v5.zip"
   }
 ]

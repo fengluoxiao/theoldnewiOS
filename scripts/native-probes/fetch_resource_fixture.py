@@ -8,10 +8,10 @@ records=json.loads((ROOT/'scripts/native-probes/public-manifest.json').read_text
 wanted={r['resource_pack'] for r in records if r['fixture'] in selected and r.get('resource_pack')}
 if os.environ.get('OLDNEWIOS_API_ONLY')=='1' or not wanted:
     print('No private resource fixture required for this selection.');raise SystemExit(0)
-assert wanted=={'Music-iOS9.3.2-original-frameworks-v4.zip'},'No unpinned resource imports'
+assert wanted=={'Music-iOS9.3.2-original-frameworks-v5.zip'},'No unpinned resource imports'
 key=os.environ.get('OLDNEWIOS_PRIVATE_FIXTURE_KEY')
 if not key:raise SystemExit('Missing read-only fixture credential; cannot claim an original-resource regression')
-commit='26e1d0b7918f73455b76b5c02142053205c55743'
+commit='19271bece7dae80c0d7e0dcaa360f63574cda2f9'
 digest='6050a4d8d9717dda64d5be1fdb91d017292c73909b6e037f1276b7dccf366759'
 parts=[(94371840, '9e353b35c179bffe40abca2e351dbd9baf238bce90e72607bb40ba352bce91b5'), (94371840, '2306191655ce75939e594c2ba2be315f3622f997e890282e9d6fff208d7458df'), (44996322, '0ee5b91ac9215a0844d6cc51c78e21c1e67a04f4aa2c034e315e291d0478b4c5')]
 destination=ROOT/'build/native-probes/resource-packs/Music-iOS9.3.2-original-frameworks-v4.zip'
@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory(prefix='oldnewios-private-resources-') as tempo
                 current.update(chunk);combined.update(chunk);count+=len(chunk);output.write(chunk)
             assert process.wait()==0 and count==size and current.hexdigest()==expected,'Private framework part mismatch'
             total+=count
+    overlay=destination.with_name('Music-iOS9.3.2-online-ui-overlay-v5.zip')
+    data=subprocess.check_output(['git','-C',str(checkout),'show',commit+':resources/original-ui/'+overlay.name],env=env)
+    assert len(data)==758815 and hashlib.sha256(data).hexdigest()=='e3cf1facac55e59ccf279673e0ceab5106f079b63f402b7cc18eac25f94dc83a'
+    overlay.write_bytes(data)
 assert combined.hexdigest()==digest and total==sum(size for size,_ in parts)
 with zipfile.ZipFile(destination) as archive:
     entries=archive.infolist();names=[entry.filename for entry in entries]
@@ -47,4 +51,8 @@ with zipfile.ZipFile(destination) as archive:
     assert all(name.split('/')[0]in {'Library','System','.DS_Store'} and '..'not in name.split('/') and not name.startswith('/')for name in names),'Unexpected resource root/path; production import would reject this fixture'
     assert sum(entry.file_size for entry in entries)<=1024**3,'Resource fixture exceeds production import bound'
     assert archive.getinfo('System/Library/dyld/dyld_shared_cache_armv7').file_size==526370818
+from merge_resource_fixture import merge
+merged=destination.with_name('Music-iOS9.3.2-original-frameworks-v5.zip')
+merge(destination,overlay,merged)
+assert hashlib.sha256(merged.read_bytes()).hexdigest()=='c76ac2fd0a00120319077bff786cac78fe56e8d1552a16e3b7491e89ac298fe8'
 print('Verified private original framework/cache resource fixture; payload is excluded from public artifacts. Original UI still requires application evidence.')
