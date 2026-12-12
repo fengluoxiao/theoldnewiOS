@@ -50,17 +50,20 @@ pub(super) fn cookies(env: &mut Environment, fields: Dictionary) -> Dictionary {
         Value::Dictionary(fields)
             .to_writer_binary(&mut bytes)
             .unwrap();
-        return env.on_parent_stack_in_coroutine(move |env, _| unsafe {
-            let state = &mut env.framework_state.foundation.native_http;
-            if state.session == 0 {
-                state.session = oldnewios_http_session_create() as usize;
-            }
-            if state.session == 0 {
+        if env.framework_state.foundation.native_http.session == 0 {
+            let session = env.on_parent_stack_in_coroutine(|_, _| unsafe {
+                oldnewios_http_session_create() as usize
+            });
+            env.framework_state.foundation.native_http.session = session;
+        }
+        let session = env.framework_state.foundation.native_http.session;
+        return env.on_parent_stack_in_coroutine(move |_, _| unsafe {
+            if session == 0 {
                 return Dictionary::new();
             }
             let mut length = 0;
             let result = oldnewios_http_cookies(
-                state.session as *mut c_void,
+                session as *mut c_void,
                 bytes.as_ptr(),
                 bytes.len().try_into().unwrap(),
                 &mut length,
