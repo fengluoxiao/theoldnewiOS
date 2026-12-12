@@ -35,6 +35,7 @@ fn parser_error(env: &mut Environment, context: u32, format: u32, message: u32) 
     ERRORS.fetch_add(1, Ordering::SeqCst);
 }
 pub(crate) fn run(env: &mut Environment) {
+    check_memory_variables(env);
     ERRORS.store(0, Ordering::SeqCst);
     let handler = env
         .dyld
@@ -98,6 +99,34 @@ pub(crate) fn run(env: &mut Environment) {
     let attr_text = word(env, attr, 12);
     assert_eq!(text(env, word(env, attr_text, 40)), "after");
     assert_eq!(word(env, root, 0), 0x12345678);
+    let content: u32 = proc(env, "_xmlNodeGetContent").call_from_host(env, (item,));
+    assert_eq!(text(env, content), "中文");
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (content,));
+    let value_copy: u32 = proc(env, "_xmlGetProp").call_from_host(env, (root, key));
+    assert_eq!(text(env, value_copy), "after");
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (value_copy,));
+    let out = env.mem.alloc_and_write(0u32);
+    let length = env.mem.alloc_and_write(0i32);
+    let _: () =
+        proc(env, "_xmlDocDumpMemory").call_from_host(env, (doc, out.to_bits(), length.to_bits()));
+    let buffer = env.mem.read(out);
+    let count = env.mem.read(length);
+    assert!(count > 0);
+    let roundtrip: u32 =
+        proc(env, "_xmlReadMemory").call_from_host(env, (buffer, count as u32, 0u32, 0u32, 0i32));
+    assert_ne!(roundtrip, 0);
+    let roundtrip_root: u32 = proc(env, "_xmlDocGetRootElement").call_from_host(env, (roundtrip,));
+    let roundtrip_text: u32 =
+        proc(env, "_xmlNodeGetContent").call_from_host(env, (roundtrip_root,));
+    assert_eq!(text(env, roundtrip_text), "中文");
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (roundtrip_text,));
+    let roundtrip_value: u32 = proc(env, "_xmlGetProp").call_from_host(env, (roundtrip_root, key));
+    assert_eq!(text(env, roundtrip_value), "after");
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (roundtrip_value,));
+    let _: () = proc(env, "_xmlFreeDoc").call_from_host(env, (roundtrip,));
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (buffer,));
+    env.mem.free(out);
+    env.mem.free(length);
     let name = cstr(env, "created");
     let child: u32 = proc(env, "_xmlNewNode").call_from_host(env, (0u32, name));
     assert_ne!(child, 0);
@@ -140,6 +169,69 @@ pub(crate) fn run(env: &mut Environment) {
         env.mem.free(crate::mem::MutVoidPtr::from_bits(p));
     }
     eprintln!("[CI-XML-TREE-ABI-TEST] native iOS27 parser, ARM32 document/node/attribute/namespace layouts, Unicode content, identity, private data, mutation, unlink/relink, copies and destruction callbacks passed");
+}
+
+fn memory_function(env: &mut Environment, name: &str) -> GuestFunction {
+    let (_, constant) = crate::dyld::search_host_dylibs(|d| d.constant_exports, name)
+        .expect("libxml allocator must be a data export");
+    let factory = match constant {
+        crate::dyld::HostConstant::Custom(factory) => *factory,
+        _ => panic!("allocator data export must hold a function"),
+    };
+    let pointer = factory(env);
+    let again = factory(env);
+    assert_eq!(pointer.to_bits(), again.to_bits());
+    let code: u32 = env.mem.read(pointer.cast());
+    GuestFunction::from_addr_with_thumb_bit(code)
+}
+fn check_memory_variables(env: &mut Environment) {
+    // Test the native C indirection too: these names are DATA in libxml2.
+    unsafe {
+        let pointer = touchHLE_libxml2_wrapper::xmlMalloc(16).cast::<u8>();
+        assert!(!pointer.is_null());
+        for i in 0..16 {
+            pointer.add(i).write(i as u8);
+        }
+        let pointer = touchHLE_libxml2_wrapper::xmlRealloc(pointer.cast(), 64).cast::<u8>();
+        assert!(!pointer.is_null());
+        for i in 0..16 {
+            assert_eq!(pointer.add(i).read(), i as u8);
+        }
+        touchHLE_libxml2_wrapper::xmlFree(pointer.cast());
+        let pointer = touchHLE_libxml2_wrapper::xmlMallocAtomic(8);
+        assert!(!pointer.is_null());
+        touchHLE_libxml2_wrapper::xmlFree(pointer);
+        let text = b"native XML allocator\0";
+        let copy = touchHLE_libxml2_wrapper::xmlMemStrdup(text.as_ptr().cast());
+        assert!(!copy.is_null());
+        assert_eq!(
+            std::ffi::CStr::from_ptr(copy).to_bytes(),
+            &text[..text.len() - 1]
+        );
+        touchHLE_libxml2_wrapper::xmlFree(copy.cast());
+    }
+    let pointer: u32 = memory_function(env, "_xmlMalloc").call_from_host(env, (16u32,));
+    assert_ne!(pointer, 0);
+    for i in 0..16 {
+        env.mem.write(MutPtr::<u8>::from_bits(pointer + i), i as u8);
+    }
+    let pointer: u32 = memory_function(env, "_xmlRealloc").call_from_host(env, (pointer, 128u32));
+    for i in 0..16 {
+        assert_eq!(
+            env.mem.read(ConstPtr::<u8>::from_bits(pointer + i)),
+            i as u8
+        );
+    }
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (pointer,));
+    let pointer: u32 = memory_function(env, "_xmlMallocAtomic").call_from_host(env, (8u32,));
+    assert_ne!(pointer, 0);
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (pointer,));
+    let source = cstr(env, "guest XML allocator");
+    let duplicate: u32 = memory_function(env, "_xmlMemStrdup").call_from_host(env, (source,));
+    assert_eq!(text(env, duplicate), "guest XML allocator");
+    let _: () = memory_function(env, "_xmlFree").call_from_host(env, (duplicate,));
+    env.mem.free(crate::mem::MutVoidPtr::from_bits(source));
+    eprintln!("[CI-XML-MEMORY-ABI-TEST] native iOS27 C allocator-pointer dispatch and shared ARM32 data exports, malloc/atomic/realloc/strdup/free ownership passed");
 }
 
 fn check_xpath(env: &mut Environment, doc: u32, root: u32, item: u32) {

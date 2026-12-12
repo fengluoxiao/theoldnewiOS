@@ -1396,6 +1396,7 @@ def synthetic_selftest(suite):
             markers.append('[CI-XML-TREE-ABI-TEST]')
             markers.append('[CI-XML-XPATH-ABI-TEST]')
             markers.append('[CI-XML-ERROR-ABI-TEST]')
+            markers.append('[CI-XML-MEMORY-ABI-TEST]')
             markers.append('[CI-JAVASCRIPT-CORE-TEST]')
             markers.append('[CI-JAVASCRIPT-C-API-TEST]')
         markers.append('[CI-NETWORK-CLASS-TEST]')

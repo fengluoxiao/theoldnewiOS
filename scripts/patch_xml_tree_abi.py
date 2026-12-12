@@ -26,7 +26,7 @@ def add_environment_arguments(source, names):
 def apply(root, replace_once):
     path=root/'src/frameworks/libxml2.rs'
     source=path.read_text(encoding='utf-8').replace('_env:', 'env:')
-    source=source.replace('use std::sync::Mutex;','mod tree_abi;')
+    source=source.replace('use std::sync::Mutex;','mod tree_abi;\nmod memory_abi;')
     start=source.index('struct HandleTable {')
     end=source.index('// Convenience casts.',start)
     source=source[:start]+'''pub struct State {
@@ -34,9 +34,10 @@ def apply(root, replace_once):
     by_id:HashMap<u32,*mut c_void>,
     by_ptr:HashMap<usize,u32>,
     tree:tree_abi::State,
+    memory:memory_abi::State,
 }
 impl Default for State {
-    fn default()->Self {xml::init_once();Self{next_id:HANDLE_BASE,by_id:HashMap::new(),by_ptr:HashMap::new(),tree:Default::default()}}
+    fn default()->Self {xml::init_once();Self{next_id:HANDLE_BASE,by_id:HashMap::new(),by_ptr:HashMap::new(),tree:Default::default(),memory:Default::default()}}
 }
 fn id_for(pointer:*mut c_void,env:&mut Environment)->u32 {
     if pointer.is_null(){return 0;}
@@ -127,5 +128,32 @@ fn is_handle(id:u32,env:&mut Environment)->bool{env.framework_state.libxml2.by_i
         source=source.replace('fn '+name+'(', 'fn raw_'+name+'(',1)
     source+='\n'+''.join(wrappers)
     source=source.replace('function_exports: &[FUNCTIONS],','function_exports: &[FUNCTIONS,tree_abi::FUNCTIONS],')
+    source=source.replace('constant_exports: &[CONSTANTS],','constant_exports: &[CONSTANTS,memory_abi::CONSTANTS],')
+    assert source.count('export_c_func!(xmlFree(_)),')==1
+    source=source.replace('export_c_func!(xmlFree(_)),','')
     path.write_text(source,encoding='utf-8')
     replace_once(root/'src/frameworks.rs','pub struct State {','pub struct State {\n    libxml2: libxml2::State,')
+    # xmlFree/xmlMalloc are exported DATA holding function pointers. Calling
+    # their data addresses as Rust extern functions jumps into non-executable
+    # storage. C understands both the global and thread-local macro variants.
+    binding=root/'src/frameworks/libxml2_wrapper/lib.rs'
+    replace_once(binding,'    pub fn xmlFree(ptr: *mut c_void);','')
+    replace_once(binding,'    pub fn xmlMalloc(size: usize) -> *mut c_void;', '''    pub fn hxml_native_malloc(size: usize) -> *mut c_void;
+    pub fn hxml_native_malloc_atomic(size: usize) -> *mut c_void;
+    pub fn hxml_native_realloc(ptr: *mut c_void,size: usize) -> *mut c_void;
+    pub fn hxml_native_strdup(text: *const c_char) -> *mut c_char;''')
+    with binding.open('a',encoding='utf-8')as stream:
+        stream.write('''
+pub unsafe fn xmlFree(pointer:*mut c_void){hxml_free(pointer)}
+pub unsafe fn xmlMalloc(size:usize)->*mut c_void{hxml_native_malloc(size)}
+pub unsafe fn xmlMallocAtomic(size:usize)->*mut c_void{hxml_native_malloc_atomic(size)}
+pub unsafe fn xmlRealloc(pointer:*mut c_void,size:usize)->*mut c_void{hxml_native_realloc(pointer,size)}
+pub unsafe fn xmlMemStrdup(text:*const c_char)->*mut c_char{hxml_native_strdup(text)}
+''')
+    with(root/'src/frameworks/libxml2_wrapper/shim.c').open('a',encoding='utf-8')as stream:
+        stream.write('''
+void *hxml_native_malloc(size_t size){return xmlMalloc(size);}
+void *hxml_native_malloc_atomic(size_t size){return xmlMallocAtomic(size);}
+void *hxml_native_realloc(void *pointer,size_t size){return xmlRealloc(pointer,size);}
+char *hxml_native_strdup(const char *text){return xmlMemStrdup(text);}
+''')
