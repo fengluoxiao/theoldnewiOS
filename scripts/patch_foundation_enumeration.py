@@ -13,7 +13,7 @@ def apply(root, replace_once):
     let invoke=GuestFunction::from_addr_with_thumb_bit(invoke);
     let stop:MutPtr<u8>=env.mem.alloc_and_write(0u8);
     let count:NSUInteger=msg![env;this count];
-    let mut result=NSNotFound;
+    let mut result=NSNotFound as NSUInteger;
     for step in 0..count {
         let index=if options & 2 != 0 {count-1-step}else{step};
         let object:id=msg![env;this objectAtIndex:index];

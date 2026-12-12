@@ -98,12 +98,12 @@ fn verify_enumeration(env: &mut Environment) {
     STOP_AFTER.store(1, SeqCst);
     ENUMERATED.lock().unwrap().clear();
     let index: u32 = msg![env;array indexOfObjectPassingTest:(block.cast::<std::ffi::c_void>())];
-    assert_eq!(index, crate::frameworks::foundation::NSNotFound);
+    assert_eq!(index, crate::frameworks::foundation::NSNotFound as u32);
     assert_eq!(ENUMERATED.lock().unwrap().len(), 1);
     let empty: id = msg_class![env;NSArray array];
     ENUMERATED.lock().unwrap().clear();
     let index: u32 = msg![env;empty indexOfObjectPassingTest:(block.cast::<std::ffi::c_void>())];
-    assert_eq!(index, crate::frameworks::foundation::NSNotFound);
+    assert_eq!(index, crate::frameworks::foundation::NSNotFound as u32);
     assert!(ENUMERATED.lock().unwrap().is_empty());
     env.mem.write(block + 3, attr.addr_with_thumb_bit());
     STOP_AFTER.store(u32::MAX, SeqCst);
