@@ -343,6 +343,8 @@ def prepare():
     # preserving both decisions in the shared guest-symbol lookup.
     from patch_native_integer_builtins import apply as patch_native_integer_builtins
     patch_native_integer_builtins(destination, replace_once)
+    from patch_dynamic_handle_exports import apply as patch_dynamic_handle_exports
+    patch_dynamic_handle_exports(destination, replace_once)
     # Reuse modern iOS ImageIO for bulk decoding. Only owned RGBA data crosses
     # back into the guest-facing Image abstraction; keep legacy format fallback.
     replace_once(destination / "src/image.rs",

@@ -82,6 +82,17 @@ fn walk(env: &mut Environment, view: id, depth: usize, remaining: &mut usize) {
     let hidden: bool = msg![env; view isHidden];
     let alpha: CGFloat = msg![env; view alpha];
     log!("[VIEW-TREE] depth={depth} view={view:?} class={name} controller={controller} frame={frame:?} bounds={bounds:?} hidden={hidden} alpha={alpha} interactive={interactive}");
+    let button = env.objc.get_known_class("UIButton", &mut env.mem);
+    if env
+        .objc
+        .class_is_subclass_of(ObjC::read_isa(view, &env.mem), button)
+    {
+        use crate::frameworks::uikit::ui_geometry::UIEdgeInsets;
+        let content: UIEdgeInsets = msg![env;view contentEdgeInsets];
+        let title: UIEdgeInsets = msg![env;view titleEdgeInsets];
+        let image: UIEdgeInsets = msg![env;view imageEdgeInsets];
+        log!("[BUTTON-GEOMETRY] view={view:?} content={content:?} title={title:?} image={image:?}");
+    }
     for child in subviews {
         walk(env, child, depth + 1, remaining);
     }

@@ -200,6 +200,43 @@ fn verify_scopes(env: &mut Environment, bytes: &[u8], caller_base: u32, lookup: 
     assert_eq!(pointer.to_bits(), bases[2].to_bits() + 0x110);
     let unknown: MutVoidPtr = lookup.call_from_host(env, (next, symbol.cast_const()));
     assert!(unknown.is_null());
+    let open = env
+        .dyld
+        .create_proc_address(&mut env.mem, &mut env.cpu, "_dlopen")
+        .unwrap();
+    let close = env
+        .dyld
+        .create_proc_address(&mut env.mem, &mut env.cpu, "_dlclose")
+        .unwrap();
+    let path = env.mem.alloc_and_write_cstr(b"FirstScopeDependency");
+    let handle: MutVoidPtr = open.call_from_host(env, (path.cast_const(), 1i32));
+    assert!(
+        !handle.is_null(),
+        "dlopen must recognize already loaded guest images"
+    );
+    let direct: MutVoidPtr = lookup.call_from_host(env, (handle, symbol.cast_const()));
+    assert_eq!(direct.to_bits(), bases[1].to_bits() + 0x101);
+    let value: u32 =
+        GuestFunction::from_addr_with_thumb_bit(direct.to_bits()).call_from_host(env, ());
+    assert_eq!(value, 37);
+    let inherited: MutVoidPtr = lookup.call_from_host(env, (handle, transitive.cast_const()));
+    assert_eq!(inherited.to_bits(), bases[2].to_bits() + 0x110);
+    assert_eq!(env.mem.read(inherited.cast::<u32>()), 0x1234abcdu32);
+    env.bins[caller + 1]
+        .dynamic_exports
+        .insert("_UnrelatedScopeValue".into(), bases[0].to_bits() + 0x110);
+    let unrelated = env.mem.alloc_and_write_cstr(b"UnrelatedScopeValue");
+    let missing: MutVoidPtr = lookup.call_from_host(env, (handle, unrelated.cast_const()));
+    assert!(
+        missing.is_null(),
+        "a specific image handle must not expose unrelated guest exports"
+    );
+    let result: i32 = close.call_from_host(env, (handle,));
+    assert_eq!(result, 0);
+    let stale: MutVoidPtr = lookup.call_from_host(env, (handle, symbol.cast_const()));
+    assert!(stale.is_null());
+    env.mem.free(path.cast());
+    env.mem.free(unrelated.cast());
     env.mem.free(malloc.cast());
     env.mem.free(symbol.cast());
     env.mem.free(transitive.cast());
