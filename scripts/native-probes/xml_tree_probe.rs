@@ -6,6 +6,7 @@ use crate::{
 };
 use std::sync::atomic::{AtomicU32, Ordering};
 static FREED: AtomicU32 = AtomicU32::new(0);
+static ERRORS: AtomicU32 = AtomicU32::new(0);
 fn proc(env: &mut Environment, name: &str) -> GuestFunction {
     env.dyld
         .create_proc_address(&mut env.mem, &mut env.cpu, name)
@@ -27,7 +28,32 @@ fn deregister(env: &mut Environment, node: u32) {
     assert_ne!(word(env, node, 4), 0);
     FREED.fetch_add(1, Ordering::SeqCst);
 }
+fn parser_error(env: &mut Environment, context: u32, format: u32, message: u32) {
+    assert_eq!(context, 0x1234);
+    assert_eq!(text(env, format), "%s");
+    assert!(!text(env, message).is_empty());
+    ERRORS.fetch_add(1, Ordering::SeqCst);
+}
 pub(crate) fn run(env: &mut Environment) {
+    ERRORS.store(0, Ordering::SeqCst);
+    let handler = env
+        .dyld
+        .create_guest_function(
+            &mut env.mem,
+            "ci_xml_error",
+            &(parser_error as fn(&mut Environment, _, _, _) -> _),
+        )
+        .to_ptr()
+        .to_bits();
+    let _: () = proc(env, "_xmlSetGenericErrorFunc").call_from_host(env, (0x1234u32, handler));
+    let bad = cstr(env, "<broken>");
+    let invalid: u32 =
+        proc(env, "_xmlReadMemory").call_from_host(env, (bad, 8u32, 0u32, 0u32, 0i32));
+    assert_eq!(invalid, 0);
+    assert!(ERRORS.load(Ordering::SeqCst) > 0);
+    let _: () = proc(env, "_xmlSetGenericErrorFunc").call_from_host(env, (0u32, 0u32));
+    env.mem.free(crate::mem::MutVoidPtr::from_bits(bad));
+    eprintln!("[CI-XML-ERROR-ABI-TEST] native iOS27 parse failure preserves null result and delivers the actual diagnostic through an ARM32 variadic callback passed");
     FREED.store(0, Ordering::SeqCst);
     let callback = env.dyld.create_guest_function(
         &mut env.mem,
@@ -86,11 +112,27 @@ pub(crate) fn run(env: &mut Environment) {
     let again: u32 = proc(env, "_xmlDocGetRootElement").call_from_host(env, (doc,));
     assert_eq!(again, root);
     assert_eq!(word(env, root, 0), 0x12345678);
+    check_xpath(env, doc, root, item);
     let copy: u32 = proc(env, "_xmlCopyNode").call_from_host(env, (root, 1i32));
     assert_ne!(copy, root);
     assert_eq!(word(env, copy, 0), 0);
     assert_eq!(word(env, copy, 4), 1);
     let _: () = proc(env, "_xmlFreeNode").call_from_host(env, (copy,));
+    // DOM adoption first detaches a node, clears its document, then assigns
+    // its destination. Every direct ARM32 doc/parent read must reflect this.
+    let version = cstr(env, "1.0");
+    let destination: u32 = proc(env, "_xmlNewDoc").call_from_host(env, (version,));
+    let _: () = proc(env, "_xmlUnlinkNode").call_from_host(env, (child,));
+    let _: () = proc(env, "_xmlSetTreeDoc").call_from_host(env, (child, 0u32));
+    assert_eq!(word(env, child, 32), 0);
+    let _: () = proc(env, "_xmlSetTreeDoc").call_from_host(env, (child, destination));
+    assert_eq!(word(env, child, 32), destination);
+    let _: u32 = proc(env, "_xmlDocSetRootElement").call_from_host(env, (destination, child));
+    assert_eq!(word(env, child, 20), destination);
+    let moved: u32 = proc(env, "_xmlDocGetRootElement").call_from_host(env, (destination,));
+    assert_eq!(moved, child);
+    let _: () = proc(env, "_xmlFreeDoc").call_from_host(env, (destination,));
+    env.mem.free(crate::mem::MutVoidPtr::from_bits(version));
     let _: () = proc(env, "_xmlFreeDoc").call_from_host(env, (doc,));
     assert!(FREED.load(Ordering::SeqCst) >= 8);
     let _: u32 = proc(env, "_xmlDeregisterNodeDefault").call_from_host(env, (old,));
@@ -98,4 +140,69 @@ pub(crate) fn run(env: &mut Environment) {
         env.mem.free(crate::mem::MutVoidPtr::from_bits(p));
     }
     eprintln!("[CI-XML-TREE-ABI-TEST] native iOS27 parser, ARM32 document/node/attribute/namespace layouts, Unicode content, identity, private data, mutation, unlink/relink, copies and destruction callbacks passed");
+}
+
+fn check_xpath(env: &mut Environment, doc: u32, root: u32, item: u32) {
+    let context: u32 = proc(env, "_xmlXPathNewContext").call_from_host(env, (doc,));
+    assert_eq!(word(env, context, 0), doc);
+    // This is the public field write used by original DOM implementations.
+    env.mem.write(MutPtr::<u32>::from_bits(context + 4), root);
+    let prefix = cstr(env, "x");
+    let uri = cstr(env, "urn:bridge");
+    let rc: i32 = proc(env, "_xmlXPathRegisterNs").call_from_host(env, (context, prefix, uri));
+    assert_eq!(rc, 0);
+    for (expression, kind) in [
+        ("./x:item", 1u32),
+        ("count(./*)", 3u32),
+        ("string(./x:item)", 4u32),
+        ("boolean(./x:item)", 2u32),
+    ] {
+        let expression = cstr(env, expression);
+        let result: u32 =
+            proc(env, "_xmlXPathEvalExpression").call_from_host(env, (expression, context));
+        assert_ne!(result, 0);
+        assert_eq!(word(env, result, 0), kind);
+        match kind {
+            1 => {
+                let set = word(env, result, 4);
+                assert_eq!(word(env, set, 0), 1);
+                let values = word(env, set, 8);
+                assert_eq!(word(env, values, 0), item);
+            }
+            2 => assert_eq!(word(env, result, 8), 1),
+            3 => {
+                let bytes = env.mem.bytes_at(ConstPtr::from_bits(result + 12), 8);
+                assert_eq!(f64::from_le_bytes(bytes.try_into().unwrap()), 3.0);
+            }
+            4 => assert_eq!(text(env, word(env, result, 20)), "中文"),
+            _ => unreachable!(),
+        }
+        let _: () = proc(env, "_xmlXPathFreeObject").call_from_host(env, (result,));
+        env.mem.free(crate::mem::MutVoidPtr::from_bits(expression));
+    }
+    let expression = cstr(env, "./next");
+    let compiled: u32 = proc(env, "_xmlXPathCompile").call_from_host(env, (expression,));
+    let result: u32 = proc(env, "_xmlXPathCompiledEval").call_from_host(env, (compiled, context));
+    let set = word(env, result, 4);
+    assert_eq!(word(env, set, 0), 1);
+    let _: () = proc(env, "_xmlXPathFreeObject").call_from_host(env, (result,));
+    let _: () = proc(env, "_xmlXPathFreeCompExpr").call_from_host(env, (compiled,));
+    let namespaces = cstr(env, "namespace::*");
+    let result: u32 = proc(env, "_xmlXPathEval").call_from_host(env, (namespaces, context));
+    let set = word(env, result, 4);
+    let count = word(env, set, 0);
+    assert!(count >= 2);
+    let values = word(env, set, 8);
+    for i in 0..count {
+        let ns = word(env, values, i * 4);
+        assert_eq!(word(env, ns, 4), 18);
+        assert!(!text(env, word(env, ns, 8)).is_empty());
+    }
+    let _: () = proc(env, "_xmlXPathFreeObject").call_from_host(env, (result,));
+    env.mem.free(crate::mem::MutVoidPtr::from_bits(namespaces));
+    let _: () = proc(env, "_xmlXPathFreeContext").call_from_host(env, (context,));
+    for p in [expression, prefix, uri] {
+        env.mem.free(crate::mem::MutVoidPtr::from_bits(p));
+    }
+    eprintln!("[CI-XML-XPATH-ABI-TEST] native iOS27 directly written context node, relative and compiled XPath, namespaced selection, node-set identity, ARM32 number/boolean/string layouts and destruction passed");
 }

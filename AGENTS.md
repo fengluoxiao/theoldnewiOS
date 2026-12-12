@@ -45,3 +45,5 @@
 - 最新：cc47040 真机仍白屏，但当前日志的 Cookie 创建异常已消失；不要误读 previous.log 的旧异常。原生354的 JSC 回归在 currentThis.toObject 返回 nil 处失败；原版 Music 读取 App 后同样没有进入 onLaunch。根因线索已落实为 objectWire 将 guest ID 以 NSNumber<double> 编码，Rust 仅接受整数 token 导致ID=0。修复使用整数装箱，须重跑原生回归。Cookie测试先前被JSC断言挡住，尚未执行；已调整顺序。SSVCookieStorage/订阅状态仍有缺失日志，但未证明它们是当前停点，勿盲目扩展或伪造订阅。
 
 - 最新真机8b20a13仍白屏，自动日志确认提交；原生355证实对象身份修复已让原版进入onLaunch及TabBar的onSelect/onNeedsContent。新的原版异常为DOMParser之后documentElement返回空，导致undefined.childNodes；现有libxml2只返回不透明编号，原版直接读取ARM32节点字段，缺少可读结构ABI。新增通用树结构桥接及环境内句柄表、节点回调，103个树相关入口包装器已通过Windows离线类型检查（仅局部逻辑证据），待iOS27原生回归。原生355的Cookie测试在拒收策略下显式setCookie的预期错误，宿主实际允许显式插入，新增policy读回检查并修正断言；其后JSC检查尚未执行。资源包仍v6。
+
+- 原生356/8e1c3be：全部GLKit及filesystem接口检查通过，包括Cookie、XML树ARM32结构/私有字段/变更/销毁回调、JavaScriptCore ObjC/C API/嵌套调用/共享VM。原版Music已能解析模板、读取documentElement和childNodes，但广播截图仍为空，新异常undefined.ownerDocument。静态/动态证据显示DOM查找直接读取XPath结果/节点集结构，原桥接仍为opaque handles；同时adoptNode调用缺失的xmlSetTreeDoc。下一批补XPath上下文doc/node同步、结果四种值/节点集/命名空间生命周期、xmlSetTreeDoc/xmlSetListDoc及真实解析错误回调；离线类型检查仅局部证据，待iOS27原生验证。最新已交付IPA为8e1c3be，不能称Music页面已恢复。

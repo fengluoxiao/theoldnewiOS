@@ -14,6 +14,21 @@ pub(super) struct State {
     deregister: HashMap<usize, u32>,
     default_register: u32,
     default_deregister: u32,
+    errors: HashMap<usize, (u32, u32)>,
+    default_error: (u32, u32),
+    xpath_contexts: HashMap<usize, u32>,
+    xpath_objects: HashMap<usize, XPathObject>,
+}
+struct XPathObject {
+    guest: u32,
+    allocations: Vec<u32>,
+    nodeset: usize,
+    namespaces: Vec<usize>,
+}
+#[repr(C)]
+struct XPathContextPrefix {
+    doc: *mut xml::xmlDoc,
+    node: *mut xml::xmlNode,
 }
 struct Object {
     guest: u32,
@@ -23,6 +38,16 @@ struct Object {
 }
 impl Drop for State {
     fn drop(&mut self) {
+        for &object in self.xpath_objects.keys() {
+            unsafe {
+                xml::xmlXPathFreeObject(object as *mut xml::xmlXPathObject);
+            }
+        }
+        for &context in self.xpath_contexts.keys() {
+            unsafe {
+                xml::xmlXPathFreeContext(context as *mut xml::xmlXPathContext);
+            }
+        }
         // Detached nodes belong to their creating environment as well.
         for &node in &self.roots {
             if !self.owned_docs.contains(&node)
@@ -112,7 +137,10 @@ fn snapshot(env: &mut Environment, roots: Vec<(usize, bool)>) -> HashSet<usize> 
         if namespace {
             let ns = pointer as *const xml::xmlNs;
             let next = unsafe { xml::hxml_ns_next(ns) } as usize;
-            let next_guest = reserve(env, next, true);
+            // XPath namespace copies store their owning element in `next`.
+            let next_namespace =
+                next == 0 || unsafe { xml::hxml_node_type(next as *const xml::xmlNode) } == 18;
+            let next_guest = reserve(env, next, next_namespace);
             write(env, guest, 0, next_guest);
             write(env, guest, 4, 18);
             for (offset, text) in [
@@ -122,7 +150,7 @@ fn snapshot(env: &mut Environment, roots: Vec<(usize, bool)>) -> HashSet<usize> 
                 let value = string_field(env, pointer, offset, text);
                 write(env, guest, offset, value);
             }
-            pending.push((next, true));
+            pending.push((next, next_namespace));
             continue;
         }
         let node = pointer as *const xml::xmlNode;
@@ -186,6 +214,12 @@ fn snapshot(env: &mut Environment, roots: Vec<(usize, bool)>) -> HashSet<usize> 
     seen
 }
 pub(super) fn expose(env: &mut Environment, handle: u32, kind: &str) -> u32 {
+    if kind == "xpathObject" {
+        return expose_xpath_object(env, handle);
+    }
+    if kind == "xpathContext" {
+        return expose_xpath_context(env, handle);
+    }
     let pointer = ptr_for(handle, env) as usize;
     if pointer == 0 {
         return 0;
@@ -198,7 +232,9 @@ pub(super) fn expose(env: &mut Environment, handle: u32, kind: &str) -> u32 {
     if namespace {
         state(env).namespace_roots.insert(pointer);
         let next = unsafe { xml::hxml_ns_next(pointer as *const xml::xmlNs) } as usize;
-        let next_guest = reserve(env, next, true);
+        let next_namespace =
+            next == 0 || unsafe { xml::hxml_node_type(next as *const xml::xmlNode) } == 18;
+        let next_guest = reserve(env, next, next_namespace);
         write(env, guest, 0, next_guest);
         write(env, guest, 4, 18);
         for (offset, text) in [
@@ -264,6 +300,11 @@ pub(super) fn prepare_free(env: &mut Environment, handle: u32, name: &str) -> Ve
     if pointer == 0 {
         return Vec::new();
     }
+    if state(env).xpath_objects.contains_key(&pointer)
+        || state(env).xpath_contexts.contains_key(&pointer)
+    {
+        return vec![pointer];
+    }
     let Some(object) = state(env).objects.get(&pointer) else {
         return Vec::new();
     };
@@ -300,6 +341,29 @@ pub(super) fn prepare_free(env: &mut Environment, handle: u32, name: &str) -> Ve
 }
 pub(super) fn finish_free(env: &mut Environment, objects: Vec<usize>) {
     for native in objects {
+        if let Some(object) = state(env).xpath_objects.remove(&native) {
+            let table = &mut env.framework_state.libxml2;
+            table.by_ptr.remove(&native);
+            table.by_id.remove(&object.guest);
+            if object.nodeset != 0 {
+                if let Some(id) = table.by_ptr.remove(&object.nodeset) {
+                    table.by_id.remove(&id);
+                }
+            }
+            for pointer in object.allocations {
+                env.mem.free(MutVoidPtr::from_bits(pointer));
+            }
+            env.mem.free(MutVoidPtr::from_bits(object.guest));
+            finish_free(env, object.namespaces);
+            continue;
+        }
+        if let Some(guest) = state(env).xpath_contexts.remove(&native) {
+            let table = &mut env.framework_state.libxml2;
+            table.by_ptr.remove(&native);
+            table.by_id.remove(&guest);
+            env.mem.free(MutVoidPtr::from_bits(guest));
+            continue;
+        }
         let table = &mut env.framework_state.libxml2;
         table.tree.roots.remove(&native);
         table.tree.owned_docs.remove(&native);
@@ -404,4 +468,205 @@ pub(super) const FUNCTIONS: FunctionExports = &[
     export_c_func!(xmlDeregisterNodeDefault(_)),
     export_c_func!(xmlThrDefRegisterNodeDefault(_)),
     export_c_func!(xmlThrDefDeregisterNodeDefault(_)),
+    export_c_func!(xmlSetTreeDoc(_, _)),
+    export_c_func!(xmlSetListDoc(_, _)),
+    export_c_func!(xmlSetGenericErrorFunc(_, _)),
+    export_c_func!(xmlThrDefSetGenericErrorFunc(_, _)),
 ];
+
+#[allow(non_snake_case)]
+fn xmlSetGenericErrorFunc(env: &mut Environment, context: u32, handler: u32) {
+    let thread = env.current_thread;
+    state(env).errors.insert(thread, (context, handler));
+}
+#[allow(non_snake_case)]
+fn xmlThrDefSetGenericErrorFunc(env: &mut Environment, context: u32, handler: u32) {
+    state(env).default_error = (context, handler);
+}
+pub(super) fn report_parser_error(env: &mut Environment) {
+    let error = unsafe { xml::xmlGetLastError() };
+    if error.is_null() {
+        return;
+    }
+    let message = unsafe { xml::hxml_error_message(error) };
+    if message.is_null() {
+        return;
+    }
+    let message = copy_xml_chars(env, message.cast());
+    let format = write_to_guest(env, b"%s");
+    let thread = env.current_thread;
+    let s = state(env);
+    let (context, handler) = s.errors.get(&thread).copied().unwrap_or(s.default_error);
+    if handler != 0 {
+        use crate::abi::{CallFromHost, GuestFunction};
+        let _: () = GuestFunction::from_addr_with_thumb_bit(handler)
+            .call_from_host(env, (context, format, message));
+    }
+    env.mem.free(MutVoidPtr::from_bits(message));
+    env.mem.free(MutVoidPtr::from_bits(format));
+}
+
+fn replace_id(env: &mut Environment, native: usize, guest: u32) {
+    let table = &mut env.framework_state.libxml2;
+    if let Some(old) = table.by_ptr.insert(native, guest) {
+        table.by_id.remove(&old);
+    }
+    table.by_id.insert(guest, native as *mut c_void);
+}
+fn expose_native_node(env: &mut Environment, node: *mut xml::xmlNode) -> u32 {
+    let namespace = !node.is_null() && unsafe { xml::hxml_node_type(node) } == 18;
+    let id = id_for(node.cast(), env);
+    expose(env, id, if namespace { "ns" } else { "node" })
+}
+fn expose_xpath_context(env: &mut Environment, handle: u32) -> u32 {
+    let native = ptr_for(handle, env) as usize;
+    if native == 0 {
+        return 0;
+    }
+    if let Some(&guest) = state(env).xpath_contexts.get(&native) {
+        return guest;
+    }
+    let guest = env.mem.calloc(512).to_bits();
+    replace_id(env, native, guest);
+    state(env).xpath_contexts.insert(native, guest);
+    refresh_xpath_contexts(env);
+    guest
+}
+pub(super) fn sync_xpath_context(env: &mut Environment, handle: u32) {
+    let native = ptr_for(handle, env) as usize;
+    let Some(&guest) = state(env).xpath_contexts.get(&native) else {
+        return;
+    };
+    let doc = read(env, guest, 0);
+    let node = read(env, guest, 4);
+    let doc = ptr_for(doc, env).cast();
+    let node = ptr_for(node, env).cast();
+    unsafe {
+        let prefix = &mut *(native as *mut XPathContextPrefix);
+        prefix.doc = doc;
+        prefix.node = node;
+    }
+}
+pub(super) fn refresh_xpath_contexts(env: &mut Environment) {
+    let contexts: Vec<_> = state(env)
+        .xpath_contexts
+        .iter()
+        .map(|(&p, &g)| (p, g))
+        .collect();
+    for (native, guest) in contexts {
+        let (native_doc, native_node) = unsafe {
+            let prefix = &*(native as *const XPathContextPrefix);
+            (prefix.doc, prefix.node)
+        };
+        let doc = expose_native_node(env, native_doc.cast());
+        let node = expose_native_node(env, native_node);
+        write(env, guest, 0, doc);
+        write(env, guest, 4, node);
+    }
+}
+fn expose_xpath_object(env: &mut Environment, handle: u32) -> u32 {
+    let native = ptr_for(handle, env) as usize;
+    if native == 0 {
+        return 0;
+    }
+    if let Some(object) = state(env).xpath_objects.get(&native) {
+        return object.guest;
+    }
+    let object = native as *const xml::xmlXPathObject;
+    // Darwin ARM32 aligns the double field to four bytes: 12, then string at20.
+    let guest = env.mem.calloc(44).to_bits();
+    replace_id(env, native, guest);
+    write(
+        env,
+        guest,
+        0,
+        unsafe { xml::hxml_xpath_object_type(object) } as u32,
+    );
+    write(
+        env,
+        guest,
+        8,
+        unsafe { xml::hxml_xpath_object_boolval(object) } as u32,
+    );
+    let number = unsafe { xml::hxml_xpath_object_floatval(object) };
+    env.mem
+        .bytes_at_mut(MutPtr::from_bits(guest + 12), 8)
+        .copy_from_slice(&number.to_le_bytes());
+    let mut allocations = Vec::new();
+    let mut namespaces = Vec::new();
+    let string = unsafe { xml::hxml_xpath_object_stringval(object) };
+    if !string.is_null() {
+        let string = copy_xml_chars(env, string);
+        write(env, guest, 20, string);
+        allocations.push(string);
+    }
+    let nodeset = unsafe { xml::hxml_xpath_object_nodeset(object) };
+    if !nodeset.is_null() {
+        let count = unsafe { xml::hxml_nodeset_length(nodeset) }.max(0) as u32;
+        let set = env.mem.calloc(12).to_bits();
+        let array = env
+            .mem
+            .calloc(
+                count
+                    .max(1)
+                    .checked_mul(4)
+                    .expect("XPath node set too large"),
+            )
+            .to_bits();
+        replace_id(env, nodeset as usize, set);
+        write(env, set, 0, count);
+        write(env, set, 4, count);
+        write(env, set, 8, array);
+        write(env, guest, 4, set);
+        for i in 0..count {
+            let node = unsafe { xml::hxml_nodeset_item(nodeset, i as i32) };
+            if !node.is_null() && unsafe { xml::hxml_node_type(node) } == 18 {
+                let owner = unsafe { xml::hxml_ns_next(node.cast()) };
+                if !owner.is_null() && unsafe { xml::hxml_node_type(owner.cast()) } != 18 {
+                    namespaces.push(node as usize);
+                }
+            }
+            let value = expose_native_node(env, node);
+            write(env, array, i * 4, value);
+        }
+        allocations.extend([set, array]);
+    }
+    state(env).xpath_objects.insert(
+        native,
+        XPathObject {
+            guest,
+            allocations,
+            nodeset: nodeset as usize,
+            namespaces,
+        },
+    );
+    guest
+}
+extern "C" {
+    #[link_name = "xmlSetTreeDoc"]
+    fn native_set_tree_doc(node: *mut xml::xmlNode, doc: *mut xml::xmlDoc);
+    #[link_name = "xmlSetListDoc"]
+    fn native_set_list_doc(node: *mut xml::xmlNode, doc: *mut xml::xmlDoc);
+}
+#[allow(non_snake_case)]
+fn xmlSetTreeDoc(env: &mut Environment, node: u32, doc: u32) {
+    let node = ptr_for(node, env).cast::<xml::xmlNode>();
+    let doc = ptr_for(doc, env).cast::<xml::xmlDoc>();
+    if !node.is_null() {
+        unsafe {
+            native_set_tree_doc(node, doc);
+        }
+        refresh(env);
+    }
+}
+#[allow(non_snake_case)]
+fn xmlSetListDoc(env: &mut Environment, node: u32, doc: u32) {
+    let node = ptr_for(node, env).cast::<xml::xmlNode>();
+    let doc = ptr_for(doc, env).cast::<xml::xmlDoc>();
+    if !node.is_null() {
+        unsafe {
+            native_set_list_doc(node, doc);
+        }
+        refresh(env);
+    }
+}

@@ -71,15 +71,16 @@ fn is_handle(id:u32,env:&mut Environment)->bool{env.framework_state.libxml2.by_i
     assert 'with_state(' not in source
     # Discover native tree-returning contracts from the actual FFI types.
     bindings=(root/'src/frameworks/libxml2_wrapper/lib.rs').read_text(encoding='utf-8')
-    kinds={name:('ns' if ty=='xmlNs' else 'node') for name,ty in re.findall(
-        r'pub fn (\w+)\([^;]*?\)\s*->\s*\*mut\s+(xmlDoc|xmlNode|xmlAttr|xmlNs)\b',bindings,re.S)}
+    types={'xmlNs':'ns','xmlXPathObject':'xpathObject','xmlXPathContext':'xpathContext'}
+    kinds={name:types.get(ty,'node') for name,ty in re.findall(
+        r'pub fn (\w+)\([^;]*?\)\s*->\s*\*mut\s+(xmlDoc|xmlNode|xmlAttr|xmlNs|xmlXPathObject|xmlXPathContext)\b',bindings,re.S)}
     kinds.update({name:'node' for name in ['xmlChildrenNode','xmlNodeGetDoc','xmlNodeGetParent','xmlNodeGetNext','xmlNodeGetPrev','xmlNodeGetProperties']})
     exported=set(re.findall(r'export_c_func!\((\w+)',source))
     wrappers=[]
     # Read-only calls need no full refresh: a tree mutation refreshes all live
     # relations; each newly returned node is exposed before the guest reads it.
     readonly=('Get','Has','Is','Count','Content','Path','Line','Dump','Save')
-    frees={'xmlFreeDoc':'doc','xmlFreeNode':'cur','xmlFreeNodeList':'cur','xmlFreeProp':'cur','xmlFreePropList':'cur','xmlFreeNs':'cur','xmlFreeNsList':'cur'}
+    frees={'xmlFreeDoc':'doc','xmlFreeNode':'cur','xmlFreeNodeList':'cur','xmlFreeProp':'cur','xmlFreePropList':'cur','xmlFreeNs':'cur','xmlFreeNsList':'cur','xmlXPathFreeContext':'ctx','xmlXPathFreeObject':'obj'}
     original=source
     for match in list(re.finditer(r'fn (\w+)\((.*?)\)(\s*->\s*[^\{]+)?\s*\{',original,re.S)):
         name,params,returns=match.group(1,2,3)
@@ -91,7 +92,7 @@ fn is_handle(id:u32,env:&mut Environment)->bool{env.framework_state.libxml2.by_i
             elif original[end]=='}':depth-=1
             end+=1
         body=original[match.end():end-1]
-        if name not in kinds and name not in frees and not re.search(r'\bh2(doc|node|attr|ns)\(',body):continue
+        if name not in kinds and name not in frees and not re.search(r'\bh2(doc|node|attr|ns|xpath_ctxt)\(',body):continue
         args=[p.split(':',1)[0].strip() for p in params.split(',')]
         assert args[0]=='env',(name,args)
         args=args[1:]
@@ -106,13 +107,22 @@ fn is_handle(id:u32,env:&mut Environment)->bool{env.framework_state.libxml2.by_i
             before='tree_abi::detach_root(env,cur);'
         elif name in ['xmlAddChild','xmlAddPrevSibling','xmlAddNextSibling','xmlAddSibling']:
             before='tree_abi::forget_root(env,'+('elem' if 'elem' in args else 'cur')+');'
+        if name not in frees:
+            for argument in set(re.findall(r'h2xpath_ctxt\((\w+), env\)',body)):
+                before+=f'tree_abi::sync_xpath_context(env,{argument});'
         call=f'raw_{name}(env'+(' ,'+','.join(args) if args else '')+')'
         statement=f'let result={call};'
+        parser=name.startswith(('xmlRead','xmlParse','xmlCtxtRead','htmlRead','htmlParse')) and kinds.get(name)=='node'
+        if parser:
+            before+='unsafe{xml::xmlResetLastError();}'
+            statement+='if result==0{tree_abi::report_parser_error(env);}'
         if name in kinds:
             statement+=f'let result=tree_abi::expose(env,result,"{kinds[name]}");'
         # Add/remove/rename/content/property operations can change native links.
         mutation=not any(word in name for word in readonly) or name.startswith(('xmlNodeSet','xmlNodeAdd','xmlSet','xmlUnset','xmlRemove','xmlReplace'))
         if mutation and name not in frees:after+='tree_abi::refresh(env);'
+        if name not in frees and ('xpathContext'==kinds.get(name) or 'h2xpath_ctxt('in body):
+            after+='tree_abi::refresh_xpath_contexts(env);'
         wrappers.append(f'#[allow(non_snake_case)]\nfn {name}({params}){returns or ""}{{{before}{statement}{after}result}}\n')
         source=source.replace('fn '+name+'(', 'fn raw_'+name+'(',1)
     source+='\n'+''.join(wrappers)

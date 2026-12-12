@@ -1394,6 +1394,8 @@ def synthetic_selftest(suite):
         if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
             markers.append('[CI-HTTP-COOKIE-TEST]')
             markers.append('[CI-XML-TREE-ABI-TEST]')
+            markers.append('[CI-XML-XPATH-ABI-TEST]')
+            markers.append('[CI-XML-ERROR-ABI-TEST]')
             markers.append('[CI-JAVASCRIPT-CORE-TEST]')
             markers.append('[CI-JAVASCRIPT-C-API-TEST]')
         markers.append('[CI-NETWORK-CLASS-TEST]')
