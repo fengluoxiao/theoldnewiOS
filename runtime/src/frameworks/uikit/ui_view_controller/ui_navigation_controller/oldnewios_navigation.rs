@@ -34,7 +34,7 @@ pub(super) fn layout(env: &mut Environment, this: id) {
     }
     let bounds: CGRect = msg![env;view bounds];
     let bar: id = msg![env;this navigationBar];
-    let fit: CGSize = msg![env;bar sizeThatFits:bounds.size];
+    let fit: CGSize = msg![env;bar sizeThatFits:(bounds.size)];
     let height = if fit.height.is_finite() && fit.height > 0.0 {
         fit.height
     } else {

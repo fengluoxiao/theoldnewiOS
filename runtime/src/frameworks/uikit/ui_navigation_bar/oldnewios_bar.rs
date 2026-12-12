@@ -112,7 +112,7 @@ pub(super) fn layout(env: &mut Environment, this: id) {
             for button in side(env, item, is_right) {
                 let view = item_view(env, button);
                 let explicit: f32 = msg![env;button width];
-                let fit: CGSize = msg![env;view sizeThatFits:bounds.size];
+                let fit: CGSize = msg![env;view sizeThatFits:(bounds.size)];
                 let width = if explicit > 0.0 {
                     explicit
                 } else if fit.width.is_finite() {
