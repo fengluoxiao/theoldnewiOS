@@ -41,3 +41,5 @@
 - 2026-12-12 最新 Music 真机结果：25516f2 在蜂窝联网后仍整屏白屏，用户再次确认，不能标为修复。该批通用 CFRunLoopSource 回调/生命周期和蜂窝网络分类已通过 iOS27 原生 API 检查；真实原版线程现已到 _startWithScript:scriptUrl:，但 JSContext alloc、JSValue、JSManagedValue 未实现，evaluateScript:withSourceURL: 接收 nil。下一步需要通用 JavaScriptCore/JSExport 对象、ABI 和回调桥接；不能以 JS 空实现或本地页面截图当作在线 UI 成功。原生截图仅显示本地空库和播放列表，未复现整屏蜂窝白屏，也无有效广播页截图。
 
 - 2026-12-12 后续 Music 真机结果：4f1d43a 仍白屏，自动日志确认安装提交。原版约 1.1 MB 的 index.js 已在宿主 JavaScriptCore 执行并输出 Music init:1603.4.2；真机及原生350均因 NSHTTPCookie alloc 未实现而报 failed to create cookie，随后 MusicApplicationController 初始化失败。新增通用 Cookie/宿主共享网络存储、JS Class 对象转换及 VM 清理修复待原生验证。API350测试的 roundtrip:value: 用例名称错误已修成 roundtripValue，后续检查尚不能算通过。资源包仍用v6，不要以HTTP200、本地空库截图或进程存活认定原版在线UI恢复。
+
+- 最新：cc47040 真机仍白屏，但当前日志的 Cookie 创建异常已消失；不要误读 previous.log 的旧异常。原生354的 JSC 回归在 currentThis.toObject 返回 nil 处失败；原版 Music 读取 App 后同样没有进入 onLaunch。根因线索已落实为 objectWire 将 guest ID 以 NSNumber<double> 编码，Rust 仅接受整数 token 导致ID=0。修复使用整数装箱，须重跑原生回归。Cookie测试先前被JSC断言挡住，尚未执行；已调整顺序。SSVCookieStorage/订阅状态仍有缺失日志，但未证明它们是当前停点，勿盲目扩展或伪造订阅。

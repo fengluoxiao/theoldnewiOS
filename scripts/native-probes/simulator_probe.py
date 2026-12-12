@@ -893,7 +893,7 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
     env.objc.borrow_mut::<ClassHostObject>(class).binary_protocols=ConstVoidPtr::from_bits(list);
 }\n''')
         path=RUNTIME/'src/environment.rs';source=path.read_text()
-        before='                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'
+        before='                        crate::oldnewios_ci_http_cookies::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_javascript::run(env);'))
     if (RUNTIME/'src/frameworks/foundation/ns_calendar/oldnewios_range.rs').exists():

@@ -115,7 +115,9 @@ static NSDictionary *objectWire(ONJSWorker *worker,JSContext *ctx,JSValue *value
     if(value.isNumber)return @{@"kind":@"number",@"value":@(value.toDouble)};
     JSValue *factory=worker.factories[[worker.contexts objectForKey:ctx]];
     JSValue *guest=[factory invokeMethod:@"identity" withArguments:@[value]];
-    if(!guest.isUndefined)return @{@"kind":@"guest",@"id":guest.toNumber};
+    // JavaScript represents all numbers as doubles. The wire identity is an
+    // ARM32 object reference, so box an integer rather than NSNumber<double>.
+    if(!guest.isUndefined)return @{@"kind":@"guest",@"id":@(guest.toUInt32)};
     // Object cycles and executable values retain JavaScript identity instead
     // of turning into fabricated dictionaries or recursively serializing.
     NSNumber *identity=@((uintptr_t)value.JSValueRef);
