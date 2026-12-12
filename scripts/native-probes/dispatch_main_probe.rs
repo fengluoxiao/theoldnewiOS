@@ -99,6 +99,55 @@ fn worker(env: &mut Environment, _data: MutVoidPtr) -> MutVoidPtr {
     WORKER_DONE.store(1, SeqCst);
     MutVoidPtr::null()
 }
+fn linked_main_queue(env: &mut Environment) -> u32 {
+    use crate::mach_o::{DyldIndirectSymbolInfo, MachO, Section, SectionType};
+    let page = env.mem.alloc(4096);
+    let address = page.to_bits();
+    for i in 0..6 {
+        env.mem.write((page + i * 4).cast::<u32>(), 0u32);
+    }
+    let names = ["__dispatch_main_q", "__dispatch_queue_main"];
+    let image = MachO {
+        name: "DispatchMainDataImportABI".into(),
+        dynamic_libraries: vec![],
+        sections: vec![Section {
+            name: "__nl_symbol_ptr".into(),
+            addr: address + 16,
+            size: 8,
+            type_: SectionType::NonLazySymbolPointers,
+            dyld_indirect_symbol_info: Some(DyldIndirectSymbolInfo {
+                entry_size: 4,
+                indirect_undef_symbols: names.iter().map(|s| Some((*s).to_owned())).collect(),
+            }),
+        }],
+        exported_symbols: Default::default(),
+        dynamic_exports: Default::default(),
+        external_relocations: names
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (address + i as u32 * 4, (*s).to_owned()))
+            .collect(),
+        entry_point_pc: None,
+        entry_point_is_lc_main: false,
+        last_segment_end: address + 4096,
+        text_base: address,
+    };
+    let index = env.bins.len();
+    env.bins.push(image);
+    crate::dyld::ci_prepare_integer_import(env, index);
+    crate::dyld::Dyld::do_late_linking(env);
+    let main = call(env, "_dispatch_get_main_queue", &[]);
+    for offset in [0u32, 4, 16, 20] {
+        let linked: u32 = env.mem.read((page + offset).cast());
+        assert_eq!(
+            linked, main,
+            "main queue data imports must retain scheduling identity on both linker paths"
+        );
+    }
+    env.bins.pop();
+    env.mem.free(page);
+    main
+}
 pub(crate) fn run(env: &mut Environment) {
     let regs = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
@@ -139,7 +188,7 @@ pub(crate) fn run(env: &mut Environment) {
         env.mem.write(descriptor + i as u32, value);
     }
     DESCRIPTOR.store(descriptor.to_bits(), SeqCst);
-    let main = call(env, "_dispatch_get_main_queue", &[]);
+    let main = linked_main_queue(env);
     let public: id = msg_class![env; NSOperationQueue mainQueue];
     let before: u32 = msg![env; public operationCount];
     let literal = block(env);

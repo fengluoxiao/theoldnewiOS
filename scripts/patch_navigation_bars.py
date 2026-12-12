@@ -71,6 +71,9 @@ def apply(root, replace_once):
     source+='\nmod oldnewios_bar;\n'
     path.write_text(source,encoding='utf-8',newline='\n')
     path=root/'src/frameworks/uikit/ui_view_controller.rs'
+    replace_once(path,'- (id)initWithNibName:(id)nib_name // NSString *','''- (id)init {msg![env;this initWithNibName:nil bundle:nil]}
+
+- (id)initWithNibName:(id)nib_name // NSString *''')
     replace_once(path,'''    let init_title = if title != nil {
         title
     } else {

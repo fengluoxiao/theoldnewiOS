@@ -10,8 +10,12 @@ use crate::{
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 static CREATED: AtomicU32 = AtomicU32::new(0);
 static REUSED: AtomicU32 = AtomicU32::new(0);
+static INITIALIZED: AtomicU32 = AtomicU32::new(0);
 pub(crate) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
+@implementation OldNewiOSControllerInitializerProbe:UIViewController
+- (id)initWithNibName:(id)name bundle:(id)bundle {INITIALIZED.fetch_add(1,SeqCst);msg_super![env;this initWithNibName:name bundle:bundle]}
+@end
 @implementation OldNewiOSTableCellProbe:UITableViewCell
 - (id)initWithStyle:(i32)style reuseIdentifier:(id)identifier {
     CREATED.fetch_add(1,SeqCst);msg_super![env;this initWithStyle:style reuseIdentifier:identifier]
@@ -37,6 +41,14 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 };
 pub(crate) fn run(env: &mut Environment) {
     let pool: id = msg_class![env;NSAutoreleasePool new];
+    INITIALIZED.store(0, SeqCst);
+    let initialized: id = msg_class![env;OldNewiOSControllerInitializerProbe new];
+    assert_eq!(
+        INITIALIZED.load(SeqCst),
+        1,
+        "default UIViewController initialization must reach the subclass's designated initializer"
+    );
+    release(env, initialized);
     let counted: id = msg_class![env;NSCountedSet new];
     let first = ns_string::get_static_str(env, "observer");
     let equal = ns_string::from_rust_string(env, "observer".into());
