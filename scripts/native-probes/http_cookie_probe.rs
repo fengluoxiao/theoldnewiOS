@@ -137,6 +137,8 @@ fn verify_store_storage(env: &mut Environment, foundation: id, origin: id, cooki
     () = msg![env;store setCookies:values forUserIdentifier:one];
     let found: id = msg![env;store cookiesForURL:origin userIdentifier:one];
     assert_eq!(count(env, found), 1);
+    let all: id = msg![env;store allCookiesForUserIdentifier:one];
+    assert_eq!(count(env, all), 1);
     let found: id = msg![env;store cookiesForURL:origin userIdentifier:two];
     assert_eq!(count(env, found), 0);
     let found: id = msg![env;foundation cookiesForURL:origin];

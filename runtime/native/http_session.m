@@ -225,8 +225,9 @@ void *oldnewios_http_cookies(void *sessionHandle,const uint8_t *bytes,uint32_t l
                 }
                 result[@"headers"]=[NSHTTPCookie requestHeaderFieldsWithCookies:cookies];
             } else if([operation isEqualToString:@"get"]) {
-                NSURL *url=[NSURL URLWithString:input[@"url"] ?: @""];
-                NSArray *cookies=url ? [storage cookiesForURL:url] : storage.cookies;
+                NSString *query=input[@"url"];
+                NSURL *url=query ? [NSURL URLWithString:query] : nil;
+                NSArray *cookies=query ? (url ? [storage cookiesForURL:url] : @[]) : storage.cookies;
                 NSMutableArray *values=[NSMutableArray new];
                 for(NSHTTPCookie *cookie in cookies)[values addObject:cookieDescription(cookie)];
                 result[@"cookies"]=values;

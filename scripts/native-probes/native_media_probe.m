@@ -62,7 +62,7 @@ uint64_t oldnewios_ci_controller_appearance_oracle(void){
         [parent beginAppearanceTransition:NO animated:NO];[parent endAppearanceTransition];
         if(events.count>14)return UINT64_MAX;
         uint64_t code=((uint64_t)events.count)<<56;
-        for(NSUInteger i=0;i<events.count;i++)code|=events[i].unsignedLongLongValue<<(i*4);
+        for(NSUInteger i=0;i<events.count;i++)code|=[(NSNumber *)events[i] unsignedLongLongValue]<<(i*4);
         [child removeFromParentViewController];
         return code;
     }
