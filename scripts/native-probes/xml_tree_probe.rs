@@ -125,8 +125,8 @@ pub(crate) fn run(env: &mut Environment) {
     let _: () = memory_function(env, "_xmlFree").call_from_host(env, (roundtrip_value,));
     let _: () = proc(env, "_xmlFreeDoc").call_from_host(env, (roundtrip,));
     let _: () = memory_function(env, "_xmlFree").call_from_host(env, (buffer,));
-    env.mem.free(out);
-    env.mem.free(length);
+    env.mem.free(out.cast());
+    env.mem.free(length.cast());
     let name = cstr(env, "created");
     let child: u32 = proc(env, "_xmlNewNode").call_from_host(env, (0u32, name));
     assert_ne!(child, 0);
