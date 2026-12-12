@@ -865,6 +865,29 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         path=RUNTIME/'src/frameworks/javascript_core.rs'
         source=path.read_text();before='class_exports: &[CLASSES],';assert source.count(before)==1
         path.write_text(source.replace(before,'class_exports: &[CLASSES,crate::oldnewios_ci_javascript::CLASSES],'))
+        # Bounded API trace: observe original callbacks without logging script
+        # contents, credentials or changing their execution/results.
+        path=RUNTIME/'src/frameworks/javascript_core.rs';source=path.read_text()
+        before='    if context == nil {\n        return Dictionary::new();\n    }'
+        assert source.count(before)==1
+        trace='''    static TRACE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if matches!(operation,"evaluate"|"invoke"|"call"|"get"|"set"|"has") && TRACE.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<400 {
+        eprintln!("[CI-JS-COMMAND] {} context={:?} target={} name={}",operation,context,token(&fields,"target"),text(&fields,"name"));
+    }
+'''
+        path.write_text(source.replace(before,trace+before))
+        path=RUNTIME/'src/frameworks/javascript_core/exports.rs';source=path.read_text()
+        before='pub(super) fn callback(env: &mut Environment, vm: id, event: &Dictionary) -> Result<Wire, String> {'
+        assert source.count(before)==1
+        trace='''
+    static TRACE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if TRACE.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<600 {
+        let object=id::from_bits(token(event,"target")as u32);
+        let class=crate::objc::ObjC::read_isa(object,&env.mem);
+        eprintln!("[CI-JS-CALLBACK] {} {} {}",env.objc.try_get_class_name(class).unwrap_or("?"),text(event,"operation"),text(event,"name"));
+    }
+'''
+        path.write_text(source.replace(before,before+trace))
         path=RUNTIME/'src/objc/js_export.rs'
         path.write_text(path.read_text()+'''\npub(crate) fn ci_attach_protocols(env:&mut Environment,class:id,list:u32) {
     env.objc.borrow_mut::<ClassHostObject>(class).binary_protocols=ConstVoidPtr::from_bits(list);

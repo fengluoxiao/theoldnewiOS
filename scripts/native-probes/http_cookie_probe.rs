@@ -4,14 +4,14 @@ use crate::{
     objc::{id, msg, msg_class, nil},
     Environment,
 };
-fn text(env: &mut Environment, value: &str) -> id {
+fn text(env: &mut Environment, value: &'static str) -> id {
     ns_string::get_static_str(env, value)
 }
-fn url(env: &mut Environment, value: &str) -> id {
+fn url(env: &mut Environment, value: &'static str) -> id {
     let value = text(env, value);
     msg_class![env;NSURL URLWithString:value]
 }
-fn put(env: &mut Environment, dict: id, key: &str, value: &str) {
+fn put(env: &mut Environment, dict: id, key: &'static str, value: &'static str) {
     let key = text(env, key);
     let value = text(env, value);
     () = msg![env;dict setObject:value forKey:key];
