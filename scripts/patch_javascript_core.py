@@ -9,7 +9,10 @@ def apply(root, replace_once):
                  '    &frameworks::image_io::DYLIB,\n    &frameworks::javascript_core::DYLIB,')
     replace_once(root/'src/objc.rs', 'pub(crate) mod oldnewios_signature;',
                  'pub(crate) mod oldnewios_signature;\npub(crate) mod js_export;')
-    replace_once(root/'src/objc.rs', 'mod weak;', 'pub(crate) mod weak;')
+    # Earlier ownership patches may already expose the weak-reference API.
+    path=root/'src/objc.rs'
+    if '\nmod weak;\n' in path.read_text(encoding='utf-8'):
+        replace_once(path,'\nmod weak;\n','\npub(crate) mod weak;\n')
     path = root/'src/objc/classes.rs'
     replace_once(path, '    pub(super) guest_method_signatures: HashMap<SEL, ConstPtr<u8>>,',
                  '    pub(super) guest_method_signatures: HashMap<SEL, ConstPtr<u8>>,\n'

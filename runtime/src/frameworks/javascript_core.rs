@@ -18,6 +18,7 @@ use crate::{
 };
 use plist::{Dictionary, Value as Wire};
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 mod c_api;
 mod exports;
 #[cfg(target_os = "ios")]
@@ -31,6 +32,7 @@ pub struct State {
     callback_temporaries: HashMap<usize, Vec<(id, id, id, Vec<(id, u64)>)>>,
     return_pins: HashMap<usize, Vec<Vec<(id, u64)>>>,
     c_api: c_api::State,
+    metadata: HashMap<(id, bool), Rc<crate::objc::js_export::Exports>>,
 }
 #[derive(Default)]
 struct VM {
@@ -43,7 +45,7 @@ struct Context {
     vm: id,
     token: u64,
     handler: ConstVoidPtr,
-    exports: HashMap<id, crate::objc::js_export::Exports>,
+    exports: HashMap<id, Rc<crate::objc::js_export::Exports>>,
     c_values: Vec<u32>,
 }
 impl HostObject for Context {}
@@ -274,11 +276,11 @@ fn to_wire(
         } else {
             env.objc.borrow_mut::<Context>(context).exports.insert(
                 block,
-                crate::objc::js_export::Exports {
+                Rc::new(crate::objc::js_export::Exports {
                     name: "Block".into(),
                     block: Some(signature),
                     ..Default::default()
-                },
+                }),
             );
         }
         return Ok(Wire::Dictionary(dict([
@@ -374,7 +376,29 @@ fn to_wire(
     let description = if let Some(existing) = existing {
         existing
     } else {
-        let description = crate::objc::js_export::exports(env, object);
+        let is_class = env.objc.try_get_class_name(object).is_some();
+        let class = if is_class {
+            object
+        } else {
+            crate::objc::ObjC::read_isa(object, &env.mem)
+        };
+        let key = (class, is_class);
+        let cached = env
+            .framework_state
+            .javascript_core
+            .metadata
+            .get(&key)
+            .cloned();
+        let description = if let Some(cached) = cached {
+            cached
+        } else {
+            let parsed = Rc::new(crate::objc::js_export::exports(env, object));
+            env.framework_state
+                .javascript_core
+                .metadata
+                .insert(key, parsed.clone());
+            parsed
+        };
         retain(env, object);
         env.objc
             .borrow_mut::<Context>(context)
@@ -385,11 +409,18 @@ fn to_wire(
     Ok(Wire::Dictionary(dict([
         ("kind", Wire::String("proxy".into())),
         ("id", integer(object.to_bits() as u64)),
-        ("name", Wire::String(description.name)),
+        ("name", Wire::String(description.name.clone())),
         ("class", Wire::Boolean(description.class)),
         (
             "ancestry",
-            Wire::Array(description.ancestry.into_iter().map(Wire::String).collect()),
+            Wire::Array(
+                description
+                    .ancestry
+                    .iter()
+                    .cloned()
+                    .map(Wire::String)
+                    .collect(),
+            ),
         ),
         (
             "methods",
