@@ -224,6 +224,8 @@ def prepare():
     patch_http_headers(destination, replace_once)
     from patch_url_resolution import apply as patch_url_resolution
     patch_url_resolution(destination, replace_once)
+    from patch_json_lifetime import apply as patch_json_lifetime
+    patch_json_lifetime(destination, replace_once)
     from patch_table_contracts import apply as patch_table_contracts
     patch_table_contracts(destination, replace_once)
     from patch_counted_set import apply as patch_counted_set
@@ -234,6 +236,10 @@ def prepare():
     patch_button_attributed(destination, replace_once)
     from patch_image_view_metrics import apply as patch_image_view_metrics
     patch_image_view_metrics(destination, replace_once)
+    from patch_navigation_bars import apply as patch_navigation_bars
+    patch_navigation_bars(destination, replace_once)
+    from patch_tint_inheritance import apply as patch_tint_inheritance
+    patch_tint_inheritance(destination, replace_once)
     from patch_shared_system_resources import apply as patch_shared_system_resources
     patch_shared_system_resources(destination, replace_once)
     from patch_mach_exceptions import apply as patch_mach_exceptions

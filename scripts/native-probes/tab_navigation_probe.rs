@@ -2,6 +2,7 @@
 use crate::{
     frameworks::{
         core_graphics::cg_image::{self, CGImageRef, CGImageRelease},
+        core_graphics::{CGPoint, CGRect, CGSize},
         foundation::ns_string::get_static_str,
     },
     image::Image,
@@ -57,6 +58,71 @@ pub(crate) fn run(env: &mut Environment) {
     let nav: id = msg![env;nav initWithRootViewController:vc];
     let own: id = msg![env;nav tabBarItem];
     assert_ne!(own, item);
+    let container: id = msg![env;nav view];
+    let rect = CGRect {
+        origin: CGPoint::default(),
+        size: CGSize {
+            width: 375.0,
+            height: 667.0,
+        },
+    };
+    () = msg![env;container setFrame:rect];
+    () = msg![env;vc setEdgesForExtendedLayout:0u32];
+    () = msg![env;container setNeedsLayout];
+    () = msg![env;container layoutIfNeeded];
+    let bar: id = msg![env;nav navigationBar];
+    let parent: id = msg![env;bar superview];
+    assert_eq!(parent, container);
+    let bounds: CGRect = msg![env;bar bounds];
+    assert_eq!(
+        bounds.size,
+        CGSize {
+            width: 375.0,
+            height: 44.0
+        }
+    );
+    let root: id = msg![env;vc view];
+    let frame: CGRect = msg![env;root frame];
+    assert_eq!(frame.origin.y, 44.0);
+    let navigation_item: id = msg![env;vc navigationItem];
+    let displayed: id = msg![env;bar topItem];
+    assert_eq!(displayed, navigation_item);
+    let custom: id = msg_class![env;UIView alloc];
+    let custom: id = msg![env;custom initWithFrame:(CGRect{origin:CGPoint::default(),size:CGSize{width:100.0,height:24.0}})];
+    () = msg![env;navigation_item setTitleView:custom];
+    () = msg![env;container layoutIfNeeded];
+    let parent: id = msg![env;custom superview];
+    assert_eq!(parent, bar);
+    let frame: CGRect = msg![env;custom frame];
+    assert_eq!(
+        frame.size,
+        CGSize {
+            width: 100.0,
+            height: 24.0
+        }
+    );
+    () = msg![env;nav setNavigationBarHidden:true];
+    let frame: CGRect = msg![env;root frame];
+    assert_eq!(frame.origin.y, 0.0);
+    () = msg![env;nav setNavigationBarHidden:false];
+    () = msg![env;navigation_item setTitleView:nil];
+    () = msg![env;container layoutIfNeeded];
+    let parent: id = msg![env;custom superview];
+    assert_eq!(parent, nil);
+    release(env, custom);
+    let inherited: id = msg_class![env;UIButton buttonWithType:0i32];
+    () = msg![env;container addSubview:inherited];
+    let tint: id =
+        msg_class![env;UIColor colorWithRed:0.8f32 green:0.1f32 blue:0.3f32 alpha:1.0f32];
+    () = msg![env;container setTintColor:tint];
+    let actual: id = msg![env;inherited tintColor];
+    assert_eq!(actual, tint);
+    let local: id = msg_class![env;UIColor greenColor];
+    () = msg![env;inherited setTintColor:local];
+    () = msg![env;container setTintColor:nil];
+    let actual: id = msg![env;inherited tintColor];
+    assert_eq!(actual, local);
+    () = msg![env;inherited removeFromSuperview];
     let cg = cg_image::from_image(
         env,
         Image::from_pixel_vec(vec![20, 30, 40, 128, 0, 0, 0, 0], (2, 1)),
@@ -97,5 +163,5 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, nav);
     release(env, vc);
     release(env, pool);
-    log!("[CI-TAB-NAVIGATION] persistent items, root forwarding, replacement ownership, alpha/scale/orientation passed");
+    log!("[CI-TAB-NAVIGATION] persistent items, real navigation bar hierarchy, custom title views, bar hiding/content layout, inherited/local control tint, root forwarding, replacement ownership, alpha/scale/orientation passed");
 }

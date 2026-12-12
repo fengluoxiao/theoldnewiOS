@@ -303,6 +303,35 @@ fn ci_verify_asset_manifest(env: &mut Environment) {
         sync::atomic::Ordering::SeqCst,
         time::{Duration, Instant},
     };
+    // A retained JSON graph must survive the parser's own autorelease pool.
+    // This covers immutable/mutable roots, including
+    // nested containers and both owned strings and autoreleased numbers.
+    for options in [0u32, 1u32] {
+        let pool: id = msg_class![env;NSAutoreleasePool new];
+        let literal = br#"{"version":"retained","nested":[true,7,{"name":"child"}]}"#;
+        let pointer = env.mem.alloc(literal.len() as u32);
+        env.mem
+            .bytes_at_mut(pointer.cast(), literal.len() as u32)
+            .copy_from_slice(literal);
+        let data: id = msg_class![env;NSData dataWithBytes:(pointer.cast_const().cast::<std::ffi::c_void>()) length:(literal.len() as u32)];
+        env.mem.free(pointer.cast());
+        let graph: id = msg_class![env;NSJSONSerialization JSONObjectWithData:data options:options error:(crate::mem::MutPtr::<id>::null())];
+        retain(env, graph);
+        release(env, pool);
+        let key = ns_string::get_static_str(env, "version");
+        let value: id = msg![env;graph objectForKey:key];
+        assert_eq!(ns_string::to_rust_string(env, value), "retained");
+        let key = ns_string::get_static_str(env, "nested");
+        let array: id = msg![env;graph objectForKey:key];
+        let boolean: id = msg![env;array objectAtIndex:0u32];
+        let boolean: bool = msg![env;boolean boolValue];
+        assert!(boolean);
+        let child: id = msg![env;array objectAtIndex:2u32];
+        let key = ns_string::get_static_str(env, "name");
+        let value: id = msg![env;child objectForKey:key];
+        assert_eq!(ns_string::to_rust_string(env, value), "child");
+        release(env, graph);
+    }
     let root = env
         .fs
         .home_directory()

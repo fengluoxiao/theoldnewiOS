@@ -1,55 +1,125 @@
 //! CI-only bounded ancestry at the first real Objective-C recursion overflow.
-use crate::{Environment,objc::{id,SEL},cpu::Cpu};
-use std::{cell::RefCell,collections::{HashMap,HashSet}};
+use crate::{
+    cpu::Cpu,
+    objc::{id, SEL},
+    Environment,
+};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
-#[derive(Clone,Copy)]
-struct Frame {receiver:id,selector:SEL,sp:u32,lr:u32}
+#[derive(Clone, Copy)]
+struct Frame {
+    receiver: id,
+    selector: SEL,
+    sp: u32,
+    lr: u32,
+}
 #[derive(Default)]
 struct State {
-    frames:HashMap<(usize,usize),Vec<Frame>>,
-    reported:HashSet<usize>,
-    startup_calls:HashMap<usize,u32>,
+    frames: HashMap<(usize, usize), Vec<Frame>>,
+    reported: HashSet<usize>,
+    startup_calls: HashMap<usize, u32>,
+    asset_calls: HashMap<usize, u32>,
 }
 std::thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
-pub struct Guard {owner:usize,thread:usize}
+pub struct Guard {
+    owner: usize,
+    thread: usize,
+}
 impl Drop for Guard {
     fn drop(&mut self) {
         STATE.with(|state| {
-            let mut state=state.borrow_mut();
-            state.frames.get_mut(&(self.owner,self.thread)).unwrap().pop();
+            let mut state = state.borrow_mut();
+            state
+                .frames
+                .get_mut(&(self.owner, self.thread))
+                .unwrap()
+                .pop();
         });
     }
 }
-pub fn enter(env:&Environment,owner:usize,receiver:id,selector:SEL,depth:usize)->Guard {
-    let thread=env.current_thread;
-    let frame=Frame{receiver,selector,sp:env.cpu.regs()[Cpu::SP],lr:env.cpu.regs()[Cpu::LR]};
-    static TRACE:std::sync::OnceLock<bool>=std::sync::OnceLock::new();
-    if *TRACE.get_or_init(||std::env::var_os("OLDNEWIOS_OBJC_STARTUP_TRACE").is_some()) {
-        let number=STATE.with(|state| {
-            let mut state=state.borrow_mut();
-            let counter=state.startup_calls.entry(owner).or_default();
-            *counter=counter.saturating_add(1);*counter
+pub fn enter(env: &Environment, owner: usize, receiver: id, selector: SEL, depth: usize) -> Guard {
+    let thread = env.current_thread;
+    let frame = Frame {
+        receiver,
+        selector,
+        sp: env.cpu.regs()[Cpu::SP],
+        lr: env.cpu.regs()[Cpu::LR],
+    };
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *TRACE.get_or_init(|| std::env::var_os("OLDNEWIOS_OBJC_STARTUP_TRACE").is_some()) {
+        let number = STATE.with(|state| {
+            let mut state = state.borrow_mut();
+            let counter = state.startup_calls.entry(owner).or_default();
+            *counter = counter.saturating_add(1);
+            *counter
         });
-        if number<=2048 {
+        if number <= 2048 {
             eprintln!("[CI-OBJC-STARTUP] call={} thread={} receiver={:?} selector={} sp={:#010x} lr={:#010x}",
                 number,thread,receiver,selector.as_str(&env.mem),frame.sp,frame.lr);
         }
+        let name = selector.as_str(&env.mem);
+        if matches!(
+            name,
+            "_loadApplicationFromUpdatableAssetsCache:"
+                | "_startScriptContextWithURL:"
+                | "currentManifest"
+                | "newestCachedManifest"
+                | "bootstrapAsset"
+                | "cacheURL"
+                | "refreshCachedManifest:"
+                | "initWithApplication:mode:delegate:"
+                | "evaluateScript:"
+                | "loadApplicationAfterUpdatableAssetsRefresh"
+        ) {
+            let count = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let count = state.asset_calls.entry(owner).or_default();
+                *count += 1;
+                *count
+            });
+            if count <= 128 {
+                eprintln!(
+                    "[CI-ASSET-CALL] thread={} receiver={:?} selector={} r2={:#x} r3={:#x}",
+                    thread,
+                    receiver,
+                    name,
+                    env.cpu.regs()[2],
+                    env.cpu.regs()[3]
+                );
+            }
+        }
     }
-    let snapshot=STATE.with(|state| {
-        let mut state=state.borrow_mut();
+    let snapshot = STATE.with(|state| {
+        let mut state = state.borrow_mut();
         // Production stops dispatch at257; this observer never grows beyond
         // that bound and never changes the limit or the returned value.
-        state.frames.entry((owner,thread)).or_default().push(frame);
-        if depth>256 && state.reported.insert(owner) {
-            Some(state.frames[&(owner,thread)].clone())
-        } else {None}
+        state.frames.entry((owner, thread)).or_default().push(frame);
+        if depth > 256 && state.reported.insert(owner) {
+            Some(state.frames[&(owner, thread)].clone())
+        } else {
+            None
+        }
     });
-    let guard=Guard{owner,thread};
-    if let Some(frames)=snapshot {
-        eprintln!("[CI-DISPATCH-CHAIN] guest_thread={} depth={} frames={}",thread,depth,frames.len());
-        for (index,frame) in frames.into_iter().enumerate() {
-            eprintln!("[CI-DISPATCH-CHAIN] level={} receiver={:?} selector={} sp={:#010x} lr={:#010x}",
-                index+1,frame.receiver,frame.selector.as_str(&env.mem),frame.sp,frame.lr);
+    let guard = Guard { owner, thread };
+    if let Some(frames) = snapshot {
+        eprintln!(
+            "[CI-DISPATCH-CHAIN] guest_thread={} depth={} frames={}",
+            thread,
+            depth,
+            frames.len()
+        );
+        for (index, frame) in frames.into_iter().enumerate() {
+            eprintln!(
+                "[CI-DISPATCH-CHAIN] level={} receiver={:?} selector={} sp={:#010x} lr={:#010x}",
+                index + 1,
+                frame.receiver,
+                frame.selector.as_str(&env.mem),
+                frame.sp,
+                frame.lr
+            );
         }
     }
     guard
