@@ -354,7 +354,7 @@ fn invoke(
             && ["alloc", "new", "copy", "mutableCopy", "init"]
                 .iter()
                 .any(|family| {
-                    method.selector.strip_prefix(family).is_some_and(|rest| {
+                    method.selector.strip_prefix(*family).is_some_and(|rest| {
                         rest.is_empty() || !rest.as_bytes()[0].is_ascii_lowercase()
                     })
                 })

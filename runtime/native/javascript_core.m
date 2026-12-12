@@ -75,7 +75,7 @@ static JSValue *guestCall(ONJSWorker *worker,JSContext *ctx,NSNumber *target,NSS
 }
 static JSValue *proxy(ONJSWorker *worker,JSContext *ctx,NSDictionary *description) {
     NSNumber *target=description[@"id"];
-    NSMutableDictionary *cache=[worker.proxies objectForKey:ctx];
+    NSMutableDictionary<NSNumber *,JSManagedValue *> *cache=[worker.proxies objectForKey:ctx];
     JSValue *existing=cache[target].value;if(existing)return existing;
     __weak ONJSWorker *weakWorker=worker;__weak JSContext *weakContext=ctx;
     JSValue *(^invoke)(NSString *,NSString *,JSValue *,JSValue *,JSValue *)=^JSValue *(NSString *operation,NSString *name,JSValue *args,JSValue *receiver,JSValue *callee){
@@ -178,7 +178,7 @@ static NSDictionary *perform(ONJSWorker *worker,NSDictionary *command) {
     else if([operation isEqual:@"call"]||[operation isEqual:@"construct"]||[operation isEqual:@"invoke"]){NSMutableArray *args=[NSMutableArray new];for(NSDictionary *wire in command[@"arguments"])[args addObject:decode(worker,ctx,wire)];if([operation isEqual:@"call"])result=[value callWithArguments:args];else if([operation isEqual:@"construct"])result=[value constructWithArguments:args];else result=[value invokeMethod:command[@"name"] withArguments:args];}
     else if([operation isEqual:@"convert"]){NSString *conversion=command[@"conversion"];if([conversion isEqual:@"date"]){NSDate *date=value.toDate;return date?@{@"number":@(date.timeIntervalSince1970*1000.0)}:@{@"null":@YES};}if([conversion isEqual:@"string"])return @{@"text":value.toString?:@""};if([conversion isEqual:@"number"])return @{@"number":@(value.toDouble)};if([conversion isEqual:@"bool"])return @{@"bool":@(value.toBool)};return @{@"object":objectWire(worker,ctx,value,0,[NSMutableSet new])};}
     else if([operation isEqual:@"type"]){return @{@"undefined":@(value.isUndefined),@"null":@(value.isNull),@"bool":@(value.isBoolean),@"number":@(value.isNumber),@"string":@(value.isString),@"object":@(value.isObject),@"array":@(value.isArray),@"date":@(value.isDate)};}
-    else if([operation isEqual:@"strictEqual"])return @{@"bool":@([value isStrictEqualToObject:decode(worker,ctx,command[@"value"])])};
+    else if([operation isEqual:@"strictEqual"])return @{@"bool":@([value isEqualToObject:decode(worker,ctx,command[@"value"])])};
     else if([operation isEqual:@"managed"]){return @{@"value":store(worker,[JSManagedValue managedValueWithValue:value])};}
     else if([operation isEqual:@"managedGet"]){JSManagedValue *managed=(id)value;result=managed.value;}
 
