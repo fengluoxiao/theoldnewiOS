@@ -1,5 +1,6 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <JavaScriptCore/JavaScriptCore.h>
+#include <pthread.h>
 int32_t oldnewios_ci_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
 int64_t oldnewios_ci_media_song_count(void){
     if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)return -2;
@@ -75,11 +76,20 @@ uint64_t oldnewios_ci_controller_appearance_oracle(void){
 @implementation OldNewiOSNilOracle
 - (id)nilObject{return nil;}
 @end
-uint32_t oldnewios_ci_js_nil_kinds(void){
+static void *oldnewios_ci_js_nil_worker(void *output){
     @autoreleasepool {
         JSContext *context=[JSContext new];context[@"oracle"]=[OldNewiOSNilOracle new];
         JSValue *direct=[JSValue valueWithObject:nil inContext:context];
         JSValue *returned=[context evaluateScript:@"oracle.nilObject()"];
-        return (direct.isUndefined?1:0)|(direct.isNull?2:0)|(returned.isUndefined?4:0)|(returned.isNull?8:0);
+        *(uint32_t *)output=(direct.isUndefined?1:0)|(direct.isNull?2:0)|(returned.isUndefined?4:0)|(returned.isNull?8:0);
     }
+    return NULL;
+}
+uint32_t oldnewios_ci_js_nil_kinds(void){
+    // A dispatch_sync block may run inline on the caller's coroutine stack.
+    // Use a real pthread, as the production JSC worker already does.
+    uint32_t result=UINT32_MAX;pthread_t thread;
+    if(pthread_create(&thread,NULL,oldnewios_ci_js_nil_worker,&result))return UINT32_MAX;
+    if(pthread_join(thread,NULL))return UINT32_MAX;
+    return result;
 }

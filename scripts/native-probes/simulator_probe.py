@@ -173,10 +173,29 @@ def instrument():
     path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_dispatch;\n')
     path=RUNTIME/'src/objc/messages.rs';source=path.read_text()
     before='    let depth = _guard.depth();';assert source.count(before)==1
-    path.write_text(source.replace(before,before+'''
+    source=source.replace(before,before+'''
     let _ci_dispatch_guard=crate::oldnewios_ci_dispatch::enter(env,
         std::rc::Rc::as_ptr(&env.objc.dispatch_depths) as usize,receiver,selector,depth);
-'''))
+''')
+    before='IMP::Guest(guest_imp) => guest_imp.call_without_pushing_stack_frame(env),\n                }'
+    assert source.count(before)==1
+    source=source.replace(before,before+'\n                crate::oldnewios_ci_dispatch::contract(env,receiver,selector,true);')
+    path.write_text(source)
+    cookie_path=RUNTIME/'src/frameworks/foundation/ns_http_cookie.rs'
+    if cookie_path.exists():
+        source=cookie_path.read_text()
+        before='    let result = native_http::cookies(env, fields);'
+        assert source.count(before)==1
+        source=source.replace(before,'''    static TRACE:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+    let trace=TRACE.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<192;
+    if trace {
+        let keys=fields.get("properties").and_then(Value::as_dictionary).map(|p|p.keys().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        eprintln!("[CI-COOKIE-TRANSFER] operation={} property_keys={:?} scoped={}",name,keys,fields.contains_key("scope"));
+    }
+'''+before+'''
+    if trace {eprintln!("[CI-COOKIE-TRANSFER] operation={} created={} cookies={}",name,result.contains_key("cookie"),result.get("cookies").and_then(Value::as_array).map_or(0,Vec::len));}
+''')
+        cookie_path.write_text(source)
     path=RUNTIME/'platform/ios/Sources/NativeHost.swift'
     source=path.read_text()
     before='        migrateLegacyNetworkSetting(in: documents)\n        reload()'

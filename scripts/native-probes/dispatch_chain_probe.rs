@@ -22,6 +22,7 @@ struct State {
     reported: HashSet<usize>,
     startup_calls: HashMap<usize, u32>,
     asset_calls: HashMap<usize, u32>,
+    contract_calls: HashMap<(usize, SEL, bool), u32>,
 }
 std::thread_local! {static STATE:RefCell<State>=RefCell::new(State::default());}
 pub struct Guard {
@@ -41,6 +42,7 @@ impl Drop for Guard {
     }
 }
 pub fn enter(env: &Environment, owner: usize, receiver: id, selector: SEL, depth: usize) -> Guard {
+    contract(env, receiver, selector, false);
     let thread = env.current_thread;
     let frame = Frame {
         receiver,
@@ -130,4 +132,47 @@ pub fn enter(env: &Environment, owner: usize, receiver: id, selector: SEL, depth
         }
     }
     guard
+}
+
+// Read only metadata around the real Foundation calls. Do not print cookie
+// values or change the arguments, returned objects, or application state.
+pub fn contract(env: &Environment, receiver: id, selector: SEL, returned: bool) {
+    let name = selector.as_str(&env.mem);
+    if !matches!(
+        name,
+        "jsFoundation"
+            | "setJsFoundation:"
+            | "appContext"
+            | "getCookieForURL:useSSCookieStorage:"
+            | "setCookie:useSSCookieStorage:"
+            | "initWithProperties:"
+            | "cookieHeadersForURL:userIdentifier:"
+            | "setCookies:forUserIdentifier:"
+            | "rfc1123DateFormatter"
+            | "dateFromString:"
+    ) {
+        return;
+    }
+    let owner = std::rc::Rc::as_ptr(&env.objc.dispatch_depths) as usize;
+    let count = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let count = state
+            .contract_calls
+            .entry((owner, selector, returned))
+            .or_default();
+        *count += 1;
+        *count
+    });
+    if count > 12 {
+        return;
+    }
+    let class = if receiver.is_null() {
+        receiver
+    } else {
+        crate::objc::ObjC::read_isa(receiver, &env.mem)
+    };
+    eprintln!("[CI-FOUNDATION-CONTRACT] phase={} class={} selector={} receiver={:?} r0={:#x} r2={:#x} r3={:#x}",
+        if returned { "return" } else { "call" },
+        env.objc.try_get_class_name(class).unwrap_or("nil"), name, receiver,
+        env.cpu.regs()[0], env.cpu.regs()[2], env.cpu.regs()[3]);
 }

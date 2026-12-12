@@ -59,3 +59,7 @@
 
 - 原生365/fc6fd3b：设备IPA已下载校验并交付（SHA256=6ec9d2a5ea0cc6913d01328a3633b3929268b9fa35a077a9384c9e2d8cac7733）。GLKit通过；filesystem在新增appearance原生顺序对照处失败，当前实现子控制器did在父控制器之前，宿主为父did先、子did后；后续部分API未执行，不能称其他子系统回归失败。已在工作代码校正并改为完整顺序对照。原版首次及缓存重启都已实际进入SKUIDocumentContainerViewController/Stack/Sections的appearance，仍白屏，生命周期缺口未解决在线加载。
 - 新直接停点：364与365两次启动日志均有[JAVASCRIPT-EXCEPTION] system.environment ITML delegate 'cookieOwnerObject' object not found，之前大小写检索漏掉，不得继续只搜“JavaScript exception”。紧前为SSVCookieStorage.sharedStorage未实现，JS依据typeof itms.cookie选择Cookie对象，而兼容层将所有ObjC nil对象返回编码为undefined。下一批补通用SSVCookieStorage共享匿名HTTP jar/显式用户隔离/苹果响应Cookie头，以及JSC显式nil对象和JSExport空返回分别采用宿主原生转换（缓存一次，不按app返回特值）；新增原生Cookie隔离和JSC两种nil语义对照。Music回归现要求无[JAVASCRIPT-EXCEPTION]，进程/帧循环存活不能放行。当前仍未验证修复。
+
+- 2026-12-13：原生366因新增测试代码对原始id使用dot属性导致编译失败，已取消，无可交付IPA；1971832修正测试转换及取全部Cookie时缺省URL语义。公开367（48997839198）设备包已成功，下载校验并交付D:/OldNewiOS/outputs/OldNewiOS-1971832-build/OldNewiOS-1971832.ipa，SHA256=1dbba83d1afba18cc31840c7017ab751afe235df99ffdfbcd1c96b864cbc5f27；iOS27原生API与Music两次启动结果仍待返回，不能称白屏修复。用户再次确认同一份原始Music在真机也白屏。
+
+- 原生367结果：GLKit通过，UIKit appearance、SSVCookieStorage共享/显式用户隔离/自定义响应头与HTTP Cookie检查均通过。新增JSC nil对照在oldnewios_ci_js_nil_kinds直接从协程栈创建VM导致JSC::sanitizeStackForVM退出；这是测试oracle错误，生产worker与客体nilObject调用已执行，后续JSC检查尚未完成，不能归为生产桥接崩溃。已改对照为真实pthread。原版1603.4.2及保留缓存1710.5.1两次180秒仍广播白屏，每次5个[JAVASCRIPT-EXCEPTION]，cookieOwnerObject异常未消失；脚本此前确实两次set cookie，需查真实写入/读回链。WebKit Safari-601.1.56与当前源码均将ObjC nil转换为undefined，不得用null或假Cookie绕过。新增仅CI的Foundation返回寄存器及Cookie属性键/数量观察，不输出Cookie值、不改客体行为；下一轮不重复打相同生产IPA。
