@@ -51,8 +51,8 @@ with zipfile.ZipFile(destination) as archive:
     assert all(name.split('/')[0]in {'Library','System','.DS_Store'} and '..'not in name.split('/') and not name.startswith('/')for name in names),'Unexpected resource root/path; production import would reject this fixture'
     assert sum(entry.file_size for entry in entries)<=1024**3,'Resource fixture exceeds production import bound'
     assert archive.getinfo('System/Library/dyld/dyld_shared_cache_armv7').file_size==526370818
-from merge_resource_fixture import merge
+from merge_resource_fixture import merge, tree_digest
 merged=destination.with_name('Music-iOS9.3.2-original-frameworks-v5.zip')
 merge(destination,overlay,merged)
-assert hashlib.sha256(merged.read_bytes()).hexdigest()=='c76ac2fd0a00120319077bff786cac78fe56e8d1552a16e3b7491e89ac298fe8'
+assert tree_digest(merged)=='ca046de19ab74b52a5353e62e5877f06cfdc6ab308fd8f614719fb6edd105790'
 print('Verified private original framework/cache resource fixture; payload is excluded from public artifacts. Original UI still requires application evidence.')
