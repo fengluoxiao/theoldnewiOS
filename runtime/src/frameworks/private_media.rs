@@ -7,6 +7,7 @@ mod store_services;
 mod itunes_store;
 mod url_bag;
 mod network;
+mod updatable_assets;
 pub(crate) mod mpu_geometry;
 
 pub const MPU_FOUNDATION: HostDylib = HostDylib {
@@ -44,7 +45,7 @@ const STORE_SERVICES_NOTIFICATIONS: ConstantExports = notifications![
 pub const STORE_SERVICES: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/StoreServices.framework/StoreServices",
     aliases: &[],
-    class_exports: &[store_services::CLASSES],
+    class_exports: &[store_services::CLASSES, updatable_assets::CLASSES],
     constant_exports: &[STORE_SERVICES_NOTIFICATIONS, STORE_SERVICES_VALUES],
     function_exports: &[store_services::FUNCTIONS],
 };

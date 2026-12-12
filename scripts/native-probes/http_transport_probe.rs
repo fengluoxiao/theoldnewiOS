@@ -42,6 +42,61 @@ fn make_request(env: &mut Environment, base: &str, path: &str) -> id {
     request
 }
 pub(crate) fn run(env: &mut Environment) {
+    let base = ns_string::get_static_str(
+        env,
+        "https://example.invalid/a/manifest.json?token=original",
+    );
+    let base: id = msg_class![env;NSURL URLWithString:base];
+    for (relative, expected) in [
+        ("js/main.js", "https://example.invalid/a/js/main.js"),
+        ("../image.png", "https://example.invalid/image.png"),
+        ("/root.png", "https://example.invalid/root.png"),
+        ("?page=2", "https://example.invalid/a/manifest.json?page=2"),
+        (
+            "#section",
+            "https://example.invalid/a/manifest.json?token=original#section",
+        ),
+        (
+            "https://cdn.example.invalid/main.js",
+            "https://cdn.example.invalid/main.js",
+        ),
+    ] {
+        let relative = ns_string::get_static_str(env, relative);
+        let url: id = msg_class![env;NSURL URLWithString:relative relativeToURL:base];
+        let absolute: id = msg![env;url absoluteString];
+        assert_eq!(ns_string::to_rust_string(env, absolute), expected);
+    }
+    let parent: id = msg![env;base URLByDeletingLastPathComponent];
+    let name = ns_string::get_static_str(env, "resource name");
+    let appended: id = msg![env;parent URLByAppendingPathComponent:name isDirectory:false];
+    let path: id = msg![env;appended path];
+    assert_eq!(ns_string::to_rust_string(env, path), "/a/resource name");
+    let path = ns_string::get_static_str(env, "/tmp/asset%20 name/文.json");
+    let file: id = msg_class![env;NSURL fileURLWithPath:path];
+    let absolute: id = msg![env;file absoluteString];
+    let text = ns_string::to_rust_string(env, absolute).into_owned();
+    assert!(text.starts_with("file:///") && text.contains("%2520%20name"));
+    let copy: id = msg_class![env;NSURL URLWithString:absolute];
+    let decoded: id = msg![env;copy path];
+    assert_eq!(
+        ns_string::to_rust_string(env, decoded),
+        "/tmp/asset%20 name/文.json"
+    );
+    let path = ns_string::get_static_str(env, "/tmp/assets");
+    let directory: id = msg_class![env;NSURL fileURLWithPath:path isDirectory:true];
+    let child = ns_string::get_static_str(env, "index.js");
+    let resolved: id = msg_class![env;NSURL URLWithString:child relativeToURL:directory];
+    let file: bool = msg![env;resolved isFileURL];
+    assert!(file);
+    let path: id = msg![env;resolved path];
+    assert_eq!(ns_string::to_rust_string(env, path), "/tmp/assets/index.js");
+    let initialized: id = msg_class![env;NSURL alloc];
+    let initialized: id = msg![env;initialized initWithString:child relativeToURL:directory];
+    let file: bool = msg![env;initialized isFileURL];
+    assert!(file, "relative initializers must retain file URL semantics");
+    let path: id = msg![env;initialized path];
+    assert_eq!(ns_string::to_rust_string(env, path), "/tmp/assets/index.js");
+    release(env, initialized);
     let mut status = plist::Dictionary::new();
     status.insert("authorization".into(), plist::Value::Integer(3u32.into()));
     status.insert("capabilities".into(), plist::Value::Integer(1u32.into()));

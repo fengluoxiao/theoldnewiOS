@@ -31,6 +31,7 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     let saved = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
     let pool: id = msg_class![env;NSAutoreleasePool new];
+    ci_verify_asset_manifest(env);
     let key = ns_string::get_static_str(env, "endpoint");
     let endpoint = ns_string::get_static_str(env, "https://example.invalid/catalog");
     let dictionary: id = msg_class![env;NSDictionary dictionaryWithObject:endpoint forKey:key];
@@ -273,4 +274,154 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     env.cpu.regs_mut().copy_from_slice(&saved);
     env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-STORE-SERVICES-TEST] native iOS27 context/header snapshots, case-insensitive lookup, cache equality/removal, independently copied deferred callbacks, NSError delivery, cancellation and no fabricated bag passed; privileged Apple store service/UI not certified");
+}
+
+static CI_ASSET_CALLBACKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static CI_ASSET_ERROR: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1000);
+static CI_ASSET_QUEUE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn ci_asset_completion(env: &mut Environment, block: ConstVoidPtr, failure: id) {
+    let expected = CI_ASSET_ERROR.load(std::sync::atomic::Ordering::SeqCst);
+    if expected == 0 {
+        assert_eq!(failure, nil);
+    } else {
+        assert_ne!(
+            failure, nil,
+            "missing or invalid assets must not report a successful refresh"
+        );
+        let code: i32 = msg![env;failure code];
+        assert_eq!(code, expected);
+    }
+    assert_eq!(env.mem.read(block.cast::<u32>() + 5), 0xa55e7ab1u32);
+    let queue: id = msg_class![env;NSOperationQueue currentQueue];
+    assert_ne!(queue, nil);
+    retain(env, queue);
+    CI_ASSET_QUEUE.store(queue.to_bits(), std::sync::atomic::Ordering::SeqCst);
+    CI_ASSET_CALLBACKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+fn ci_verify_asset_manifest(env: &mut Environment) {
+    use std::{
+        sync::atomic::Ordering::SeqCst,
+        time::{Duration, Instant},
+    };
+    let root = env
+        .fs
+        .home_directory()
+        .join("Library/Caches/ci-original-assets");
+    env.fs.create_dir_all(&root).unwrap();
+    env.fs
+        .write(root.join("index.js"), b"var assetFixture=42;")
+        .unwrap();
+    let path = root.join("manifest.json");
+    env.fs.write(&path,br#"{"name":"Fixture","version":"1.0","main":"index.js","extraInfo":{"source":"original"}}"#).unwrap();
+    let text = ns_string::from_rust_string(env, path.as_str().to_owned());
+    let url: id = msg_class![env;NSURL fileURLWithPath:text];
+    release(env, text);
+    let controller: id = msg_class![env;SSUpdatableAssetController alloc];
+    let controller: id = msg![env;controller initWithBundledManifestURL:url];
+    let manifest: id = msg![env;controller currentManifest];
+    assert_ne!(manifest, nil);
+    let version: id = msg![env;manifest version];
+    assert_eq!(ns_string::to_rust_string(env, version), "1.0");
+    let bootstrap: id = msg![env;manifest bootstrapAsset];
+    let source: id = msg![env;bootstrap cacheURL];
+    let bytes: id = msg_class![env;NSData dataWithContentsOfURL:source];
+    assert_eq!(
+        crate::frameworks::foundation::ns_data::to_rust_slice(env, bytes),
+        b"var assetFixture=42;"
+    );
+    let class = env.objc.get_known_class("__NSStackBlock", &mut env.mem);
+    let descriptor = env.mem.alloc(8).cast::<u32>();
+    env.mem.write(descriptor, 0u32);
+    env.mem.write(descriptor + 1, 24u32);
+    let function = env.dyld.create_guest_function(
+        &mut env.mem,
+        "__CIAssetCompletion",
+        &(ci_asset_completion as fn(&mut Environment, ConstVoidPtr, id)),
+    );
+    for phase in 0..4 {
+        CI_ASSET_ERROR.store(
+            match phase {
+                0 => -1000,
+                2 => -1017,
+                _ => 0,
+            },
+            SeqCst,
+        );
+        if phase == 1 {
+            () = msg![env;controller setManifestURL:url];
+        }
+        if phase == 2 {
+            env.fs.write(&path,br#"{"name":"Fixture","version":"broken","main":"index.js","mainAssetMD5":true}"#).unwrap();
+        }
+        let literal = env.mem.alloc(24).cast::<u32>();
+        for (i, word) in [
+            class.to_bits(),
+            0,
+            0,
+            function.addr_with_thumb_bit(),
+            descriptor.to_bits(),
+            0xa55e7ab1,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            env.mem.write(literal + i as u32, word);
+        }
+        let count = CI_ASSET_CALLBACKS.load(SeqCst);
+        if phase == 3 {
+            () = msg![env;controller clearCache:(literal.cast_const().cast::<std::ffi::c_void>())];
+        } else {
+            () = msg![env;controller refreshCachedManifest:(literal.cast_const().cast::<std::ffi::c_void>())];
+        }
+        env.mem.free(literal.cast());
+        assert_eq!(
+            CI_ASSET_CALLBACKS.load(SeqCst),
+            count,
+            "refresh completion must be deferred"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while CI_ASSET_CALLBACKS.load(SeqCst) == count {
+            crate::frameworks::foundation::ns_operation::pump(env);
+            assert!(Instant::now() < deadline);
+            env.sleep(Duration::from_millis(2));
+        }
+        let queue = id::from_bits(CI_ASSET_QUEUE.swap(0, SeqCst));
+        loop {
+            let pending: u32 = msg![env;queue operationCount];
+            if pending == 0 {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            env.sleep(Duration::from_millis(2));
+        }
+        release(env, queue);
+        if phase == 1 {
+            let refreshed: id = msg![env;controller newestCachedManifest];
+            assert_ne!(refreshed, nil);
+            let second: id = msg_class![env;SSUpdatableAssetController alloc];
+            let second: id = msg![env;second initWithBundledManifestURL:url];
+            () = msg![env;second setManifestURL:url];
+            let persisted: id = msg![env;second newestCachedManifest];
+            assert_ne!(
+                persisted, nil,
+                "actual downloaded file cache must survive controller replacement"
+            );
+            release(env, second);
+        }
+        if phase == 2 {
+            let retained: id = msg![env;controller newestCachedManifest];
+            assert_ne!(
+                retained, nil,
+                "failed refresh must preserve the previous complete cache"
+            );
+            let version: id = msg![env;retained version];
+            assert_eq!(ns_string::to_rust_string(env, version), "1.0");
+        }
+        if phase == 3 {
+            let cleared: id = msg![env;controller newestCachedManifest];
+            assert_eq!(cleared, nil);
+        }
+    }
+    env.mem.free(descriptor.cast());
+    release(env, controller);
 }

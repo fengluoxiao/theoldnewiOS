@@ -118,6 +118,25 @@ pub fn run(env: &mut Environment) {
         }
     }
     () = msg![env; button setImage:image forState:(0u32)];
+    let button_frame = CGRect {
+        origin: CGPoint::default(),
+        size: CGSize {
+            width: 323.0,
+            height: 40.0,
+        },
+    };
+    () = msg![env;button setFrame:button_frame];
+    let view: id = msg![env;button imageView];
+    let measured: CGSize = msg![env;view sizeThatFits:(CGSize{width:999.0,height:999.0})];
+    assert_eq!(
+        measured, size,
+        "UIImageView sizing follows image point size"
+    );
+    let current: CGRect = msg![env;view bounds];
+    assert_eq!(
+        current.size, size,
+        "imageView query must expose current control layout"
+    );
     let bounds = CGRect {
         origin: CGPoint { x: 10.0, y: 20.0 },
         size: CGSize {

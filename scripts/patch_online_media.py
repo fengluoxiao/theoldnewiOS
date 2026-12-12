@@ -11,8 +11,8 @@ def apply(root, replace_once):
     replace_once(path, 'mod store_services;', 'mod store_services;\npub(crate) mod online_media;')
     replace_once(path, 'class_exports: &[itunes_store::CLASSES, url_bag::CLASSES, network::CLASSES],',
                  'class_exports: &[itunes_store::CLASSES, url_bag::CLASSES, network::CLASSES, online_media::BAG_CLASSES],')
-    replace_once(path, 'class_exports: &[store_services::CLASSES],',
-                 'class_exports: &[store_services::CLASSES, online_media::ACCOUNT_CLASSES],')
+    replace_once(path, 'class_exports: &[store_services::CLASSES, updatable_assets::CLASSES],',
+                 'class_exports: &[store_services::CLASSES, updatable_assets::CLASSES, online_media::ACCOUNT_CLASSES],')
     path = root / 'src/frameworks/media_player.rs'
     replace_once(path, '        native_media::CLASSES,',
                  '        native_media::CLASSES,\n        super::private_media::online_media::CLOUD_CLASSES,')

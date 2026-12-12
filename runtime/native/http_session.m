@@ -15,6 +15,22 @@ uint32_t oldnewios_network_route_flags(void) {
     return (uint32_t)flags;
 }
 
+char *oldnewios_url_transform(int32_t operation,const char *input,const char *base,int32_t directory) {
+    @autoreleasepool {
+        NSString *text=input ? [NSString stringWithUTF8String:input] : nil;
+        NSURL *parent=base ? [NSURL URLWithString:[NSString stringWithUTF8String:base]] : nil;
+        NSURL *result=nil;
+        switch(operation) {
+            case 0: if(text)result=[NSURL URLWithString:text relativeToURL:parent].absoluteURL;break;
+            case 1: result=parent.URLByDeletingLastPathComponent;break;
+            case 2: if(text)result=[parent URLByAppendingPathComponent:text isDirectory:directory!=0];break;
+            case 4: if(text)result=[NSURL fileURLWithPath:text isDirectory:directory!=0];break;
+        }
+        const char *encoded=(operation==3 ? parent.path : result.absoluteString).UTF8String;
+        return encoded ? strdup(encoded) : NULL;
+    }
+}
+
 @interface ONHTTPResult : NSObject
 @property(nonatomic) NSLock *lock;
 @property(nonatomic) NSData *result;
