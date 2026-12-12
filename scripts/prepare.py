@@ -248,6 +248,8 @@ def prepare():
     patch_image_view_metrics(destination, replace_once)
     from patch_navigation_bars import apply as patch_navigation_bars
     patch_navigation_bars(destination, replace_once)
+    from patch_controller_containment import apply as patch_controller_containment
+    patch_controller_containment(destination, replace_once)
     from patch_tint_inheritance import apply as patch_tint_inheritance
     patch_tint_inheritance(destination, replace_once)
     from patch_shared_system_resources import apply as patch_shared_system_resources

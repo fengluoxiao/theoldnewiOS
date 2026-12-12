@@ -33,3 +33,35 @@ int32_t oldnewios_ci_media_property_adapter(void){
         return 0;
     }
 }
+
+@interface OldNewiOSAppearanceOracle : UIViewController
+@property(nonatomic,strong) NSMutableArray<NSNumber *> *events;
+@property(nonatomic) BOOL childOracle;
+@property(nonatomic) BOOL suppressForwarding;
+@end
+@implementation OldNewiOSAppearanceOracle
+- (BOOL)shouldAutomaticallyForwardAppearanceMethods{return !self.suppressForwarding;}
+- (void)viewWillAppear:(BOOL)a{[self.events addObject:@(1+self.childOracle)];[super viewWillAppear:a];}
+- (void)viewDidAppear:(BOOL)a{[self.events addObject:@(3+self.childOracle)];[super viewDidAppear:a];}
+- (void)viewWillDisappear:(BOOL)a{[self.events addObject:@(5+self.childOracle)];[super viewWillDisappear:a];}
+- (void)viewDidDisappear:(BOOL)a{[self.events addObject:@(7+self.childOracle)];[super viewDidDisappear:a];}
+@end
+uint64_t oldnewios_ci_controller_appearance_oracle(void){
+    @autoreleasepool{
+        OldNewiOSAppearanceOracle *parent=[OldNewiOSAppearanceOracle new];
+        OldNewiOSAppearanceOracle *child=[OldNewiOSAppearanceOracle new];
+        if(parent.title!=nil)return 0;
+        NSMutableArray *events=[NSMutableArray new];parent.events=events;child.events=events;child.childOracle=YES;
+        [parent addChildViewController:child];[parent.view addSubview:child.view];[child didMoveToParentViewController:parent];
+        [parent beginAppearanceTransition:YES animated:NO];[parent endAppearanceTransition];
+        [parent beginAppearanceTransition:NO animated:YES];[parent endAppearanceTransition];
+        [parent beginAppearanceTransition:YES animated:NO];[parent beginAppearanceTransition:YES animated:NO];
+        [parent endAppearanceTransition];[parent endAppearanceTransition];
+        parent.suppressForwarding=YES;
+        [parent beginAppearanceTransition:NO animated:NO];[parent endAppearanceTransition];
+        uint64_t hash=14695981039346656037ULL;
+        for(NSNumber *event in events){hash^=event.unsignedLongLongValue;hash*=1099511628211ULL;}
+        [child removeFromParentViewController];
+        return hash;
+    }
+}

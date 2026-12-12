@@ -150,6 +150,20 @@ def instrument():
     from asset_io_instrument import instrument as instrument_asset_io
     instrument_asset_io(ROOT, RUNTIME)
 
+    appearance=RUNTIME/'src/frameworks/uikit/ui_view_controller/oldnewios_containment.rs'
+    if appearance.exists():
+        source=appearance.read_text()
+        before='pub(super) fn begin(env: &mut Environment, this: id, appearing: bool, animated: bool) {'
+        assert source.count(before)==1
+        source=source.replace(before,before+'''
+    static TRACE:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+    if TRACE.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<96 {
+        let class=crate::objc::ObjC::read_isa(this,&env.mem);
+        eprintln!("[CI-CONTROLLER-TRANSITION] {} appearing={} animated={}",env.objc.try_get_class_name(class).unwrap_or("?"),appearing,animated);
+    }
+''')
+        appearance.write_text(source)
+
     if (ROOT/"gpu_instrument.py").exists():
         from gpu_instrument import instrument as instrument_gpu
         instrument_gpu(ROOT, RUNTIME)
@@ -1449,6 +1463,8 @@ def synthetic_selftest(suite):
         markers.append('[CI-INSET-LAYOUT-ABI]')
         markers.append('[CI-APPLICATION-LAUNCH]')
         markers.append('[CI-CONTROLLER-LAYOUT]')
+        if (RUNTIME/'src/frameworks/uikit/ui_view_controller/oldnewios_containment.rs').exists():
+            markers.append('[CI-CONTROLLER-APPEARANCE]')
         markers.append('[CI-COLLECTION-VIEW]')
         markers.append('[CI-AUTORESIZING]')
         markers.append('[CI-SUPER-STRET]')
