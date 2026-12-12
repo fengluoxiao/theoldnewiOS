@@ -218,7 +218,11 @@ static NSDictionary *perform(ONJSWorker *worker,NSDictionary *command) {
     else if([operation isEqual:@"clone"])result=value;
     else if([operation isEqual:@"global"])result=ctx.globalObject;
     else if([operation isEqual:@"exception"])result=ctx.exception;
-    else if([operation isEqual:@"setException"]){ctx.exception=[command[@"value"][@"kind"] isEqual:@"undefined"]?nil:decode(worker,ctx,command[@"value"]);return @{};}
+    else if([operation isEqual:@"setException"]){
+        // Clearing the ObjC exception is not the same as throwing JS undefined.
+        ctx.exception=[command[@"value"][@"kind"] isEqual:@"objc_nil"] ? nil : decode(worker,ctx,command[@"value"]);
+        return @{};
+    }
     else if([operation isEqual:@"setName"]){ctx.name=command[@"name"];return @{};}
     else if([operation isEqual:@"name"])return @{@"text":ctx.name?:@""};
     else if([operation isEqual:@"contextRelease"]){NSNumber *token=command[@"context"];[worker.factories removeObjectForKey:token];[worker.proxies removeObjectForKey:ctx];[worker.contexts removeObjectForKey:ctx];[worker.references removeObjectForKey:token];return @{};}

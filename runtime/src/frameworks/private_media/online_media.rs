@@ -17,6 +17,9 @@ pub(super) struct State {
     cloud: id,
     account_store: id,
     device: id,
+    coordinator: id,
+    social: id,
+    status_blocks: Vec<ConstVoidPtr>,
     task: Option<native_http::Task>,
     started: Option<Instant>,
     refreshed: Option<Instant>,
@@ -38,13 +41,20 @@ struct Access {
     block: ConstVoidPtr,
 }
 impl HostObject for Access {}
+#[derive(Default)]
+struct SubscriptionStatus {
+    account: i32,
+}
+impl HostObject for SubscriptionStatus {}
 fn shared(env: &mut Environment, kind: u8) -> id {
     let s = &env.framework_state.private_media.online;
     let existing = match kind {
         0 => s.loader,
         1 => s.cloud,
         2 => s.account_store,
-        _ => s.device,
+        3 => s.device,
+        4 => s.coordinator,
+        _ => s.social,
     };
     if existing != nil {
         return existing;
@@ -53,7 +63,9 @@ fn shared(env: &mut Environment, kind: u8) -> id {
         0 => "ISURLBagLoadingController",
         1 => "MPCloudServiceStatusController",
         2 => "SSAccountStore",
-        _ => "SSDevice",
+        3 => "SSDevice",
+        4 => "SSVSubscriptionStatusCoordinator",
+        _ => "SSVMediaSocialAdminPermissionsCoordinator",
     };
     let class = env.objc.get_known_class(name, &mut env.mem);
     let object: id = msg![env;class new];
@@ -62,7 +74,9 @@ fn shared(env: &mut Environment, kind: u8) -> id {
         0 => s.loader = object,
         1 => s.cloud = object,
         2 => s.account_store = object,
-        _ => s.device = object,
+        3 => s.device = object,
+        4 => s.coordinator = object,
+        _ => s.social = object,
     };
     object
 }
@@ -102,6 +116,7 @@ pub(crate) fn pump(env: &mut Environment) {
             }
         } else if state.started.is_some_and(|t| t.elapsed().as_secs() > 20) {
             state.task = None;
+            state.snapshot = None;
             state.refreshed = Some(Instant::now());
             log!(
                 "[CLOUD-SERVICE] public host query timed out; subscription status remains unknown"
@@ -110,6 +125,21 @@ pub(crate) fn pump(env: &mut Environment) {
     }
     if env.framework_state.private_media.online.observing != 0 {
         refresh(env);
+    }
+    let state = &mut env.framework_state.private_media.online;
+    if state.task.is_none() && !state.status_blocks.is_empty() {
+        // Detach before calling guest code: callbacks may request another refresh.
+        let blocks = std::mem::take(&mut state.status_blocks);
+        let status = new_status(env);
+        for block in blocks {
+            let invoke: u32 = env.mem.read(block.cast::<u32>() + 3);
+            if invoke != 0 {
+                let _: () = GuestFunction::from_addr_with_thumb_bit(invoke)
+                    .call_from_host(env, (block, status, true, nil));
+            }
+            crate::libc::blocks::release_block(env, block);
+        }
+        release(env, status);
     }
 }
 fn available(env: &mut Environment) -> bool {
@@ -175,7 +205,7 @@ pub(super) fn user_agent(
     let text = crate::frameworks::foundation::ns_string::from_rust_string(env, text);
     crate::objc::autorelease(env, text)
 }
-pub(crate) fn subscription_available(d: &Dictionary) -> bool {
+pub(crate) fn account_status(d: &Dictionary) -> i32 {
     // Objective-C boxes a !expression as NSNumber<int>; other producers use
     // CFBoolean. Both encodings are valid, while unknown/unauthorized stay false.
     let known = d.get("capabilitiesKnown").and_then(|value| {
@@ -183,11 +213,40 @@ pub(crate) fn subscription_available(d: &Dictionary) -> bool {
             .as_boolean()
             .or_else(|| value.as_signed_integer().map(|n| n != 0))
     });
-    d.get("authorization").and_then(Value::as_unsigned_integer) == Some(3)
-        && known == Some(true)
-        && d.get("capabilities")
-            .and_then(Value::as_unsigned_integer)
-            .is_some_and(|bits| bits & 3 != 0)
+    // Legacy account status: 0 unknown, 1 needs authentication, 2 not
+    // subscribed, 3 subscribed. App authorization is not an account login.
+    if d.get("authorization").and_then(Value::as_unsigned_integer) != Some(3) || known != Some(true)
+    {
+        return 0;
+    }
+    match d.get("capabilities").and_then(Value::as_unsigned_integer) {
+        Some(bits) if bits & 1 != 0 => 3, // MusicCatalogPlayback
+        Some(bits) if bits & 2 != 0 => 2, // MusicCatalogSubscriptionEligible
+        _ => 0,
+    }
+}
+pub(crate) fn subscription_available(d: &Dictionary) -> bool {
+    account_status(d) == 3
+}
+fn new_status(env: &mut Environment) -> id {
+    let account = if env.options.network_access {
+        env.framework_state
+            .private_media
+            .online
+            .snapshot
+            .as_ref()
+            .map_or(0, account_status)
+    } else {
+        0
+    };
+    let status: id = msg_class![env;SSVSubscriptionStatus new];
+    env.objc.borrow_mut::<SubscriptionStatus>(status).account = account;
+    status
+}
+fn last_status(env: &mut Environment) -> id {
+    refresh(env);
+    let status = new_status(env);
+    crate::objc::autorelease(env, status)
 }
 pub(super) fn storefront(env: &mut Environment) -> id {
     refresh(env);
@@ -325,7 +384,7 @@ pub(crate) const CLOUD_CLASSES: ClassExports = objc_classes! {
 @implementation MPCloudServiceStatusController:NSObject
 + (id)sharedController {shared(env,1)}
 - (bool)isSubscriptionAvailable {available(env)}
-- (id)subscriptionStatus {refresh(env);nil} // public capabilities expose no legacy private lease/status object
+- (id)subscriptionStatus {last_status(env)}
 - (())beginObservingSubscriptionAvailability {observe(env,true)}
 - (())endObservingSubscriptionAvailability {observe(env,false)}
 - (())beginObservingSubscriptionStatus {observe(env,true)}
@@ -349,5 +408,53 @@ pub(super) const ACCOUNT_CLASSES: ClassExports = objc_classes! {
 + (id)defaultStore {shared(env,2)}
 - (id)activeAccount {nil} // sandboxed public APIs do not expose the system's private account identity
 - (id)accounts {msg_class![env;NSArray array]}
+@end
+@implementation SSVSubscriptionStatusCoordinator:NSObject
++ (id)sharedCoordinator {shared(env,4)}
+- (id)lastKnownStatus {last_status(env)}
+- (())getStatusWithOptions:(id)options statusBlock:(ConstVoidPtr)block {
+    let key=crate::frameworks::foundation::ns_string::get_static_str(env,"SSVSubscriptionStatusOptionIgnoreCache");
+    let ignore:id=msg![env;options objectForKey:key];
+    let force:bool=msg![env;ignore boolValue];
+    if force {env.framework_state.private_media.online.refreshed=None;}
+    refresh(env);
+    if !block.is_null() {
+        let block=crate::libc::blocks::copy(env,block);
+        env.framework_state.private_media.online.status_blocks.push(block);
+    }
+}
+- (())reset {
+    let state=&mut env.framework_state.private_media.online;
+    state.task=None;
+    state.snapshot=None;
+    state.refreshed=None;
+    refresh(env);
+}
+@end
+@implementation SSVSubscriptionStatus:NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<SubscriptionStatus>::default(),&mut env.mem)}
+- (id)copyWithZone:(NSZonePtr)_zone {retain(env,this)}
+- (i32)accountStatus {env.objc.borrow::<SubscriptionStatus>(this).account}
+- (bool)isSubscribed {env.objc.borrow::<SubscriptionStatus>(this).account==3}
+// The public StoreKit API exposes no legacy account, lease, family or
+// carrier data. Do not infer those privileges from catalog playback.
+- (id)accountIdentifier {nil}
+- (id)sessionIdentifier {nil}
+- (id)accountPermissions {nil}
+- (id)subscriptionExpirationDate {nil}
+- (id)rawResponseData {nil}
+- (i32)carrierBundlingStatus {0}
+- (bool)isDiscoveryModeEligible {false}
+- (bool)isFamilyOrganizer {false}
+- (bool)isFamilySubscription {false}
+- (bool)hasFamily {false}
+- (bool)hasFamilyMembers {false}
+- (bool)isSubscriptionPurchaser {false}
+- (u64)acceptedStoreTermsVersion {0}
+- (u64)latestStoreTermsVersion {0}
+@end
+@implementation SSVMediaSocialAdminPermissionsCoordinator:NSObject
++ (id)sharedCoordinator {shared(env,5)}
+- (bool)isCurrentUserAdmin {false}
 @end
 };

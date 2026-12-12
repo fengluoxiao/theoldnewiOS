@@ -247,6 +247,15 @@ pub(crate) fn run(env: &mut Environment) {
     let text: id = msg![env;exception toString];
     assert!(ns_string::to_rust_string(env, text).contains("native-bridge-marker"));
     () = msg![env;context setException:nil];
+    let cleared: id = msg![env;context exception];
+    assert_eq!(cleared, nil, "clearing must remove the exception handle");
+    let undefined: id = msg_class![env;JSValue valueWithUndefinedInContext:context];
+    () = msg![env;context setException:undefined];
+    let thrown: id = msg![env;context exception];
+    assert_ne!(thrown, nil);
+    let is_undefined: bool = msg![env;thrown isUndefined];
+    assert!(is_undefined);
+    () = msg![env;context setException:nil];
     let value = evaluate(env, context, "21*2");
     let result: i32 = msg![env;value toInt32];
     assert_eq!(result, 42);

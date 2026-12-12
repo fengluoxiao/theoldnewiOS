@@ -115,6 +115,14 @@ pub(crate) fn run(env: &mut Environment) {
         assert!(!crate::frameworks::private_media::online_media::subscription_available(&status));
     }
     status.insert("capabilitiesKnown".into(), plist::Value::Boolean(true));
+    for (bits, expected) in [(0u32, 0), (1, 3), (2, 2), (3, 3), (256, 0)] {
+        status.insert("capabilities".into(), plist::Value::Integer(bits.into()));
+        assert_eq!(
+            crate::frameworks::private_media::online_media::account_status(&status),
+            expected
+        );
+    }
+    status.insert("capabilities".into(), plist::Value::Integer(1u32.into()));
     status.insert("authorization".into(), plist::Value::Integer(2u32.into()));
     assert!(!crate::frameworks::private_media::online_media::subscription_available(&status));
     let base = std::env::var("OLDNEWIOS_HTTP_FIXTURE").expect("HTTP fixture was not started");
@@ -122,6 +130,16 @@ pub(crate) fn run(env: &mut Environment) {
     let pool: id = msg_class![env;NSAutoreleasePool new];
     let request = make_request(env, &base, "/echo");
     env.options.network_access = false;
+    let coordinator: id = msg_class![env;SSVSubscriptionStatusCoordinator sharedCoordinator];
+    assert_ne!(coordinator, nil);
+    let offline: id = msg![env;coordinator lastKnownStatus];
+    assert_ne!(offline, nil);
+    let account: i32 = msg![env;offline accountStatus];
+    let identity: id = msg![env;offline accountIdentifier];
+    let subscribed: bool = msg![env;offline isSubscribed];
+    let terms: u64 = msg![env;offline latestStoreTermsVersion];
+    assert_eq!((account, identity, subscribed, terms), (0, nil, false, 0));
+    log!("[CI-SERVICE-STATUS] unknown, authorization, eligibility and playback distinguished");
     let (response, data, error) = native_http::perform(env, request, nil);
     assert_eq!((response, data), (nil, nil));
     let code: i32 = msg![env;error code];
