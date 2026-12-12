@@ -846,6 +846,13 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_map::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_main_dispatch::run(env);'))
+    if (RUNTIME/'src/frameworks/core_foundation/cf_run_loop/oldnewios_sources.rs').exists():
+        path=RUNTIME/'src/frameworks/core_foundation/cf_run_loop.rs'
+        path.write_text(path.read_text()+'\n'+(ROOT/'runloop_sources_probe.rs').read_text())
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::oldnewios_ci_main_dispatch::run(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'))
     if (RUNTIME/'src/frameworks/foundation/ns_calendar/oldnewios_range.rs').exists():
         shutil.copy2(ROOT/'calendar_range_probe.rs',RUNTIME/'src/oldnewios_ci_calendar_range.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_calendar_range;\n')
@@ -1333,6 +1340,9 @@ def synthetic_selftest(suite):
     if suite=='glkit' and (ROOT/'display_timing_probe.rs').exists():
         markers.append('[CI-DISPLAY-TIMING-TEST]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
+        if (RUNTIME/'src/frameworks/core_foundation/cf_run_loop/oldnewios_sources.rs').exists():
+            markers.append('[CI-RUNLOOP-SOURCE-TEST]')
+        markers.append('[CI-NETWORK-CLASS-TEST]')
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
         markers.append('[CI-PTHREAD-ATTR-TEST]')

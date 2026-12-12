@@ -31,4 +31,4 @@ def apply(root, replace_once):
         + SECS_FROM_UNIX_TO_APPLE_EPOCHS as f64
 }''')
     replace_once(root/'build.rs','"camera_picker", "script_context"] {','"camera_picker", "script_context", "media_library"] {')
-    replace_once(root/'build.rs','"UIKit", "JavaScriptCore"] {','"UIKit", "JavaScriptCore", "MediaPlayer", "StoreKit", "SystemConfiguration"] {')
+    replace_once(root/'build.rs','"UIKit", "JavaScriptCore"] {','"UIKit", "JavaScriptCore", "MediaPlayer", "StoreKit", "SystemConfiguration", "CoreTelephony"] {')

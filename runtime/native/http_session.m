@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <StoreKit/StoreKit.h>
 #import <SystemConfiguration/SystemConfiguration.h>
+#import <CoreTelephony/CTTelephonyNetworkInfo.h>
 #include <netinet/in.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -13,6 +14,33 @@ uint32_t oldnewios_network_route_flags(void) {
     SCNetworkReachabilityFlags flags=0;
     if(route){if(!SCNetworkReachabilityGetFlags(route,&flags))flags=0;CFRelease(route);}
     return (uint32_t)flags;
+}
+
+// Legacy StoreServices describes bandwidth classes, not a modern radio ID.
+// Keep newer cellular technologies in its existing broadband cellular class.
+int32_t oldnewios_cellular_network_class(void) {
+    @autoreleasepool {
+        static CTTelephonyNetworkInfo *telephony;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{ telephony=[CTTelephonyNetworkInfo new]; });
+        NSDictionary<NSString *,NSString *> *radios=telephony.serviceCurrentRadioAccessTechnology;
+        NSString *service=telephony.dataServiceIdentifier;
+        NSString *technology=service ? radios[service] : nil;
+        if (!technology && radios.count==1) technology=radios.allValues.firstObject;
+        if ([technology isEqualToString:CTRadioAccessTechnologyLTE] ||
+            [technology isEqualToString:CTRadioAccessTechnologyNRNSA] ||
+            [technology isEqualToString:CTRadioAccessTechnologyNR]) return 3;
+        if ([technology isEqualToString:CTRadioAccessTechnologyWCDMA] ||
+            [technology isEqualToString:CTRadioAccessTechnologyHSDPA] ||
+            [technology isEqualToString:CTRadioAccessTechnologyHSUPA] ||
+            [technology isEqualToString:CTRadioAccessTechnologyCDMAEVDORev0] ||
+            [technology isEqualToString:CTRadioAccessTechnologyCDMAEVDORevA] ||
+            [technology isEqualToString:CTRadioAccessTechnologyCDMAEVDORevB] ||
+            [technology isEqualToString:CTRadioAccessTechnologyeHRPD]) return 2;
+        // WWAN reachability still proves a cellular route when carrier details
+        // are unavailable. Use the lowest cellular class, never "offline".
+        return 1;
+    }
 }
 
 char *oldnewios_url_transform(int32_t operation,const char *input,const char *base,int32_t directory) {

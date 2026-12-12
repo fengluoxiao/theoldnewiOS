@@ -176,6 +176,8 @@ def prepare():
     patch_present_pacing(destination, replace_once)
     from patch_runloop_timer_deadlines import apply as patch_runloop_timer_deadlines
     patch_runloop_timer_deadlines(destination, replace_once)
+    from patch_runloop_sources import apply as patch_runloop_sources
+    patch_runloop_sources(destination, replace_once)
     from patch_display_link_timing import apply as patch_display_link_timing
     patch_display_link_timing(destination, replace_once)
     from patch_color_drawing import apply as patch_color_drawing

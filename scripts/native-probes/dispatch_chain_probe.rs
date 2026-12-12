@@ -71,7 +71,14 @@ pub fn enter(env: &Environment, owner: usize, receiver: id, selector: SEL, depth
                 | "cacheURL"
                 | "refreshCachedManifest:"
                 | "initWithApplication:mode:delegate:"
+                | "_jsThreadMain"
+                | "_sourceScheduledOnRunLoop:"
+                | "_startWithURL:urlTrusted:"
+                | "_startWithScript:scriptUrl:"
+                | "evaluateFoundationJS"
+                | "jsContext"
                 | "evaluateScript:"
+                | "evaluateScript:withSourceURL:"
                 | "loadApplicationAfterUpdatableAssetsRefresh"
         ) {
             let count = STATE.with(|state| {

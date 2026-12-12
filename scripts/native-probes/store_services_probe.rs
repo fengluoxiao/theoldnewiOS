@@ -88,6 +88,17 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     let unreachable: bool =
         msg_class![env;ISNetworkObserver isLikelyToReachRemoteServerWithReachabilityFlags:6u32];
     assert!(!unreachable);
+    let offline: i32 = msg![env;observer _networkTypeForReachabilityFlags:0u32];
+    let wifi: i32 = msg![env;observer _networkTypeForReachabilityFlags:2u32];
+    let cellular: i32 = msg![env;observer _networkTypeForReachabilityFlags:0x40002u32];
+    assert_eq!(offline, 0);
+    assert_eq!(wifi, 1000);
+    assert!((1..=3).contains(&cellular), "A real WWAN route cannot be offline or WiFi");
+    let automatic: bool = msg_class![env;ISNetworkObserver isLikelyToReachRemoteServerWithReachabilityFlags:14u32];
+    let intervention: bool = msg_class![env;ISNetworkObserver isLikelyToReachRemoteServerWithReachabilityFlags:46u32];
+    assert!(automatic);
+    assert!(!intervention);
+    eprintln!("[CI-NETWORK-CLASS-TEST] native iOS27 offline, WiFi, cellular and automatic-connection flag classification passed; no cellular hardware switch is simulated");
     env.options.network_access = network_allowed;
     () = msg![env;observer reloadNetworkType];
     let agent_context: id = msg_class![env;SSURLBagContext new];
