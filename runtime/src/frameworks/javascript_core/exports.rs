@@ -264,7 +264,9 @@ fn result_wire(
                         Wire::String(
                             env.mem
                                 .cstr_at_utf8(pointer)
-                                .map_err(|e| e.to_string())?
+                                .map_err(|_| {
+                                    "JavaScript bridge string is not valid UTF-8".to_owned()
+                                })?
                                 .to_owned(),
                         ),
                     ),

@@ -263,7 +263,7 @@ fn to_wire(
         let signature = env
             .mem
             .cstr_at_utf8(crate::mem::ConstPtr::from_bits(pointer))
-            .map_err(|e| e.to_string())?
+            .map_err(|_| "JavaScript bridge string is not valid UTF-8".to_owned())?
             .to_owned();
         crate::objc::oldnewios_signature::encoding::block_types(&signature)?;
         if env

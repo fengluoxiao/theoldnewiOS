@@ -279,7 +279,8 @@ fn JSObjectMake(
         log!("[JAVASCRIPT-C-API] custom JSClass requires callback metadata");
         return MutVoidPtr::null();
     }
-    let value: id = msg_class![env;JSValue valueWithNewObjectInContext:(context.cast::<crate::objc::objc_object>())];
+    let context: id = context.cast();
+    let value: id = msg_class![env;JSValue valueWithNewObjectInContext:context];
     value_ref(env, value)
 }
 fn JSObjectSetProperty(
@@ -336,7 +337,8 @@ fn JSObjectGetProperty(
     reference
 }
 fn JSValueMakeBoolean(env: &mut Environment, context: MutVoidPtr, boolean: bool) -> MutVoidPtr {
-    let value: id = msg_class![env;JSValue valueWithBool:boolean inContext:(context.cast::<crate::objc::objc_object>())];
+    let context: id = context.cast();
+    let value: id = msg_class![env;JSValue valueWithBool:boolean inContext:context];
     value_ref(env, value)
 }
 fn JSValueToStringCopy(
