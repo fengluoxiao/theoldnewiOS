@@ -179,7 +179,7 @@ def instrument():
 ''')
     before='IMP::Guest(guest_imp) => guest_imp.call_without_pushing_stack_frame(env),\n                }'
     assert source.count(before)==1
-    source=source.replace(before,before+'\n                crate::oldnewios_ci_dispatch::contract(env,receiver,selector,true);')
+    source=source.replace(before,before+'\n                crate::oldnewios_ci_dispatch::contract(env,std::rc::Rc::as_ptr(&env.objc.dispatch_depths) as usize,receiver,selector,true);')
     path.write_text(source)
     cookie_path=RUNTIME/'src/frameworks/foundation/ns_http_cookie.rs'
     if cookie_path.exists():

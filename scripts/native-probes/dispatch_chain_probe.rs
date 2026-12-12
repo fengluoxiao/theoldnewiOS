@@ -42,7 +42,7 @@ impl Drop for Guard {
     }
 }
 pub fn enter(env: &Environment, owner: usize, receiver: id, selector: SEL, depth: usize) -> Guard {
-    contract(env, receiver, selector, false);
+    contract(env, owner, receiver, selector, false);
     let thread = env.current_thread;
     let frame = Frame {
         receiver,
@@ -136,7 +136,7 @@ pub fn enter(env: &Environment, owner: usize, receiver: id, selector: SEL, depth
 
 // Read only metadata around the real Foundation calls. Do not print cookie
 // values or change the arguments, returned objects, or application state.
-pub fn contract(env: &Environment, receiver: id, selector: SEL, returned: bool) {
+pub fn contract(env: &Environment, owner: usize, receiver: id, selector: SEL, returned: bool) {
     let name = selector.as_str(&env.mem);
     if !matches!(
         name,
@@ -153,7 +153,6 @@ pub fn contract(env: &Environment, receiver: id, selector: SEL, returned: bool) 
     ) {
         return;
     }
-    let owner = std::rc::Rc::as_ptr(&env.objc.dispatch_depths) as usize;
     let count = STATE.with(|state| {
         let mut state = state.borrow_mut();
         let count = state
