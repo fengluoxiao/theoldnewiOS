@@ -4,7 +4,7 @@ use crate::{
         core_graphics::{CGPoint, CGRect, CGSize},
         foundation::{ns_string, NSRange},
     },
-    objc::{id, msg, msg_class, msg_super, nil, objc_classes, release, ClassExports},
+    objc::{id, msg, msg_class, msg_super, nil, objc_classes, release, retain, ClassExports},
     Environment,
 };
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
