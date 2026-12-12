@@ -15,6 +15,7 @@ pub(crate) struct State {
     controllers: Vec<id>,
     pub(super) store_services: super::store_services::State,
     pub(super) itunes_store: super::itunes_store::State,
+    pub(super) cookie_storage: super::cookie_storage::State,
 }
 
 #[cfg(target_os = "ios")]

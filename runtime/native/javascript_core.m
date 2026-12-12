@@ -5,6 +5,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Let the host distinguish an explicitly converted nil object from the result
+// of a native JSExport callback. These are separate public JSC conversion paths.
+@protocol ONJSNilExport <JSExport>
+- (id)nilResult;
+@end
+@interface ONJSNilValue : NSObject <ONJSNilExport>
+@end
+@implementation ONJSNilValue
+- (id)nilResult{return nil;}
+@end
+
 // JavaScriptCore must use a native pthread stack. Guest callbacks are serviced
 // by the interpreter's owning coroutine, never by entering it on this stack.
 @interface ONJSTask : NSObject
@@ -92,6 +103,8 @@ static JSValue *proxy(ONJSWorker *worker,JSContext *ctx,NSDictionary *descriptio
 static JSValue *decodeGraph(ONJSWorker *worker,JSContext *ctx,NSDictionary *wire,NSMutableDictionary *memo) {
     NSString *kind=wire[@"kind"];
     if([kind isEqual:@"undefined"])return [JSValue valueWithUndefinedInContext:ctx];
+    if([kind isEqual:@"objc_nil"])return [JSValue valueWithObject:nil inContext:ctx];
+    if([kind isEqual:@"objc_nil_return"])return worker.factories[[worker.contexts objectForKey:ctx]][@"nilReturnValue"];
     if([kind isEqual:@"null"])return [JSValue valueWithNullInContext:ctx];
     if([kind isEqual:@"handle"]){id value=worker.references[wire[@"id"]];if([value isKindOfClass:JSValue.class]&&[[value context] virtualMachine]==ctx.virtualMachine)return [value context]==ctx?value:[JSValue valueWithJSValueRef:[value JSValueRef] inContext:ctx];@throw [NSException exceptionWithName:NSInvalidArgumentException reason:@"Invalid or cross-context JSValue handle" userInfo:nil];}
     if([kind isEqual:@"proxy"])return proxy(worker,ctx,wire);
@@ -134,6 +147,8 @@ static NSDictionary *perform(ONJSWorker *worker,NSDictionary *command) {
         JSContext *ctx=[[JSContext alloc]initWithVirtualMachine:worker.vm];NSNumber *token=store(worker,ctx);[worker.contexts setObject:token forKey:ctx];
         JSValue *factory=[ctx evaluateScript:@"(function(){const ids=new WeakMap(),prototypes=new Map();function proto(n,ancestors){if(!prototypes.has(n))prototypes.set(n,Object.create(ancestors&&ancestors.length?proto(ancestors[0],ancestors.slice(1)):Object.prototype));return prototypes.get(n)}return {identity:x=>ids.get(x),wrap:function(d,invoke){const methods=new Set(d.methods),properties=d.properties,cache=new Map();const target=(d.class||d.callable)?function(){}:Object.create(proto(d.name,d.ancestry));if(d.class)target.prototype=proto(d.name,d.ancestry);let p;const handler={get(t,k,r){if(typeof k==='symbol')return Reflect.get(t,k,r);if(Object.prototype.hasOwnProperty.call(properties,k))return invoke('get',k,[],p,undefined);if(methods.has(k)){if(!cache.has(k)){const f=function(...args){return invoke('call',k,args,this,f)};cache.set(k,f)}return cache.get(k)}return Reflect.get(t,k,r)},set(t,k,v,r){if(Object.prototype.hasOwnProperty.call(properties,k)){if(!properties[k])return false;invoke('set',k,[v],p,undefined);return true}return Reflect.set(t,k,v,r)},has(t,k){return methods.has(k)||Object.prototype.hasOwnProperty.call(properties,k)||Reflect.has(t,k)},ownKeys(t){return [...new Set([...Reflect.ownKeys(t),...methods,...Object.keys(properties)])]},getOwnPropertyDescriptor(t,k){return Reflect.getOwnPropertyDescriptor(t,k)||((methods.has(k)||Object.prototype.hasOwnProperty.call(properties,k))?{enumerable:true,configurable:true}:undefined)},apply(t,r,args){return invoke('block','',args,r,p)},construct(t,args){if(!d.class)throw new TypeError('Block is not a constructor');return invoke('construct','',args,undefined,p)}};p=new Proxy(target,handler);if(d.class)Object.defineProperty(target.prototype,'constructor',{value:p,writable:true,configurable:true});ids.set(p,d.id);return p}}})()"];
         if(ctx.exception)@throw [NSException exceptionWithName:NSInternalInconsistencyException reason:ctx.exception.toString userInfo:nil];
+        JSValue *nilSource=[JSValue valueWithObject:[ONJSNilValue new] inContext:ctx];
+        factory[@"nilReturnValue"]=[nilSource invokeMethod:@"nilResult" withArguments:@[]];
         worker.factories[token]=factory;[worker.proxies setObject:[NSMutableDictionary new] forKey:ctx];return @{@"value":token};
     }
     if([operation isEqual:@"ownerRelease"]){NSNumber *key=command[@"owner"];NSObject *owner=worker.owners[key];if(owner){for(JSManagedValue *value in worker.ownerValues[key])[worker.vm removeManagedReference:value withOwner:owner];[worker.ownerValues removeObjectForKey:key];[worker.owners removeObjectForKey:key];}return @{};}

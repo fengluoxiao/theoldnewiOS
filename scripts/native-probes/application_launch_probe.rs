@@ -180,12 +180,17 @@ fn verify_appearance(env: &mut Environment) {
     () = msg![env;parent beginAppearanceTransition:false animated:false];
     () = msg![env;parent endAppearanceTransition];
     let events = APPEARANCE_EVENTS.lock().unwrap().clone();
-    let hash = events.iter().fold(14695981039346656037u64, |h, &v| {
-        (h ^ v as u64).wrapping_mul(1099511628211)
-    });
-    let expected = unsafe { oldnewios_ci_controller_appearance_oracle() };
+    let packed = unsafe { oldnewios_ci_controller_appearance_oracle() };
+    let count = (packed >> 56) as usize;
+    assert!(
+        count <= 14,
+        "Native UIKit returned an unexpected number of callbacks"
+    );
+    let expected: Vec<u8> = (0..count)
+        .map(|index| ((packed >> (index * 4)) & 15) as u8)
+        .collect();
     assert_eq!(
-        hash, expected,
+        events, expected,
         "appearance callbacks differ from native UIKit: {events:?}"
     );
     () = msg![env;child removeFromParentViewController];

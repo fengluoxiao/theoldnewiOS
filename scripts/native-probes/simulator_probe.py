@@ -1847,6 +1847,10 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
         if (RUNTIME/'src/oldnewios_ci_fs.rs').exists():
             expected.append('[CI-FS-TEST] missing-cache errors, stale-entry removal, O_CREAT recovery and directory preservation passed')
     receipt=native_receipt(log,alive,expected)
+    receipt['javascript_exception_count']=log.count('[JAVASCRIPT-EXCEPTION]')
+    if record.get('reject_javascript_exceptions',False) and receipt['javascript_exception_count']:
+        receipt['execution_receipt_passed']=False
+        receipt['script_validation_error']='Original JavaScript raised an exception; running frames are not a completed online page.'
     if not alive or receipt['fatal_diagnostic']:
         capture_native_failure(device,folder)
     identity=f'[CI-LAUNCH-IDENTITY] token={run_token} app={launch_name} glkit=0 filesystem=0'

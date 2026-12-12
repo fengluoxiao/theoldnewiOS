@@ -49,6 +49,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())setValue:(f64)value{env.objc.borrow_mut::<ExportObject>(this).value=value;}
 - (f64)sum:(f64)a plus:(f64)b{a+b}
 - (id)echo:(id)object{object}
+- (id)nilObject{nil}
 - (id)stringEcho:(id)object{let _:NSUInteger=msg![env;object length];object}
 - (CGRect)rect{CGRect{origin:CGPoint{x:1.0,y:2.0},size:CGSize{width:30.0,height:40.0}}}
 - (id)roundtrip:(id)callback value:(f64)value{
@@ -81,6 +82,7 @@ fn attach(env: &mut Environment) {
         ("setValue:", "v@:d"),
         ("sum:plus:", "d@:dd"),
         ("echo:", "@@:@"),
+        ("nilObject", "@@:"),
         ("stringEcho:", "@@:@\"NSString\""),
         ("rect", "{CGRect={CGPoint=ff}{CGSize=ff}}@:"),
         ("roundtrip:value:", "@@:@\"JSValue\"d"),
@@ -150,9 +152,16 @@ pub(crate) fn run(env: &mut Environment) {
     let array_class = env.objc.get_known_class("NSArray", &mut env.mem);
     let key = ns_string::get_static_str(env, "ArrayClass");
     () = msg![env;context setObject:array_class forKeyedSubscript:key];
-    let value = evaluate(env, context, "typeof ArrayClass === 'function' && !Array.isArray(ArrayClass)");
+    let value = evaluate(
+        env,
+        context,
+        "typeof ArrayClass === 'function' && !Array.isArray(ArrayClass)",
+    );
     let correct: bool = msg![env;value toBool];
-    assert!(correct, "Objective-C classes must not be converted as Foundation instances");
+    assert!(
+        correct,
+        "Objective-C classes must not be converted as Foundation instances"
+    );
     let value = evaluate(
         env,
         context,
@@ -166,6 +175,17 @@ pub(crate) fn run(env: &mut Environment) {
     let value=evaluate(env,context,"globalThis.b=new Bridge(7);b.value+=2;if(b.add(3,4)!==7)throw Error('double ABI');if(b.echo({a:[1,true,'ok']}).a[2]!=='ok')throw Error('Foundation graph');if(b.stringEcho(42)!=='42')throw Error('typed NSString');if(!(b instanceof Bridge))throw Error('constructor prototype');if(b.rect.width!==30||b.rect.y!==2)throw Error('struct return');if(!Object.keys(b).includes('value'))throw Error('property enumeration');b.roundtripValue(x=>x+b.value,10)");
     let number: f64 = msg![env;value toDouble];
     assert_eq!(number, 19.0);
+    extern "C" {
+        fn oldnewios_ci_js_nil_kinds() -> u32;
+    }
+    let direct: id = msg_class![env;JSValue valueWithObject:nil inContext:context];
+    let returned = evaluate(env, context, "b.nilObject()");
+    let du: bool = msg![env;direct isUndefined];
+    let dn: bool = msg![env;direct isNull];
+    let ru: bool = msg![env;returned isUndefined];
+    let rn: bool = msg![env;returned isNull];
+    let kinds = u32::from(du) | (u32::from(dn) << 1) | (u32::from(ru) << 2) | (u32::from(rn) << 3);
+    assert_eq!(kinds,unsafe{oldnewios_ci_js_nil_kinds()},"Objective-C nil conversion must match native JavaScriptCore for both explicit values and exported method returns");
     let outside: id = msg_class![env;JSContext currentContext];
     assert_eq!(outside, nil);
     let callback = block(env);

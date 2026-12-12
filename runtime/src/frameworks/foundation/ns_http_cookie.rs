@@ -17,7 +17,7 @@ struct Cookie {
     value: Dictionary,
 }
 impl HostObject for Cookie {}
-pub(super) fn operation(
+pub(crate) fn operation(
     env: &mut Environment,
     name: &str,
     fields: impl IntoIterator<Item = (&'static str, Value)>,
@@ -42,7 +42,7 @@ fn field(env: &mut Environment, cookie: id, name: &str) -> id {
     let value = env.objc.borrow::<Cookie>(cookie).value.get(name).cloned();
     object(env, value)
 }
-pub(super) fn url(env: &mut Environment, url: id) -> Value {
+pub(crate) fn url(env: &mut Environment, url: id) -> Value {
     let value: id = msg![env;url absoluteString];
     Value::String(if value == nil {
         String::new()
@@ -50,7 +50,7 @@ pub(super) fn url(env: &mut Environment, url: id) -> Value {
         ns_string::to_rust_string(env, value).into_owned()
     })
 }
-fn properties_input(env: &mut Environment, input: id) -> Value {
+pub(crate) fn properties_input(env: &mut Environment, input: id) -> Value {
     let mut result = Dictionary::new();
     if input == nil {
         return Value::Dictionary(result);
@@ -72,11 +72,11 @@ fn properties_input(env: &mut Environment, input: id) -> Value {
     }
     Value::Dictionary(result)
 }
-pub(super) fn properties(env: &mut Environment, cookie: id) -> Value {
+pub(crate) fn properties(env: &mut Environment, cookie: id) -> Value {
     let properties: id = msg![env;cookie properties];
     properties_input(env, properties)
 }
-pub(super) fn cookie_list(env: &mut Environment, cookies: id) -> Value {
+pub(crate) fn cookie_list(env: &mut Environment, cookies: id) -> Value {
     let count: NSUInteger = msg![env;cookies count];
     Value::Array(
         (0..count)
@@ -87,7 +87,7 @@ pub(super) fn cookie_list(env: &mut Environment, cookies: id) -> Value {
             .collect(),
     )
 }
-pub(super) fn list_result(env: &mut Environment, result: Dictionary) -> id {
+pub(crate) fn list_result(env: &mut Environment, result: Dictionary) -> id {
     let mut cookies = Vec::new();
     if let Some(values) = result.get("cookies").and_then(Value::as_array) {
         let class = env.objc.get_known_class("NSHTTPCookie", &mut env.mem);

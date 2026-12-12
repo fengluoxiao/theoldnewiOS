@@ -173,12 +173,14 @@ fn result_wire(
 ) -> Result<Wire, String> {
     Ok(match ty.kind {
         Kind::Void => tagged("undefined"),
-        Kind::Object => to_wire(
-            env,
-            context,
-            id::from_bits(u32::from_le_bytes(bytes.try_into().unwrap())),
-            &mut HashSet::new(),
-        )?,
+        Kind::Object => {
+            let object = id::from_bits(u32::from_le_bytes(bytes.try_into().unwrap()));
+            if object == nil {
+                tagged("objc_nil_return")
+            } else {
+                to_wire(env, context, object, &mut HashSet::new())?
+            }
+        }
         Kind::Signed | Kind::Unsigned | Kind::Float => {
             let value = if ty.kind == Kind::Float {
                 if ty.size == 4 {

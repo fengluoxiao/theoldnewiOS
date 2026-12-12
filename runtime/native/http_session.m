@@ -3,6 +3,7 @@
 #import <StoreKit/StoreKit.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <CoreTelephony/CTTelephonyNetworkInfo.h>
+#import <objc/runtime.h>
 #include <netinet/in.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -186,13 +187,24 @@ static NSDictionary *cookieDescription(NSHTTPCookie *cookie) {
     if(cookie.portList) result[@"portList"]=cookie.portList;
     return result;
 }
+static char cookieScopeKey;
+static NSHTTPCookieStorage *cookieStorage(NSURLSession *session,NSString *scope) {
+    if(!scope.length)return session.configuration.HTTPCookieStorage;
+    @synchronized(session){
+        NSMutableDictionary *scopes=objc_getAssociatedObject(session,&cookieScopeKey);
+        if(!scopes){scopes=[NSMutableDictionary new];objc_setAssociatedObject(session,&cookieScopeKey,scopes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+        NSHTTPCookieStorage *storage=scopes[scope];
+        if(!storage){storage=NSURLSessionConfiguration.ephemeralSessionConfiguration.HTTPCookieStorage;scopes[scope]=storage;}
+        return storage;
+    }
+}
 void *oldnewios_http_cookies(void *sessionHandle,const uint8_t *bytes,uint32_t length,uint32_t *outLength) {
     @autoreleasepool {
         NSDictionary *input=[NSPropertyListSerialization propertyListWithData:
             [NSData dataWithBytes:bytes length:length] options:0 format:NULL error:NULL];
         if(![input isKindOfClass:NSDictionary.class])return copyBytes(nil,outLength);
         NSURLSession *session=(__bridge NSURLSession *)sessionHandle;
-        NSHTTPCookieStorage *storage=session.configuration.HTTPCookieStorage;
+        NSHTTPCookieStorage *storage=cookieStorage(session,input[@"scope"]);
         NSString *operation=input[@"operation"];
         NSMutableDictionary *result=[NSMutableDictionary new];
         @try {
@@ -233,6 +245,17 @@ void *oldnewios_http_cookies(void *sessionHandle,const uint8_t *bytes,uint32_t l
             } else if([operation isEqualToString:@"delete"]) {
                 NSHTTPCookie *cookie=cookieFromProperties(input[@"properties"]);
                 if(cookie)[storage deleteCookie:cookie];
+            } else if([operation isEqualToString:@"clearAllScopes"] || [operation isEqualToString:@"removeMatching"]) {
+                NSMutableArray *stores=[NSMutableArray new];
+                if([input[@"includeDefault"] boolValue])[stores addObject:session.configuration.HTTPCookieStorage];
+                NSString *prefix=input[@"scopePrefix"] ?: @"";
+                @synchronized(session){NSDictionary *scopes=objc_getAssociatedObject(session,&cookieScopeKey);for(NSString *scope in scopes)if([scope hasPrefix:prefix])[stores addObject:scopes[scope]];}
+                NSDictionary *properties=input[@"properties"] ?: @{};
+                for(NSHTTPCookieStorage *jar in stores)for(NSHTTPCookie *cookie in jar.cookies){
+                    BOOL matches=YES;
+                    for(NSString *key in properties)if(![cookie.properties[key] isEqual:properties[key]]){matches=NO;break;}
+                    if(matches)[jar deleteCookie:cookie];
+                }
             } else if([operation isEqualToString:@"policy"]) {
                 if(input[@"policy"])storage.cookieAcceptPolicy=[input[@"policy"] unsignedIntegerValue];
                 result[@"policy"]=@(storage.cookieAcceptPolicy);

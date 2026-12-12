@@ -1,7 +1,7 @@
 //! Real native iOS cookie semantics, with no external network dependency.
 use crate::{
     frameworks::foundation::{ns_string, NSUInteger},
-    objc::{id, msg, msg_class, nil},
+    objc::{id, msg, msg_class, nil, release},
     Environment,
 };
 fn text(env: &mut Environment, value: &'static str) -> id {
@@ -97,6 +97,87 @@ pub(crate) fn run(env: &mut Environment) {
     let found: id = msg![env;storage cookiesForURL:origin];
     assert_eq!(count(env, found), 1);
     () = msg![env;storage deleteCookie:parsed_cookie];
+    verify_store_storage(env, storage, origin, cookie);
     () = msg![env;pool drain];
     eprintln!("[CI-HTTP-COOKIE-TEST] native iOS27 validation, URL properties, response parsing, secure/domain/path matching, replacement, deletion and accept policy passed");
+}
+
+fn verify_store_storage(env: &mut Environment, foundation: id, origin: id, cookie: id) {
+    let store: id = msg_class![env;SSVCookieStorage sharedStorage];
+    let alias: id = msg_class![env;SSVCookieStorage sharedInstance];
+    assert_ne!(store, nil);
+    assert_eq!(store, alias);
+    let empty: id = msg![env;store cookieHeadersForURL:origin userIdentifier:nil];
+    assert_eq!(empty, nil);
+    let values: id = msg_class![env;NSArray arrayWithObject:cookie];
+    () = msg![env;store setCookies:values forUserIdentifier:nil];
+    let found: id = msg![env;foundation cookiesForURL:origin];
+    assert_eq!(count(env, found), 1);
+    let headers: id = msg![env;store cookieHeadersForURL:origin userIdentifier:nil];
+    let key = text(env, "Cookie");
+    let header: id = msg![env;headers objectForKey:key];
+    assert!(ns_string::to_rust_string(env, header).contains("bridge=original"));
+    let insecure = url(env, "http://cookie.example.invalid/music/index");
+    let found: id = msg![env;store cookiesForURL:insecure userIdentifier:nil];
+    assert_eq!(count(env, found), 0);
+    let one: id = msg_class![env;NSNumber numberWithInt:123i32];
+    let two: id = msg_class![env;NSNumber numberWithInt:456i32];
+    let properties: id = msg_class![env;NSMutableDictionary dictionary];
+    for (key, value) in [
+        ("Name", "partition"),
+        ("Value", "account-one"),
+        ("Domain", "cookie.example.invalid"),
+        ("Path", "/"),
+        ("Secure", "TRUE"),
+    ] {
+        put(env, properties, key, value);
+    }
+    let account: id = msg_class![env;NSHTTPCookie cookieWithProperties:properties];
+    let values: id = msg_class![env;NSArray arrayWithObject:account];
+    () = msg![env;store setCookies:values forUserIdentifier:one];
+    let found: id = msg![env;store cookiesForURL:origin userIdentifier:one];
+    assert_eq!(count(env, found), 1);
+    let found: id = msg![env;store cookiesForURL:origin userIdentifier:two];
+    assert_eq!(count(env, found), 0);
+    let found: id = msg![env;foundation cookiesForURL:origin];
+    assert_eq!(
+        count(env, found),
+        1,
+        "account cookie leaked into ordinary NSURLSession jar"
+    );
+    let fields: id = msg_class![env;NSMutableDictionary dictionary];
+    put(
+        env,
+        fields,
+        "X-Apple-Set-User-Cookie",
+        "account=user; Path=/; Secure",
+    );
+    put(
+        env,
+        fields,
+        "X-Apple-Set-Cookie",
+        "global=shared; Path=/; Secure",
+    );
+    let response: id = msg_class![env;NSHTTPURLResponse alloc];
+    let version = text(env, "HTTP/1.1");
+    let response: id = msg![env;response initWithURL:origin statusCode:200i32 HTTPVersion:version headerFields:fields];
+    () = msg![env;store setCookiesForHTTPResponse:response userIdentifier:one];
+    release(env, response);
+    let found: id = msg![env;store cookiesForURL:origin userIdentifier:one];
+    assert_eq!(count(env, found), 2);
+    let found: id = msg![env;foundation cookiesForURL:origin];
+    assert_eq!(count(env, found), 2);
+    let match_properties: id = msg_class![env;NSMutableDictionary dictionary];
+    put(env, match_properties, "Name", "partition");
+    () = msg![env;store removeCookiesWithProperties:match_properties];
+    let found: id = msg![env;store cookiesForURL:origin userIdentifier:one];
+    assert_eq!(count(env, found), 1);
+    () = msg![env;store removeAllCookies];
+    for user in [nil, one, two] {
+        let found: id = msg![env;store allCookiesForUserIdentifier:user];
+        assert_eq!(count(env, found), 0);
+    }
+    let found: id = msg![env;foundation cookiesForURL:origin];
+    assert_eq!(count(env, found), 0);
+    eprintln!("[CI-STORE-COOKIE-TEST] shared HTTP jar, secure/domain matching, isolated explicit user IDs, original custom response headers and deletion passed");
 }

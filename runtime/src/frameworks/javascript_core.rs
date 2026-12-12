@@ -244,7 +244,7 @@ fn to_wire(
     seen: &mut HashSet<id>,
 ) -> Result<Wire, String> {
     if object == nil {
-        return Ok(tagged("undefined"));
+        return Ok(tagged("objc_nil"));
     }
     if let Some(value) = env
         .objc

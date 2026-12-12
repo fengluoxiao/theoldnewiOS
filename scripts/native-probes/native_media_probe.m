@@ -1,4 +1,5 @@
 #import <MediaPlayer/MediaPlayer.h>
+#import <JavaScriptCore/JavaScriptCore.h>
 int32_t oldnewios_ci_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
 int64_t oldnewios_ci_media_song_count(void){
     if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)return -2;
@@ -59,9 +60,26 @@ uint64_t oldnewios_ci_controller_appearance_oracle(void){
         [parent endAppearanceTransition];[parent endAppearanceTransition];
         parent.suppressForwarding=YES;
         [parent beginAppearanceTransition:NO animated:NO];[parent endAppearanceTransition];
-        uint64_t hash=14695981039346656037ULL;
-        for(NSNumber *event in events){hash^=event.unsignedLongLongValue;hash*=1099511628211ULL;}
+        if(events.count>14)return UINT64_MAX;
+        uint64_t code=((uint64_t)events.count)<<56;
+        for(NSUInteger i=0;i<events.count;i++)code|=events[i].unsignedLongLongValue<<(i*4);
         [child removeFromParentViewController];
-        return hash;
+        return code;
+    }
+}
+@protocol OldNewiOSNilOracleExport <JSExport>
+- (id)nilObject;
+@end
+@interface OldNewiOSNilOracle : NSObject <OldNewiOSNilOracleExport>
+@end
+@implementation OldNewiOSNilOracle
+- (id)nilObject{return nil;}
+@end
+uint32_t oldnewios_ci_js_nil_kinds(void){
+    @autoreleasepool {
+        JSContext *context=[JSContext new];context[@"oracle"]=[OldNewiOSNilOracle new];
+        JSValue *direct=[JSValue valueWithObject:nil inContext:context];
+        JSValue *returned=[context evaluateScript:@"oracle.nilObject()"];
+        return (direct.isUndefined?1:0)|(direct.isNull?2:0)|(returned.isUndefined?4:0)|(returned.isNull?8:0);
     }
 }

@@ -172,21 +172,12 @@ pub(super) fn end(env: &mut Environment, this: id) {
         return;
     };
     retain(env, this);
-    let generation = env
-        .objc
-        .borrow::<UIViewControllerHostObject>(this)
-        .containment
-        .serial;
-    for child in frame.forwarded {
-        () = msg![env;child endAppearanceTransition];
-        release(env, child);
-    }
     let target = {
         let state = &mut env
             .objc
             .borrow_mut::<UIViewControllerHostObject>(this)
             .containment;
-        if state.frames.is_empty() && state.serial == generation {
+        if state.frames.is_empty() {
             state.target.take()
         } else {
             None
@@ -198,6 +189,10 @@ pub(super) fn end(env: &mut Environment, this: id) {
         } else {
             () = msg![env;this viewDidDisappear:animated];
         }
+    }
+    for child in frame.forwarded {
+        () = msg![env;child endAppearanceTransition];
+        release(env, child);
     }
     release(env, this);
 }
