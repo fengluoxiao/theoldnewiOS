@@ -20,6 +20,12 @@ extern "C" {
     fn oldnewios_http_result_copy(task: *mut c_void, length: *mut u32) -> *mut c_void;
     fn oldnewios_http_task_destroy(task: *mut c_void);
     fn oldnewios_http_bytes_free(bytes: *mut c_void);
+    fn oldnewios_http_cookies(
+        session: *mut c_void,
+        bytes: *const u8,
+        length: u32,
+        out_length: *mut u32,
+    ) -> *mut c_void;
     fn oldnewios_cloud_query_start() -> *mut c_void;
 }
 #[derive(Default)]
@@ -35,6 +41,48 @@ impl Drop for State {
                 oldnewios_http_session_destroy(self.session as *mut c_void);
             }
         }
+    }
+}
+pub(super) fn cookies(env: &mut Environment, fields: Dictionary) -> Dictionary {
+    #[cfg(target_os = "ios")]
+    {
+        let mut bytes = Vec::new();
+        Value::Dictionary(fields)
+            .to_writer_binary(&mut bytes)
+            .unwrap();
+        return env.on_parent_stack_in_coroutine(move |env, _| unsafe {
+            let state = &mut env.framework_state.foundation.native_http;
+            if state.session == 0 {
+                state.session = oldnewios_http_session_create() as usize;
+            }
+            if state.session == 0 {
+                return Dictionary::new();
+            }
+            let mut length = 0;
+            let result = oldnewios_http_cookies(
+                state.session as *mut c_void,
+                bytes.as_ptr(),
+                bytes.len().try_into().unwrap(),
+                &mut length,
+            );
+            if result.is_null() {
+                return Dictionary::new();
+            }
+            let value = Value::from_reader(Cursor::new(std::slice::from_raw_parts(
+                result.cast::<u8>(),
+                length as usize,
+            )));
+            oldnewios_http_bytes_free(result);
+            value
+                .ok()
+                .and_then(|v| v.into_dictionary())
+                .unwrap_or_default()
+        });
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (env, fields);
+        Dictionary::new()
     }
 }
 pub(crate) struct Task(usize);

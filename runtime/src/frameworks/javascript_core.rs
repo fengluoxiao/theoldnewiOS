@@ -40,6 +40,14 @@ struct VM {
     owners: HashMap<id, crate::mem::MutPtr<id>>,
 }
 impl HostObject for VM {}
+impl Drop for VM {
+    fn drop(&mut self) {
+        #[cfg(target_os = "ios")]
+        if self.native != 0 {
+            unsafe { native::oldnewios_jsc_vm_close(self.native as *mut std::ffi::c_void); }
+        }
+    }
+}
 #[derive(Default)]
 struct Context {
     vm: id,
@@ -222,6 +230,10 @@ fn as_string(env: &mut Environment, object: id) -> String {
     }
 }
 fn is(env: &mut Environment, object: id, name: &str) -> bool {
+    // Class objects are exported constructors, never Foundation instances.
+    if env.objc.try_get_class_name(object).is_some() {
+        return false;
+    }
     let class = env.objc.get_known_class(name, &mut env.mem);
     msg![env;object isKindOfClass:class]
 }
@@ -593,7 +605,6 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (())dealloc {
     let owners=std::mem::take(&mut env.objc.borrow_mut::<VM>(this).owners);
     for(_,slot)in owners{crate::objc::weak::objc_destroyWeak(env,slot);env.mem.free(slot.cast());}
-    #[cfg(target_os="ios")] unsafe{native::oldnewios_jsc_vm_close(env.objc.borrow::<VM>(this).native as *mut std::ffi::c_void);}
     env.objc.dealloc_object(this,&mut env.mem)
 }
 @end

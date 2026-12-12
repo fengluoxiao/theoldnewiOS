@@ -39,3 +39,5 @@
 - 2026-12-10 后续：用户真机 c5d741a 的新 Fruit Ninja 仍闪退、间歇卡顿且多点触控不正常；动效卡顿也须通用排查。多点链路不得写死2/5/10个触点上限，应传递宿主实际交付的全部触点，保留应用的 UIView 接收语义；模拟注入触点数不能冒充硬件最大触点验证。Minecraft PE各版本必须继续，0.12.3/0.14.0 的最新原生回放有C++异常后abort，不能称已通过。c5真机水果日志显示 openURL("ShowAd") 触发错误的客体退出并在清理时崩溃；尚待后续通用URL修复验证。
 
 - 2026-12-12 最新 Music 真机结果：25516f2 在蜂窝联网后仍整屏白屏，用户再次确认，不能标为修复。该批通用 CFRunLoopSource 回调/生命周期和蜂窝网络分类已通过 iOS27 原生 API 检查；真实原版线程现已到 _startWithScript:scriptUrl:，但 JSContext alloc、JSValue、JSManagedValue 未实现，evaluateScript:withSourceURL: 接收 nil。下一步需要通用 JavaScriptCore/JSExport 对象、ABI 和回调桥接；不能以 JS 空实现或本地页面截图当作在线 UI 成功。原生截图仅显示本地空库和播放列表，未复现整屏蜂窝白屏，也无有效广播页截图。
+
+- 2026-12-12 后续 Music 真机结果：4f1d43a 仍白屏，自动日志确认安装提交。原版约 1.1 MB 的 index.js 已在宿主 JavaScriptCore 执行并输出 Music init:1603.4.2；真机及原生350均因 NSHTTPCookie alloc 未实现而报 failed to create cookie，随后 MusicApplicationController 初始化失败。新增通用 Cookie/宿主共享网络存储、JS Class 对象转换及 VM 清理修复待原生验证。API350测试的 roundtrip:value: 用例名称错误已修成 roundtripValue，后续检查尚不能算通过。资源包仍用v6，不要以HTTP200、本地空库截图或进程存活认定原版在线UI恢复。

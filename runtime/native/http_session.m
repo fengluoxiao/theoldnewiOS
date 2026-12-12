@@ -153,6 +153,97 @@ void oldnewios_http_task_destroy(void *handle) {
 }
 void oldnewios_http_bytes_free(void *bytes) { free(bytes); }
 
+// Cookie validation, parsing, URL matching and accept policies use the same
+// native Foundation implementation and ephemeral jar as NSURLSession.
+static NSDictionary *cookieProperties(NSHTTPCookie *cookie) {
+    NSMutableDictionary *properties=[cookie.properties mutableCopy];
+    for (NSString *key in properties.allKeys) {
+        id value=properties[key];
+        if ([value isKindOfClass:NSURL.class]) properties[key]=[value absoluteString];
+    }
+    return properties;
+}
+static NSHTTPCookie *cookieFromProperties(NSDictionary *input) {
+    if (![input isKindOfClass:NSDictionary.class]) return nil;
+    NSMutableDictionary *properties=[input mutableCopy];
+    for (NSString *key in @[NSHTTPCookieOriginURL,NSHTTPCookieCommentURL]) {
+        if ([properties[key] isKindOfClass:NSString.class]) {
+            NSURL *url=[NSURL URLWithString:properties[key]];
+            if (url) properties[key]=url;
+            else [properties removeObjectForKey:key];
+        }
+    }
+    return [NSHTTPCookie cookieWithProperties:properties];
+}
+static NSDictionary *cookieDescription(NSHTTPCookie *cookie) {
+    NSMutableDictionary *result=[@{@"properties":cookieProperties(cookie),
+        @"name":cookie.name,@"value":cookie.value,@"domain":cookie.domain,@"path":cookie.path,
+        @"version":@(cookie.version),@"secure":@(cookie.secure),
+        @"httpOnly":@(cookie.HTTPOnly),@"sessionOnly":@(cookie.sessionOnly)} mutableCopy];
+    if(cookie.expiresDate) result[@"expiresDate"]=cookie.expiresDate;
+    if(cookie.comment) result[@"comment"]=cookie.comment;
+    if(cookie.commentURL) result[@"commentURL"]=cookie.commentURL.absoluteString;
+    if(cookie.portList) result[@"portList"]=cookie.portList;
+    return result;
+}
+void *oldnewios_http_cookies(void *sessionHandle,const uint8_t *bytes,uint32_t length,uint32_t *outLength) {
+    @autoreleasepool {
+        NSDictionary *input=[NSPropertyListSerialization propertyListWithData:
+            [NSData dataWithBytes:bytes length:length] options:0 format:NULL error:NULL];
+        if(![input isKindOfClass:NSDictionary.class])return copyBytes(nil,outLength);
+        NSURLSession *session=(__bridge NSURLSession *)sessionHandle;
+        NSHTTPCookieStorage *storage=session.configuration.HTTPCookieStorage;
+        NSString *operation=input[@"operation"];
+        NSMutableDictionary *result=[NSMutableDictionary new];
+        @try {
+            if([operation isEqualToString:@"create"]) {
+                NSHTTPCookie *cookie=cookieFromProperties(input[@"properties"]);
+                if(cookie)result[@"cookie"]=cookieDescription(cookie);
+            } else if([operation isEqualToString:@"response"]) {
+                NSURL *url=[NSURL URLWithString:input[@"url"] ?: @""];
+                NSArray *cookies=url ? [NSHTTPCookie cookiesWithResponseHeaderFields:input[@"headers"] ?: @{} forURL:url] : @[];
+                NSMutableArray *values=[NSMutableArray new];
+                for(NSHTTPCookie *cookie in cookies)[values addObject:cookieDescription(cookie)];
+                result[@"cookies"]=values;
+            } else if([operation isEqualToString:@"headers"]) {
+                NSMutableArray *cookies=[NSMutableArray new];
+                for(NSDictionary *properties in input[@"cookies"]) {
+                    NSHTTPCookie *cookie=cookieFromProperties(properties);
+                    if(cookie)[cookies addObject:cookie];
+                }
+                result[@"headers"]=[NSHTTPCookie requestHeaderFieldsWithCookies:cookies];
+            } else if([operation isEqualToString:@"get"]) {
+                NSURL *url=[NSURL URLWithString:input[@"url"] ?: @""];
+                NSArray *cookies=url ? [storage cookiesForURL:url] : storage.cookies;
+                NSMutableArray *values=[NSMutableArray new];
+                for(NSHTTPCookie *cookie in cookies)[values addObject:cookieDescription(cookie)];
+                result[@"cookies"]=values;
+            } else if([operation isEqualToString:@"set"]) {
+                NSHTTPCookie *cookie=cookieFromProperties(input[@"properties"]);
+                if(cookie)[storage setCookie:cookie];
+            } else if([operation isEqualToString:@"setForURL"]) {
+                NSMutableArray *cookies=[NSMutableArray new];
+                for(NSDictionary *properties in input[@"cookies"]) {
+                    NSHTTPCookie *cookie=cookieFromProperties(properties);
+                    if(cookie)[cookies addObject:cookie];
+                }
+                NSURL *url=[NSURL URLWithString:input[@"url"] ?: @""];
+                NSURL *main=[NSURL URLWithString:input[@"main"] ?: @""];
+                if(url)[storage setCookies:cookies forURL:url mainDocumentURL:main];
+            } else if([operation isEqualToString:@"delete"]) {
+                NSHTTPCookie *cookie=cookieFromProperties(input[@"properties"]);
+                if(cookie)[storage deleteCookie:cookie];
+            } else if([operation isEqualToString:@"policy"]) {
+                if(input[@"policy"])storage.cookieAcceptPolicy=[input[@"policy"] unsignedIntegerValue];
+                result[@"policy"]=@(storage.cookieAcceptPolicy);
+            }
+        } @catch(NSException *exception) {
+            result[@"error"]=exception.reason ?: @"Cookie operation failed";
+        }
+        return copyBytes(encode(result),outLength);
+    }
+}
+
 // A separate, asynchronous public StoreKit query. No Apple ID, DSID, private
 // account tokens or subscription leases are extracted or fabricated.
 void *oldnewios_cloud_query_start(void) {

@@ -854,6 +854,12 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'))
     if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
+        shutil.copy2(ROOT/'http_cookie_probe.rs',RUNTIME/'src/oldnewios_ci_http_cookies.rs')
+        path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_http_cookies;\n')
+        path=RUNTIME/'src/environment.rs';source=path.read_text()
+        before='                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                        crate::oldnewios_ci_http_cookies::run(env);'))
         shutil.copy2(ROOT/'javascript_core_probe.rs',RUNTIME/'src/oldnewios_ci_javascript.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_javascript;\n')
         path=RUNTIME/'src/frameworks/javascript_core.rs'
@@ -1357,6 +1363,7 @@ def synthetic_selftest(suite):
         if (RUNTIME/'src/frameworks/core_foundation/cf_run_loop/oldnewios_sources.rs').exists():
             markers.append('[CI-RUNLOOP-SOURCE-TEST]')
         if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
+            markers.append('[CI-HTTP-COOKIE-TEST]')
             markers.append('[CI-JAVASCRIPT-CORE-TEST]')
             markers.append('[CI-JAVASCRIPT-C-API-TEST]')
         markers.append('[CI-NETWORK-CLASS-TEST]')

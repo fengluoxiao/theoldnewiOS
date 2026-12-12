@@ -147,6 +147,12 @@ pub(crate) fn run(env: &mut Environment) {
     let context: id = msg_class![env;JSContext new];
     assert_ne!(context, nil);
     let pool: id = msg_class![env;NSAutoreleasePool new];
+    let array_class = env.objc.get_known_class("NSArray", &mut env.mem);
+    let key = ns_string::get_static_str(env, "ArrayClass");
+    () = msg![env;context setObject:array_class forKeyedSubscript:key];
+    let value = evaluate(env, context, "typeof ArrayClass === 'function' && !Array.isArray(ArrayClass)");
+    let correct: bool = msg![env;value toBool];
+    assert!(correct, "Objective-C classes must not be converted as Foundation instances");
     let value = evaluate(
         env,
         context,
@@ -157,7 +163,7 @@ pub(crate) fn run(env: &mut Environment) {
     let class = env.objc.get_known_class("CIJavaScriptExport", &mut env.mem);
     let key = ns_string::get_static_str(env, "Bridge");
     () = msg![env;context setObject:class forKeyedSubscript:key];
-    let value=evaluate(env,context,"globalThis.b=new Bridge(7);b.value+=2;if(b.add(3,4)!==7)throw Error('double ABI');if(b.echo({a:[1,true,'ok']}).a[2]!=='ok')throw Error('Foundation graph');if(b.stringEcho(42)!=='42')throw Error('typed NSString');if(!(b instanceof Bridge))throw Error('constructor prototype');if(b.rect.width!==30||b.rect.y!==2)throw Error('struct return');if(!Object.keys(b).includes('value'))throw Error('property enumeration');b.roundtrip(x=>x+b.value,10)");
+    let value=evaluate(env,context,"globalThis.b=new Bridge(7);b.value+=2;if(b.add(3,4)!==7)throw Error('double ABI');if(b.echo({a:[1,true,'ok']}).a[2]!=='ok')throw Error('Foundation graph');if(b.stringEcho(42)!=='42')throw Error('typed NSString');if(!(b instanceof Bridge))throw Error('constructor prototype');if(b.rect.width!==30||b.rect.y!==2)throw Error('struct return');if(!Object.keys(b).includes('value'))throw Error('property enumeration');b.roundtripValue(x=>x+b.value,10)");
     let number: f64 = msg![env;value toDouble];
     assert_eq!(number, 19.0);
     let outside: id = msg_class![env;JSContext currentContext];
