@@ -98,20 +98,31 @@ pub(super) fn complete(env: &mut Environment, operation: id) {
     // The callback may replace its completion block, release the operation or
     // submit more work. Keep this invocation's block alive independently.
     let block = blocks::copy(env, block.cast_const().cast());
+    // Detaching the operation drops the queue's last retain. A callback that
+    // weakly captures the operation must still be able to read its result.
+    retain(env, operation);
+    let payload = env.mem.alloc(8).cast::<u32>();
+    env.mem.write(payload, operation.to_bits());
+    env.mem.write(payload + 1, block.to_bits());
     let f: HostFunction = &(completion_worker as fn(&mut Environment, MutVoidPtr) -> MutVoidPtr);
     let entry = env
         .dyld
         .create_guest_function(&mut env.mem, "__OldNewiOSOperationCompletion", f);
     env.new_thread(
         entry,
-        block.cast_mut(),
+        payload.cast(),
         Mem::SECONDARY_THREAD_DEFAULT_STACK_SIZE,
     );
 }
-fn completion_worker(env: &mut Environment, block: MutVoidPtr) -> MutVoidPtr {
+fn completion_worker(env: &mut Environment, data: MutVoidPtr) -> MutVoidPtr {
+    let payload = data.cast::<u32>();
+    let operation = id::from_bits(env.mem.read(payload));
+    let block = MutVoidPtr::from_bits(env.mem.read(payload + 1));
+    env.mem.free(data);
     let pool: id = msg_class![env;NSAutoreleasePool new];
     blocks::invoke(env, block.cast());
     blocks::release_block(env, block.cast_const());
+    release(env, operation);
     release(env, pool);
     MutVoidPtr::null()
 }
