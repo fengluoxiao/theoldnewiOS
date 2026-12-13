@@ -174,7 +174,7 @@ pub(crate) fn NSMapMember(env: &mut Environment, table: id, key: id, original_ke
     true
 }
 pub(crate) fn NSMapInsertIfAbsent(env: &mut Environment, table: id, key: id, value: id) -> id {
-    if let Some(index)=find(env,table,key) { let stored=env.objc.borrow::<MapTable>(table).entries[index].0;return stored.snapshot(env); }
+    if let Some(index)=find(env,table,key) { let stored=env.objc.borrow::<MapTable>(table).entries[index].1;return stored.snapshot(env); }
     NSMapInsert(env,table,key,value);nil
 }
 pub(crate) fn NSMapInsertKnownAbsent(env: &mut Environment, table: id, key: id, value: id) {

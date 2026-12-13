@@ -1,5 +1,8 @@
 # 用户指定的兼容目标和执行约束
 
+- 393/bb1984d已完成并交付IPA（SHA256 1f3c4e9f95917b3b87a38d5183b0c124428509e75dabc8a6cb910673511d31d6）。15个C导出和22个新增/修正ObjC接口声明集中构建；Xcode27实际编译通过，媒体类型正反转换原生检查通过，Map原生oracle在stage11中断：NSMapInsertIfAbsent应返回已有值而不是已有键，后续API未执行，不能全部算失败。两次原版启动存活且无JS异常，歌曲文字可见但仍仅2标签、缺迷你播放器；第二次实际4次点击/3次缺失标签，整体UI失败。
+- 393新查明测试脚本导入音频时硬设profile.networkAccess=false且调用networkAccess:false，首次回执曾只记录manifest计划true，实际日志明确network=0；故391至393所谓联网初始化均不能作为联网证据，也不能仅凭无STORE-BAG/CLOUD-SERVICE成功日志推断未调用加载链。已改音频导入后继承测试请求的网络设置，并以真实emulator launch日志校验回执；与Map返回值校正合并为同批重验，不另外拆接口构建。原始五页仍未达到用户参考照片。
+
 - 2026-12-14最新：用户要求按十几/几十项共用接口集中修复，不按单个报错反复构建。392/3f5ec43设备IPA已校验交付，全部iOS27原生API通过，但原版UI仍只有2标签、歌曲文字透明、缺迷你播放器，整体未通过。第二次计划有7个点击，实际因重复读取manifest只执行2个，不能称五页验证；已修此脚本覆盖及滚动补丁误匹配Touch handling properties导致接口被裁掉的回归。
 - 本批正在集中补Foundation C MapTable枚举/成员/条件插入/复制/列表，UIKit按客体链接SDK计算禁用文字透明度，ARM32 BOOL低字节参数解码，媒体类型正反转换/查询归属与分组/collection itemsQuery/起播位置和真实默认值，以及URL-bag服务可用性观察触发配置加载。新增构建前核心API表面保留检查，重新静态核对11个原版框架；仍需Xcode27实际编译、API对照与原版五页截图，不能提前称完整页面恢复。保留未跟踪operations_probe.rs，不启动私有Actions或子代理。
 

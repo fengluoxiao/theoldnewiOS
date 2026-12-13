@@ -51,7 +51,7 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(NSCountMapTable(env, map), 0);
     NSMapInsert(env, map, key_a, second);
     let original_key=env.mem.alloc_and_write(nil);let original_value=env.mem.alloc_and_write(nil);
-    assert_eq!(NSMapInsertIfAbsent(env,map,key_b,first),key_a);
+    assert_eq!(NSMapInsertIfAbsent(env,map,key_b,first),second);
     assert!(NSMapMember(env,map,key_b,original_key,original_value));
     assert_eq!((env.mem.read(original_key),env.mem.read(original_value)),(key_a,second));
     let keys=NSAllMapTableKeys(env,map);let values=NSAllMapTableValues(env,map);

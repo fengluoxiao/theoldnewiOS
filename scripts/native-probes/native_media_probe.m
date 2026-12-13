@@ -69,7 +69,7 @@ int32_t oldnewios_ci_scalar_maps(void) {
         NSMapInsertKnownAbsent(objects,(__bridge const void *)original,(__bridge const void *)@10);
         void *old=NSMapInsertIfAbsent(objects,(__bridge const void *)equal,(__bridge const void *)@20);
         // Check the SDK's actual returned pointer as well as the stored value.
-        if(old!=(__bridge void *)original)return 11;
+        if(old!=(__bridge void *)@10)return 11;
         void *originalKey=NULL,*oldValue=NULL;
         if(!NSMapMember(objects,(__bridge const void *)equal,&originalKey,&oldValue)||originalKey!=(__bridge void *)original||oldValue!=(__bridge void *)@10)return 12;
         if(NSAllMapTableKeys(objects).count!=1||NSAllMapTableValues(objects).count!=1)return 13;

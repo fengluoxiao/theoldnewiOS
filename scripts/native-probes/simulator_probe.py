@@ -264,10 +264,10 @@ def instrument():
                             }
                             var profile = GameProfileStore().load(name)
                             UserDefaults.standard.set(true, forKey: "useImportedMusic")
-                            profile.networkAccess = false
+                            profile.networkAccess = nil
                             GameProfileStore().save(profile,for:name)
                             print("[CI-AUDIO-IMPORT] production file coordination, audio validation, duration, hash, copy and persistent catalog passed")
-                            self.launch(game,scaleHack:1,orientation:0,networkAccess:false,analogTilt:true)
+                            self.launch(game,scaleHack:1,orientation:0,networkAccess:ProcessInfo.processInfo.environment["OLDNEWIOS_PROBE_NETWORK"] == "1",analogTilt:true)
                         } catch {print("[CI-AUDIO-IMPORT-FAIL] \\(error)")}
                     }
                     return
@@ -2021,7 +2021,11 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
                    simulator_authorizations=authorizations,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
-                   inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'),network_access=network_access)
+                   inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'),network_access_requested=network_access)
+    actual_network=re.search(r'entering emulator:[^\n]*\bnetwork=([01])\b',log)
+    receipt['network_access']=bool(int(actual_network[1])) if actual_network else None
+    receipt['network_access_matches_requested']=receipt['network_access'] is network_access
+    receipt['execution_receipt_passed'] &= receipt['network_access_matches_requested']
     if record.get('target_inputs'):
         planned=record['target_inputs']
         queued=log.count('[CI-TARGET-INPUT]')
