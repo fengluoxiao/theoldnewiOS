@@ -1,0 +1,299 @@
+{
+  "purpose": "Bounded read-only SDK metadata; measurements are nonzero but some view layout assignments are nil. Observe requests, batches, ownership, main callbacks and array construction together. No guest execution changes.",
+  "production_source": "34a76ebb4493256ba51652c86363d2396b71e11b",
+  "source_run": "49163385677",
+  "framework": "StoreKitUI",
+  "slide": "0x40000000",
+  "observations": [
+    {
+      "original_pc": "0x2ae6d1e4",
+      "observed_pc": "0x6ae6d1e4",
+      "label": "SKUILayoutCache.init entry"
+    },
+    {
+      "original_pc": "0x2ae6d29c",
+      "observed_pc": "0x6ae6d29c",
+      "label": "cache first array init call"
+    },
+    {
+      "original_pc": "0x2ae6d2a0",
+      "observed_pc": "0x6ae6d2a0",
+      "label": "cache first array init result"
+    },
+    {
+      "original_pc": "0x2ae6d2c2",
+      "observed_pc": "0x6ae6d2c2",
+      "label": "cache second array init call"
+    },
+    {
+      "original_pc": "0x2ae6d2c6",
+      "observed_pc": "0x6ae6d2c6",
+      "label": "cache second array init result"
+    },
+    {
+      "original_pc": "0x2ae6d2ec",
+      "observed_pc": "0x6ae6d2ec",
+      "label": "SKUILayoutCache.addLayoutRequests: entry"
+    },
+    {
+      "original_pc": "0x2ae6d3b8",
+      "observed_pc": "0x6ae6d3b8",
+      "label": "SKUILayoutCache.commitLayoutRequests entry"
+    },
+    {
+      "original_pc": "0x2ae6d3dc",
+      "observed_pc": "0x6ae6d3dc",
+      "label": "cache pending copy call"
+    },
+    {
+      "original_pc": "0x2ae6d3e0",
+      "observed_pc": "0x6ae6d3e0",
+      "label": "cache pending copy result"
+    },
+    {
+      "original_pc": "0x2ae6d40c",
+      "observed_pc": "0x6ae6d40c",
+      "label": "SKUILayoutCache.layoutForIndex: entry"
+    },
+    {
+      "original_pc": "0x2ae6d420",
+      "observed_pc": "0x6ae6d420",
+      "label": "SKUILayoutCache.layoutForIndex:forced: entry"
+    },
+    {
+      "original_pc": "0x2ae6d44a",
+      "observed_pc": "0x6ae6d44a",
+      "label": "cache completed count call"
+    },
+    {
+      "original_pc": "0x2ae6d44e",
+      "observed_pc": "0x6ae6d44e",
+      "label": "cache completed count result"
+    },
+    {
+      "original_pc": "0x2ae6d462",
+      "observed_pc": "0x6ae6d462",
+      "label": "cache completed object call"
+    },
+    {
+      "original_pc": "0x2ae6d466",
+      "observed_pc": "0x6ae6d466",
+      "label": "cache completed object result"
+    },
+    {
+      "original_pc": "0x2ae6d47a",
+      "observed_pc": "0x6ae6d47a",
+      "label": "cache forced pending count call"
+    },
+    {
+      "original_pc": "0x2ae6d47e",
+      "observed_pc": "0x6ae6d47e",
+      "label": "cache forced pending count result"
+    },
+    {
+      "original_pc": "0x2ae6d508",
+      "observed_pc": "0x6ae6d508",
+      "label": "SKUILayoutCache.populateCacheWithLayoutRequests: entry"
+    },
+    {
+      "original_pc": "0x2ae6d53e",
+      "observed_pc": "0x6ae6d53e",
+      "label": "populate pending count call"
+    },
+    {
+      "original_pc": "0x2ae6d542",
+      "observed_pc": "0x6ae6d542",
+      "label": "populate pending count result"
+    },
+    {
+      "original_pc": "0x2ae6d5aa",
+      "observed_pc": "0x6ae6d5aa",
+      "label": "populate completed count call"
+    },
+    {
+      "original_pc": "0x2ae6d5ae",
+      "observed_pc": "0x6ae6d5ae",
+      "label": "populate completed count result"
+    },
+    {
+      "original_pc": "0x2ae6d5b6",
+      "observed_pc": "0x6ae6d5b6",
+      "label": "populate pending count before append call"
+    },
+    {
+      "original_pc": "0x2ae6d5ba",
+      "observed_pc": "0x6ae6d5ba",
+      "label": "populate pending count before append result"
+    },
+    {
+      "original_pc": "0x2ae6d5ce",
+      "observed_pc": "0x6ae6d5ce",
+      "label": "populate append pending requests call"
+    },
+    {
+      "original_pc": "0x2ae6d5d2",
+      "observed_pc": "0x6ae6d5d2",
+      "label": "populate append pending requests result"
+    },
+    {
+      "original_pc": "0x2ae6d63c",
+      "observed_pc": "0x6ae6d63c",
+      "label": "populate schedule serial batch"
+    },
+    {
+      "original_pc": "0x2ae6d65c",
+      "observed_pc": "0x6ae6d65c",
+      "label": "populate serial block entry"
+    },
+    {
+      "original_pc": "0x2ae6d688",
+      "observed_pc": "0x6ae6d688",
+      "label": "SKUILayoutCache._addLayoutBatch: entry"
+    },
+    {
+      "original_pc": "0x2ae6d6ae",
+      "observed_pc": "0x6ae6d6ae",
+      "label": "main append completed layouts call"
+    },
+    {
+      "original_pc": "0x2ae6d6b2",
+      "observed_pc": "0x6ae6d6b2",
+      "label": "main append completed layouts result"
+    },
+    {
+      "original_pc": "0x2ae6d6c8",
+      "observed_pc": "0x6ae6d6c8",
+      "label": "main delegate weak retained result"
+    },
+    {
+      "original_pc": "0x2ae6d6ea",
+      "observed_pc": "0x6ae6d6ea",
+      "label": "main delegate responds result"
+    },
+    {
+      "original_pc": "0x2ae6d704",
+      "observed_pc": "0x6ae6d704",
+      "label": "main delegate callback call"
+    },
+    {
+      "original_pc": "0x2ae6d71c",
+      "observed_pc": "0x6ae6d71c",
+      "label": "SKUILayoutCache._layoutRequestsInRange: entry"
+    },
+    {
+      "original_pc": "0x2ae6d800",
+      "observed_pc": "0x6ae6d800",
+      "label": "worker create layout call"
+    },
+    {
+      "original_pc": "0x2ae6d804",
+      "observed_pc": "0x6ae6d804",
+      "label": "worker create layout result"
+    },
+    {
+      "original_pc": "0x2ae6d80e",
+      "observed_pc": "0x6ae6d80e",
+      "label": "worker append layout call"
+    },
+    {
+      "original_pc": "0x2ae6d81a",
+      "observed_pc": "0x6ae6d81a",
+      "label": "worker batch count result"
+    },
+    {
+      "original_pc": "0x2ae6d8cc",
+      "observed_pc": "0x6ae6d8cc",
+      "label": "worker final batch count result"
+    },
+    {
+      "original_pc": "0x2ae6d91e",
+      "observed_pc": "0x6ae6d91e",
+      "label": "worker schedule main final batch"
+    },
+    {
+      "original_pc": "0x2ae6d984",
+      "observed_pc": "0x6ae6d984",
+      "label": "main final batch block entry"
+    },
+    {
+      "original_pc": "0x2ae6d9cc",
+      "observed_pc": "0x6ae6d9cc",
+      "label": "SKUILayoutCache._populateCache entry"
+    },
+    {
+      "original_pc": "0x2ae6da9e",
+      "observed_pc": "0x6ae6da9e",
+      "label": "synchronous create layout call"
+    },
+    {
+      "original_pc": "0x2ae6daa2",
+      "observed_pc": "0x6ae6daa2",
+      "label": "synchronous create layout result"
+    },
+    {
+      "original_pc": "0x2ae6daac",
+      "observed_pc": "0x6ae6daac",
+      "label": "synchronous append layout call"
+    },
+    {
+      "original_pc": "0x2ae6db84",
+      "observed_pc": "0x6ae6db84",
+      "label": "SKUILayoutCache.setDelegate: entry"
+    },
+    {
+      "original_pc": "0x2af19ee0",
+      "observed_pc": "0x6af19ee0",
+      "label": "SKUINavigationBarController.attachToNavigationItem: entry"
+    },
+    {
+      "original_pc": "0x2af19f44",
+      "observed_pc": "0x6af19f44",
+      "label": "navigation first array init call"
+    },
+    {
+      "original_pc": "0x2af19f48",
+      "observed_pc": "0x6af19f48",
+      "label": "navigation first array init result"
+    },
+    {
+      "original_pc": "0x2af19f64",
+      "observed_pc": "0x6af19f64",
+      "label": "navigation final array init call"
+    },
+    {
+      "original_pc": "0x2af19f68",
+      "observed_pc": "0x6af19f68",
+      "label": "navigation final array init result"
+    },
+    {
+      "original_pc": "0x2af1ad68",
+      "observed_pc": "0x6af1ad68",
+      "label": "SKUINavigationBarController.existingSearchBarControllers entry"
+    },
+    {
+      "original_pc": "0x2af1adac",
+      "observed_pc": "0x6af1adac",
+      "label": "navigation search controllers array call"
+    },
+    {
+      "original_pc": "0x2af1adb0",
+      "observed_pc": "0x6af1adb0",
+      "label": "navigation search controllers array result"
+    },
+    {
+      "original_pc": "0x2af1b398",
+      "observed_pc": "0x6af1b398",
+      "label": "SKUINavigationBarController.updateNavigationItem: entry"
+    },
+    {
+      "original_pc": "0x2af1bb68",
+      "observed_pc": "0x6af1bb68",
+      "label": "SKUINavigationBarController.layoutCacheDidFinishBatch: entry"
+    },
+    {
+      "original_pc": "0x2b047e14",
+      "observed_pc": "0x6b047e14",
+      "label": "SKUIAttributedStringView.setLayout: entry"
+    }
+  ]
+}

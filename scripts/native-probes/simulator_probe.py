@@ -2000,6 +2000,14 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
     receipt['fresh_launch_identity']=identity in log
     receipt['observation_token']=run_token
     receipt['synthetic_suite_contamination']=any(tag in log for tag in ['[CI-GLKIT-TEST]','[CI-HOST-IMP-TEST]'])
+    if record.get('observe_guest_pcs'):
+        observed=re.findall(r'\[CI-INSTRUCTION-STATE\] pc=([0-9a-f]+) hit=(\d+)',log)
+        wanted={int(pc,16) for pc in record['observe_guest_pcs']}
+        reached={int(pc,16) for pc,_ in observed}
+        receipt['sdk_observation']=dict(requested=len(wanted),reached=len(reached),
+            samples=len(observed),unreached=[hex(pc) for pc in sorted(wanted-reached)],
+            evidence_file='touchhle-host.log',
+            scope='Read-only original SDK execution metadata; never a UI pass.')
     if not receipt['fresh_launch_identity'] or receipt['synthetic_suite_contamination']:
         receipt['execution_receipt_passed']=False
         receipt['harness_error']='Actual game launch identity missing or synthetic process/log reused; no game verdict'
