@@ -79,7 +79,17 @@ pub(crate) fn UIRectCenteredYInRectScale(
     rect.origin.y = (y * scale).round() / scale;
     rect
 }
+pub(crate) fn UIRectCenteredIntegralRectScale(
+    env: &mut Environment,
+    rect: CGRect,
+    bounds: CGRect,
+    scale: CGFloat,
+) -> CGRect {
+    let rect = UIRectCenteredXInRectScale(env, rect, bounds, scale);
+    UIRectCenteredYInRectScale(env, rect, bounds, scale)
+}
 pub(crate) const FUNCTIONS: FunctionExports = &[
+    export_c_func!(UIRectCenteredIntegralRectScale(_, _, _)),
     export_c_func!(UIRectCenteredXInRectScale(_, _, _)),
     export_c_func!(UIRectCenteredYInRectScale(_, _, _)),
     export_c_func!(UIRoundToViewScale(_, _)),

@@ -360,6 +360,11 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 @end
 @implementation NSAttributedString:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Attributed>::default(),&mut env.mem)}
+- (id)init {
+    // Document parsers build the result by appending to an empty string.
+    let empty=ns_string::get_static_str(env,"");
+    initialize(env,this,empty,nil)
+}
 - (id)initWithString:(id)text {initialize(env,this,text,nil)}
 - (id)initWithString:(id)text attributes:(id)attrs {initialize(env,this,text,attrs)}
 - (id)initWithAttributedString:(id)other {copy_from(env,this,other);this}
@@ -403,6 +408,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())setAttributedString:(id)other {copy_from(env,this,other)}
 - (())appendAttributedString:(id)other {
     let text=env.objc.borrow::<Attributed>(this).text;let length:u32=msg![env;text length];
+    if length==0 {copy_from(env,this,other);return;}
     let h=env.objc.borrow::<Attributed>(other);let(other_text,runs)=(h.text,h.runs.clone());
     let joined:id=msg![env;text stringByAppendingString:other_text];let joined:id=msg![env;joined copy];
     for run in &runs {retain(env,run.attributes);}

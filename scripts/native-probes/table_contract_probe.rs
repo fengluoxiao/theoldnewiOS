@@ -362,6 +362,25 @@ pub(crate) fn run(env: &mut Environment) {
         length,
     };
     () = msg![env;attributed addAttribute:key value:font range:whole];
+    let builder: id = msg_class![env;NSMutableAttributedString new];
+    let empty: id = msg![env;builder string];
+    assert_ne!(empty, nil);
+    let empty_length: u32 = msg![env;empty length];
+    assert_eq!(empty_length, 0);
+    () = msg![env;builder appendAttributedString:attributed];
+    let saved: id = msg![env;builder copy];
+    () = msg![env;builder appendAttributedString:builder];
+    let saved_text: id = msg![env;saved string];
+    let joined: id = msg![env;builder string];
+    let expected: id = msg![env;text stringByAppendingString:text];
+    let same: bool = msg![env;saved_text isEqualToString:text];
+    let twice: bool = msg![env;joined isEqualToString:expected];
+    let no_range = crate::mem::MutPtr::<NSRange>::null();
+    let tail: id = msg![env;builder attribute:key atIndex:7u32 effectiveRange:no_range];
+    assert!(same && twice && tail == font);
+    release(env, saved);
+    release(env, builder);
+    log!("[CI-DOCUMENT-TEXT] non-nil empty value, append, copy, self-append and UTF-16 attributes passed");
     let paragraph: id = msg_class![env;NSMutableParagraphStyle new];
     let alignment: i32 = msg![env;paragraph alignment];
     assert_eq!(alignment, 4);

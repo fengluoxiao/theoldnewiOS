@@ -70,6 +70,7 @@ struct GameLaunchProfile: Codable, Equatable {
     /// file is rewritten and a profile cannot leak into the next game.
     func withRuntimeEnvironment<T>(_ body: () -> T) -> T {
         let values: [String: String?] = [
+            "OLDNEWIOS_TRACE_UI_SUMMARY": (UserDefaults.standard.string(forKey: "remoteLogComputerIP") ?? "").isEmpty ? nil : "1",
             "OLDNEWIOS_LAUNCH_OPTIONS": runtimeOptions.isEmpty ? nil : runtimeOptions.joined(separator: " "),
             "OLDNEWIOS_GAME_CENTER_MODE": gameCenter == .localPlayer ? "local" : nil,
             "OLDNEWIOS_PRESENT_RESOLUTION": nativeResolution.map { $0 ? "native" : "standard" },

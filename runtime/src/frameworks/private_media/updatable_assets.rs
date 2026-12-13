@@ -130,11 +130,14 @@ fn matches(env: &mut Environment, data: id, expected: id) -> bool {
     if expected == nil {
         return true;
     }
-    let expected = text(env, expected);
+    let expected_text = text(env, expected);
+    matches_bytes(ns_data::to_rust_slice(env, data), &expected_text)
+}
+fn matches_bytes(bytes: &[u8], expected: &str) -> bool {
     if expected.len() != 32 || !expected.bytes().all(|c| c.is_ascii_hexdigit()) {
         return false;
     }
-    format!("{:x}", Md5::digest(ns_data::to_rust_slice(env, data))).eq_ignore_ascii_case(&expected)
+    format!("{:x}", Md5::digest(bytes)).eq_ignore_ascii_case(expected)
 }
 fn dependencies(env: &mut Environment, raw: id) -> Result<id, id> {
     let value = field(env, raw, "dependencies");
@@ -328,6 +331,7 @@ fn refresh(env: &mut Environment, this: id) -> Result<(), id> {
     let dependencies = dependencies(env, raw)?;
     let keys: id = msg![env;dependencies allKeys];
     let count: u32 = msg![env;keys count];
+    let mut reused = 0;
     for index in 0..=count {
         let name = if index == count {
             main
@@ -346,6 +350,16 @@ fn refresh(env: &mut Environment, this: id) -> Result<(), id> {
         } else {
             msg![env;dependencies objectForKey:name]
         };
+        // A refresh still fetches the manifest. Reuse only bytes in this
+        // exact generation that the newly fetched manifest checksums.
+        let destination = root.join(&name_text);
+        if hash != nil {
+            let digest = text(env, hash);
+            if env.fs.read(&destination).is_ok_and(|bytes| matches_bytes(&bytes, &digest)) {
+                reused += 1;
+                continue;
+            }
+        }
         let source = relative(env, url, &name_text);
         let bytes = read(env, source)?;
         if !matches(env, bytes, hash) {
@@ -354,7 +368,6 @@ fn refresh(env: &mut Environment, this: id) -> Result<(), id> {
                 "Downloaded asset MD5 does not match its manifest.",
             ));
         }
-        let destination = root.join(&name_text);
         let bytes = ns_data::to_rust_slice(env, bytes).to_vec();
         if env
             .fs
@@ -388,8 +401,9 @@ fn refresh(env: &mut Environment, this: id) -> Result<(), id> {
     let old = std::mem::replace(&mut env.objc.borrow_mut::<Controller>(this).cached, value);
     release(env, old);
     log!(
-        "[UPDATABLE-ASSETS] cached {} real assets from {}",
+        "[UPDATABLE-ASSETS] cached {} real assets ({} verified locally) from {}",
         count + 1,
+        reused,
         text(env, absolute)
     );
     Ok(())

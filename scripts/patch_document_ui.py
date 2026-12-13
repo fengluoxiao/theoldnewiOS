@@ -2,6 +2,30 @@
 
 
 def apply(root, replace_once):
+    replace_once(root / 'src/frameworks/uikit/ui_view.rs', '    pub ui_window: ui_window::State,',
+                 '''    pub ui_window: ui_window::State,
+    summary: oldnewios_trace::Summary,''')
+    cf = root / 'src/frameworks/core_foundation/cf_type.rs'
+    # CF clients compare against the public type, not the class cluster's
+    # concrete implementation (including its mutable subclasses).
+    replace_once(cf, '''    let class: Class = msg![env; cf class];
+    class.to_bits() as CFTypeID''', '''    let class: Class = msg![env; cf class];
+    if class.is_null() { return 0; }
+    for name in ["NSString", "NSArray", "NSDictionary", "NSDate", "NSData", "NSNumber", "NSURL"] {
+        let base = env.objc.get_known_class(name, &mut env.mem);
+        if env.objc.class_is_subclass_of(class, base) {
+            return base.to_bits() as CFTypeID;
+        }
+    }
+    class.to_bits() as CFTypeID''')
+    replace_once(cf, 'pub fn CFDataGetTypeID(', '''pub fn CFDateGetTypeID(env: &mut Environment) -> CFTypeID {
+    let class: Class = msg_class![env; NSDate class];
+    class.to_bits() as CFTypeID
+}
+
+pub fn CFDataGetTypeID(''')
+    replace_once(cf, '    export_c_func!(CFDataGetTypeID()),',
+                 '    export_c_func!(CFDataGetTypeID()),\n    export_c_func!(CFDateGetTypeID()),')
     ui = root / 'src/frameworks/uikit/ui_alert_controller.rs'
     replace_once(ui, '    handler: id,\n    enabled: bool,', '''    handler: id,
     should_dismiss: id,

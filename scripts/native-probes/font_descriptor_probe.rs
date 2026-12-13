@@ -201,8 +201,14 @@ fn verify_text_measurement(env: &mut Environment, font: id) {
     use crate::abi::CallFromHost;
     use crate::frameworks::{core_graphics::cg_bitmap_context, uikit::ui_graphics};
     let sample = get_static_str(env, "First line\nSecond line\nThird line");
-    let value: id = msg_class![env;NSAttributedString alloc];
-    let value: id = msg![env;value initWithString:sample attributes:attrs];
+    let part: id = msg_class![env;NSAttributedString alloc];
+    let part: id = msg![env;part initWithString:sample attributes:attrs];
+    let value: id = msg_class![env;NSMutableAttributedString new];
+    () = msg![env;value appendAttributedString:part];
+    release(env, part);
+    let composed: id = msg![env;value string];
+    let same: bool = msg![env;composed isEqualToString:sample];
+    assert!(same);
     let unbounded = CGSize {
         width: 200.0,
         height: f32::MAX,
@@ -236,6 +242,15 @@ fn verify_text_measurement(env: &mut Environment, font: id) {
         },
     };
     let _: () = begin.call_from_host(env, (rect.size, false, 2.0f32));
+    let center = env.dyld.create_proc_address(&mut env.mem, &mut env.cpu, "_UIRectCenteredIntegralRectScale").unwrap();
+    let inner = CGRect { origin: Default::default(), size: CGSize { width: 101.0, height: 21.0 } };
+    let centered: CGRect = center.call_from_host(env, (inner, rect, 2.0f32));
+    assert_eq!({centered.size}, {inner.size});
+    assert_eq!(({centered.origin.x}, {centered.origin.y}), (49.5, 39.5));
+    use crate::frameworks::core_foundation::cf_type;
+    let date: id = msg_class![env;NSDate date];
+    assert_eq!(cf_type::CFGetTypeID(env, date), cf_type::CFDateGetTypeID(env));
+    assert_eq!(cf_type::CFGetTypeID(env, composed), cf_type::CFStringGetTypeID(env));
     () = msg![env;value drawWithRect:rect options:33u32 context:ctx];
     let bitmap = ui_graphics::UIGraphicsGetCurrentContext(env);
     let (width, height, data) = cg_bitmap_context::get_data(&env.objc, bitmap);

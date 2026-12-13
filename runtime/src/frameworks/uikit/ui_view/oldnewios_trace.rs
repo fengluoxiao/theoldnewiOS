@@ -12,7 +12,51 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+// Per guest, without invoking getters on the guest or reading label contents.
+#[derive(Default)]
+pub(super) struct Summary {
+    enabled: Option<bool>,
+    last: Option<Instant>,
+    remaining: Option<u8>,
+    previous: String,
+}
+
+fn summarize(env: &mut Environment) {
+    let state = &mut env.framework_state.uikit.ui_view.summary;
+    if !*state.enabled.get_or_insert_with(|| std::env::var_os("OLDNEWIOS_TRACE_UI_SUMMARY").is_some())
+        || state.remaining == Some(0)
+        || state.last.is_some_and(|t| t.elapsed() < Duration::from_secs(1))
+    {
+        return;
+    }
+    state.last = Some(Instant::now());
+    let mut stack = env.framework_state.uikit.ui_view.ui_window.windows.clone();
+    let mut count = 0;
+    let mut controllers = Vec::new();
+    while let Some(view) = stack.pop() {
+        if count >= 128 { break; }
+        count += 1;
+        let h = env.objc.borrow::<UIViewHostObject>(view);
+        let controller = h.view_controller;
+        if controller != nil && controllers.len() < 14 {
+            let class = ObjC::read_isa(controller, &env.mem);
+            if let Some(name) = env.objc.try_get_class_name(class) {
+                controllers.push(name.to_owned());
+            }
+        }
+        stack.extend(h.subviews.iter().rev().take(128 - count).copied());
+    }
+    let entry = format!("views={} controllers={}", count, controllers.join(">"));
+    let state = &mut env.framework_state.uikit.ui_view.summary;
+    if entry != state.previous {
+        log!("[UI-SUMMARY] {}", entry);
+        state.previous = entry;
+        *state.remaining.get_or_insert(32) -= 1;
+    }
+}
+
 pub(super) fn after_layout(env: &mut Environment) {
+    summarize(env);
     static ENABLED: LazyLock<bool> =
         LazyLock::new(|| std::env::var_os("OLDNEWIOS_TRACE_LAYOUT_TREES").is_some());
     static STATE: Mutex<(usize, Option<Instant>)> = Mutex::new((0, None));
