@@ -1,4 +1,4 @@
-//! CI-only integration of reflection, copied block IMPs and the real ABI bridge.
+// CI-only integration of reflection, copied block IMPs and the real ABI bridge.
 pub(crate) mod ci_runtime_contracts {
     use super::*;
     use crate::{
@@ -171,8 +171,8 @@ pub(crate) mod ci_runtime_contracts {
         () = super::super::msg![env; object retain];
         object_setInstanceVariable(env, object, name.cast_const(), nil);
         super::super::release(env, object);
-        let strong = env.mem.alloc_and_write([1u8, 0]);
-        let weak = env.mem.alloc_and_write([1u8, 0]);
+        let strong = env.mem.alloc_and_write(1u16);
+        let weak = env.mem.alloc_and_write(1u16);
         env.objc
             .borrow_mut::<ClassHostObject>(parent)
             .ivar_ownership
@@ -182,11 +182,11 @@ pub(crate) mod ci_runtime_contracts {
             .ivar_ownership
             .1 = weak.cast_const().cast();
         let value: id = msg_class![env; NSObject new];
-        let refs = env.objc.get_refcount(value);
+        let refs = env.objc.get_refcount(value).get();
         object_setIvar(env, object, first, value);
-        assert_eq!(env.objc.get_refcount(value), refs + 1);
+        assert_eq!(env.objc.get_refcount(value).get(), refs + 1);
         object_setIvar(env, object, second, value);
-        assert_eq!(env.objc.get_refcount(value), refs + 1);
+        assert_eq!(env.objc.get_refcount(value).get(), refs + 1);
         assert_eq!(object_getIvar(env, object, second), value);
         object_setIvar(env, object, first, nil);
         release(env, value);
