@@ -1,0 +1,259 @@
+{
+  "purpose": "Read-only metadata at original SDK instruction boundaries; never replaces, skips, redirects or asserts successful UI execution.",
+  "production_source": "34a76ebb4493256ba51652c86363d2396b71e11b",
+  "source_run": "49163385677",
+  "framework": "StoreKitUI",
+  "slide": "0x40000000",
+  "observations": [
+    {
+      "original_pc": "0x2af19ee0",
+      "observed_pc": "0x6af19ee0",
+      "label": "SKUINavigationBarController.attachToNavigationItem: entry"
+    },
+    {
+      "original_pc": "0x2af1b398",
+      "observed_pc": "0x6af1b398",
+      "label": "SKUINavigationBarController.updateNavigationItem: entry"
+    },
+    {
+      "original_pc": "0x2af1c02c",
+      "observed_pc": "0x6af1c02c",
+      "label": "SKUINavigationBarController._attributedStringForButtonText:type:style: entry"
+    },
+    {
+      "original_pc": "0x2af1c108",
+      "observed_pc": "0x6af1c108",
+      "label": "SKUINavigationBarController._availableWidth entry"
+    },
+    {
+      "original_pc": "0x2af1c1fc",
+      "observed_pc": "0x6af1c1fc",
+      "label": "SKUINavigationBarController._barButtonItemWithButtonViewElement: entry"
+    },
+    {
+      "original_pc": "0x2b025c04",
+      "observed_pc": "0x6b025c04",
+      "label": "SKUIAttributedStringLayoutRequest.initWithAttributedString: entry"
+    },
+    {
+      "original_pc": "0x2b025c70",
+      "observed_pc": "0x6b025c70",
+      "label": "SKUIAttributedStringLayoutRequest.copyWithZone: entry"
+    },
+    {
+      "original_pc": "0x2b025cec",
+      "observed_pc": "0x6b025cec",
+      "label": "SKUIAttributedStringLayoutRequest.layoutClass entry"
+    },
+    {
+      "original_pc": "0x2b025d08",
+      "observed_pc": "0x6b025d08",
+      "label": "SKUIAttributedStringLayoutRequest.attributedString entry"
+    },
+    {
+      "original_pc": "0x2b025d18",
+      "observed_pc": "0x6b025d18",
+      "label": "SKUIAttributedStringLayoutRequest.numberOfLines entry"
+    },
+    {
+      "original_pc": "0x2b025d28",
+      "observed_pc": "0x6b025d28",
+      "label": "SKUIAttributedStringLayoutRequest.setNumberOfLines: entry"
+    },
+    {
+      "original_pc": "0x2b025d38",
+      "observed_pc": "0x6b025d38",
+      "label": "SKUIAttributedStringLayoutRequest.wantsBaselineOffset entry"
+    },
+    {
+      "original_pc": "0x2b025d48",
+      "observed_pc": "0x6b025d48",
+      "label": "SKUIAttributedStringLayoutRequest.setWantsBaselineOffset: entry"
+    },
+    {
+      "original_pc": "0x2b025d58",
+      "observed_pc": "0x6b025d58",
+      "label": "SKUIAttributedStringLayoutRequest.width entry"
+    },
+    {
+      "original_pc": "0x2b025d68",
+      "observed_pc": "0x6b025d68",
+      "label": "SKUIAttributedStringLayoutRequest.setWidth: entry"
+    },
+    {
+      "original_pc": "0x2b047bd8",
+      "observed_pc": "0x6b047bd8",
+      "label": "SKUIAttributedStringView.sizeWithLayout:treatment: entry"
+    },
+    {
+      "original_pc": "0x2b047e14",
+      "observed_pc": "0x6b047e14",
+      "label": "SKUIAttributedStringView.setLayout: entry"
+    },
+    {
+      "original_pc": "0x2b047ef4",
+      "observed_pc": "0x6b047ef4",
+      "label": "SKUIAttributedStringView.setRequiredBadges: entry"
+    },
+    {
+      "original_pc": "0x2b048584",
+      "observed_pc": "0x6b048584",
+      "label": "SKUIAttributedStringView.drawRect: entry"
+    },
+    {
+      "original_pc": "0x2b049a68",
+      "observed_pc": "0x6b049a68",
+      "label": "SKUIAttributedStringView.sizeThatFits: entry"
+    },
+    {
+      "original_pc": "0x2b049aa4",
+      "observed_pc": "0x6b049aa4",
+      "label": "view layout ivar before nil check"
+    },
+    {
+      "original_pc": "0x2b049ab4",
+      "observed_pc": "0x6b049ab4",
+      "label": "view boundingSize stret call"
+    },
+    {
+      "original_pc": "0x2b049ab8",
+      "observed_pc": "0x6b049ab8",
+      "label": "view boundingSize stret result"
+    },
+    {
+      "original_pc": "0x2b049c56",
+      "observed_pc": "0x6b049c56",
+      "label": "view badges count call"
+    },
+    {
+      "original_pc": "0x2b049c5a",
+      "observed_pc": "0x6b049c5a",
+      "label": "view badges count result"
+    },
+    {
+      "original_pc": "0x2b049c94",
+      "observed_pc": "0x6b049c94",
+      "label": "view badges enumeration call"
+    },
+    {
+      "original_pc": "0x2b049dba",
+      "observed_pc": "0x6b049dba",
+      "label": "view sizeThatFits final dimensions"
+    },
+    {
+      "original_pc": "0x2b049dc4",
+      "observed_pc": "0x6b049dc4",
+      "label": "view sizeThatFits returned CGSize"
+    },
+    {
+      "original_pc": "0x2b086d74",
+      "observed_pc": "0x6b086d74",
+      "label": "SKUIAttributedStringLayout.initWithLayoutRequest: entry"
+    },
+    {
+      "original_pc": "0x2b086e0a",
+      "observed_pc": "0x6b086e0a",
+      "label": "layout attributedString call"
+    },
+    {
+      "original_pc": "0x2b086e0e",
+      "observed_pc": "0x6b086e0e",
+      "label": "layout attributedString result"
+    },
+    {
+      "original_pc": "0x2b086e86",
+      "observed_pc": "0x6b086e86",
+      "label": "layout numberOfLines call"
+    },
+    {
+      "original_pc": "0x2b086e8a",
+      "observed_pc": "0x6b086e8a",
+      "label": "layout numberOfLines result"
+    },
+    {
+      "original_pc": "0x2b086ed0",
+      "observed_pc": "0x6b086ed0",
+      "label": "layout wantsBaselineOffset call"
+    },
+    {
+      "original_pc": "0x2b086ed4",
+      "observed_pc": "0x6b086ed4",
+      "label": "layout wantsBaselineOffset result"
+    },
+    {
+      "original_pc": "0x2b086f1e",
+      "observed_pc": "0x6b086f1e",
+      "label": "layout request width call"
+    },
+    {
+      "original_pc": "0x2b086f22",
+      "observed_pc": "0x6b086f22",
+      "label": "layout request width result"
+    },
+    {
+      "original_pc": "0x2b086f60",
+      "observed_pc": "0x6b086f60",
+      "label": "layout boundingRect stret call"
+    },
+    {
+      "original_pc": "0x2b086f64",
+      "observed_pc": "0x6b086f64",
+      "label": "layout boundingRect stret result"
+    },
+    {
+      "original_pc": "0x2b086f7e",
+      "observed_pc": "0x6b086f7e",
+      "label": "layout store measured width and height"
+    },
+    {
+      "original_pc": "0x2b086f88",
+      "observed_pc": "0x6b086f88",
+      "label": "layout stored measured size"
+    },
+    {
+      "original_pc": "0x2b0875e0",
+      "observed_pc": "0x6b0875e0",
+      "label": "SKUIAttributedStringLayout.baselineOffset entry"
+    },
+    {
+      "original_pc": "0x2b087624",
+      "observed_pc": "0x6b087624",
+      "label": "SKUIAttributedStringLayout.firstBaselineOffset entry"
+    },
+    {
+      "original_pc": "0x2b087668",
+      "observed_pc": "0x6b087668",
+      "label": "SKUIAttributedStringLayout.numberOfLines entry"
+    },
+    {
+      "original_pc": "0x2b087688",
+      "observed_pc": "0x6b087688",
+      "label": "SKUIAttributedStringLayout.attributedString entry"
+    },
+    {
+      "original_pc": "0x2b087698",
+      "observed_pc": "0x6b087698",
+      "label": "SKUIAttributedStringLayout.boundingSize entry"
+    },
+    {
+      "original_pc": "0x2b0876ae",
+      "observed_pc": "0x6b0876ae",
+      "label": "boundingSize write returned CGSize"
+    },
+    {
+      "original_pc": "0x2b0876b2",
+      "observed_pc": "0x6b0876b2",
+      "label": "boundingSize result"
+    },
+    {
+      "original_pc": "0x2b0876b4",
+      "observed_pc": "0x6b0876b4",
+      "label": "SKUIAttributedStringLayout.stringDrawingContext entry"
+    },
+    {
+      "original_pc": "0x2b0876fc",
+      "observed_pc": "0x6b0876fc",
+      "label": "SKUIAttributedStringLayout.topInset entry"
+    }
+  ]
+}
