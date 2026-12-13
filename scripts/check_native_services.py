@@ -14,3 +14,8 @@ for sdk,target in [('iphoneos','arm64-apple-ios27.0'),
                                '-fobjc-arc','-fblocks','-Werror=implicit-function-declaration',
                                '-fsyntax-only',str(source)])
         print(sdk,source.name,'SDK compilation passed',flush=True)
+    music=root/'ios/Sources/ImportedMusic.swift'
+    if music.exists():
+        subprocess.check_call(['xcrun','--sdk',sdk,'swiftc','-typecheck','-parse-as-library',
+                               '-swift-version','5','-target',target,'-sdk',sdk_path,str(music)])
+        print(sdk,music.name,'SDK type checking passed',flush=True)

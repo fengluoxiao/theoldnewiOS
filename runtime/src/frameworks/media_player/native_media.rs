@@ -112,10 +112,12 @@ impl Default for Query {
     }
 }
 impl HostObject for Query {}
-#[derive(Default)]
 struct QuerySection {
     title: id,
     range: NSRange,
+}
+impl Default for QuerySection {
+    fn default() -> Self { Self {title:nil,range:NSRange{location:0,length:0}} }
 }
 impl HostObject for QuerySection {}
 #[derive(Default)]
@@ -738,7 +740,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     @implementation MPMediaQuerySection:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<QuerySection>::default(),&mut env.mem)}
     - (id)title{env.objc.borrow::<QuerySection>(this).title}
-    - (NSRange)range{env.objc.borrow::<QuerySection>(this).range}
+    - (NSRange)range{let r=&env.objc.borrow::<QuerySection>(this).range;NSRange{location:r.location,length:r.length}}
     - (())dealloc{let title=env.objc.borrow::<QuerySection>(this).title;release(env,title);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation MPMediaLibrary:NSObject
