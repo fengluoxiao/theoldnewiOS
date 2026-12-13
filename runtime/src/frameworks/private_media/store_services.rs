@@ -19,6 +19,51 @@ use std::hash::{Hash, Hasher};
 pub(super) struct State {
     bags: Vec<(id, id)>,
     sessions: [id; 2],
+    replies: id,
+}
+#[derive(Default)]
+struct ServiceReply {
+    owner: id,
+    block: ConstVoidPtr,
+    with_error: bool,
+}
+impl HostObject for ServiceReply {}
+
+fn reply_unavailable(env: &mut Environment, block: ConstVoidPtr, with_error: bool) {
+    let address: u32 = env.mem.read(block.cast::<u32>() + 3);
+    let invoke = GuestFunction::from_addr_with_thumb_bit(address);
+    if with_error {
+        let failure = error(env, false);
+        let _: () = invoke.call_from_host(env, (block, false, failure));
+    } else {
+        let _: () = invoke.call_from_host(env, (block, false));
+    }
+}
+pub(super) fn unavailable_reply(
+    env: &mut Environment, owner: id, block: ConstVoidPtr, with_error: bool, wait: bool,
+) {
+    if block.is_null() {return;}
+    let block = crate::libc::blocks::copy(env, block);
+    if wait {
+        reply_unavailable(env, block, with_error);
+        crate::libc::blocks::release_block(env, block);
+        return;
+    }
+    if env.framework_state.private_media.store_services.replies == nil {
+        let queue: id = msg_class![env;NSOperationQueue new];
+        () = msg![env;queue setMaxConcurrentOperationCount:1i32];
+        env.framework_state.private_media.store_services.replies = queue;
+    }
+    retain(env, owner);
+    let task: id = msg_class![env;_OldNewiOSServiceReply new];
+    *env.objc.borrow_mut::<ServiceReply>(task) = ServiceReply {owner, block, with_error};
+    let selector = env.objc.register_host_selector("execute:".into(), &mut env.mem);
+    let operation: id = msg_class![env;NSInvocationOperation alloc];
+    let operation: id = msg![env;operation initWithTarget:task selector:selector object:nil];
+    let queue = env.framework_state.private_media.store_services.replies;
+    () = msg![env;queue addOperation:operation];
+    release(env, operation);
+    release(env, task);
 }
 fn session(env: &mut Environment, class: id, index: usize) -> id {
     let existing = env.framework_state.private_media.store_services.sessions[index];
@@ -500,15 +545,33 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
     + (id)sharedDefaultSession {session(env,this,0)}
     + (id)sharedPrimeSession {session(env,this,1)}
     - (bool)primed {false}
+    - (id)initWithSAPVersion:(i32)_version {this}
+    - (id)initWithURLBag:(id)_bag {this}
+    - (id)initWithURLBagDictionary:(id)_dictionary {this}
+    - (id)initWithURLBag:(id)_bag SAPVersion:(i32)_version {this}
+    - (id)initWithURLBagDictionary:(id)_dictionary SAPVersion:(i32)_version {this}
+    - (())establishSessionWithCompletionBlock:(ConstVoidPtr)block {
+        unavailable_reply(env,this,block,false,false);
+    }
     - (())primeSessionWithCompletionBlock:(ConstVoidPtr)block {
-        // No private authentication service. Report unavailability through
-        // the original BOOL callback, including to synchronous waiters.
-        if !block.is_null() {
-            let address:u32=env.mem.read(block.cast::<u32>()+3);
-            if address!=0 {
-                let _:()=GuestFunction::from_addr_with_thumb_bit(address).call_from_host(env,(block,false));
-            }
-        }
+        unavailable_reply(env,this,block,false,false);
+    }
+    @end
+    @implementation _OldNewiOSServiceReply:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone {
+        env.objc.alloc_object(this,Box::<ServiceReply>::default(),&mut env.mem)
+    }
+    - (())execute:(id)_argument {
+        let h=env.objc.borrow::<ServiceReply>(this);
+        let (block,with_error)=(h.block,h.with_error);
+        reply_unavailable(env,block,with_error);
+    }
+    - (())dealloc {
+        let h=env.objc.borrow::<ServiceReply>(this);
+        let (block,owner)=(h.block,h.owner);
+        if !block.is_null(){crate::libc::blocks::release_block(env,block);}
+        release(env,owner);
+        env.objc.dealloc_object(this,&mut env.mem);
     }
     @end
     @implementation SSRestrictions:NSObject

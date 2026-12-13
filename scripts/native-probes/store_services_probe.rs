@@ -1,4 +1,54 @@
 // Queued error delivery is a service contract, not an original-UI pass.
+static CI_SERVICE_REPLIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn ci_service_boolean(env: &mut Environment, block: ConstVoidPtr, allowed: bool) {
+    assert!(!allowed, "unavailable service cannot grant authentication or admin rights");
+    assert_eq!(env.mem.read(block.cast::<u32>() + 5), 0x72109acfu32);
+    CI_SERVICE_REPLIES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+fn ci_service_result(env: &mut Environment, block: ConstVoidPtr, allowed: bool, failure: id) {
+    assert_ne!(failure, nil);
+    let code: i32 = msg![env;failure code];
+    assert_ne!(code, 0);
+    ci_service_boolean(env, block, allowed);
+}
+fn ci_verify_service_replies(env: &mut Environment) {
+    use std::{sync::atomic::Ordering::SeqCst, time::{Duration,Instant}};
+    let session: id = msg_class![env;SSVFairPlaySAPSession sharedDefaultSession];
+    let admin: id = msg_class![env;SSVMediaSocialAdminPermissionsCoordinator sharedCoordinator];
+    for phase in 0..4 {
+        CI_SERVICE_REPLIES.store(0, SeqCst);
+        let descriptor=env.mem.alloc(8).cast::<u32>();
+        env.mem.write(descriptor,0u32);env.mem.write(descriptor+1,24u32);
+        let literal=env.mem.alloc(24).cast::<u32>();
+        let class=env.objc.get_known_class("__NSStackBlock",&mut env.mem);
+        let function=if phase<2 {
+            env.dyld.create_guest_function(&mut env.mem,"__CIServiceBool",&(ci_service_boolean as fn(&mut Environment,ConstVoidPtr,bool)))
+        } else {
+            env.dyld.create_guest_function(&mut env.mem,"__CIServiceResult",&(ci_service_result as fn(&mut Environment,ConstVoidPtr,bool,id)))
+        };
+        for (i,v) in [class.to_bits(),0,0,function.addr_with_thumb_bit(),descriptor.to_bits(),0x72109acf].into_iter().enumerate(){
+            env.mem.write(literal+i as u32,v);
+        }
+        let block=literal.cast_const().cast::<std::ffi::c_void>();
+        match phase {
+            0 => ()=msg![env;session primeSessionWithCompletionBlock:block],
+            1 => ()=msg![env;session establishSessionWithCompletionBlock:block],
+            2 => ()=msg![env;admin getAdminStatusWithOptions:nil resultBlock:block],
+            _ => ()=msg![env;admin getAdminStatusAndWaitWithOptions:nil resultBlock:block],
+        }
+        env.mem.free(literal.cast());
+        assert_eq!(CI_SERVICE_REPLIES.load(SeqCst),u32::from(phase==3));
+        let deadline=Instant::now()+Duration::from_secs(5);
+        while CI_SERVICE_REPLIES.load(SeqCst)==0 {
+            crate::frameworks::foundation::ns_operation::pump(env);
+            assert!(Instant::now()<deadline);
+            env.sleep(Duration::from_millis(2));
+        }
+        assert_eq!(CI_SERVICE_REPLIES.load(SeqCst),1);
+        env.mem.free(descriptor.cast());
+    }
+    log!("[CI-SERVICE-REPLIES] asynchronous prime/establish/admin, synchronous admin, copied stack captures and real unavailability passed");
+}
 fn ci_bag_completion(env: &mut Environment, block: ConstVoidPtr, result: id, failure: id) {
     use std::sync::atomic::Ordering::SeqCst;
     assert_eq!(
@@ -25,6 +75,7 @@ fn ci_play_activity_completion(env: &mut Environment, block: ConstVoidPtr, failu
 }
 pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     super::online_media::ci_verify_bag_observer(env);
+    ci_verify_service_replies(env);
     use std::{
         sync::atomic::Ordering::SeqCst,
         time::{Duration, Instant},

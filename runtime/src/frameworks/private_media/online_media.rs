@@ -469,5 +469,11 @@ pub(super) const ACCOUNT_CLASSES: ClassExports = objc_classes! {
 @implementation SSVMediaSocialAdminPermissionsCoordinator:NSObject
 + (id)sharedCoordinator {shared(env,5)}
 - (bool)isCurrentUserAdmin {false}
+- (())getAdminStatusWithOptions:(id)_options resultBlock:(ConstVoidPtr)block {
+    super::store_services::unavailable_reply(env,this,block,true,false);
+}
+- (())getAdminStatusAndWaitWithOptions:(id)_options resultBlock:(ConstVoidPtr)block {
+    super::store_services::unavailable_reply(env,this,block,true,true);
+}
 @end
 };
