@@ -15,6 +15,8 @@ enum DiagnosticReport {
             "Core running: \(EmulatorCore.running != nil)",
             "Presented frames: \(frameDescription)",
             "Log attribution: retained sections may contain earlier applications; identify each by its App bundle info / HOST-LAUNCH markers."]
+        let mediaRoot = getenv("OLDNEWIOS_IMPORTED_MUSIC_ROOT").map { String(cString: $0) }
+        lines.append("Imported media: enabled=\(UserDefaults.standard.bool(forKey: "useImportedMusic")); active=\(mediaRoot != nil)")
         if let url = Bundle.main.url(forResource: "oldnewios-build", withExtension: "json"),
            let receipt = try? String(contentsOf: url, encoding: .utf8) {
             lines.append("\nBUILD\n\(receipt)")
@@ -33,6 +35,13 @@ enum DiagnosticReport {
 
     static func render(header: String, documents: URL) -> String {
         var parts = [header]
+        let imported = ImportedMusicFiles.read()
+        let catalogExists = FileManager.default.fileExists(atPath: ImportedMusicFiles.root.appendingPathComponent("catalog.plist").path)
+        let available = imported.tracks.filter {
+            $0.file == ($0.file as NSString).lastPathComponent &&
+            FileManager.default.fileExists(atPath: ImportedMusicFiles.root.appendingPathComponent("Tracks").appendingPathComponent($0.file).path)
+        }.count
+        parts.append("Imported catalog: present=\(catalogExists); tracks=\(imported.tracks.count); files=\(available)")
         for name in ["touchHLE_log.txt", "touchhle-host.log", "touchhle-host-previous.log"] {
             let url = documents.appendingPathComponent(name)
             if name != "touchhle-host-previous.log" {

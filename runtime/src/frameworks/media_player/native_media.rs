@@ -63,6 +63,7 @@ pub(crate) struct State {
     artwork: HashMap<(u64, u32, u32), id>,
     artwork_order: VecDeque<(u64, u32, u32)>,
     av_players: Vec<MutPtr<id>>,
+    query_receipts: HashMap<(i32, i32, bool), (usize, usize)>,
 }
 struct Permission {
     token: u64,
@@ -105,7 +106,7 @@ struct Query {
 impl Default for Query {
     fn default() -> Self {
         Self {
-            kind: 0,
+            kind: -1,
             grouping: -1,
             predicates: Vec::new(),
         }
@@ -115,11 +116,15 @@ impl HostObject for Query {}
 struct QuerySection {
     title: id,
     range: NSRange,
+    index: u32,
 }
 impl Default for QuerySection {
-    fn default() -> Self { Self {title:nil,range:NSRange{location:0,length:0}} }
+    fn default() -> Self { Self {title:nil,range:NSRange{location:0,length:0},index:0x7fff_ffff} }
 }
 impl HostObject for QuerySection {}
+#[derive(Default)]
+struct SectionInfo { sections: id, titles: id }
+impl HostObject for SectionInfo {}
 #[derive(Default)]
 struct Predicate {
     property: id,
@@ -233,6 +238,7 @@ fn query_snapshot(env: &mut Environment, this: id, groups: bool) -> Option<Value
         ])));
     }
     let mut bytes = Vec::new();
+    let filter_count = filters.len();
     Value::Array(filters).to_writer_binary(&mut bytes).ok()?;
     #[cfg(target_os = "ios")]
     unsafe {
@@ -249,13 +255,72 @@ fn query_snapshot(env: &mut Environment, this: id, groups: bool) -> Option<Value
             );
             (data as usize, len)
         });
-        decode(data as *mut c_void, len)
+        let snapshot = decode(data as *mut c_void, len);
+        if let Some(rows) = snapshot.as_ref().and_then(Value::as_dictionary)
+            .and_then(|v| v.get(if groups { "collections" } else { "items" }))
+            .and_then(Value::as_array) {
+            let receipt = (filter_count, rows.len());
+            let previous = env.framework_state.media_player.native_media.query_receipts
+                .insert((kind, grouping, groups), receipt);
+            if previous != Some(receipt) {
+                log!("[MEDIA-QUERY] imported={} kind={} grouping={} collections={} filters={} rows={}",
+                    std::env::var_os("OLDNEWIOS_IMPORTED_MUSIC_ROOT").is_some(),
+                    kind, grouping, groups, receipt.0, receipt.1);
+            }
+        }
+        snapshot
     }
     #[cfg(not(target_os = "ios"))]
     {
-        let _ = (kind, grouping, groups);
+        let _ = (kind, grouping, groups, filter_count);
         None
     }
+}
+fn query_count(env: &mut Environment, this: id, groups: bool) -> u32 {
+    query_snapshot(env, this, groups).as_ref()
+        .and_then(Value::as_dictionary)
+        .and_then(|v| v.get(if groups { "collections" } else { "items" }))
+        .and_then(Value::as_array)
+        .map(|v| v.len().min(u32::MAX as usize) as u32).unwrap_or(0)
+}
+fn library_has(env: &mut Environment, kind: i32, media_types: u32) -> bool {
+    let query = query(env, kind);
+    query_snapshot(env, query, false).as_ref()
+        .and_then(Value::as_dictionary).and_then(|v| v.get("items"))
+        .and_then(Value::as_array).map(|items| items.iter().any(|item| {
+            item.as_dictionary().and_then(|v| v.get("mediaType"))
+                .and_then(Value::as_unsigned_integer).unwrap_or(0) & u64::from(media_types) != 0
+        })).unwrap_or(false)
+}
+fn replace_predicates(env: &mut Environment, this: id, predicates: id) {
+    // Retain the new collection before releasing anything: callers may supply
+    // the receiver's own filterPredicates snapshot.
+    let objects: id = msg![env;predicates allObjects];
+    let count: u32 = msg![env;objects count];
+    let mut next = Vec::new();
+    for index in 0..count {
+        let predicate: id = msg![env;objects objectAtIndex:index];
+        retain(env, predicate);
+        next.push(predicate);
+    }
+    let old = std::mem::replace(&mut env.objc.borrow_mut::<Query>(this).predicates, next);
+    for predicate in old { release(env, predicate); }
+}
+fn remove_property_predicates(env: &mut Environment, this: id, property: id) {
+    let predicates = env.objc.borrow::<Query>(this).predicates.clone();
+    for predicate in predicates {
+        let key: id = msg![env;predicate property];
+        let same: bool = msg![env;key isEqual:property];
+        if same { () = msg![env;this removeFilterPredicate:predicate]; }
+    }
+}
+fn section_info(env: &mut Environment, this: id, groups: bool) -> id {
+    let rows = sections(env, this, groups);
+    let info: id = msg_class![env;MPMediaQuerySectionInfo new];
+    retain(env, rows);
+    let titles = ns_array::from_vec(env, Vec::new());
+    *env.objc.borrow_mut::<SectionInfo>(info) = SectionInfo { sections: rows, titles };
+    autorelease(env, info)
 }
 fn results(env: &mut Environment, this: id, groups: bool) -> id {
     let Some(snapshot) = query_snapshot(env, this, groups) else {
@@ -322,7 +387,7 @@ fn sections(env: &mut Environment, this: id, groups: bool) -> id {
                 .and_then(Value::as_unsigned_integer)
                 .unwrap_or(0) as u32,
         };
-        *env.objc.borrow_mut::<QuerySection>(section) = QuerySection { title, range };
+        *env.objc.borrow_mut::<QuerySection>(section) = QuerySection { title, range, index:0x7fff_ffff };
         values.push(section);
     }
     let array = ns_array::from_vec(env, values);
@@ -727,8 +792,33 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     + (id)composersQuery{query(env,6)}
     + (id)compilationsQuery{query(env,7)}
     + (id)genresQuery{query(env,8)}
+    - (id)initWithFilterPredicates:(id)predicates{replace_predicates(env,this,predicates);this}
+    - (id)copyWithZone:(NSZonePtr)_zone{
+        let p=env.objc.borrow::<Query>(this);
+        let(kind,grouping,predicates)=(p.kind,p.grouping,p.predicates.clone());
+        let copied:id=msg_class![env;MPMediaQuery new];
+        for &predicate in &predicates{retain(env,predicate);}
+        *env.objc.borrow_mut::<Query>(copied)=Query{kind,grouping,predicates};
+        copied
+    }
+    - (id)filterPredicates{let predicates=env.objc.borrow::<Query>(this).predicates.clone();let list=ns_array::from_vec(env,predicates);let result:id=msg_class![env;NSSet setWithArray:list];release(env,list);result}
+    - (())setFilterPredicates:(id)predicates{replace_predicates(env,this,predicates);}
+    - (())removePredicatesForProperty:(id)property{remove_property_predicates(env,this,property);}
+    - (())setFilterPredicate:(id)predicate forProperty:(id)property{remove_property_predicates(env,this,property);()=msg![env;this addFilterPredicate:predicate];}
+    - (())setFilterPropertyPredicate:(id)predicate{let property:id=msg![env;predicate property];()=msg![env;this setFilterPredicate:predicate forProperty:property];}
+    - (id)predicateForProperty:(id)property{
+        let predicates=env.objc.borrow::<Query>(this).predicates.clone();
+        for predicate in predicates{let key:id=msg![env;predicate property];let same:bool=msg![env;key isEqual:property];if same{return predicate;}}
+        nil
+    }
+    - (bool)_hasItems{query_count(env,this,false)!=0}
+    - (bool)_hasCollections{query_count(env,this,true)!=0}
+    - (u32)_countOfItems{query_count(env,this,false)}
+    - (u32)_countOfCollections{query_count(env,this,true)}
     - (id)itemSections{sections(env,this,false)}
     - (id)collectionSections{sections(env,this,true)}
+    - (id)itemSectionInfo{section_info(env,this,false)}
+    - (id)collectionSectionInfo{section_info(env,this,true)}
     - (id)items{results(env,this,false)}
     - (id)collections{results(env,this,true)}
     - (())setGroupingType:(i32)grouping{env.objc.borrow_mut::<Query>(this).grouping=grouping;}
@@ -740,13 +830,46 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     @implementation MPMediaQuerySection:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<QuerySection>::default(),&mut env.mem)}
     - (id)title{env.objc.borrow::<QuerySection>(this).title}
+    - (())setTitle:(id)title{retain(env,title);let old=std::mem::replace(&mut env.objc.borrow_mut::<QuerySection>(this).title,title);release(env,old);}
     - (NSRange)range{let r=&env.objc.borrow::<QuerySection>(this).range;NSRange{location:r.location,length:r.length}}
+    - (())setRange:(NSRange)range{env.objc.borrow_mut::<QuerySection>(this).range=range;}
+    - (u32)sectionIndexTitleIndex{env.objc.borrow::<QuerySection>(this).index}
+    - (())setSectionIndexTitleIndex:(u32)index{env.objc.borrow_mut::<QuerySection>(this).index=index;}
     - (())dealloc{let title=env.objc.borrow::<QuerySection>(this).title;release(env,title);env.objc.dealloc_object(this,&mut env.mem);}
+    @end
+    @implementation MPMediaQuerySectionInfo:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<SectionInfo>::default(),&mut env.mem)}
+    - (id)sections{env.objc.borrow::<SectionInfo>(this).sections}
+    - (id)sectionIndexTitles{env.objc.borrow::<SectionInfo>(this).titles}
+    - (u32)count{let rows=env.objc.borrow::<SectionInfo>(this).sections;let last:id=msg![env;rows lastObject];if last==nil{0}else{let range:NSRange=msg![env;last range];range.location.saturating_add(range.length)}}
+    - (u32)indexOfSectionForSectionIndexTitleAtIndex:(u32)index{
+        let rows=env.objc.borrow::<SectionInfo>(this).sections;let count:u32=msg![env;rows count];
+        for i in 0..count{let section:id=msg![env;rows objectAtIndex:i];let title_index:u32=msg![env;section sectionIndexTitleIndex];if title_index==index{return i;}}
+        0x7fff_ffff
+    }
+    - (())dealloc{let p=env.objc.borrow::<SectionInfo>(this);let(rows,titles)=(p.sections,p.titles);release(env,rows);release(env,titles);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation MPMediaLibrary:NSObject
     + (id)defaultMediaLibrary{shared(env,None)}
     + (id)deviceMediaLibrary{shared(env,None)}
     + (i32)authorizationStatus{authorization()}
+    - (bool)hasMedia{library_has(env,-1,u32::MAX)}
+    - (bool)hasMediaOfType:(u32)media_types{library_has(env,-1,media_types)}
+    - (bool)hasSongs{library_has(env,0,1)}
+    - (bool)hasArtists{library_has(env,2,u32::MAX)}
+    - (bool)hasAlbums{library_has(env,1,u32::MAX)}
+    - (bool)hasPlaylists{let q=query(env,3);query_count(env,q,true)!=0}
+    - (bool)hasGenres{library_has(env,8,u32::MAX)}
+    - (bool)hasComposers{library_has(env,6,u32::MAX)}
+    - (bool)hasPodcasts{library_has(env,4,2|0x400)}
+    - (bool)hasAudiobooks{library_has(env,5,4)}
+    - (bool)hasCompilations{library_has(env,7,u32::MAX)}
+    - (bool)hasVideos{library_has(env,-1,0xff00)}
+    - (bool)hasMovies{library_has(env,-1,0x100)}
+    - (bool)hasTVShows{library_has(env,-1,0x200)}
+    - (bool)hasVideoPodcasts{library_has(env,-1,0x400)}
+    - (bool)hasMusicVideos{library_has(env,-1,0x800)}
+    - (bool)hasHomeVideos{library_has(env,-1,0x2000)}
     + (())requestAuthorization:(ConstVoidPtr)handler{
         if handler.is_null(){return;}
         claim(env);

@@ -85,6 +85,7 @@ void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *pr
             return copyPlist(@{@"authorization":@(MPMediaLibrary.authorizationStatus)},length);
         MPMediaQuery *query;
         switch(kind){
+            case -1:query=[MPMediaQuery new];break;
             case 1:query=MPMediaQuery.albumsQuery;break;case 2:query=MPMediaQuery.artistsQuery;break;
             case 3:query=MPMediaQuery.playlistsQuery;break;case 4:query=MPMediaQuery.podcastsQuery;break;
             case 5:query=MPMediaQuery.audiobooksQuery;break;case 6:query=MPMediaQuery.composersQuery;break;

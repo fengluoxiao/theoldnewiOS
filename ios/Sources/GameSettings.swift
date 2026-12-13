@@ -16,7 +16,6 @@ struct GameLaunchProfile: Codable, Equatable {
     var orientation: Int?
     var scaleHack: Int?
     var networkAccess: Bool?
-    var importedMusic: Bool?
     var analogTilt: Bool?
     var showFPS: Bool?
     var nativeResolution: Bool?
@@ -72,7 +71,7 @@ struct GameLaunchProfile: Codable, Equatable {
     func withRuntimeEnvironment<T>(_ body: () -> T) -> T {
         let values: [String: String?] = [
             "OLDNEWIOS_TRACE_UI_SUMMARY": (UserDefaults.standard.string(forKey: "remoteLogComputerIP") ?? "").isEmpty ? nil : "1",
-            "OLDNEWIOS_IMPORTED_MUSIC_ROOT": (importedMusic ?? UserDefaults.standard.bool(forKey: "useImportedMusic")) ? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ImportedMusic").path : nil,
+            "OLDNEWIOS_IMPORTED_MUSIC_ROOT": UserDefaults.standard.bool(forKey: "useImportedMusic") ? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("ImportedMusic").path : nil,
             "OLDNEWIOS_LAUNCH_OPTIONS": runtimeOptions.isEmpty ? nil : runtimeOptions.joined(separator: " "),
             "OLDNEWIOS_GAME_CENTER_MODE": gameCenter == .localPlayer ? "local" : nil,
             "OLDNEWIOS_PRESENT_RESOLUTION": nativeResolution.map { $0 ? "native" : "standard" },

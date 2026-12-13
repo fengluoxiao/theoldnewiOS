@@ -32,6 +32,7 @@ enum ProfileTests {
         let oldResolution = getenv("OLDNEWIOS_PRESENT_RESOLUTION").map { String(cString: $0) }
         let oldResources = getenv("OLDNEWIOS_RESOURCE_ROOT").map { String(cString: $0) }
         var legacyJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(a)) as! [String: Any]
+        legacyJSON["importedMusic"] = false
         legacyJSON.removeValue(forKey: "nativeResolution")
         legacyJSON.removeValue(forKey: "resourcePackID")
         legacyJSON.removeValue(forKey: "resourcePackName")

@@ -186,6 +186,8 @@ struct ImportedMusicView: View {
                 Button { showingImporter = true } label: { Label("导入歌曲", systemImage: "square.and.arrow.down") }
                     .disabled(store.importing)
                 if store.importing { ProgressView() }
+            } footer: {
+                Text("所有应用共用这份资料库。导入后重新打开音乐应用即可刷新。")
             }
             Section("\(store.catalog.tracks.count) 首歌曲") {
                 ForEach(store.catalog.tracks) { track in

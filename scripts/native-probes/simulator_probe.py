@@ -263,7 +263,7 @@ def instrument():
                                 return
                             }
                             var profile = GameProfileStore().load(name)
-                            profile.importedMusic = true
+                            UserDefaults.standard.set(true, forKey: "useImportedMusic")
                             profile.networkAccess = false
                             GameProfileStore().save(profile,for:name)
                             print("[CI-AUDIO-IMPORT] production file coordination, audio validation, duration, hash, copy and persistent catalog passed")
