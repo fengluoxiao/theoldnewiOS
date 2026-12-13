@@ -588,6 +588,8 @@ pub(super) fn layout(env: &mut Environment, view: id) {
             () = msg![env;view addSubview:cell];
         }
         () = msg![env;cell applyLayoutAttributes:attr];
+        let selected:id=msg![env;view indexPathsForSelectedItems];
+        let selected:bool=msg![env;selected containsObject:index_path];()=msg![env;cell setSelected:selected];
         release(env, attr);
         {
             let host = env.objc.borrow_mut::<UICollectionViewHostObject>(view);
@@ -653,6 +655,12 @@ pub(super) fn scroll(
     }
     () = msg![env;view setContentOffset:offset animated:animated];
     layout(env, view);
+}
+pub(super) fn path_at(env:&mut Environment,view:id,point:CGPoint)->id {
+    layout(env,view);let frames=env.objc.borrow::<UICollectionViewHostObject>(view).collection.frames.clone();
+    for(key,frame)in frames {
+        if point.x>=frame.origin.x&&point.y>=frame.origin.y&&point.x<frame.origin.x+frame.size.width&&point.y<frame.origin.y+frame.size.height{return path(env,key);}
+    }nil
 }
 
 #[derive(Default, Clone, Copy)]

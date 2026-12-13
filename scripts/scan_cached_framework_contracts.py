@@ -186,6 +186,7 @@ def host_classes(root):
             if superclass:
                 item['superclass'] = superclass
             item['sources'].append(str(path.relative_to(root)))
+            block_methods=set()
             for method in re.finditer(r'^[ \t]*([+-])\s*\((?:[^()]|\([^()]*\))*\)\s*(\w+)(.*?)(?=\{)', body, re.S | re.M):
                 kind, first, arguments = method.groups()
                 if re.match(r'\s*:', arguments):
@@ -194,6 +195,9 @@ def host_classes(root):
                     selector = first + ':' + ''.join(part + ':' for part in re.findall(r'\b(\w+)\s*:\s*\(', arguments))
                 else:
                     selector = first
+                if (kind,selector) in block_methods:
+                    item.setdefault('duplicate_declarations',[]).append(dict(kind=kind,selector=selector,source=str(path.relative_to(root))))
+                block_methods.add((kind,selector))
                 item[kind].add(selector)
                 if re.match(r'\{\s*(?:nil|false|0|\(\))?\s*\}', body[method.end():]):
                     item.setdefault('constant_body', set()).add(kind + selector)
@@ -270,6 +274,70 @@ def compare_traces(paths, classes, symbols):
     return {'traces': summaries, 'observed_misses': misses}
 
 
+def behavioral_edges(runtime, guest_selectors):
+    """Inventory real callback sends separately from method declarations.
+
+    A delegate method supplied by the guest can exist while the host never
+    dispatches it. Such gaps are invisible to an unimplemented-selector log.
+    These are contract candidates, not proof that a callback must fire now.
+    """
+    families={
+        'UITableView': ['tableView:willDisplayCell:forRowAtIndexPath:',
+                        'tableView:didEndDisplayingCell:forRowAtIndexPath:',
+                        'tableView:willSelectRowAtIndexPath:','tableView:didSelectRowAtIndexPath:',
+                        'tableView:willDeselectRowAtIndexPath:','tableView:didDeselectRowAtIndexPath:',
+                        'tableView:willDisplayHeaderView:forSection:',
+                        'tableView:willDisplayFooterView:forSection:'],
+        'UICollectionView':['collectionView:willDisplayCell:forItemAtIndexPath:',
+                            'collectionView:didEndDisplayingCell:forItemAtIndexPath:',
+                            'collectionView:didSelectItemAtIndexPath:',
+                            'collectionView:didDeselectItemAtIndexPath:'],
+        'UIScrollView':['scrollViewDidScroll:','scrollViewWillBeginDragging:',
+                        'scrollViewWillEndDragging:withVelocity:targetContentOffset:',
+                        'scrollViewDidEndDragging:willDecelerate:',
+                        'scrollViewDidEndDecelerating:','scrollViewDidEndScrollingAnimation:'],
+        'UIViewController':['viewWillLayoutSubviews','viewDidLayoutSubviews',
+                            'traitCollectionDidChange:','preferredContentSizeDidChangeForChildContentContainer:'],
+        'CALayer':['displayLayer:','drawLayer:inContext:','layoutSublayersOfLayer:'],
+    }
+    sends={}
+    # Macro arguments are single token trees. Remove nested argument groups,
+    # so colons within structs/types cannot be mistaken for selector parts.
+    token=re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|\w+|[^\s]',re.S)
+    for path in sorted((runtime/'src/frameworks').rglob('*.rs')):
+        if '_tests' in path.stem or 'oldnewios_ci' in str(path):continue
+        source=path.read_text(encoding='utf-8').split('#[cfg(test)]',1)[0]
+        tokens=[m[0] for m in token.finditer(source) if not m[0].startswith(('//','/*'))]
+        for i,t in enumerate(tokens[:-4]):
+            if t not in ('msg','msg_class','msg_super') or tokens[i+1:i+3]!=['!','[']:continue
+            p=i+3
+            while p<len(tokens) and tokens[p]!=';':p+=1
+            p+=1
+            def skip_tree(p):
+                if tokens[p] not in ('[','{','('):return p+1
+                stack=[{'[':']','{':'}','(':')'}[tokens[p]]];p+=1
+                while stack:
+                    if tokens[p] in ('[','{','('):stack.append({'[':']','{':'}','(':')'}[tokens[p]])
+                    elif tokens[p]==stack[-1]:stack.pop()
+                    p+=1
+                return p
+            p=skip_tree(p)
+            if p>=len(tokens) or not re.fullmatch(r'\w+',tokens[p]):continue
+            selector=tokens[p];p+=1
+            if tokens[p]==':':
+                selector+=':';p=skip_tree(p+1)
+                while tokens[p]!=']':
+                    if tokens[p]==':':selector+=':';p=skip_tree(p+1)
+                    elif p+1<len(tokens) and tokens[p+1]==':':selector+=tokens[p]+':';p=skip_tree(p+2)
+                    else:break
+            sends.setdefault(selector,set()).add(str(path.relative_to(runtime)))
+    return [dict(family=family,selector=selector,
+                 required_by_selected_guest=selector in guest_selectors,
+                 dispatch_sources=sorted(sends.get(selector,())),
+                 status='dispatch_found_semantics_unverified' if selector in sends else 'no_source_dispatch_found')
+            for family,selectors in families.items() for selector in selectors]
+
+
 def scan(cache, names, runtime, traces=()):
     host = host_classes(runtime)
     c_exports = host_c_exports(runtime)
@@ -337,7 +405,11 @@ def scan(cache, names, runtime, traces=()):
         literals = {name if name.startswith('_') else '_'+name for name in item.pop('symbol_literals')}
         item['dependency_export_symbol_literals'] = sorted(literals & dependency_exports)
         item['dynamic_literal_symbols_without_inventoried_exports'] = sorted((literals & dependency_exports) - available_symbols)
+    guest_selectors={selector for item in loaded.values() for kind in ['+','-'] for selector in item[kind]}
+    guest_selectors.update(selector for image in images for selector in image['selectors'])
     return {'evidence': 'source inventory; optional historical observations are not a new run or UI pass',
+            'duplicate_host_method_candidates':{name:item['duplicate_declarations'] for name,item in host.items() if item.get('duplicate_declarations')},
+            'behavioral_contract_candidates':behavioral_edges(runtime,guest_selectors),
             'historical': compare_traces(traces, {**host, **loaded}, available_symbols),
             'limits': ['Class references may be guarded/optional, not necessarily startup blockers.',
                        'Constant returns can be legitimate. Class and selector co-occurrence does not prove a call.',
@@ -367,6 +439,15 @@ def main():
     report['source_commit'] = json.loads((args.runtime / 'oldnewios-build.json').read_text()).get('commit') if (args.runtime / 'oldnewios-build.json').exists() else None
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=lambda value: sorted(value)) + '\n', encoding='utf-8')
+    summary=['# Framework and UI contract audit','',
+             'Static candidates only. Source dispatch does not establish ABI, callback order, drawing or application success.','',
+             f"Frameworks: {len(report['images'])}; host classes: {report['host_class_count']}; original framework classes: {report['loaded_guest_class_count']}.",'',
+             '| Component | Callback used by selected frameworks | Source dispatch |','|---|---|---|']
+    for edge in report['behavioral_contract_candidates']:
+        if edge['required_by_selected_guest']:
+            summary.append(f"| {edge['family']} | `{edge['selector']}` | {'Found; behavior unverified' if edge['dispatch_sources'] else 'No dispatch found'} |")
+    summary+=['','Missing class/method observations and constant implementations remain candidates in the JSON. Optional references and inactive feature paths are not startup failures.']
+    args.output.with_suffix('.md').write_text('\n'.join(summary)+'\n',encoding='utf-8')
     for image in report['images']:
         print(json.dumps({'image': image['image'], 'classes': image['class_count'], 'selector_refs': image['selector_reference_count'],
                           'unresolved_named_classes': len(image['unresolved_named_classes']),
@@ -377,6 +458,10 @@ def main():
     if args.trace:
         print('Historical receiver/symbol misses:', len(report['historical']['observed_misses']))
         print(json.dumps(report['historical']['traces']))
+    edges=report['behavioral_contract_candidates']
+    print('Required callback contracts with no source dispatch:',
+          [(item['family'],item['selector']) for item in edges
+           if item['required_by_selected_guest'] and item['status']=='no_source_dispatch_found'])
     print(f'Saved static candidate inventory: {args.output}')
 
 

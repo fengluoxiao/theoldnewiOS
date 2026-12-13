@@ -134,6 +134,33 @@ pub(crate) fn ci_verify_touch_semantics(env: &mut Environment) {
     release(env,tap);release(env,swipe);release(env,target);
     release(env,child);release(env,parent);release(env,window);release(env,pool);
     eprintln!("[CI-TOUCH-SEMANTICS-TEST] native iOS27 child-to-ancestor tap/swipe dispatch, irreversible tap slop, release-only movement and cancellation passed");
+    ci_verify_list_interaction(env);
+}
+
+fn ci_verify_list_interaction(env:&mut Environment){
+    use crate::{frameworks::core_graphics::CGSize,oldnewios_ci_table_contract::{LIST_SELECTED,LIST_DRAG_STARTED,LIST_DRAG_ENDED}};
+    use std::sync::atomic::Ordering::SeqCst;
+    LIST_SELECTED.store(0,SeqCst);LIST_DRAG_STARTED.store(0,SeqCst);LIST_DRAG_ENDED.store(0,SeqCst);
+    let frame=CGRect{origin:CGPoint{x:0.0,y:0.0},size:CGSize{width:320.0,height:480.0}};
+    let window:id=msg_class![env;UIWindow alloc];let window:id=msg![env;window initWithFrame:frame];()=msg![env;window setHidden:false];
+    let source:id=msg_class![env;OldNewiOSListTouchSource new];
+    let small=CGRect{size:CGSize{width:320.0,height:88.0},..frame};
+    let table:id=msg_class![env;UITableView alloc];let table:id=msg![env;table initWithFrame:small style:0i32];
+    let name=crate::frameworks::foundation::ns_string::get_static_str(env,"touch-cell");let class=env.objc.get_known_class("UITableViewCell",&mut env.mem);
+    ()=msg![env;table registerClass:class forCellReuseIdentifier:name];()=msg![env;table setDataSource:source];()=msg![env;table setDelegate:source];
+    ()=msg![env;window addSubview:table];()=msg![env;table layoutIfNeeded];
+    let finger=FingerId::Touch(0x7712);
+    handle_event(env,Event::TouchesDown(HashMap::from([(finger,(40.0,20.0))])));
+    handle_event(env,Event::TouchesUp(HashMap::from([(finger,(40.0,20.0))])));
+    assert_eq!(LIST_SELECTED.load(SeqCst),1);
+    handle_event(env,Event::TouchesDown(HashMap::from([(finger,(40.0,70.0))])));
+    handle_event(env,Event::TouchesMove(HashMap::from([(finger,(40.0,15.0))])));
+    handle_event(env,Event::TouchesUp(HashMap::from([(finger,(40.0,15.0))])));
+    assert_eq!(LIST_SELECTED.load(SeqCst),1,"a drag cannot select a row");
+    assert_eq!((LIST_DRAG_STARTED.load(SeqCst),LIST_DRAG_ENDED.load(SeqCst)),(1,1));
+    let offset:CGPoint=msg![env;table contentOffset];assert!(offset.y>0.0);
+    ()=msg![env;window setHidden:true];release(env,table);release(env,source);release(env,window);
+    eprintln!("[CI-LIST-TOUCH] ordinary child-to-table touches select rows, drag updates offset, begin/end delegate delivery and irreversible tap cancellation passed");
 }
 
 fn ci_verify_many_touches(env: &mut Environment, window: id, view: id) {

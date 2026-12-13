@@ -74,6 +74,7 @@ fn ci_play_activity_completion(env: &mut Environment, block: ConstVoidPtr, failu
     ci_bag_completion(env, block, nil, failure);
 }
 pub(crate) fn ci_verify_store_services(env: &mut Environment) {
+    ci_verify_bag_disk_cache(env);
     super::online_media::ci_verify_bag_observer(env);
     ci_verify_service_replies(env);
     use std::{
@@ -337,6 +338,23 @@ pub(crate) fn ci_verify_store_services(env: &mut Environment) {
     env.cpu.regs_mut().copy_from_slice(&saved);
     env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-STORE-SERVICES-TEST] native iOS27 context/header snapshots, case-insensitive lookup, cache equality/removal, independently copied deferred callbacks, NSError delivery, cancellation and no fabricated bag passed; privileged Apple store service/UI not certified");
+}
+
+fn ci_verify_bag_disk_cache(env:&mut Environment){
+    let context:id=msg_class![env;SSURLBagContext contextWithBagType:79031i32];
+    let key=ns_string::get_static_str(env,"publicConfigProbe");let value=ns_string::get_static_str(env,"public value");
+    let dictionary:id=msg_class![env;NSDictionary dictionaryWithObject:value forKey:key];
+    let now:f64=msg_class![env;NSDate timeIntervalSinceReferenceDate];save_disk_bag(env,context,dictionary,now);
+    let bag:id=msg_class![env;SSURLBag alloc];let bag:id=msg![env;bag initWithURLBagContext:context];
+    let restored:id=msg![env;bag existingBagDictionary];let same:bool=msg![env;dictionary isEqualToDictionary:restored];assert!(same);
+    let network=env.options.network_access;env.options.network_access=false;
+    let(restored,failure)=load_dictionary(env,bag);assert_ne!(restored,nil);assert_eq!(failure,nil);
+    let different:id=msg_class![env;SSURLBagContext contextWithBagType:79032i32];
+    let other:id=msg_class![env;SSURLBag alloc];let other:id=msg![env;other initWithURLBagContext:different];let restored:id=msg![env;other existingBagDictionary];assert_eq!(restored,nil);
+    ()=msg![env;bag invalidate];let next:id=msg_class![env;SSURLBag alloc];let next:id=msg![env;next initWithURLBagContext:context];
+    let restored:id=msg![env;next existingBagDictionary];assert_eq!(restored,nil);
+    env.options.network_access=network;release(env,next);release(env,other);release(env,bag);
+    log!("[CI-STORE-BAG-DISK] real plist persistence, replacement-controller restore, offline reads, context isolation and explicit invalidation passed");
 }
 
 static CI_ASSET_CALLBACKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

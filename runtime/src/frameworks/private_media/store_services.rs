@@ -100,6 +100,46 @@ struct Bag {
     dictionary: id,
     error: id,
     last_attempt: Option<std::time::Instant>,
+    cached_at:f64,
+}
+fn disk_key(env:&mut Environment,context:id)->Option<id>{
+    let h=env.objc.borrow::<Context>(context);let(kind,headers,user)=(h.kind,h.headers,h.user);
+    // Anonymous public configuration can be reused across launches. Private
+    // identities and authenticated requests require their own account cache.
+    if user!=nil{return None;}
+    let keys:id=msg![env;headers allKeys];let count:u32=msg![env;keys count];let mut pairs=Vec::new();
+    for n in 0..count {
+        let key:id=msg![env;keys objectAtIndex:n];let name=ns_string::to_rust_string(env,key).to_ascii_lowercase();
+        if matches!(name.as_str(),"authorization"|"proxy-authorization"|"cookie"){return None;}
+        let value:id=msg![env;headers objectForKey:key];let text:id=msg![env;value description];
+        pairs.push((name,ns_string::to_rust_string(env,text).into_owned()));
+    }
+    pairs.sort();let mut hash=std::collections::hash_map::DefaultHasher::new();(kind,pairs).hash(&mut hash);
+    Some(ns_string::from_rust_string(env,format!("OldNewiOS.URLBag.v1.{:016x}",hash.finish())))
+}
+fn save_disk_bag(env:&mut Environment,context:id,dictionary:id,received:f64){
+    let Some(key)=disk_key(env,context)else{return;};
+    let record:id=msg_class![env;NSMutableDictionary dictionary];
+    let field=ns_string::get_static_str(env,"dictionary");()=msg![env;record setObject:dictionary forKey:field];
+    let field=ns_string::get_static_str(env,"received");let number:id=msg_class![env;NSNumber numberWithDouble:received];
+    ()=msg![env;record setObject:number forKey:field];
+    let defaults:id=msg_class![env;NSUserDefaults standardUserDefaults];()=msg![env;defaults setObject:record forKey:key];
+    let _:bool=msg![env;defaults synchronize];release(env,key);
+}
+fn restore_disk_bag(env:&mut Environment,this:id){
+    let context=env.objc.borrow::<Bag>(this).context;let Some(key)=disk_key(env,context)else{return;};
+    let defaults:id=msg_class![env;NSUserDefaults standardUserDefaults];let record:id=msg![env;defaults objectForKey:key];release(env,key);
+    let class:id=msg_class![env;NSDictionary class];let valid:bool=msg![env;record isKindOfClass:class];if !valid{return;}
+    let field=ns_string::get_static_str(env,"dictionary");let dictionary:id=msg![env;record objectForKey:field];
+    let valid:bool=msg![env;dictionary isKindOfClass:class];if !valid{return;}
+    let field=ns_string::get_static_str(env,"received");let number:id=msg![env;record objectForKey:field];let received:f64=msg![env;number doubleValue];
+    if !received.is_finite()||received<=0.0{return;}let copy:id=msg![env;dictionary copy];
+    let h=env.objc.borrow_mut::<Bag>(this);let old=std::mem::replace(&mut h.dictionary,copy);h.cached_at=received;release(env,old);
+    log!("[STORE-BAG] restored public configuration from sandbox cache");
+}
+fn invalidate_disk_bag(env:&mut Environment,context:id){
+    if let Some(key)=disk_key(env,context){let defaults:id=msg_class![env;NSUserDefaults standardUserDefaults];
+        ()=msg![env;defaults removeObjectForKey:key];let _:bool=msg![env;defaults synchronize];release(env,key);}
 }
 impl HostObject for Bag {}
 #[derive(Default)]
@@ -319,24 +359,26 @@ pub(super) fn apply_store_headers(env: &mut Environment, request: id) {
 }
 pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
     let h = env.objc.borrow::<Bag>(this);
-    let (context, generation, dictionary, last_error, last_attempt) = (
+    let (context, generation, dictionary, last_error, last_attempt,cached_at) = (
         h.context,
         h.generation,
         h.dictionary,
         h.error,
         h.last_attempt,
+        h.cached_at,
     );
+    let now:f64=msg_class![env;NSDate timeIntervalSinceReferenceDate];
     let flags = env.objc.borrow::<Context>(context).flags;
     if dictionary != nil
         && flags & 4 == 0
-        && (flags & 2 != 0 || last_attempt.is_some_and(|t| t.elapsed().as_secs() < 900))
+        && (flags & 2 != 0 || (cached_at>0.0&&now>=cached_at&&now-cached_at<900.0))
     {
         return (dictionary, nil);
     }
     if flags & 8 != 0 {
         return (nil, error(env, false));
     }
-    if dictionary == nil && last_attempt.is_some_and(|t| t.elapsed().as_secs() < 5) {
+    if last_error!=nil && last_attempt.is_some_and(|t| t.elapsed().as_secs() < 5) {
         return (nil, last_error);
     }
     let request = configuration_request(env, context);
@@ -370,14 +412,15 @@ pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
         release(env, dictionary);
         return (nil, error(env, true));
     }
+    if dictionary!=nil{save_disk_bag(env,context,dictionary,now);}
     retain(env, failure);
     let h = env.objc.borrow_mut::<Bag>(this);
-    let old = (h.dictionary, h.error);
-    h.dictionary = dictionary;
+    let previous_error=h.error;
+    if dictionary!=nil{let old=std::mem::replace(&mut h.dictionary,dictionary);h.cached_at=now;release(env,old);}
+    let h=env.objc.borrow_mut::<Bag>(this);
     h.error = failure;
     h.last_attempt = Some(std::time::Instant::now());
-    release(env, old.0);
-    release(env, old.1);
+    release(env, previous_error);
     (dictionary, failure)
 }
 pub(super) fn load_context(env: &mut Environment, context: id) -> (id, id) {
@@ -687,8 +730,9 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
     - (id)initWithURLBagContext:(id)context{
         let context=if context==nil{msg_class![env;SSURLBagContext new]}else{copy_context(env,context)};
         let queue:id=msg_class![env;NSOperationQueue new];()=msg![env;queue setMaxConcurrentOperationCount:1i32];
-        let h=env.objc.borrow_mut::<Bag>(this);let old=(h.context,h.queue);h.context=context;h.queue=queue;
-        release(env,old.0);release(env,old.1);this
+        let h=env.objc.borrow_mut::<Bag>(this);let old=(h.context,h.queue,h.dictionary,h.error);h.context=context;h.queue=queue;
+        h.dictionary=nil;h.error=nil;h.cached_at=0.0;h.last_attempt=None;h.generation=h.generation.wrapping_add(1);
+        release(env,old.0);release(env,old.1);release(env,old.2);release(env,old.3);restore_disk_bag(env,this);this
     }
     - (id)URLBagContext{env.objc.borrow::<Bag>(this).context}
     - (id)existingBagDictionary{env.objc.borrow::<Bag>(this).dictionary}
@@ -698,7 +742,7 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
     - (())getTrustForURL:(id)url completionBlock:(ConstVoidPtr)block{schedule(env,this,block,url,false,false,true);}
     - (())dispatchAsync:(ConstVoidPtr)block{schedule(env,this,block,nil,true,false,false);}
     - (())dispatchSync:(ConstVoidPtr)block{schedule(env,this,block,nil,true,true,false);}
-    - (())invalidate{let h=env.objc.borrow_mut::<Bag>(this);h.generation=h.generation.wrapping_add(1);h.last_attempt=None;let(a,b)=(std::mem::replace(&mut h.dictionary,nil),std::mem::replace(&mut h.error,nil));release(env,a);release(env,b);}
+    - (())invalidate{let context=env.objc.borrow::<Bag>(this).context;invalidate_disk_bag(env,context);let h=env.objc.borrow_mut::<Bag>(this);h.generation=h.generation.wrapping_add(1);h.last_attempt=None;h.cached_at=0.0;let(a,b)=(std::mem::replace(&mut h.dictionary,nil),std::mem::replace(&mut h.error,nil));release(env,a);release(env,b);}
     - (())dealloc{let h=env.objc.borrow::<Bag>(this);let(a,b,c,d)=(h.context,h.queue,h.dictionary,h.error);release(env,a);release(env,b);release(env,c);release(env,d);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation _OldNewiOSURLBagJob:NSObject

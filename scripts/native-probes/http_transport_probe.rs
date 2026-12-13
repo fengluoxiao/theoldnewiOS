@@ -172,6 +172,7 @@ pub(crate) fn run(env: &mut Environment) {
     let offline: id = msg![env;coordinator lastKnownStatus];
     assert_ne!(offline, nil);
     let account: i32 = msg![env;offline accountStatus];
+    let capabilities:u64=msg![env;offline MP_capabilities];assert_eq!(capabilities,0);
     let identity: id = msg![env;offline accountIdentifier];
     let subscribed: bool = msg![env;offline isSubscribed];
     let terms: u64 = msg![env;offline latestStoreTermsVersion];

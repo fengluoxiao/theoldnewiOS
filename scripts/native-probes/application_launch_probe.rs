@@ -233,7 +233,8 @@ fn verify_container_geometry(env:&mut Environment){
     let loaded:id=msg![env;child viewIfLoaded];assert_eq!(loaded,nil,"content lookup must not load a view");
     ()=msg![env;parent addChildViewController:child];
     let root:id=msg_class![env;UIView new];let scroll:id=msg_class![env;UIScrollView new];
-    ()=msg![env;root addSubview:scroll];()=msg![env;child setView:root];
+    ()=msg![env;root addSubview:scroll];let view_key=get_static_str(env,"view");()=msg![env;child setValue:root forKey:view_key];
+    let loaded:id=msg![env;child viewIfLoaded];assert_eq!(loaded,root,"geometry KVC must preserve ordinary NIB view outlets");
     let content:id=msg![env;child contentScrollView];assert_eq!(content,scroll);
     let observer:id=msg_class![env;OldNewiOSGeometryObserverProbe new];
     for (object,key)in[(child,"preferredContentSize"),(scroll,"contentSize"),(scroll,"contentOffset"),(scroll,"contentInset")]{

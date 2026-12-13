@@ -40,6 +40,7 @@ pub fn run(env: &mut Environment) {
     let scoped: id =
         msg_class![env;UIImage imageNamed:name inBundle:bundle compatibleWithTraitCollection:nil];
     assert_eq!(scoped, image);
+    let legacy_scoped:id=msg_class![env;UIImage imageNamed:name inBundle:bundle];assert_eq!(legacy_scoped,image);
     let base: id = msg![env;bundle bundlePath];
     let nested_name = ns_string::get_static_str(env, "ci-images.bundle");
     let nested_path: id = msg![env;base stringByAppendingPathComponent:nested_name];

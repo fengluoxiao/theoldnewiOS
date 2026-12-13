@@ -21,6 +21,108 @@ pub(super) struct State {
     pool: HashMap<(bool, String), Vec<id>>,
     pub(super) section_views: HashMap<(i32, bool), id>,
     pub(super) separator: UIEdgeInsets,
+    displayed: HashMap<id,id>,
+    displayed_sections:HashMap<(i32,bool),id>,
+    reloading: bool,
+    display_busy: bool,
+    reload_pending: bool,
+}
+pub(super) fn begin_reload(env:&mut Environment,table:id)->bool {
+    let state=&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse;
+    if state.reloading||state.display_busy {
+        state.reload_pending=true;()=msg![env;table setNeedsLayout];return false;
+    }
+    state.reloading=true;state.reload_pending=false;true
+}
+pub(super) fn finish_reload(env:&mut Environment,table:id) {
+    env.objc.borrow_mut::<UITableViewHostObject>(table).reuse.reloading=false;
+    update_display(env,table);
+}
+pub(super) fn end_display(env:&mut Environment,table:id,notify:bool) {
+    let displayed=std::mem::take(&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse.displayed);
+    let delegate=env.objc.borrow::<UITableViewHostObject>(table).table_delegate;retain(env,delegate);
+    for(cell,path)in displayed {
+        if notify&&delegate!=nil&&env.objc.object_has_method_named(&env.mem,delegate,"tableView:didEndDisplayingCell:forRowAtIndexPath:"){
+            ()=msg![env;delegate tableView:table didEndDisplayingCell:cell forRowAtIndexPath:path];
+        }
+        release(env,cell);release(env,path);
+    }
+    let sections=std::mem::take(&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse.displayed_sections);
+    for((index,header),view)in sections{if notify{section_callback(env,table,delegate,view,index,header,false);}release(env,view);}
+    release(env,delegate);
+}
+fn section_callback(env:&mut Environment,table:id,delegate:id,view:id,index:i32,header:bool,will:bool){
+    let selector=match(header,will){(true,true)=>"tableView:willDisplayHeaderView:forSection:",(false,true)=>"tableView:willDisplayFooterView:forSection:",
+        (true,false)=>"tableView:didEndDisplayingHeaderView:forSection:",(false,false)=>"tableView:didEndDisplayingFooterView:forSection:"};
+    if delegate==nil||!env.objc.object_has_method_named(&env.mem,delegate,selector){return;}
+    match(header,will){
+        (true,true)=>()=msg![env;delegate tableView:table willDisplayHeaderView:view forSection:index],
+        (false,true)=>()=msg![env;delegate tableView:table willDisplayFooterView:view forSection:index],
+        (true,false)=>()=msg![env;delegate tableView:table didEndDisplayingHeaderView:view forSection:index],
+        (false,false)=>()=msg![env;delegate tableView:table didEndDisplayingFooterView:view forSection:index],
+    }
+}
+pub(crate) fn layout_display(env:&mut Environment,table:id) {
+    let s=&env.objc.borrow::<UITableViewHostObject>(table).reuse;
+    if s.reload_pending&&!s.reloading&&!s.display_busy{()=msg![env;table reloadData];}
+    update_display(env,table);
+}
+pub(super) fn path_at(env:&mut Environment,table:id,point:CGPoint)->id {
+    let h=env.objc.borrow::<UITableViewHostObject>(table);let values:Vec<_>=h.cells.iter().copied().zip(h.cell_index_paths.iter().copied()).collect();
+    for(cell,path)in values{let frame:CGRect=msg![env;cell frame];
+        if point.x>=frame.origin.x&&point.y>=frame.origin.y&&point.x<frame.origin.x+frame.size.width&&point.y<frame.origin.y+frame.size.height{return path;}}
+    nil
+}
+fn update_display(env:&mut Environment,table:id) {
+    let s=&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse;
+    if s.reloading||s.display_busy{return;}s.display_busy=true;
+    let bounds:CGRect=msg![env;table bounds];
+    let h=env.objc.borrow::<UITableViewHostObject>(table);
+    let (cells,paths,delegate)=(h.cells.clone(),h.cell_index_paths.clone(),h.table_delegate);
+    retain(env,delegate);
+    let mut visible=HashMap::new();let mut ancestor=table;let mut hidden=false;
+    while ancestor!=nil {
+        let h:bool=msg![env;ancestor isHidden];let alpha:f32=msg![env;ancestor alpha];
+        if h||alpha<=0.01{hidden=true;break;}ancestor=msg![env;ancestor superview];
+    }
+    let candidates:Vec<_>=cells.into_iter().zip(paths).collect();
+    if !hidden {
+        for &(cell,path)in &candidates{
+            let frame:CGRect=msg![env;cell frame];
+            if frame.size.width>0.0&&frame.size.height>0.0&&frame.origin.y+frame.size.height>bounds.origin.y&&frame.origin.y<bounds.origin.y+bounds.size.height {
+                retain(env,cell);retain(env,path);visible.insert(cell,path);
+            }
+        }
+    }
+    let old=std::mem::replace(&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse.displayed,visible.clone());
+    for(&cell,&path)in &old {
+        if !visible.contains_key(&cell)&&delegate!=nil&&env.objc.object_has_method_named(&env.mem,delegate,"tableView:didEndDisplayingCell:forRowAtIndexPath:"){
+            ()=msg![env;delegate tableView:table didEndDisplayingCell:cell forRowAtIndexPath:path];
+        }
+    }
+    for(cell,path)in candidates {
+        if visible.contains_key(&cell)&&!old.contains_key(&cell)&&delegate!=nil&&env.objc.object_has_method_named(&env.mem,delegate,"tableView:willDisplayCell:forRowAtIndexPath:"){
+            ()=msg![env;delegate tableView:table willDisplayCell:cell forRowAtIndexPath:path];
+            ()=msg![env;cell setNeedsLayout];
+        }
+    }
+    for(cell,path)in old{release(env,cell);release(env,path);}
+    let sections=env.objc.borrow::<UITableViewHostObject>(table).reuse.section_views.clone();
+    let mut visible_sections=HashMap::new();
+    for(key,view)in sections{
+        let frame:CGRect=msg![env;view frame];
+        if !hidden&&frame.size.height>0.0&&frame.origin.y+frame.size.height>bounds.origin.y&&frame.origin.y<bounds.origin.y+bounds.size.height{
+            retain(env,view);visible_sections.insert(key,view);
+        }
+    }
+    let old=std::mem::replace(&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse.displayed_sections,visible_sections.clone());
+    for(&(index,header),&view)in &old{if visible_sections.get(&(index,header))!=Some(&view){section_callback(env,table,delegate,view,index,header,false);}}
+    for(&(index,header),&view)in &visible_sections{if old.get(&(index,header))!=Some(&view){section_callback(env,table,delegate,view,index,header,true);}}
+    for view in old.into_values(){release(env,view);}
+    release(env,delegate);
+    let state=&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse;
+    state.display_busy=false;let pending=state.reload_pending;
+    if pending{()=msg![env;table setNeedsLayout];}
 }
 fn key(env: &mut Environment, identifier: id, header: bool) -> (bool, String) {
     assert_ne!(identifier, nil, "A reuse identifier is required");
@@ -212,6 +314,7 @@ pub(super) fn clear_sections(env: &mut Environment, table: id) {
     }
 }
 pub(super) fn cleanup(env: &mut Environment, table: id) {
+    end_display(env,table,false);
     let state = std::mem::take(&mut env.objc.borrow_mut::<UITableViewHostObject>(table).reuse);
     for registration in state.registered.into_values() {
         if let Registration::Nib(n) = registration {

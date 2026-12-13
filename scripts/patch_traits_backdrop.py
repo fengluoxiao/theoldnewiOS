@@ -53,5 +53,6 @@ def apply(destination, replace_once):
 
 - (id)view {''')
     path = destination / 'src/frameworks/uikit/ui_screen.rs'
+    replace_once(path, 'env.window().device_family().portrait_size()', 'env.window().screen_size()')
     replace_once(path, '- (CGRect)bounds {',
                  '- (id)traitCollection { super::oldnewios_traits::resolved(env) }\n\n- (CGRect)bounds {')

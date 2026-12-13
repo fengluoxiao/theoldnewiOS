@@ -284,6 +284,12 @@ def prepare():
     patch_imported_music(destination, replace_once)
     from patch_scroll_containers import apply as patch_scroll_containers
     patch_scroll_containers(destination, replace_once)
+    from patch_foundation_duplicates import apply as patch_foundation_duplicates
+    patch_foundation_duplicates(destination, replace_once)
+    from patch_table_display import apply as patch_table_display
+    patch_table_display(destination, replace_once)
+    from patch_scroll_interaction import apply as patch_scroll_interaction
+    patch_scroll_interaction(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth
     patch_dispatch_depth(destination, replace_once)
     from patch_host_imps import apply as patch_host_imps

@@ -4,6 +4,14 @@
 def apply(root, replace_once):
     import re
     controller=root/'src/frameworks/uikit/ui_view_controller.rs'
+    replace_once(controller,'''- (())setValue:(id)value forKey:(id)key {
+    let key_str = to_rust_string(env, key);
+    if key_str == "view" {
+        () = msg![env; this setView:value];
+    } else {
+        () = msg_super![env; this setValue:value forKey:key];
+    }
+}''','')
     replace_once(controller, '''    // Return zero — the caller (UIPopoverController) uses a default size when
     // this is zero.
     CGSize { width: 0.0, height: 0.0 }''',
@@ -50,6 +58,8 @@ def apply(root, replace_once):
     let name=crate::frameworks::foundation::ns_string::to_rust_string(env,key).into_owned();
     match name.as_str(){
 '''
+        if relative=='ui_view_controller.rs':
+            methods+='        "view"=>{()=msg![env;this setView:value];},\n'
         for name,kind,encoding in properties:
             setter=name[0].upper()+name[1:]
             methods+=f'        "{name}"=>{{if value==nil{{()=msg![env;this setNilValueForKey:key];return;}}let v:{kind}=msg![env;value {encoding}Value];()=msg![env;this set{setter}:v];}},\n'

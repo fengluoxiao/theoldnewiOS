@@ -159,9 +159,8 @@ fn update_availability(env:&mut Environment,dictionary:id) {
     ()=msg![env;defaults setBool:available forKey:key];
     let cloud=env.framework_state.private_media.online.cloud;
     if previous!=available && cloud!=nil {
-        let center:id=msg_class![env;NSNotificationCenter defaultCenter];
-        let name=crate::frameworks::foundation::ns_string::get_static_str(env,"MPCloudServiceStatusControllerSubscriptionAvailabilityDidChangeNotification");
-        ()=msg![env;center postNotificationName:name object:cloud];
+        let selector=env.objc.register_host_selector("oldnewiosAvailabilityDidChange:".into(),&mut env.mem);
+        ()=msg![env;cloud performSelectorOnMainThread:selector withObject:nil waitUntilDone:false];
     }
 }
 fn info_text(env: &mut Environment, key: &'static str) -> Option<String> {
@@ -410,6 +409,11 @@ pub(crate) const CLOUD_CLASSES: ClassExports = objc_classes! {
 + (id)sharedController {shared(env,1)}
 - (bool)isSubscriptionAvailable {available(env)}
 - (())_updateWithURLBagDictionary:(id)dictionary {update_availability(env,dictionary);}
+- (())oldnewiosAvailabilityDidChange:(id)_argument {
+    let center:id=msg_class![env;NSNotificationCenter defaultCenter];
+    let name=crate::frameworks::foundation::ns_string::get_static_str(env,"MPCloudServiceStatusControllerSubscriptionAvailabilityDidChangeNotification");
+    ()=msg![env;center postNotificationName:name object:this];
+}
 - (id)subscriptionStatus {last_status(env)}
 - (())beginObservingSubscriptionAvailability {observe(env,true)}
 - (())endObservingSubscriptionAvailability {observe(env,false)}
@@ -461,6 +465,10 @@ pub(super) const ACCOUNT_CLASSES: ClassExports = objc_classes! {
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<SubscriptionStatus>::default(),&mut env.mem)}
 - (id)copyWithZone:(NSZonePtr)_zone {retain(env,this)}
 - (i32)accountStatus {env.objc.borrow::<SubscriptionStatus>(this).account}
+- (u64)MP_capabilities {
+    let account:i32=msg![env;this accountStatus];let carrier:i32=msg![env;this carrierBundlingStatus];
+    if account==3||carrier==1{3}else if carrier==4{1}else{0}
+}
 - (bool)isSubscribed {env.objc.borrow::<SubscriptionStatus>(this).account==3}
 // The public StoreKit API exposes no legacy account, lease, family or
 // carrier data. Do not infer those privileges from catalog playback.

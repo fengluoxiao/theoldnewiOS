@@ -1,5 +1,10 @@
 # 用户指定的兼容目标和执行约束
 
+- 批量工具新增同一ObjC类中的重复方法检查，已合并UIViewController几何KVC与普通view连接，移除NSProcessInfo过时版本字符串覆盖；准备后的生产代码无重复ObjC方法。本地通过934条消息/12个类宏的真实语法匹配及纯解释器约束检查，只算源码证据。完整静态清单D:/OldNewiOS/outputs/music-ui-batch-audit/contracts-after.json及.md仍保留惯性减速/滚动动画通知对应的未完成能力；不得假造结束回调或称所有候选都已实现。
+
+- 2026-12-14用户要求与五张真实iOS9离线Music照片逐页对齐，并要求批量定位/修复，不能继续按一个报错反复打包。391/1a891f3设备IPA已下载校验交付（SHA256 13a9f1ee205a0fdae3e73f7f1033a7314598d3cb18728384c83bf5642713c81f）。全部iOS27原生API通过，包括trait继承/通知、独立NSSet复制和订阅服务能力缓存；原版两次截图仍仅2标签、卡片/正文不完整，分类原生操作未成功，整体回归失败。主机HTTPS断开导致下载监视退出不等于Actions构建失败；391实际设备成功，原生应用验收失败。
+- 新批静态扫描覆盖实际加载的11个原版框架，扩展检查“原版实现了delegate，但宿主从不发送”的行为边。基线D:/OldNewiOS/outputs/music-ui-batch-audit/contracts-before.json发现9项选择/滚动/显示回调候选；另已静态证实原版table willDisplayCell负责绑定实体数据，而宿主只创建cell没有发送该回调。集中补表格显示/结束、复用及回调触发reload的递延，表格/集合触摸选择及状态，拖动开始/结束/目标偏移，UIControl hitRect，显式画布与UIScreen坐标一致。按真实匿名配置实现SSURLBag持久缓存/上下文隔离/失效，补原版MP_capabilities的u64 ABI（未知状态仍0，不伪造权限）。新增原生测试及原版“首次联网初始化后，保留沙盒断网重启并点击五页”的合并回归，尚未运行，不得称完整UI已恢复。原始资源包仍v6，用户数据不清除。
+
 - 2026-12-14用户提供五张真实iOS9 Music离线照片：离线保留我的音乐/播放列表/为你推荐/新内容/广播、顶部头像搜索、最近添加/分类列表及迷你播放器；在线页显示原版离线提示，不是正文白屏。当前45d763a用户确认仍表现一样。公开390/cdf56be全部iOS27原生API通过，两次原版启动无fatal且找到歌曲行并发送普通点击，但截图仍专辑卡片过小、正文空白、只有两个标签，不能称UI修复或点歌成功。新静态证据：原版traitCollectionDidChange:更新FlowLayout尺寸和文字描述，而兼容层从未发送该通知；NSSet mutableCopy缺失，私有mutable set的copy/mutableCopy还错误共享可变对象。按通用trait继承/通知/命名值与独立集合快照修复，待新原生验证。原版MPCloudServiceStatusController从真实URL bag的musicSubscription键存在性记录服务可用，不能等同账号已订阅；断网保留真实已缓存能力，禁止假造账户、订阅或强塞标签。
 - 387/389新增几何测试曾编译失败，388取消；390已编译并通过几何KVC/KVO与父容器通知的实际iOS27原生对照。生产代码与已交付45d763a相同，未重复构建设备IPA；原版截图失败优先于绿色接口回执。继续保留未跟踪scripts/native-probes/operations_probe.rs。
 

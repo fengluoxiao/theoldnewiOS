@@ -23,6 +23,9 @@ def apply(root, replace_once):
 + (id)imageNamed:(id)name inBundle:(id)bundle compatibleWithTraitCollection:(id)traits {
     oldnewios_images::named_in_bundle(env, this, name, bundle, traits)
 }
++ (id)imageNamed:(id)name inBundle:(id)bundle {
+    oldnewios_images::named_in_bundle(env,this,name,bundle,nil)
+}
 
 ''' + source[end:]
     start = source.index('+ (id)imageWithCGImage:(CGImageRef)cg_image scale:')

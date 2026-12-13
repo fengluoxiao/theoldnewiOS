@@ -1492,6 +1492,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-CACHE-IMPORT-TEST]')
     if suite=='filesystem' and (ROOT/'store_services_probe.rs').exists():
         markers.append('[CI-STORE-SERVICES-TEST]')
+        markers.append('[CI-STORE-BAG-DISK]')
     if suite=='filesystem' and (ROOT/'itunes_operation_probe.rs').exists():
         markers.append('[CI-ITUNES-OPERATION-TEST]')
     if suite=='filesystem' and (ROOT/'camera_devices_probe.rs').exists():
@@ -1513,6 +1514,7 @@ def synthetic_selftest(suite):
     if suite=='glkit' and (ROOT/'touch_semantics_probe.rs').exists():
         markers.append('[CI-MULTITOUCH-TEST]')
         markers.append('[CI-TOUCH-SEMANTICS-TEST] native iOS27 child-to-ancestor tap/swipe dispatch, irreversible tap slop, release-only movement and cancellation passed')
+        markers.append('[CI-LIST-TOUCH]')
         markers.append('[CI-CONTROL-CANCEL-TEST] native iOS27 recognized tap/swipe cancel control tracking before up-inside, explicit opt-out preserves clicks and native cancellation clears tracking passed')
     if suite=='glkit' and (ROOT/'audio_route_probe.rs').exists():
         markers.append('[CI-AUDIO-ROUTE-TEST] native iOS27 actual AVAudioSession ports match owned ARM32 route dictionaries and undersized output preserves guards passed')
@@ -1598,6 +1600,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-TAB-NAVIGATION]')
         markers.append('[CI-HTTP-TRANSPORT]')
         markers.append('[CI-TABLE-CONTRACTS]')
+        markers.append('[CI-TABLE-DISPLAY]')
         markers.append('[CI-TRAIT-BACKDROP]')
         markers.append('[CI-FRAMEWORK-RESOURCES]')
         markers.append('[CI-BULK-MEMORY-TEST]')
@@ -1796,6 +1799,9 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
     apps=documents/'touchHLE_apps';apps.mkdir()
     launch_name=filename
     record=next(item for item in json.loads((ROOT/'public-manifest.json').read_text()) if item['fixture']==filename)
+    if pass_index>1 and 'relaunch_target_inputs' in record:record={**record,'target_inputs':record['relaunch_target_inputs']}
+    timings=record.get('observation_seconds_by_pass')
+    if timings:observation=int(timings[pass_index-1])
     if record.get('install_original_ipa',False):
         original=ROOT/'fixtures-new'/filename
         assert zipfile.is_zipfile(original), 'Direct IPA observation requires an intact original ZIP'
@@ -1860,7 +1866,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
         env.pop('SIMCTL_CHILD_OLDNEWIOS_MUTEX_TRACE',None)
     if record.get('trace_audio_route',False):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
-    env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if record.get('network_access',False) else '0'
+    network_access=record.get('network_access',False) if pass_index==1 else record.get('relaunch_network_access',record.get('network_access',False))
+    env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if network_access else '0'
     if record.get('native_alert_choice'):
         env['SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE']=record['native_alert_choice']
         env['SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_DELAY']=str(record.get('native_alert_delay',2))
@@ -2015,7 +2022,7 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
                    simulator_authorizations=authorizations,
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
-                   inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
+                   inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'),network_access=network_access)
     if record.get('target_inputs'):
         planned=record['target_inputs']
         queued=log.count('[CI-TARGET-INPUT]')

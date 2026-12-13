@@ -11,6 +11,12 @@ use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 static CREATED: AtomicU32 = AtomicU32::new(0);
 static REUSED: AtomicU32 = AtomicU32::new(0);
 static INITIALIZED: AtomicU32 = AtomicU32::new(0);
+static DISPLAYED:AtomicU32=AtomicU32::new(0);
+static DISPLAY_ENDED:AtomicU32=AtomicU32::new(0);
+static RELOAD_ON_DISPLAY:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+pub(crate) static LIST_SELECTED:AtomicU32=AtomicU32::new(0);
+pub(crate) static LIST_DRAG_STARTED:AtomicU32=AtomicU32::new(0);
+pub(crate) static LIST_DRAG_ENDED:AtomicU32=AtomicU32::new(0);
 static ENUMERATED: std::sync::Mutex<Vec<(u32, u32, u32)>> = std::sync::Mutex::new(Vec::new());
 static MATCH_INDEX: AtomicU32 = AtomicU32::new(1);
 static STOP_AFTER: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -179,13 +185,28 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     let cell:id=msg![env;table dequeueReusableCellWithIdentifier:identifier forIndexPath:path];
     assert_ne!(cell,nil);let class=env.objc.get_known_class("OldNewiOSTableCellProbe",&mut env.mem);
     let valid:bool=msg![env;cell isKindOfClass:class];assert!(valid);
-    let label:id=msg![env;cell textLabel];let text=ns_string::get_static_str(env,"真实列表内容");()=msg![env;label setText:text];cell
+    cell
 }
+- (())tableView:(id)table willDisplayCell:(id)cell forRowAtIndexPath:(id)_path {
+    DISPLAYED.fetch_add(1,SeqCst);
+    let label:id=msg![env;cell textLabel];let text=ns_string::get_static_str(env,"真实列表内容");()=msg![env;label setText:text];
+    if RELOAD_ON_DISPLAY.swap(false,SeqCst){()=msg![env;table reloadData];}
+}
+- (())tableView:(id)_table didEndDisplayingCell:(id)_cell forRowAtIndexPath:(id)_path {DISPLAY_ENDED.fetch_add(1,SeqCst);}
 - (id)tableView:(id)table viewForHeaderInSection:(i32)_section {
     let identifier=ns_string::get_static_str(env,"registered-header");
     let header:id=msg![env;table dequeueReusableHeaderFooterViewWithIdentifier:identifier];assert_ne!(header,nil);
     let label:id=msg![env;header textLabel];let title=ns_string::get_static_str(env,"分区标题");()=msg![env;label setText:title];header
 }
+@end
+@implementation OldNewiOSListTouchSource:NSObject
+- (i32)tableView:(id)_table numberOfRowsInSection:(i32)_section {6}
+- (id)tableView:(id)table cellForRowAtIndexPath:(id)path {
+    let name=ns_string::get_static_str(env,"touch-cell");msg![env;table dequeueReusableCellWithIdentifier:name forIndexPath:path]
+}
+- (())tableView:(id)_table didSelectRowAtIndexPath:(id)_path {LIST_SELECTED.fetch_add(1,SeqCst);}
+- (())scrollViewWillBeginDragging:(id)_scroll {LIST_DRAG_STARTED.fetch_add(1,SeqCst);}
+- (())scrollViewDidEndDragging:(id)_scroll willDecelerate:(bool)decelerate {assert!(!decelerate);LIST_DRAG_ENDED.fetch_add(1,SeqCst);}
 @end
 };
 pub(crate) fn run(env: &mut Environment) {
@@ -238,6 +259,7 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, snapshot);
     CREATED.store(0, SeqCst);
     REUSED.store(0, SeqCst);
+    DISPLAYED.store(0,SeqCst);DISPLAY_ENDED.store(0,SeqCst);
     let source: id = msg_class![env;OldNewiOSTableSourceProbe new];
     let table: id = msg_class![env;UITableView alloc];
     let frame = CGRect {
@@ -294,6 +316,18 @@ pub(crate) fn run(env: &mut Environment) {
     }
     assert_eq!(CREATED.load(SeqCst), 3);
     assert!(REUSED.load(SeqCst) >= 3);
+    assert_eq!(DISPLAYED.load(SeqCst),6);assert_eq!(DISPLAY_ENDED.load(SeqCst),3);
+    let small=CGRect{size:CGSize{width:320.0,height:44.0},..frame};()=msg![env;table setFrame:small];()=msg![env;table layoutIfNeeded];
+    assert_eq!(DISPLAY_ENDED.load(SeqCst),5);
+    RELOAD_ON_DISPLAY.store(true,SeqCst);
+    let offset=CGPoint{x:0.0,y:88.0};()=msg![env;table setContentOffset:offset];()=msg![env;table layoutIfNeeded];()=msg![env;table layoutIfNeeded];
+    assert!(!RELOAD_ON_DISPLAY.load(SeqCst));
+    let point=CGPoint{x:5.0,y:90.0};let path:id=msg![env;table indexPathForRowAtPoint:point];assert_ne!(path,nil);
+    ()=msg![env;table selectRowAtIndexPath:path animated:false scrollPosition:0i32];
+    let selected:id=msg![env;table indexPathForSelectedRow];let same:bool=msg![env;selected isEqual:path];assert!(same);
+    ()=msg![env;table deselectRowAtIndexPath:path animated:false];let selected:id=msg![env;table indexPathForSelectedRow];assert_eq!(selected,nil);
+    ()=msg![env;table setContentOffset:(CGPoint::default())];()=msg![env;table setFrame:frame];()=msg![env;table layoutIfNeeded];
+    log!("[CI-TABLE-DISPLAY] rows bind text in will-display, viewport exit, reload/reuse, callback-requested reload and independent programmatic selection passed");
     let index: id = msg_class![env;NSMutableIndexSet alloc];
     let r = NSRange {
         location: 2,

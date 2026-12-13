@@ -571,12 +571,22 @@
       {"seconds": 45, "view_class": "MusicSwitcherButtonContainerView", "descendant_class": "UIButton"},
       {"seconds": 115, "view_class": "MusicEntityHorizontalLockupTableViewCell"}
     ],
+    "relaunch_target_inputs": [
+      {"seconds": 45, "view_class": "MusicSwitcherButtonContainerView", "descendant_class": "UIButton"},
+      {"seconds": 115, "view_class": "MusicEntityHorizontalLockupTableViewCell"},
+      {"seconds": 145, "view_class": "SKUICrossFadingTabBarButton", "occurrence": 1},
+      {"seconds": 175, "view_class": "SKUICrossFadingTabBarButton", "occurrence": 2},
+      {"seconds": 205, "view_class": "SKUICrossFadingTabBarButton", "occurrence": 3},
+      {"seconds": 235, "view_class": "SKUICrossFadingTabBarButton", "occurrence": 4},
+      {"seconds": 265, "view_class": "SKUICrossFadingTabBarButton", "occurrence": 0}
+    ],
     "native_alert_choice": "歌曲",
     "native_alert_delay": 70,
     "reject_javascript_exceptions": true,
     "required_final_content": [0.06, 0.26, 0.94, 0.75],
     "observation_passes": 2,
-    "capture_seconds": [30, 65, 105, 145, 180],
+    "observation_seconds_by_pass": [180, 360],
+    "capture_seconds": [30, 65, 105, 145, 180, 210, 240, 270, 300, 330, 360],
     "trace_layout_trees": true,
     "capture_timeout": 60,
     "url": "https://archive.org/download/music-i-os-9/Music%20iOS%209.ipa",
@@ -592,7 +602,8 @@
     "trace_startup": true,
     "simulator_authorizations": [],
     "launch_options": ["--preferred-languages=zh-Hans", "--screen-size=375x667"],
-    "network_access": false,
+    "network_access": true,
+    "relaunch_network_access": false,
     "resource_pack": "Music-iOS9.3.2-original-frameworks-v6.zip"
   }
 ]

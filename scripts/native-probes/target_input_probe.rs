@@ -14,6 +14,7 @@ struct Target {
     seconds: f64,
     class: String,
     descendant: Option<String>,
+    occurrence:usize,
     done: bool,
 }
 struct Driver {
@@ -22,7 +23,7 @@ struct Driver {
     targets: Vec<Target>,
 }
 static DRIVER: OnceLock<Option<Mutex<Driver>>> = OnceLock::new();
-fn find(env: &mut Environment, view: id, target: &Target, within: bool) -> Option<id> {
+fn find(env: &mut Environment, view: id, target: &Target, within: bool,remaining:&mut usize) -> Option<id> {
     let h = env.objc.borrow::<UIViewHostObject>(view);
     let children = h.subviews.clone();
     let hidden: bool = msg![env;view isHidden];
@@ -37,11 +38,11 @@ fn find(env: &mut Environment, view: id, target: &Target, within: bool) -> Optio
     {
         let bounds: CGRect = msg![env;view bounds];
         if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
-            return Some(view);
+            if *remaining==0{return Some(view);}*remaining-=1;
         }
     }
     for child in children {
-        if let Some(found) = find(env, child, target, within || matches) {
+        if let Some(found) = find(env, child, target, within || matches,remaining) {
             return Some(found);
         }
     }
@@ -67,6 +68,7 @@ pub(super) fn poll(env: &mut Environment) {
                         .and_then(|v| v.as_string())
                         .map(str::to_owned),
                     done: false,
+                    occurrence:t.get("occurrence").and_then(|v|v.as_unsigned_integer()).unwrap_or(0) as usize,
                 })
             })
             .collect();
@@ -96,9 +98,10 @@ pub(super) fn poll(env: &mut Environment) {
     };
     for (index, target) in due {
         let windows = env.framework_state.uikit.ui_view.ui_window.windows.clone();
+        let mut remaining=target.occurrence;
         let found = windows
             .iter()
-            .find_map(|&window| find(env, window, &target, false).map(|view| (window, view)));
+            .find_map(|&window| find(env, window, &target, false,&mut remaining).map(|view| (window, view)));
         if let Some((window, view)) = found {
             let bounds: CGRect = msg![env;view bounds];
             let center = CGPoint {
@@ -135,12 +138,12 @@ pub(super) fn poll(env: &mut Environment) {
             }
             lock.lock().unwrap().targets[index].done = true;
             log!(
-                "[CI-TARGET-INPUT] class={} hit={} x={} y={} seconds={}",
+                "[CI-TARGET-INPUT] class={} hit={} x={} y={} seconds={} occurrence={}",
                 target.class,
                 hit_class,
                 x,
                 y,
-                elapsed
+                elapsed,target.occurrence
             );
         } else if elapsed > target.seconds + 30.0 {
             lock.lock().unwrap().targets[index].done = true;

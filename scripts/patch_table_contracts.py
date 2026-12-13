@@ -8,9 +8,18 @@ def apply(root, replace_once):
     replace_once(path, '            table_delegate: nil,',
                  '            reuse: Default::default(),\n            table_delegate: nil,')
     replace_once(path, 'pub struct UITableViewCellHostObject {',
-                 'pub struct UITableViewCellHostObject {\n    reuse_identifier: id,\n    cell_style: i32,')
+                 'pub struct UITableViewCellHostObject {\n    reuse_identifier: id,\n    cell_style: i32,\n    selected: bool,\n    highlighted: bool,\n    selection_style: i32,\n    cell_separator: crate::frameworks::uikit::ui_geometry::UIEdgeInsets,')
     replace_once(path, '            image_view: nil,',
-                 '            image_view: nil,\n            reuse_identifier: crate::objc::nil,\n            cell_style: 0,')
+                 '            image_view: nil,\n            reuse_identifier: crate::objc::nil,\n            cell_style: 0,\n            selected: false,\n            highlighted: false,\n            selection_style: 1,\n            cell_separator: Default::default(),')
+    for getter,field,kind,default in [('isSelected','selected','bool','false'),('isHighlighted','highlighted','bool','false'),('selectionStyle','selection_style','i32','0')]:
+        replace_once(path,f'- ({kind}){getter} {{ {default} }}',f'- ({kind}){getter} {{env.objc.borrow::<UITableViewCellHostObject>(this).{field}}}')
+    for setter,field,kind,arg in [('Selected','selected','bool','selected'),('Highlighted','highlighted','bool','highlighted'),('SelectionStyle','selection_style','i32','style')]:
+        replace_once(path,f'- (())set{setter}:({kind})_{arg} {{}}',f'- (())set{setter}:({kind})value {{env.objc.borrow_mut::<UITableViewCellHostObject>(this).{field}=value;()=msg![env;this setNeedsDisplay];}}')
+        if kind=='bool':
+            replace_once(path,f'- (())set{setter}:({kind})_{arg} animated:(bool)_animated {{}}',f'- (())set{setter}:({kind})value animated:(bool)_animated {{()=msg![env;this set{setter}:value];}}')
+    replace_once(path,'- (id)accessoryView { nil }','''- (crate::frameworks::uikit::ui_geometry::UIEdgeInsets)separatorInset {env.objc.borrow::<UITableViewCellHostObject>(this).cell_separator}
+- (())setSeparatorInset:(crate::frameworks::uikit::ui_geometry::UIEdgeInsets)value {env.objc.borrow_mut::<UITableViewCellHostObject>(this).cell_separator=value;}
+- (id)accessoryView { nil }''')
     replace_once(path, '- (id)reuseIdentifier { nil }', '''- (id)reuseIdentifier {env.objc.borrow::<UITableViewCellHostObject>(this).reuse_identifier}
 - (i32)style {env.objc.borrow::<UITableViewCellHostObject>(this).cell_style}''')
     replace_once(path, '''- (id)initWithStyle:(i32)_style reuseIdentifier:(id)_identifier {

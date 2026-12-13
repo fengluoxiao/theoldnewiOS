@@ -151,6 +151,13 @@ pub(crate) fn layout_subtree(env: &mut Environment, view: id) {
         layout_subtree(env, child);
         release(env, child);
     }
+    // A previously measured table may become visible without changing its own
+    // geometry. Dispatch display lifecycle after the enclosing hierarchy has
+    // settled, including when this particular view's layout was already clean.
+    let class=env.objc.get_known_class("UITableView",&mut env.mem);
+    if env.objc.class_is_subclass_of(ObjC::read_isa(view,&env.mem),class){
+        super::ui_table_view::oldnewios_reuse::layout_display(env,view);
+    }
     release(env, view);
 }
 
