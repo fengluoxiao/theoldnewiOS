@@ -133,6 +133,7 @@ NSDictionary *ONImportedQuery(int32_t kind, int32_t grouping, NSData *predicateD
             NSArray *members = groups[identifier];
             NSMutableDictionary *collection = [members.firstObject mutableCopy];
             collection[@"persistentID"] = identifier;
+            collection[@"groupingType"] = @(group);
             collection[@"items"] = members;
             collection[@"playlist"] = @NO;
             [collections addObject:collection];

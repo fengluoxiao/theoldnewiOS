@@ -38,11 +38,13 @@ pub fn CFDataGetTypeID(''')
     ui = root / 'src/frameworks/uikit/ui_alert_controller.rs'
     replace_once(ui, '    handler: id,\n    enabled: bool,', '''    handler: id,
     should_dismiss: id,
+    descriptive_text: id,
     image: id,
     alignment: NSInteger,
     enabled: bool,''')
     replace_once(ui, '        handler: nil,', '''        handler: nil,
         should_dismiss: nil,
+        descriptive_text: nil,
         image: nil,
         alignment: 1,''')
     replace_once(ui, '- (id)initWithTitle:(id)title style:', '''+ (id)_actionWithTitle:(id)title image:(id)image style:(UIAlertActionStyle)style handler:(id)handler shouldDismissHandler:(id)predicate {
@@ -55,6 +57,14 @@ pub fn CFDataGetTypeID(''')
     action
 }
 
++ (id)_actionWithTitle:(id)title descriptiveText:(id)description image:(id)image style:(UIAlertActionStyle)style handler:(id)handler shouldDismissHandler:(id)predicate {
+    let action: id = msg![env;this _actionWithTitle:title image:image style:style handler:handler shouldDismissHandler:predicate];
+    let description: id = msg![env;description copy];
+    env.objc.borrow_mut::<UIAlertActionHostObject>(action).descriptive_text = description;
+    action
+}
+
+- (id)_descriptiveText {env.objc.borrow::<UIAlertActionHostObject>(this).descriptive_text}
 - (id)image {env.objc.borrow::<UIAlertActionHostObject>(this).image}
 - (())_setTitleTextAlignment:(NSInteger)alignment {
     env.objc.borrow_mut::<UIAlertActionHostObject>(this).alignment = alignment;
@@ -63,9 +73,40 @@ pub fn CFDataGetTypeID(''')
 
 - (id)initWithTitle:(id)title style:''')
     replace_once(ui, 'let UIAlertActionHostObject { title, handler, .. } =',
-                 'let UIAlertActionHostObject { title, handler, image, should_dismiss, .. } =')
+                 'let UIAlertActionHostObject { title, handler, image, should_dismiss, descriptive_text, .. } =')
     replace_once(ui, '    release(env, handler);',
-                 '    release(env, handler);\n    release(env, image);\n    release(env, should_dismiss);')
+                 '    release(env, handler);\n    release(env, image);\n    release(env, should_dismiss);\n    release(env, descriptive_text);')
+
+    sets = root / 'src/frameworks/foundation/ns_set.rs'
+    replace_once(sets, '''    let new: id = msg![env; new initWithObject:object];
+    autorelease(env, new)
+}
+
++ (id)setWithObject:''', '''    let new: id = msg![env; new initWithSet:object];
+    autorelease(env, new)
+}
+
++ (id)setWithObject:''')
+    replace_once(sets, '- (bool)containsObject:(id)object {', '''- (bool)intersectsSet:(id)other {
+    let objects: id = msg![env;this allObjects];
+    let count: NSUInteger = msg![env;objects count];
+    for index in 0..count {
+        let object: id = msg![env;objects objectAtIndex:index];
+        let member: id = msg![env;other member:object];
+        if member != nil { return true; }
+    }
+    false
+}
+- (id)setByAddingObjectsFromSet:(id)other {
+    let combined: id = msg_class![env;NSMutableSet alloc];
+    let combined: id = msg![env;combined initWithSet:this];
+    () = msg![env;combined unionSet:other];
+    let objects: id = msg![env;combined allObjects];
+    let result: id = msg_class![env;NSSet setWithArray:objects];
+    release(env,combined);
+    result
+}
+- (bool)containsObject:(id)object {''')
     # UIViewController's inherited title setter targets different storage.
     for prop in ('title', 'message'):
         replace_once(ui, f'- (id){prop} {{\n    env.objc.borrow::<UIAlertControllerHostObject>(this).{prop}',

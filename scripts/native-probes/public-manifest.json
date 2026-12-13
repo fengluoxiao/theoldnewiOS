@@ -567,8 +567,12 @@
   {
     "fixture": "MusicIOS9.3.ipa",
     "local_music_fixture": true,
-    "native_alert_choice": "OK",
-    "native_alert_delay": 112,
+    "target_inputs": [
+      {"seconds": 45, "view_class": "MusicSwitcherButtonContainerView", "descendant_class": "UIButton"},
+      {"seconds": 115, "view_class": "MusicEntityHorizontalLockupTableViewCell"}
+    ],
+    "native_alert_choice": "歌曲",
+    "native_alert_delay": 70,
     "reject_javascript_exceptions": true,
     "required_final_content": [0.06, 0.26, 0.94, 0.75],
     "observation_passes": 2,

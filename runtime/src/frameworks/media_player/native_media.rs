@@ -737,6 +737,12 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     @implementation MPMediaEntity:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Entity>::default(),&mut env.mem)}
     - (id)valueForProperty:(id)property{let key=ns_string::to_rust_string(env,property).into_owned();match key.as_str(){"artwork"=>artwork(env,this),"assetURL"=>{let text=value(env,this,"assetURL");if text==nil{nil}else{msg_class![env;NSURL URLWithString:text]}},_=>value(env,this,&key)}}
+    - (id)valuesForProperties:(id)properties{
+        let result:id=msg_class![env;NSMutableDictionary dictionary];
+        let keys:id=msg![env;properties allObjects];let count:u32=msg![env;keys count];
+        for index in 0..count{let key:id=msg![env;keys objectAtIndex:index];let value:id=msg![env;this valueForProperty:key];if value!=nil{()=msg![env;result setObject:value forKey:key];}}
+        result
+    }
     - (u64)persistentID{integer(env,this,"persistentID")}
     - (())dealloc{let p=env.objc.borrow::<Entity>(this);let(props,items)=(p.properties,p.items);let cache=std::mem::take(&mut env.objc.borrow_mut::<Entity>(this).property_cache);for (_,value) in cache{release(env,value);}release(env,props);release(env,items);env.objc.dealloc_object(this,&mut env.mem);}
     @end
@@ -763,6 +769,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     + (id)collectionWithItems:(id)items{let result:id=msg![env;this alloc];let result:id=msg![env;result initWithItems:items];autorelease(env,result)}
     - (id)initWithItems:(id)items{retain(env,items);let old=std::mem::replace(&mut env.objc.borrow_mut::<Entity>(this).items,items);release(env,old);this}
     - (id)items{env.objc.borrow::<Entity>(this).items}
+    - (i32)groupingType{integer(env,this,"groupingType") as i32}
     - (u32)count{let items=env.objc.borrow::<Entity>(this).items;msg![env;items count]}
     - (id)representativeItem{let items=env.objc.borrow::<Entity>(this).items;let count:u32=msg![env;items count];if count==0{nil}else{msg![env;items objectAtIndex:0u32]}}
     - (u32)mediaTypes{let stored=integer(env,this,"mediaType");if stored!=0{return stored as u32;}let items=env.objc.borrow::<Entity>(this).items;let count:u32=msg![env;items count];let mut types=0u32;for i in 0..count{let item:id=msg![env;items objectAtIndex:i];let t:u32=msg![env;item mediaType];types|=t;}types}

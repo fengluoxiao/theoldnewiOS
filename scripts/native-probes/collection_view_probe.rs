@@ -40,6 +40,13 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (())collectionView:(id)_view willDisplayCell:(id)_cell forItemAtIndexPath:(id)_path { SHOWN.fetch_add(1,SeqCst); }
 - (())collectionView:(id)_view didEndDisplayingCell:(id)_cell forItemAtIndexPath:(id)_path { ENDED.fetch_add(1,SeqCst); }
 @end
+@implementation OldNewiOSFlowMetricsDataProbe: NSObject
+- (NSInteger)collectionView:(id)_view numberOfItemsInSection:(NSInteger)_section {3}
+- (id)collectionView:(id)view cellForItemAtIndexPath:(id)path {
+    let identifier=ns_string::get_static_str(env,"shared-reusable");
+    msg![env;view dequeueReusableCellWithReuseIdentifier:identifier forIndexPath:path]
+}
+@end
 @implementation OldNewiOSCustomCollectionLayoutProbe: UICollectionViewLayout
 - (id)layoutAttributesForElementsInRect:(CGRect)_rect {
     let path:id=msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
@@ -202,6 +209,35 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, custom);
     release(env, layout);
     release(env, delegate);
+    // Resolving metrics after the initial layout must update the existing
+    // cells without an explicit invalidateLayout or reloadData from the app.
+    let data:id=msg_class![env;OldNewiOSFlowMetricsDataProbe new];
+    let flow:id=msg_class![env;UICollectionViewFlowLayout new];
+    let metrics:id=msg_class![env;UICollectionView alloc];
+    let metrics:id=msg![env;metrics initWithFrame:bounds collectionViewLayout:flow];
+    ()=msg![env;metrics registerClass:cell_class forCellWithReuseIdentifier:identifier];
+    ()=msg![env;metrics setDataSource:data];
+    ()=msg![env;metrics layoutIfNeeded];
+    let first_path:id=msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
+    let first:id=msg![env;metrics cellForItemAtIndexPath:first_path];
+    let expected=CGSize{width:80.0,height:70.0};
+    ()=msg![env;flow setItemSize:expected];
+    ()=msg![env;metrics layoutIfNeeded];
+    let same:id=msg![env;metrics cellForItemAtIndexPath:first_path];assert_eq!(same,first);
+    let frame:CGRect=msg![env;same frame];assert_eq!(frame.size,expected);
+    let insets=crate::frameworks::uikit::ui_geometry::UIEdgeInsets{top:7.0,left:11.0,bottom:13.0,right:17.0};
+    ()=msg![env;flow setSectionInset:insets];
+    ()=msg![env;flow setMinimumInteritemSpacing:20.0f32];
+    ()=msg![env;metrics layoutIfNeeded];
+    let frame:CGRect=msg![env;first frame];assert_eq!((frame.origin.x,frame.origin.y),(11.0,7.0));
+    let second_path:id=msg_class![env;NSIndexPath indexPathForItem:1u32 inSection:0u32];
+    let attribute:id=msg![env;metrics layoutAttributesForItemAtIndexPath:second_path];
+    let frame:CGRect=msg![env;attribute frame];assert_eq!({frame.origin.x},111.0);
+    ()=msg![env;flow setScrollDirection:1i32];
+    ()=msg![env;metrics layoutIfNeeded];
+    let attribute:id=msg![env;metrics layoutAttributesForItemAtIndexPath:second_path];
+    let frame:CGRect=msg![env;attribute frame];assert_eq!({frame.origin.y},97.0);
+    release(env,metrics);release(env,flow);release(env,data);
     let title = ns_string::get_static_str(env, "Library");
     let tab: id = msg_class![env;UITabBarItem alloc];
     let tab: id = msg![env;tab initWithTitle:title image:nil tag:0i32];

@@ -330,6 +330,7 @@ def instrument():
     assert source.count('#import <Foundation/Foundation.h>')==1
     source=source.replace('#import <Foundation/Foundation.h>', '''#import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
+static dispatch_source_t ci_target_timer;
 static UITextField *ci_text_field(UIView *view) {
     if ([view isKindOfClass:[UITextField class]] && view.isFirstResponder) { return (UITextField *)view; }
     for (UIView *child in view.subviews) {
@@ -390,6 +391,22 @@ static UITextField *ci_text_field(UIView *view) {
                 fprintf(stderr, "[CI-INPUT] up\\n");
             });
         };
+        const char *target_path = getenv("OLDNEWIOS_PROBE_TARGET_POINT");
+        if(target_path) {
+            NSString *queue = [NSString stringWithUTF8String:target_path];
+            ci_target_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+            dispatch_source_set_timer(ci_target_timer,DISPATCH_TIME_NOW,NSEC_PER_SEC/5,NSEC_PER_SEC/50);
+            dispatch_source_set_event_handler(ci_target_timer,^{
+                NSData *data=[NSData dataWithContentsOfFile:queue];
+                NSArray *point=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]:nil;
+                if([point isKindOfClass:NSArray.class] && point.count==2) {
+                    [NSFileManager.defaultManager removeItemAtPath:queue error:NULL];
+                    double x=[point[0] doubleValue], y=[point[1] doubleValue];
+                    probe_touch(x,y,x,y,0.20);
+                }
+            });
+            dispatch_resume(ci_target_timer);
+        }
         const char *input_json = getenv("OLDNEWIOS_PROBE_INPUT");
         if (input_json != NULL) {
             NSData *input_data = [[NSString stringWithUTF8String:input_json] dataUsingEncoding:NSUTF8StringEncoding];
@@ -432,6 +449,15 @@ static UITextField *ci_text_field(UIView *view) {
     }
 '''+before
     path.write_text(source.replace(before,after))
+    target=RUNTIME/'src/frameworks/uikit/ui_view/oldnewios_ci_target_input.rs'
+    shutil.copy2(ROOT/'target_input_probe.rs',target)
+    path=RUNTIME/'src/frameworks/uikit/ui_view.rs'
+    path.write_text(path.read_text()+'\nmod oldnewios_ci_target_input;\n')
+    path=RUNTIME/'src/frameworks/uikit/ui_view/oldnewios_layout.rs'
+    source=path.read_text()
+    before='pub(crate) fn flush(env: &mut Environment) {'
+    assert source.count(before)==1
+    path.write_text(source.replace(before,before+'\n    super::oldnewios_ci_target_input::poll(env);'))
     path=RUNTIME/'platform/ios/rust-entry/src/lib.rs'
     source=path.read_text()
     before='    args.push("--no-error-popup".to_owned());'
@@ -1811,6 +1837,11 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
     if record.get('local_music_fixture'):
         from imported_music_fixture import prepare
         env['SIMCTL_CHILD_OLDNEWIOS_IMPORT_AUDIO_FIXTURE']=str(prepare(documents))
+    if record.get('target_inputs'):
+        env['SIMCTL_CHILD_OLDNEWIOS_PROBE_TARGETS']=json.dumps(record['target_inputs'])
+        point=documents/'ci-target-point.json'
+        if point.exists():point.unlink()
+        env['SIMCTL_CHILD_OLDNEWIOS_PROBE_TARGET_POINT']=str(point)
     widgets=documents/'widget-bitmaps'
     if record.get('trace_layout_trees',False):
         env['SIMCTL_CHILD_OLDNEWIOS_TRACE_LAYOUT_TREES']='1'
@@ -1984,6 +2015,14 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
                    harness_commit=call('git','-C',str(ROOT/'source'),'rev-parse','HEAD'),
                    device=json.loads((REPORTS/'device.json').read_text()),
                    inputs_planned=actions,inputs_delivered=log.count('[CI-INPUT] down at'))
+    if record.get('target_inputs'):
+        planned=record['target_inputs']
+        queued=log.count('[CI-TARGET-INPUT]')
+        native_action=('[CI-NATIVE-ALERT] public accessibility activation succeeded' in log or
+                       '[CI-NATIVE-ALERT] public control action delivered' in log)
+        receipt.update(target_inputs_planned=planned,target_inputs_queued=queued,
+                       target_inputs_missed=log.count('[CI-TARGET-MISSED]'),native_alert_action=native_action)
+        receipt['execution_receipt_passed'] &= queued==len(planned) and receipt['inputs_delivered']>=len(planned) and native_action
     (folder/('result.json' if pass_index==1 else 'receipt.json')).write_text(json.dumps(receipt,indent=2)+'\n')
     stop_host()
     return receipt

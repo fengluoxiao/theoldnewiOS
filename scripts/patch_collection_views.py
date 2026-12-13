@@ -149,6 +149,37 @@ def apply(root, replace_once):
     replace_once(path,'- (())setSectionInset:(CGRect)insets {', '- (())setSectionInset:(crate::frameworks::uikit::ui_geometry::UIEdgeInsets)insets {')
     for old,new in [('insets.origin.x','insets.top'),('insets.origin.y','insets.left'),('insets.size.width','insets.bottom'),('insets.size.height','insets.right')]:
         replace_once(path,old,new)
+    # UIKit invalidates a flow layout when its metrics change. A controller
+    # often resolves them after its first layout; keeping the 50-point default
+    # frames until an unrelated reload breaks nested lists and hit testing.
+    source = path.read_text(encoding='utf-8')
+    for selector, field, argument in [
+        ('setScrollDirection', 'scroll_direction', 'dir'),
+        ('setMinimumLineSpacing', 'minimum_line_spacing', 'spacing'),
+        ('setMinimumInteritemSpacing', 'minimum_interitem_spacing', 'spacing'),
+        ('setItemSize', 'item_size', 'size'),
+        ('setEstimatedItemSize', 'estimated_item_size', 'size'),
+        ('setHeaderReferenceSize', 'header_reference_size', 'size'),
+        ('setFooterReferenceSize', 'footer_reference_size', 'size'),
+    ]:
+        start = source.index('- (())' + selector + ':')
+        body = source.index('{', start)
+        end = source.index('\n}', body)
+        source = source[:body+1] + f'''
+    if env.objc.borrow::<UICollectionViewFlowLayoutHostObject>(this).{field} == {argument} {{ return; }}
+    env.objc.borrow_mut::<UICollectionViewFlowLayoutHostObject>(this).{field} = {argument};
+    () = msg![env;this invalidateLayout];''' + source[end:]
+    start = source.index('- (())setSectionInset:')
+    body = source.index('{', start)
+    end = source.index('\n}', body)
+    source = source[:body+1] + '''
+    let h = env.objc.borrow_mut::<UICollectionViewFlowLayoutHostObject>(this);
+    if (h.section_inset_top,h.section_inset_left,h.section_inset_bottom,h.section_inset_right) ==
+       (insets.top,insets.left,insets.bottom,insets.right) { return; }
+    h.section_inset_top=insets.top; h.section_inset_left=insets.left;
+    h.section_inset_bottom=insets.bottom; h.section_inset_right=insets.right;
+    () = msg![env;this invalidateLayout];''' + source[end:]
+    path.write_text(source,encoding='utf-8',newline='\n')
     replace_once(root/'src/frameworks/uikit.rs','        ui_view::ui_collection_view::CLASSES,',
                  '        ui_view::ui_collection_view::CLASSES,\n        ui_view::ui_collection_view::oldnewios_collection::CLASSES,')
     scroll=root/'src/frameworks/uikit/ui_view/ui_scroll_view.rs'

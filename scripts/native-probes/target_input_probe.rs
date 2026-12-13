@@ -1,0 +1,146 @@
+//! CI-only ordinary touch events located from the live, visible guest view tree.
+use super::UIViewHostObject;
+use crate::{
+    frameworks::core_graphics::{CGPoint, CGRect},
+    objc::{id, msg, nil, ObjC},
+    Environment,
+};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::{Duration, Instant},
+};
+#[derive(Clone)]
+struct Target {
+    seconds: f64,
+    class: String,
+    descendant: Option<String>,
+    done: bool,
+}
+struct Driver {
+    started: Instant,
+    checked: Instant,
+    targets: Vec<Target>,
+}
+static DRIVER: OnceLock<Option<Mutex<Driver>>> = OnceLock::new();
+fn find(env: &mut Environment, view: id, target: &Target, within: bool) -> Option<id> {
+    let h = env.objc.borrow::<UIViewHostObject>(view);
+    let children = h.subviews.clone();
+    let hidden: bool = msg![env;view isHidden];
+    let alpha: f32 = msg![env;view alpha];
+    if hidden || alpha <= 0.01 {
+        return None;
+    }
+    let class = env.objc.get_class_name(ObjC::read_isa(view, &env.mem));
+    let matches = class == target.class;
+    if (matches && target.descendant.is_none())
+        || (within && target.descendant.as_deref() == Some(class))
+    {
+        let bounds: CGRect = msg![env;view bounds];
+        if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
+            return Some(view);
+        }
+    }
+    for child in children {
+        if let Some(found) = find(env, child, target, within || matches) {
+            return Some(found);
+        }
+    }
+    None
+}
+pub(super) fn poll(env: &mut Environment) {
+    let Some(lock) = DRIVER.get_or_init(|| {
+        let input = std::env::var("OLDNEWIOS_PROBE_TARGETS").ok()?;
+        let parsed: serde_json::Value = serde_json::from_str(&input).ok()?;
+        let targets = parsed
+            .as_array()?
+            .iter()
+            .filter_map(|t| {
+                Some(Target {
+                    seconds: t.get("seconds")?.as_f64()?,
+                    class: t.get("view_class")?.as_str()?.into(),
+                    descendant: t
+                        .get("descendant_class")
+                        .and_then(|v| v.as_str())
+                        .map(str::to_owned),
+                    done: false,
+                })
+            })
+            .collect();
+        Some(Mutex::new(Driver {
+            started: Instant::now(),
+            checked: Instant::now() - Duration::from_secs(1),
+            targets,
+        }))
+    }) else {
+        return;
+    };
+    let (elapsed, due) = {
+        let mut d = lock.lock().unwrap();
+        if d.checked.elapsed() < Duration::from_millis(250) {
+            return;
+        }
+        d.checked = Instant::now();
+        let elapsed = d.started.elapsed().as_secs_f64();
+        let due = d
+            .targets
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| !t.done && elapsed >= t.seconds)
+            .map(|(i, t)| (i, t.clone()))
+            .collect::<Vec<_>>();
+        (elapsed, due)
+    };
+    for (index, target) in due {
+        let windows = env.framework_state.uikit.ui_view.ui_window.windows.clone();
+        let found = windows
+            .iter()
+            .find_map(|&window| find(env, window, &target, false).map(|view| (window, view)));
+        if let Some((window, view)) = found {
+            let bounds: CGRect = msg![env;view bounds];
+            let center = CGPoint {
+                x: bounds.origin.x + bounds.size.width / 2.0,
+                y: bounds.origin.y + bounds.size.height / 2.0,
+            };
+            let point: CGPoint = msg![env;view convertPoint:center toView:window];
+            let viewport: CGRect = msg![env;window bounds];
+            let x = (point.x - viewport.origin.x) / viewport.size.width;
+            let y = (point.y - viewport.origin.y) / viewport.size.height;
+            if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+                continue;
+            }
+            let hit: id = msg![env;window hitTest:point withEvent:nil];
+            if hit == nil {
+                continue;
+            }
+            let hit_class = env
+                .objc
+                .get_class_name(ObjC::read_isa(hit, &env.mem))
+                .to_owned();
+            let Ok(queue) = std::env::var("OLDNEWIOS_PROBE_TARGET_POINT") else {
+                continue;
+            };
+            let queue = std::path::PathBuf::from(queue);
+            let incoming = queue.with_extension("incoming");
+            if queue.exists() {
+                continue;
+            }
+            if std::fs::write(&incoming, format!("[{},{}]", x, y)).is_err()
+                || std::fs::rename(&incoming, &queue).is_err()
+            {
+                continue;
+            }
+            lock.lock().unwrap().targets[index].done = true;
+            log!(
+                "[CI-TARGET-INPUT] class={} hit={} x={} y={} seconds={}",
+                target.class,
+                hit_class,
+                x,
+                y,
+                elapsed
+            );
+        } else if elapsed > target.seconds + 30.0 {
+            lock.lock().unwrap().targets[index].done = true;
+            log!("[CI-TARGET-MISSED] no visible {}", target.class);
+        }
+    }
+}

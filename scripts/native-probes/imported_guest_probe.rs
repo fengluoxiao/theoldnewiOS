@@ -42,6 +42,11 @@ pub(crate) fn ci_verify_imported_guest(env: &mut Environment) {
     let identifier:u64=msg![env;first persistentID];
     let title:id=msg![env;first title];
     assert_eq!(ns_string::to_rust_string(env,title),"Local Audio Test");
+    let title_key=ns_string::get_static_str(env,"title");
+    let keys:id=msg_class![env;NSSet setWithObject:title_key];
+    let values:id=msg![env;first valuesForProperties:keys];
+    let bulk_title:id=msg![env;values objectForKey:title_key];
+    let same:bool=msg![env;bulk_title isEqualToString:title];assert!(same);
     let url:id=msg![env;first assetURL];let path:id=msg![env;url path];
     let path=ns_string::to_rust_string(env,path).into_owned();
     let bytes=env.fs.read(path.as_str()).unwrap();

@@ -1254,7 +1254,5 @@
       "start": [0.50, 0.54]
     }
   ],
-  "MusicIOS9.3.ipa": [
-    {"seconds": 60, "kind": "click", "start": [0.50, 0.34]}
-  ]
+  "MusicIOS9.3.ipa": []
 }

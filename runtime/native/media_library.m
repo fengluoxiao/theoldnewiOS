@@ -112,6 +112,7 @@ void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *pr
             NSMutableArray *groups=[NSMutableArray new];
             for(MPMediaItemCollection *collection in collections){
                 NSMutableDictionary *group=[@{@"mediaType":@(collection.mediaTypes),@"playlist":@([collection isKindOfClass:MPMediaPlaylist.class])} mutableCopy];
+                group[@"groupingType"]=@(query.groupingType);
                 NSArray *collectionItems=collection.items;if(collectionItems)group[@"items"]=itemRecords(collectionItems);
                 for(NSString *key in @[@"persistentID",@"name",@"playlistPersistentID",@"externalVendorDisplayName",@"descriptionInfo",@"playlistAttributes",@"cloudGlobalID"]){id value=propertyValue(collection,key);if(value)group[key]=value;}
                 [groups addObject:group];
