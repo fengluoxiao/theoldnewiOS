@@ -11,6 +11,19 @@ pub(super) struct State {
     serial: u64,
     target: Option<(bool, bool)>,
     preferred_content_size: CGSize,
+    trait_overrides: Vec<(id,id)>,
+}
+pub(super) fn trait_override(env:&Environment,this:id,child:id)->id {
+    env.objc.borrow::<UIViewControllerHostObject>(this).containment.trait_overrides.iter()
+        .find(|(key,_)|*key==child).map_or(nil,|(_,value)|*value)
+}
+pub(super) fn set_trait_override(env:&mut Environment,this:id,child:id,traits:id) {
+    let previous=trait_override(env,this,child);if previous==traits{return;}
+    let owned:id=msg![env;traits copy];
+    let values=&mut env.objc.borrow_mut::<UIViewControllerHostObject>(this).containment.trait_overrides;
+    values.retain(|(key,_)|*key!=child);if owned!=nil{values.push((child,owned));}release(env,previous);
+    let view=env.objc.borrow::<UIViewControllerHostObject>(child).view;
+    if view!=nil{()=msg![env;view setNeedsLayout];}
 }
 pub(super) fn preferred_size(env:&Environment,this:id)->CGSize {
     env.objc.borrow::<UIViewControllerHostObject>(this).containment.preferred_content_size
@@ -105,6 +118,7 @@ pub(super) fn remove(env: &mut Environment, this: id) {
     if parent == nil {
         return;
     }
+    set_trait_override(env,parent,this,nil);
     retain(env, this);
     () = msg![env;this willMoveToParentViewController:nil];
     let children = &mut env
@@ -232,6 +246,7 @@ pub(super) fn dispose(env: &mut Environment, this: id) {
             .borrow_mut::<UIViewControllerHostObject>(this)
             .containment,
     );
+    for (_,traits) in state.trait_overrides {release(env,traits);}
     for frame in state.frames {
         for child in frame.forwarded {
             release(env, child);

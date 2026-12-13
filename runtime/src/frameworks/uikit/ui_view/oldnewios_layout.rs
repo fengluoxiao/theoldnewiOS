@@ -112,16 +112,15 @@ pub(crate) fn layout_subtree(env: &mut Environment, view: id) {
     if view == nil {
         return;
     }
-    let (dirty, active) = {
-        let host = env.objc.borrow::<UIViewHostObject>(view);
-        (host.needs_layout, host.layout_active)
-    };
+    let active = env.objc.borrow::<UIViewHostObject>(view).layout_active;
     if active {
         return;
     }
     // A callback may remove this view or a sibling from its parent. Retain
     // snapshots only for this traversal; do not keep a second owning view tree.
     retain(env, view);
+    super::oldnewios_traits::update(env,view);
+    let dirty=env.objc.borrow::<UIViewHostObject>(view).needs_layout;
     if dirty {
         {
             let host = env.objc.borrow_mut::<UIViewHostObject>(view);

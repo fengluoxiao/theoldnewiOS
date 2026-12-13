@@ -87,7 +87,10 @@ pub fn CFDataGetTypeID(''')
 }
 
 + (id)setWithObject:''')
-    replace_once(sets, '- (bool)containsObject:(id)object {', '''- (bool)intersectsSet:(id)other {
+    replace_once(sets, '- (bool)containsObject:(id)object {', '''- (id)mutableCopyWithZone:(NSZonePtr)_zone {
+    let copy:id=msg_class![env;NSMutableSet alloc];msg![env;copy initWithSet:this]
+}
+- (bool)intersectsSet:(id)other {
     let objects: id = msg![env;this allObjects];
     let count: NSUInteger = msg![env;objects count];
     for index in 0..count {
@@ -107,6 +110,28 @@ pub fn CFDataGetTypeID(''')
     result
 }
 - (bool)containsObject:(id)object {''')
+    source=sets.read_text(encoding='utf-8')
+    start=source.index('@implementation NSMutableSet:')
+    end=source.index('@end',start)
+    part=source[start:end]
+    old='''    let objects: id = msg![env; this allObjects];
+    msg_class![env; NSSet setWithArray:objects]'''
+    assert part.count(old)==1
+    part=part.replace(old,'    let copy:id=msg_class![env;NSSet alloc];msg![env;copy initWithSet:this]')
+    source=source[:start]+part+source[end:]
+    start=source.index('@implementation _touchHLE_NSMutableSet:')
+    end=source.index('@end',start)
+    part=source[start:end]
+    for method,kind in [('copyWithZone','NSSet'),('mutableCopyWithZone','NSMutableSet')]:
+        old=f'''- (id){method}:(NSZonePtr)_zone {{
+    retain(env, this)
+}}'''
+        assert part.count(old)==1
+        part=part.replace(old,f'''- (id){method}:(NSZonePtr)_zone {{
+    let copy:id=msg_class![env;{kind} alloc];msg![env;copy initWithSet:this]
+}}''')
+    source=source[:start]+part+source[end:]
+    sets.write_text(source,encoding='utf-8',newline='\n')
     # UIViewController's inherited title setter targets different storage.
     for prop in ('title', 'message'):
         replace_once(ui, f'- (id){prop} {{\n    env.objc.borrow::<UIAlertControllerHostObject>(this).{prop}',

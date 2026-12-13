@@ -586,12 +586,12 @@
     "version": "1.0",
     "short_version": "2.0",
     "min_ios": "9.3",
-    "aspect": 0.6666666667,
+    "aspect": 0.5622188906,
     "observation": 30,
     "install_original_ipa": true,
     "trace_startup": true,
     "simulator_authorizations": [],
-    "launch_options": ["--preferred-languages=zh-Hans"],
+    "launch_options": ["--preferred-languages=zh-Hans", "--screen-size=375x667"],
     "network_access": false,
     "resource_pack": "Music-iOS9.3.2-original-frameworks-v6.zip"
   }

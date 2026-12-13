@@ -1587,6 +1587,7 @@ def synthetic_selftest(suite):
         markers.append('[CI-COLOR-DRAWING-TEST]')
         markers.append('[CI-INSET-LAYOUT-ABI]')
         markers.append('[CI-APPLICATION-LAUNCH]')
+        markers.append('[CI-TRAIT-INHERITANCE]')
         markers.append('[CI-CONTROLLER-LAYOUT]')
         if (RUNTIME/'src/frameworks/uikit/ui_view_controller/oldnewios_containment.rs').exists():
             markers.append('[CI-CONTROLLER-APPEARANCE]')

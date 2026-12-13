@@ -1,5 +1,8 @@
 # 用户指定的兼容目标和执行约束
 
+- 2026-12-14用户提供五张真实iOS9 Music离线照片：离线保留我的音乐/播放列表/为你推荐/新内容/广播、顶部头像搜索、最近添加/分类列表及迷你播放器；在线页显示原版离线提示，不是正文白屏。当前45d763a用户确认仍表现一样。公开390/cdf56be全部iOS27原生API通过，两次原版启动无fatal且找到歌曲行并发送普通点击，但截图仍专辑卡片过小、正文空白、只有两个标签，不能称UI修复或点歌成功。新静态证据：原版traitCollectionDidChange:更新FlowLayout尺寸和文字描述，而兼容层从未发送该通知；NSSet mutableCopy缺失，私有mutable set的copy/mutableCopy还错误共享可变对象。按通用trait继承/通知/命名值与独立集合快照修复，待新原生验证。原版MPCloudServiceStatusController从真实URL bag的musicSubscription键存在性记录服务可用，不能等同账号已订阅；断网保留真实已缓存能力，禁止假造账户、订阅或强塞标签。
+- 387/389新增几何测试曾编译失败，388取消；390已编译并通过几何KVC/KVO与父容器通知的实际iOS27原生对照。生产代码与已交付45d763a相同，未重复构建设备IPA；原版截图失败优先于绿色接口回执。继续保留未跟踪scripts/native-probes/operations_probe.rs。
+
 - 386/dd8eff4设备IPA已校验交付D:/OldNewiOS/outputs/OldNewiOS-dd8eff4-build/OldNewiOS-dd8eff4.ipa（SHA256 38da981a2ce9a1a3ef504b5ea3e5ceab80e6d1db7db0fff11a90569296b4001c）。全部iOS27原生API通过，含实际Foundation 0x102/0x502整数/指针键对照；原版两次回归无fatal，确实点击分类并通过原生可访问性选择“歌曲”，但目标歌曲行不可见，故应用回归不通过。截图仍错位且列表空白，不能称可用。
 - 用户“还是闪退”后的首批回传仍为57a21b8旧进程0x502退出，随后新回传已确认dd8eff4正在运行，用户新截图分类为“歌曲”而列表空白。当前是列表容器/布局未恢复，不能把previous.log旧崩溃算作dd8的新崩溃，也不能据此说用户操作有误。
 - 新批按通用容器契约补contentScrollView/viewIfLoaded、保存preferredContentSize及父容器通知、UIView/UIScrollView/UIViewController几何属性的KVC装箱/解箱与尺寸/偏移/inset的KVO通知；原首选尺寸setter是空实现，原滚动setter不发观察通知。已通过准备脚本、Rust解析和类宏语法检查；新iOS27原生对照及原版回归尚待执行，不能提前称列表已显示。

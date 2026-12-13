@@ -143,12 +143,26 @@ pub(crate) fn pump(env: &mut Environment) {
     }
 }
 fn available(env: &mut Environment) -> bool {
-    refresh(env);
-    pump(env);
-    let Some(d) = &env.framework_state.private_media.online.snapshot else {
-        return false;
-    };
-    subscription_available(d)
+    // iOS9 records service availability from the URL bag, independently of
+    // account status. Lack of a route does not erase that recorded capability.
+    let defaults:id=msg_class![env;NSUserDefaults standardUserDefaults];
+    let key=crate::frameworks::foundation::ns_string::get_static_str(env,"_MPCloudServiceStatusControllerSubscriptionAvailability");
+    msg![env;defaults boolForKey:key]
+}
+fn update_availability(env:&mut Environment,dictionary:id) {
+    if dictionary==nil{return;}
+    let key=crate::frameworks::foundation::ns_string::get_static_str(env,"musicSubscription");
+    let value:id=msg![env;dictionary objectForKey:key];let available=value!=nil;
+    let defaults:id=msg_class![env;NSUserDefaults standardUserDefaults];
+    let key=crate::frameworks::foundation::ns_string::get_static_str(env,"_MPCloudServiceStatusControllerSubscriptionAvailability");
+    let previous:bool=msg![env;defaults boolForKey:key];
+    ()=msg![env;defaults setBool:available forKey:key];
+    let cloud=env.framework_state.private_media.online.cloud;
+    if previous!=available && cloud!=nil {
+        let center:id=msg_class![env;NSNotificationCenter defaultCenter];
+        let name=crate::frameworks::foundation::ns_string::get_static_str(env,"MPCloudServiceStatusControllerSubscriptionAvailabilityDidChangeNotification");
+        ()=msg![env;center postNotificationName:name object:cloud];
+    }
 }
 fn info_text(env: &mut Environment, key: &'static str) -> Option<String> {
     let bundle: id = msg_class![env;NSBundle mainBundle];
@@ -225,9 +239,6 @@ pub(crate) fn account_status(d: &Dictionary) -> i32 {
         _ => 0,
     }
 }
-pub(crate) fn subscription_available(d: &Dictionary) -> bool {
-    account_status(d) == 3
-}
 fn new_status(env: &mut Environment) -> id {
     let account = if env.options.network_access {
         env.framework_state
@@ -303,6 +314,7 @@ fn loaded(env: &mut Environment, owner: id) -> (id, id) {
     (dictionary, error)
 }
 fn publish_dictionary(env: &mut Environment, owner: id, dictionary: id, error: id) {
+    if error==nil{update_availability(env,dictionary);}
     let dictionary: id = msg![env;dictionary copy];
     let previous = env.objc.borrow::<Loader>(owner).last_dictionary;
     let changed = previous != dictionary
@@ -397,6 +409,7 @@ pub(crate) const CLOUD_CLASSES: ClassExports = objc_classes! {
 @implementation MPCloudServiceStatusController:NSObject
 + (id)sharedController {shared(env,1)}
 - (bool)isSubscriptionAvailable {available(env)}
+- (())_updateWithURLBagDictionary:(id)dictionary {update_availability(env,dictionary);}
 - (id)subscriptionStatus {last_status(env)}
 - (())beginObservingSubscriptionAvailability {observe(env,true)}
 - (())endObservingSubscriptionAvailability {observe(env,false)}

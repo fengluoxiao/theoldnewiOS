@@ -20,6 +20,7 @@ static APPEARANCE_PARENT: std::sync::atomic::AtomicU32 = std::sync::atomic::Atom
 static APPEARANCE_CHILD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static GEOMETRY_EVENTS:std::sync::Mutex<Vec<(String,Vec<f32>,Vec<f32>)>>=std::sync::Mutex::new(Vec::new());
 static PREFERRED_EVENTS:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+static TRAIT_EVENTS:std::sync::Mutex<Vec<(i32,i32)>>=std::sync::Mutex::new(Vec::new());
 static SUPPRESS_FORWARDING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 fn appearance_event(this: id, base: u8) {
@@ -31,6 +32,17 @@ fn appearance_event(this: id, base: u8) {
 }
 pub const CLASSES: ClassExports = objc_classes! {
 (env, this, _cmd);
+@implementation OldNewiOSTraitControllerProbe:UIViewController
+- (())traitCollectionDidChange:(id)previous {
+    let current:id=msg![env;this traitCollection];let value:i32=msg![env;current horizontalSizeClass];
+    let old:i32=msg![env;previous horizontalSizeClass];TRAIT_EVENTS.lock().unwrap().push((old,value));
+    let view:id=msg![env;this viewIfLoaded];if view==nil{return;}
+    let children:id=msg![env;view subviews];let count:u32=msg![env;children count];if count==0{return;}
+    let collection:id=msg![env;children objectAtIndex:0u32];let flow:id=msg![env;collection collectionViewLayout];
+    let size=crate::frameworks::core_graphics::CGSize{width:if value==1{80.0}else{140.0},height:60.0};
+    ()=msg![env;flow setItemSize:size];
+}
+@end
 @implementation OldNewiOSAppearanceProbe:UIViewController
 - (bool)shouldAutomaticallyForwardAppearanceMethods {
     this.to_bits()!=APPEARANCE_PARENT.load(std::sync::atomic::Ordering::SeqCst)||!SUPPRESS_FORWARDING.load(std::sync::atomic::Ordering::SeqCst)
@@ -170,9 +182,42 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, modern);
     verify_layout_callbacks(env);
     verify_container_geometry(env);
+    verify_trait_updates(env);
     verify_appearance(env);
     crate::oldnewios_ci_collection_view::run(env);
     eprintln!("[CI-APPLICATION-LAUNCH] native iOS27 will/did callback order, shared options identity, false return continuing launch, window/root visibility and optional/legacy delegates passed");
+}
+
+fn verify_trait_updates(env:&mut Environment){
+    use crate::frameworks::{core_graphics::CGSize,foundation::ns_string::get_static_str};
+    extern "C"{fn oldnewios_ci_traits()->i32;}
+    let native=env.on_parent_stack_in_coroutine(|_,_|unsafe{oldnewios_ci_traits()});
+    assert_eq!(native,0,"native UIKit trait inheritance oracle stage {}",native);
+    let parent:id=msg_class![env;UIViewController new];let child:id=msg_class![env;OldNewiOSTraitControllerProbe new];
+    ()=msg![env;parent addChildViewController:child];
+    let root:id=msg![env;child view];let frame:CGRect=msg![env;root bounds];
+    let flow:id=msg_class![env;UICollectionViewFlowLayout new];let collection:id=msg_class![env;UICollectionView alloc];
+    let collection:id=msg![env;collection initWithFrame:frame collectionViewLayout:flow];()=msg![env;root addSubview:collection];
+    let host:id=msg![env;parent view];()=msg![env;host addSubview:root];
+    let compact:id=msg_class![env;UITraitCollection traitCollectionWithHorizontalSizeClass:1i32];
+    let regular:id=msg_class![env;UITraitCollection traitCollectionWithHorizontalSizeClass:2i32];
+    TRAIT_EVENTS.lock().unwrap().clear();
+    for (traits,width) in [(compact,80.0f32),(regular,140.0f32)]{
+        ()=msg![env;parent setOverrideTraitCollection:traits forChildViewController:child];()=msg![env;root layoutIfNeeded];
+        let size:CGSize=msg![env;flow itemSize];assert_eq!(size,CGSize{width,height:60.0});
+        let before=TRAIT_EVENTS.lock().unwrap().len();()=msg![env;root layoutIfNeeded];
+        assert_eq!(TRAIT_EVENTS.lock().unwrap().len(),before,"equal traits must not continually invalidate layouts");
+    }
+    assert!(TRAIT_EVENTS.lock().unwrap().contains(&(1,2)));
+    let name=get_static_str(env,"ContainerTraitProbe");let yes:id=msg_class![env;NSNumber numberWithBool:true];
+    let named:id=msg_class![env;UITraitCollection _traitCollectionWithValue:yes forTraitNamed:name];
+    let values:id=msg_class![env;NSMutableArray array];()=msg![env;values addObject:compact];()=msg![env;values addObject:named];
+    let merged:id=msg_class![env;UITraitCollection traitCollectionWithTraitsFromCollections:values];
+    let value:id=msg![env;merged _valueForTraitNamed:name];assert_eq!(value,yes);
+    let includes:bool=msg![env;merged containsTraitsInCollection:named];assert!(includes);
+    ()=msg![env;parent setOverrideTraitCollection:nil forChildViewController:child];()=msg![env;root removeFromSuperview];
+    release(env,collection);release(env,flow);release(env,child);release(env,parent);
+    eprintln!("[CI-TRAIT-INHERITANCE] native iOS27 override oracle, first dependent layout, inherited value changes, stable equal traits and composed named traits passed");
 }
 
 fn verify_container_geometry(env:&mut Environment){

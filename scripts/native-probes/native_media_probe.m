@@ -3,6 +3,27 @@
 #import <AVFoundation/AVFoundation.h>
 #include <pthread.h>
 #include <math.h>
+@interface OldNewiOSTraitOracle:UIViewController
+@property NSInteger traitEvents;
+@end
+@implementation OldNewiOSTraitOracle
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];self.traitEvents++;
+}
+@end
+int32_t oldnewios_ci_traits(void) {
+    @autoreleasepool {
+        UIViewController *parent=[UIViewController new];OldNewiOSTraitOracle *child=[OldNewiOSTraitOracle new];
+        [parent addChildViewController:child];[parent.view addSubview:child.view];[child didMoveToParentViewController:parent];
+        [parent setOverrideTraitCollection:[UITraitCollection traitCollectionWithHorizontalSizeClass:UIUserInterfaceSizeClassCompact] forChildViewController:child];
+        [child.view layoutIfNeeded];if(child.traitCollection.horizontalSizeClass!=UIUserInterfaceSizeClassCompact)return 1;
+        [parent setOverrideTraitCollection:[UITraitCollection traitCollectionWithHorizontalSizeClass:UIUserInterfaceSizeClassRegular] forChildViewController:child];
+        [child.view layoutIfNeeded];if(child.traitCollection.horizontalSizeClass!=UIUserInterfaceSizeClassRegular)return 2;
+        if(child.view.traitCollection.horizontalSizeClass!=UIUserInterfaceSizeClassRegular)return 3;
+        // Modern UIKit can defer legacy callbacks offscreen; values must still inherit.
+        [parent setOverrideTraitCollection:nil forChildViewController:child];
+    }return 0;
+}
 int32_t oldnewios_ci_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
 @interface OldNewiOSGeometryOracle:NSObject
 @property(nonatomic,strong) NSMutableArray *changes;

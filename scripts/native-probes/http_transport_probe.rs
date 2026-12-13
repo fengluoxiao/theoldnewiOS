@@ -1,7 +1,7 @@
 //! Real iOS NSURLSession bytes, redirects, HTTP errors, cookies and timeouts.
 use crate::{
     frameworks::foundation::{native_http, ns_data, ns_string},
-    objc::{id, msg, msg_class, nil, objc_classes, release, ClassExports},
+    objc::{id, msg, msg_class, nil, objc_classes, release, retain, ClassExports},
     Environment,
 };
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
@@ -132,14 +132,14 @@ pub(crate) fn run(env: &mut Environment) {
         plist::Value::Integer(1u32.into()),
     ] {
         status.insert("capabilitiesKnown".into(), known);
-        assert!(crate::frameworks::private_media::online_media::subscription_available(&status));
+        assert_eq!(crate::frameworks::private_media::online_media::account_status(&status),3);
     }
     for known in [
         plist::Value::Boolean(false),
         plist::Value::Integer(0u32.into()),
     ] {
         status.insert("capabilitiesKnown".into(), known);
-        assert!(!crate::frameworks::private_media::online_media::subscription_available(&status));
+        assert_eq!(crate::frameworks::private_media::online_media::account_status(&status),0);
     }
     status.insert("capabilitiesKnown".into(), plist::Value::Boolean(true));
     for (bits, expected) in [(0u32, 0), (1, 3), (2, 2), (3, 3), (256, 0)] {
@@ -151,12 +151,22 @@ pub(crate) fn run(env: &mut Environment) {
     }
     status.insert("capabilities".into(), plist::Value::Integer(1u32.into()));
     status.insert("authorization".into(), plist::Value::Integer(2u32.into()));
-    assert!(!crate::frameworks::private_media::online_media::subscription_available(&status));
+    assert_eq!(crate::frameworks::private_media::online_media::account_status(&status),0);
     let base = std::env::var("OLDNEWIOS_HTTP_FIXTURE").expect("HTTP fixture was not started");
     let saved = env.options.network_access;
     let pool: id = msg_class![env;NSAutoreleasePool new];
     let request = make_request(env, &base, "/echo");
     env.options.network_access = false;
+    let defaults:id=msg_class![env;NSUserDefaults standardUserDefaults];
+    let capability_key=ns_string::get_static_str(env,"_MPCloudServiceStatusControllerSubscriptionAvailability");
+    let saved_capability:id=msg![env;defaults objectForKey:capability_key];retain(env,saved_capability);
+    let cloud:id=msg_class![env;MPCloudServiceStatusController sharedController];
+    let bag:id=msg_class![env;NSMutableDictionary dictionary];let service=ns_string::get_static_str(env,"musicSubscription");
+    let config:id=msg_class![env;NSDictionary dictionary];()=msg![env;bag setObject:config forKey:service];
+    ()=msg![env;cloud _updateWithURLBagDictionary:bag];
+    let available:bool=msg![env;cloud isSubscriptionAvailable];assert!(available);
+    ()=msg![env;cloud _updateWithURLBagDictionary:nil];
+    let available:bool=msg![env;cloud isSubscriptionAvailable];assert!(available,"offline errors preserve actual cached service capability");
     let coordinator: id = msg_class![env;SSVSubscriptionStatusCoordinator sharedCoordinator];
     assert_ne!(coordinator, nil);
     let offline: id = msg![env;coordinator lastKnownStatus];
@@ -166,6 +176,10 @@ pub(crate) fn run(env: &mut Environment) {
     let subscribed: bool = msg![env;offline isSubscribed];
     let terms: u64 = msg![env;offline latestStoreTermsVersion];
     assert_eq!((account, identity, subscribed, terms), (0, nil, false, 0));
+    ()=msg![env;bag removeAllObjects];()=msg![env;cloud _updateWithURLBagDictionary:bag];
+    let available:bool=msg![env;cloud isSubscriptionAvailable];assert!(!available);
+    if saved_capability==nil{()=msg![env;defaults removeObjectForKey:capability_key];}
+    else{()=msg![env;defaults setObject:saved_capability forKey:capability_key];}release(env,saved_capability);
     log!("[CI-SERVICE-STATUS] unknown, authorization, eligibility and playback distinguished");
     let (response, data, error) = native_http::perform(env, request, nil);
     assert_eq!((response, data), (nil, nil));

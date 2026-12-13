@@ -117,6 +117,13 @@ pub(crate) fn run(env: &mut Environment) {
     }
     env.mem.free(k.cast());
     env.mem.free(v.cast());
+    let first=crate::frameworks::foundation::ns_string::get_static_str(env,"first");let second=crate::frameworks::foundation::ns_string::get_static_str(env,"second");
+    let set:id=msg_class![env;NSSet setWithObject:first];let mutable:id=msg![env;set mutableCopy];
+    assert_ne!(mutable,nil);()=msg![env;mutable addObject:second];
+    let copy:id=msg![env;mutable copy];let independent:id=msg![env;mutable mutableCopy];
+    ()=msg![env;mutable removeObject:first];
+    let sc:u32=msg![env;set count];let cc:u32=msg![env;copy count];let ic:u32=msg![env;independent count];
+    assert_eq!((sc,cc,ic),(1,2,2));release(env,mutable);release(env,copy);release(env,independent);
     release(env, pool);
     *env.cpu.regs_mut() = regs;
     env.cpu.set_cpsr(cpsr);
