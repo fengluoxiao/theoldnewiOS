@@ -1,9 +1,13 @@
 extern "C" {
+    fn oldnewios_ci_imported_media() -> i32;
     fn oldnewios_ci_media_authorization() -> i32;
     fn oldnewios_ci_media_song_count() -> i64;
     fn oldnewios_ci_media_property_adapter() -> i32;
 }
 pub(crate) fn ci_verify_media(env: &mut Environment) {
+    let imported=native_call(env,||unsafe{oldnewios_ci_imported_media()});
+    assert_eq!(imported,0,"imported catalog/audio/transport stage {}",imported);
+    log!("[CI-IMPORTED-MEDIA] real WAV query/filter/groups, owned file URLs, native playback time advancement, pause/skip and notifications passed");
     let saved = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
     let pool: id = msg_class![env;NSAutoreleasePool new];

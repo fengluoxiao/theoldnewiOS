@@ -249,6 +249,30 @@ def instrument():
         }
 '''
     source=source.replace(before,after)
+    before='                self.launch(game, scaleHack: 1, orientation: 0, networkAccess: ProcessInfo.processInfo.environment["OLDNEWIOS_PROBE_NETWORK"] == "1", analogTilt: true)'
+    assert source.count(before)==1
+    source=source.replace(before,'''                if let fixture = ProcessInfo.processInfo.environment["OLDNEWIOS_IMPORT_AUDIO_FIXTURE"] {
+                    Task { @MainActor in
+                        do {
+                            let imported = try await ImportedMusicFiles.importTrack(URL(fileURLWithPath:fixture))
+                            var catalog = ImportedMusicFiles.read()
+                            if !catalog.tracks.contains(where:{$0.digest==imported.digest}) { catalog.tracks.append(imported) }
+                            try ImportedMusicFiles.save(catalog)
+                            guard imported.title == "Local Audio Test", imported.playbackDuration > 40 else {
+                                print("[CI-AUDIO-IMPORT-FAIL] production importer metadata mismatch")
+                                return
+                            }
+                            var profile = GameProfileStore().load(name)
+                            profile.importedMusic = true
+                            profile.networkAccess = false
+                            GameProfileStore().save(profile,for:name)
+                            print("[CI-AUDIO-IMPORT] production file coordination, audio validation, duration, hash, copy and persistent catalog passed")
+                            self.launch(game,scaleHack:1,orientation:0,networkAccess:false,analogTilt:true)
+                        } catch {print("[CI-AUDIO-IMPORT-FAIL] \\(error)")}
+                    }
+                    return
+                }
+'''+before)
     before='            coreOverride = CoreSelection.override(forBundleIdentifier: game.bundleIdentifier)'
     assert source.count(before)==1
     source=source.replace(before,before+'''
@@ -281,6 +305,9 @@ def instrument():
                     if std::env::var_os("OLDNEWIOS_PROFILE_SELFTEST").is_some() {
                         crate::oldnewios_ci_profile::run(env);
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
+                    }
+                    if std::env::var_os("OLDNEWIOS_IMPORT_AUDIO_FIXTURE").is_some() {
+                        crate::frameworks::media_player::native_media::ci_verify_imported_guest(env);
                     }
 '''))
     # Compare Foundation's answer with the VFS directly. Record observations
@@ -1127,6 +1154,8 @@ impl Drop for CiGuestCall {
     # visible. These diagnostics do not change scheduling or guest execution.
     if (ROOT/'native_media_probe.rs').exists():
         path=RUNTIME/'src/frameworks/media_player/native_media.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'imported_guest_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/media_player/native_media.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'native_media_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
         path=RUNTIME/'native/media_library.m'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'native_media_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1779,6 +1808,9 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
              SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_PROBE_ASPECT=str(aspect),SIMCTL_CHILD_OLDNEWIOS_TRACE_CPU='1',
              SIMCTL_CHILD_OLDNEWIOS_TRACE_VIEWS='1')
+    if record.get('local_music_fixture'):
+        from imported_music_fixture import prepare
+        env['SIMCTL_CHILD_OLDNEWIOS_IMPORT_AUDIO_FIXTURE']=str(prepare(documents))
     widgets=documents/'widget-bitmaps'
     if record.get('trace_layout_trees',False):
         env['SIMCTL_CHILD_OLDNEWIOS_TRACE_LAYOUT_TREES']='1'

@@ -3,9 +3,9 @@
 use crate::abi::{CallFromHost, GuestFunction};
 use crate::frameworks::core_graphics::{cg_image, CGPoint, CGRect, CGSize};
 use crate::frameworks::foundation::{
-    ns_array, ns_property_list_serialization as property_list, ns_string,
+    ns_array, ns_property_list_serialization as property_list, ns_string, NSRange,
 };
-use crate::mem::ConstVoidPtr;
+use crate::mem::{ConstVoidPtr, MutPtr};
 use crate::objc::{
     autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports, HostObject,
     NSZonePtr,
@@ -62,6 +62,7 @@ pub(crate) struct State {
     pending: Vec<Permission>,
     artwork: HashMap<(u64, u32, u32), id>,
     artwork_order: VecDeque<(u64, u32, u32)>,
+    av_players: Vec<MutPtr<id>>,
 }
 struct Permission {
     token: u64,
@@ -112,6 +113,12 @@ impl Default for Query {
 }
 impl HostObject for Query {}
 #[derive(Default)]
+struct QuerySection {
+    title: id,
+    range: NSRange,
+}
+impl HostObject for QuerySection {}
+#[derive(Default)]
 struct Predicate {
     property: id,
     value: id,
@@ -121,8 +128,12 @@ impl HostObject for Predicate {}
 #[derive(Default)]
 struct Player {
     kind: i32,
+    context: id,
+    av_item: id,
+    av_pid: u64,
 }
 impl HostObject for Player {}
+pub(super) mod av_controller;
 #[derive(Default)]
 struct Artwork {
     persistent_id: u64,
@@ -271,6 +282,49 @@ fn results(env: &mut Environment, this: id, groups: bool) -> id {
     }
     let result = ns_array::from_vec(env, result);
     autorelease(env, result)
+}
+fn sections(env: &mut Environment, this: id, groups: bool) -> id {
+    let Some(snapshot) = query_snapshot(env, this, groups) else {
+        return nil;
+    };
+    let Some(rows) = snapshot
+        .as_dictionary()
+        .and_then(|r| {
+            r.get(if groups {
+                "collectionSections"
+            } else {
+                "itemSections"
+            })
+        })
+        .and_then(Value::as_array)
+    else {
+        return nil;
+    };
+    let mut values = Vec::new();
+    for row in rows.iter().filter_map(Value::as_dictionary) {
+        let section: id = msg_class![env;MPMediaQuerySection new];
+        let title = ns_string::from_rust_string(
+            env,
+            row.get("title")
+                .and_then(Value::as_string)
+                .unwrap_or("")
+                .to_owned(),
+        );
+        let range = NSRange {
+            location: row
+                .get("location")
+                .and_then(Value::as_unsigned_integer)
+                .unwrap_or(0) as u32,
+            length: row
+                .get("length")
+                .and_then(Value::as_unsigned_integer)
+                .unwrap_or(0) as u32,
+        };
+        *env.objc.borrow_mut::<QuerySection>(section) = QuerySection { title, range };
+        values.push(section);
+    }
+    let array = ns_array::from_vec(env, values);
+    autorelease(env, array)
 }
 #[cfg(target_os = "ios")]
 fn native_call<R>(env: &mut Environment, f: impl FnOnce() -> R + Send) -> R {
@@ -583,6 +637,30 @@ pub(crate) fn pump(env: &mut Environment) {
                     () = msg![env;center postNotificationName:name object:object];
                     release(env, name);
                 }
+                if kind != 2 {
+                    let private_name = match name {
+                        "MPMusicPlayerControllerPlaybackStateDidChangeNotification" => {
+                            "MPAVControllerPlaybackStateChangedNotification"
+                        }
+                        "MPMusicPlayerControllerNowPlayingItemDidChangeNotification" => {
+                            "MPAVControllerItemChangedNotification"
+                        }
+                        _ => "MPAVControllerVolumeDidChangeNotification",
+                    };
+                    let slots = env
+                        .framework_state
+                        .media_player
+                        .native_media
+                        .av_players
+                        .clone();
+                    for slot in slots {
+                        let player = crate::objc::weak::objc_loadWeakRetained(env, slot);
+                        if player != nil {
+                            av_controller::notify(env, player, private_name);
+                            release(env, player);
+                        }
+                    }
+                }
             }
         }
     }
@@ -647,6 +725,8 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     + (id)composersQuery{query(env,6)}
     + (id)compilationsQuery{query(env,7)}
     + (id)genresQuery{query(env,8)}
+    - (id)itemSections{sections(env,this,false)}
+    - (id)collectionSections{sections(env,this,true)}
     - (id)items{results(env,this,false)}
     - (id)collections{results(env,this,true)}
     - (())setGroupingType:(i32)grouping{env.objc.borrow_mut::<Query>(this).grouping=grouping;}
@@ -654,6 +734,12 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     - (())addFilterPredicate:(id)predicate{if predicate!=nil&&!env.objc.borrow::<Query>(this).predicates.contains(&predicate){retain(env,predicate);env.objc.borrow_mut::<Query>(this).predicates.push(predicate);}}
     - (())removeFilterPredicate:(id)predicate{if let Some(index)=env.objc.borrow::<Query>(this).predicates.iter().position(|p|*p==predicate){env.objc.borrow_mut::<Query>(this).predicates.remove(index);release(env,predicate);}}
     - (())dealloc{let predicates=std::mem::take(&mut env.objc.borrow_mut::<Query>(this).predicates);for p in predicates{release(env,p);}env.objc.dealloc_object(this,&mut env.mem);}
+    @end
+    @implementation MPMediaQuerySection:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<QuerySection>::default(),&mut env.mem)}
+    - (id)title{env.objc.borrow::<QuerySection>(this).title}
+    - (NSRange)range{env.objc.borrow::<QuerySection>(this).range}
+    - (())dealloc{let title=env.objc.borrow::<QuerySection>(this).title;release(env,title);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation MPMediaLibrary:NSObject
     + (id)defaultMediaLibrary{shared(env,None)}

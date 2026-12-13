@@ -1,7 +1,84 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <JavaScriptCore/JavaScriptCore.h>
+#import <AVFoundation/AVFoundation.h>
 #include <pthread.h>
+#include <math.h>
 int32_t oldnewios_ci_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
+static NSDictionary *ci_media_decoded(void *bytes,uint32_t length) {
+    if(!bytes)return @{};
+    NSData *copy=[NSData dataWithBytes:bytes length:length];
+    oldnewios_media_bytes_free(bytes);
+    return [NSPropertyListSerialization propertyListWithData:copy options:0 format:NULL error:NULL] ?: @{};
+}
+int32_t oldnewios_ci_imported_media(void) {
+    @autoreleasepool {
+        const char *current=getenv("OLDNEWIOS_IMPORTED_MUSIC_ROOT");
+        NSString *previous=current?[NSString stringWithUTF8String:current]:nil;
+        NSURL *root=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+        NSURL *folder=[root URLByAppendingPathComponent:@"Tracks"];
+        [NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:NULL];
+        int32_t result=0;
+        @try {
+            NSURL *file=[folder URLByAppendingPathComponent:@"fixture.wav"];
+            AVAudioFormat *format=[[AVAudioFormat alloc] initStandardFormatWithSampleRate:8000 channels:1];
+            AVAudioPCMBuffer *buffer=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:32000];
+            buffer.frameLength=32000;
+            for(NSUInteger i=0;i<32000;i++)buffer.floatChannelData[0][i]=0.1f*sinf(i*2*M_PI*440/8000);
+            NSError *failure=nil;
+            AVAudioFile *writer=[[AVAudioFile alloc] initForWriting:file settings:format.settings error:&failure];
+            if(!writer||![writer writeFromBuffer:buffer error:&failure])return 1;
+            writer=nil;
+            [NSFileManager.defaultManager copyItemAtURL:file toURL:[folder URLByAppendingPathComponent:@"second.wav"] error:NULL];
+            NSDictionary *one=@{@"persistentID":@0x4000000000000011ULL,@"title":@"Alpha",@"artist":@"Test artist",@"albumTitle":@"Test album",@"playbackDuration":@4,@"file":@"fixture.wav"};
+            NSDictionary *two=@{@"persistentID":@0x4000000000000012ULL,@"title":@"Beta",@"artist":@"Test artist",@"albumTitle":@"Test album",@"playbackDuration":@4,@"file":@"second.wav"};
+            NSDictionary *invalid=@{@"persistentID":@9,@"file":@"../outside.wav"};
+            [@{@"version":@1,@"modified":NSDate.date,@"tracks":@[one,two,invalid]} writeToURL:[root URLByAppendingPathComponent:@"catalog.plist"] atomically:YES];
+            setenv("OLDNEWIOS_IMPORTED_MUSIC_ROOT",root.path.UTF8String,1);
+            if(oldnewios_media_authorization()!=3)return 2;
+            uint32_t length=0;
+            void *raw=oldnewios_media_query_copy(0,-1,NULL,0,3,&length);
+            NSDictionary *all=ci_media_decoded(raw,length);
+            if([all[@"items"] count]!=2||[all[@"collections"] count]!=2)return 3;
+            if([all[@"itemSections"][0][@"length"] unsignedIntegerValue]!=2)return 14;
+            raw=oldnewios_media_query_copy(1,-1,NULL,0,2,&length);
+            if([ci_media_decoded(raw,length)[@"collections"] count]!=1)return 4;
+            NSData *filter=[NSPropertyListSerialization dataWithPropertyList:@[@{@"property":@"title",@"value":@"bet",@"comparison":@1}] format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+            raw=oldnewios_media_query_copy(0,-1,filter.bytes,(uint32_t)filter.length,1,&length);
+            if([ci_media_decoded(raw,length)[@"items"] count]!=1)return 5;
+            raw=oldnewios_media_item_property_copy(0x4000000000000011ULL,"assetURL",&length);
+            NSString *asset=ci_media_decoded(raw,length)[@"value"];
+            if(![asset hasSuffix:@"/var/mobile/Media/Imported/fixture.wav"])return 6;
+            uint64_t ids[]={0x4000000000000011ULL,0x4000000000000012ULL};
+            oldnewios_media_notifications(1,1);
+            if(oldnewios_media_player_command(1,10,0,ids,2)!=0||oldnewios_media_player_command(1,0,0,NULL,0)!=0)return 7;
+            NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:5];
+            double elapsed=0;
+            do {
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+                raw=oldnewios_media_player_copy(1,&length);
+                NSDictionary *snapshot=ci_media_decoded(raw,length);
+                elapsed=[snapshot[@"time"] doubleValue];
+                if(snapshot[@"error"])return 8;
+            }while(elapsed<0.1&&deadline.timeIntervalSinceNow>0);
+            if(elapsed<0.1)return 9;
+            if(oldnewios_media_player_command(1,1,0,NULL,0)!=0)return 10;
+            if(oldnewios_media_player_command(1,3,0,NULL,0)!=0)return 11;
+            raw=oldnewios_media_player_copy(1,&length);
+            NSDictionary *next=ci_media_decoded(raw,length);
+            if([next[@"item"][@"persistentID"] unsignedLongLongValue]!=ids[1])return 12;
+            raw=oldnewios_media_events_copy(&length);
+            id events=ci_media_decoded(raw,length);
+            if(![events isKindOfClass:NSArray.class]||![events count])return 13;
+        }@catch(NSException *exception){NSLog(@"[CI-IMPORTED-MEDIA] %@",exception);result=99;}
+        @finally {
+            oldnewios_media_end_guest();
+            if(previous)setenv("OLDNEWIOS_IMPORTED_MUSIC_ROOT",previous.UTF8String,1);
+            else unsetenv("OLDNEWIOS_IMPORTED_MUSIC_ROOT");
+            [NSFileManager.defaultManager removeItemAtURL:root error:NULL];
+        }
+        return result;
+    }
+}
 int64_t oldnewios_ci_media_song_count(void){
     if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)return -2;
     NSArray *items=MPMediaQuery.songsQuery.items;return items?(int64_t)items.count:-1;

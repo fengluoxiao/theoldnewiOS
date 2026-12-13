@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A2000000000000000000000D /* ImportedMusic.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000011 /* ImportedMusic.swift */; };
 		A2000000000000000000000C /* RemoteLogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000010 /* RemoteLogs.swift */; };
 		A2000000000000000000000B /* GameSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3000000000000000000000F /* GameSettings.swift */; };
 		A20000000000000000000001 /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000001 /* main.m */; };
@@ -22,6 +23,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A30000000000000000000011 /* ImportedMusic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportedMusic.swift; sourceTree = "<group>"; };
 		A30000000000000000000010 /* RemoteLogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteLogs.swift; sourceTree = "<group>"; };
 		A3000000000000000000000F /* GameSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameSettings.swift; sourceTree = "<group>"; };
 		A30000000000000000000001 /* main.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = main.m; sourceTree = "<group>"; };
@@ -70,6 +72,7 @@
 				A3000000000000000000000D /* EmulatorCore.swift */,
 				A3000000000000000000000F /* GameSettings.swift */,
 				A30000000000000000000010 /* RemoteLogs.swift */,
+				A30000000000000000000011 /* ImportedMusic.swift */,
 				A3000000000000000000000C /* TouchHLEHost-Bridging-Header.h */,
 			);
 			path = Sources;
@@ -208,6 +211,7 @@
 				A20000000000000000000009 /* EmulatorCore.swift in Sources */,
 				A2000000000000000000000B /* GameSettings.swift in Sources */,
 				A2000000000000000000000C /* RemoteLogs.swift in Sources */,
+				A2000000000000000000000D /* ImportedMusic.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

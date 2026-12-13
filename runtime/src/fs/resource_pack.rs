@@ -316,6 +316,24 @@ pub(super) fn mount_additions(root: &mut FsNode, source: &Path) -> Result<(), St
     Ok(())
 }
 
+pub(super) fn mount_imported_music(root: &mut FsNode, source: &Path) -> Result<(), String> {
+    let source = source.join("Tracks");
+    let node = if source.exists() { tree(&source, 0)? } else {
+        FsNode::Directory { children: Default::default(), writeable: None }
+    };
+    let mut target = root;
+    for component in ["var", "mobile", "Media"] {
+        let FsNode::Directory { children, .. } = target else { return Err("media path is not a directory".into()) };
+        target = children.entry(component.to_owned()).or_insert_with(|| FsNode::Directory {
+            children: Default::default(), writeable: None
+        });
+    }
+    let FsNode::Directory { children, .. } = target else { return Err("media path is not a directory".into()) };
+    if children.contains_key("Imported") { return Err("imported media path already exists".into()); }
+    children.insert("Imported".into(), node);
+    Ok(())
+}
+
 fn tree(source: &Path, depth: usize) -> Result<FsNode, String> {
     if depth > 64 {
         return Err("resource tree too deep".into());

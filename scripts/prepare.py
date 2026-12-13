@@ -280,6 +280,8 @@ def prepare():
                  '"date_parser", "text_measurement"] {')
     from patch_arc import apply as patch_arc
     patch_arc(destination, replace_once)
+    from patch_imported_music import apply as patch_imported_music
+    patch_imported_music(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth
     patch_dispatch_depth(destination, replace_once)
     from patch_host_imps import apply as patch_host_imps

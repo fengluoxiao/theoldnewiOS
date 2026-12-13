@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <UIKit/UIKit.h>
+#import "local_media.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,6 +63,10 @@ static MPMediaItem *itemWithID(uint64_t identifier) {
 }
 void *oldnewios_media_item_property_copy(uint64_t identifier,const char *property,uint32_t *length) {
     @autoreleasepool{@try{
+        if(ONImportedMediaEnabled()){
+            id value=property?ONImportedProperty(identifier,[NSString stringWithUTF8String:property]):nil;
+            return copyPlist(value?@{@"value":value}:@{},length);
+        }
         if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)return copyPlist(@{@"error":@"Media library access is not authorized"},length);
         MPMediaItem *item=itemWithID(identifier);if(!item)return copyPlist(@{},length);
         if(!property)return copyPlist(@{},length);
@@ -71,10 +76,11 @@ void *oldnewios_media_item_property_copy(uint64_t identifier,const char *propert
         return copyPlist(value?@{@"value":value}:@{},length);
     }@catch(NSException *e){return copyPlist(@{@"error":e.reason?:@"Media property query failed"},length);}}
 }
-int32_t oldnewios_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
+int32_t oldnewios_media_authorization(void){return ONImportedMediaEnabled()?3:(int32_t)MPMediaLibrary.authorizationStatus;}
 void oldnewios_media_bytes_free(void *bytes){free(bytes);}
 void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *predicates,uint32_t size,int32_t fields,uint32_t *length) {
     @autoreleasepool {@try {
+        if(ONImportedMediaEnabled())return copyPlist(ONImportedQuery(kind,grouping,predicates&&size?[NSData dataWithBytes:predicates length:size]:nil,fields),length);
         if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized)
             return copyPlist(@{@"authorization":@(MPMediaLibrary.authorizationStatus)},length);
         MPMediaQuery *query;
@@ -98,7 +104,8 @@ void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *pr
             }
         }
         NSMutableDictionary *result=[@{@"authorization":@(MPMediaLibrary.authorizationStatus),@"grouping":@(query.groupingType)} mutableCopy];
-        if(fields&1){NSArray *items=query.items;if(items)result[@"items"]=itemRecords(items);}
+        if(fields&1){NSArray *items=query.items;if(items)result[@"items"]=itemRecords(items);
+            NSMutableArray *sections=[NSMutableArray new];for(MPMediaQuerySection *section in query.itemSections)[sections addObject:@{@"title":section.title?:@"",@"location":@(section.range.location),@"length":@(section.range.length)}];result[@"itemSections"]=sections;}
         NSArray *collections=(fields&2)?query.collections:nil;
         if(collections){
             NSMutableArray *groups=[NSMutableArray new];
@@ -109,6 +116,7 @@ void *oldnewios_media_query_copy(int32_t kind,int32_t grouping,const uint8_t *pr
                 [groups addObject:group];
             }
             result[@"collections"]=groups;
+            NSMutableArray *sections=[NSMutableArray new];for(MPMediaQuerySection *section in query.collectionSections)[sections addObject:@{@"title":section.title?:@"",@"location":@(section.range.location),@"length":@(section.range.length)}];result[@"collectionSections"]=sections;
         }
         return copyPlist(result,length);
     }@catch(NSException *e){return copyPlist(@{@"error":e.reason?:@"Media query failed"},length);}}
@@ -117,6 +125,7 @@ static NSMutableDictionary *permissions(void){static NSMutableDictionary *r;stat
 uint64_t oldnewios_media_request_authorization(void){
     static uint64_t counter;uint64_t token;NSMutableDictionary *r=permissions();
     @synchronized(r){token=++counter;r[@(token)]=@(-1);}
+    if(ONImportedMediaEnabled()){@synchronized(r){r[@(token)]=@3;}return token;}
     [MPMediaLibrary requestAuthorization:^(MPMediaLibraryAuthorizationStatus status){@synchronized(r){if(r[@(token)])r[@(token)]=@(status);}}];return token;
 }
 int32_t oldnewios_media_poll_authorization(uint64_t token){NSMutableDictionary *r=permissions();@synchronized(r){return r[@(token)]?[r[@(token)] intValue]:-2;}}
@@ -125,6 +134,7 @@ static MPMusicPlayerController *player(int32_t kind){return kind==0?MPMusicPlaye
 static BOOL applicationPlayerUsed;
 void *oldnewios_media_player_copy(int32_t kind,uint32_t *length){
     @autoreleasepool{@try{
+        if(ONImportedMediaEnabled())return copyPlist(ONImportedPlayerSnapshot(kind),length);
         MPMusicPlayerController *p=player(kind);
         NSMutableDictionary *r=[@{@"state":@(p.playbackState),@"repeat":@(p.repeatMode),@"shuffle":@(p.shuffleMode),@"time":@(p.currentPlaybackTime),@"volume":@(p.volume),@"index":@(p.indexOfNowPlayingItem)} mutableCopy];
         if(p.nowPlayingItem)r[@"item"]=itemRecord(p.nowPlayingItem);return copyPlist(r,length);
@@ -132,6 +142,7 @@ void *oldnewios_media_player_copy(int32_t kind,uint32_t *length){
 }
 int32_t oldnewios_media_player_command(int32_t kind,int32_t command,double value,const uint64_t *ids,uint32_t count){
     @autoreleasepool{@try{
+        if(ONImportedMediaEnabled())return ONImportedPlayerCommand(kind,command,value,ids,count);
         MPMusicPlayerController *p=player(kind);
         if(kind==1)applicationPlayerUsed=YES;
         switch(command){
@@ -153,12 +164,19 @@ int32_t oldnewios_media_player_command(int32_t kind,int32_t command,double value
     }@catch(NSException *e){NSLog(@"[MEDIA-PLAYER] %@",e.reason);return -1;}}
 }
 void *oldnewios_media_library_copy(uint32_t *length){
-    @autoreleasepool{@try{NSMutableDictionary *r=[@{@"authorization":@(MPMediaLibrary.authorizationStatus)} mutableCopy];
+    @autoreleasepool{@try{if(ONImportedMediaEnabled())return copyPlist(ONImportedLibrarySnapshot(),length);
+        NSMutableDictionary *r=[@{@"authorization":@(MPMediaLibrary.authorizationStatus)} mutableCopy];
         NSDate *modified=MPMediaLibrary.defaultMediaLibrary.lastModifiedDate;if(modified)r[@"modified"]=modified;return copyPlist(r,length);
     }@catch(NSException *e){return copyPlist(@{@"error":e.reason?:@"Media library unavailable"},length);}}
 }
 void *oldnewios_media_artwork_copy(uint64_t persistentID,double width,double height,uint32_t *length){
     @autoreleasepool{@try{
+        if(ONImportedMediaEnabled()){
+            UIImage *image=ONImportedArtwork(persistentID,CGSizeMake(width,height));
+            NSData *png=image?UIImagePNGRepresentation(image):nil;
+            if(!png){*length=0;return NULL;}
+            return copyPlist(@{@"png":png,@"orientation":@(image.imageOrientation),@"scale":@(image.scale)},length);
+        }
         if(MPMediaLibrary.authorizationStatus!=MPMediaLibraryAuthorizationStatusAuthorized){*length=0;return NULL;}
         MPMediaItemArtwork *art=itemWithID(persistentID).artwork;UIImage *image=[art imageWithSize:CGSizeMake(width,height)];if(!image){*length=0;return NULL;}
         NSData *png=UIImagePNGRepresentation(image);if(!png){*length=0;return NULL;}
@@ -173,18 +191,23 @@ void oldnewios_media_notifications(int32_t kind,int32_t enabled){
     @synchronized(r){
         NSArray *old=r[key];if((old!=nil)==(enabled!=0))return;
         for(id observer in old)[NSNotificationCenter.defaultCenter removeObserver:observer];[r removeObjectForKey:key];
-        if(kind==2){if(enabled)[MPMediaLibrary.defaultMediaLibrary beginGeneratingLibraryChangeNotifications];else [MPMediaLibrary.defaultMediaLibrary endGeneratingLibraryChangeNotifications];}
-        else{if(enabled)[player(kind) beginGeneratingPlaybackNotifications];else [player(kind) endGeneratingPlaybackNotifications];}
+        BOOL local=ONImportedMediaEnabled();
+        if(!local){
+            if(kind==2){if(enabled)[MPMediaLibrary.defaultMediaLibrary beginGeneratingLibraryChangeNotifications];else [MPMediaLibrary.defaultMediaLibrary endGeneratingLibraryChangeNotifications];}
+            else{if(enabled)[player(kind) beginGeneratingPlaybackNotifications];else [player(kind) endGeneratingPlaybackNotifications];}
+        }
         if(!enabled)return;
         NSArray *names=kind==2?@[MPMediaLibraryDidChangeNotification]:@[MPMusicPlayerControllerNowPlayingItemDidChangeNotification,MPMusicPlayerControllerPlaybackStateDidChangeNotification,MPMusicPlayerControllerVolumeDidChangeNotification];
         NSMutableArray *tokens=[NSMutableArray new];
         uint64_t epoch=notificationEpoch;
-        for(NSString *name in names){id token=[NSNotificationCenter.defaultCenter addObserverForName:name object:kind==2?MPMediaLibrary.defaultMediaLibrary:player(kind) queue:nil usingBlock:^(NSNotification *note){@synchronized(r){if(epoch!=notificationEpoch)return;NSMutableArray *e=events();@synchronized(e){if(e.count<1024)[e addObject:@{@"kind":@(kind),@"name":note.name}];}}}];[tokens addObject:token];}
+        id observed=local?ONImportedPlayerNotificationObject(kind):kind==2?MPMediaLibrary.defaultMediaLibrary:player(kind);
+        for(NSString *name in names){id token=[NSNotificationCenter.defaultCenter addObserverForName:name object:observed queue:nil usingBlock:^(NSNotification *note){@synchronized(r){if(epoch!=notificationEpoch)return;NSMutableArray *e=events();@synchronized(e){if(e.count<1024)[e addObject:@{@"kind":@(kind),@"name":note.name}];}}}];[tokens addObject:token];}
         r[key]=tokens;
     }
 }
 void *oldnewios_media_events_copy(uint32_t *length){NSMutableArray *e=events();@synchronized(e){if(!e.count){*length=0;return NULL;}void *bytes=copyPlist([e copy],length);[e removeAllObjects];return bytes;}}
 void oldnewios_media_end_guest(void){
+    if(ONImportedMediaEnabled())ONImportedEndGuest();
     [itemCache() removeAllObjects];
     for(int32_t kind=0;kind<3;kind++)oldnewios_media_notifications(kind,0);
     NSMutableDictionary *r=observers();@synchronized(r){notificationEpoch++;NSMutableArray *e=events();@synchronized(e){[e removeAllObjects];}}

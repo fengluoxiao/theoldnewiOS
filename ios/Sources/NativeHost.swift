@@ -1329,6 +1329,14 @@ private struct PerGameSettingsView: View {
                 } header: { Text("服务兼容") } footer: {
                     Text("本地离线玩家提供本机玩家身份，供依赖 Game Center 初始化的游戏使用；不登录 Apple 账号，不提供在线排行榜或联机。")
                 }
+                Section("本地音乐") {
+                    NavigationLink { ImportedMusicView() } label: { Label("导入和管理歌曲", systemImage: "music.note.list") }
+                    booleanChoice("使用导入的资料库", value: $profile.importedMusic)
+                    Button("使用本地音乐并关闭联网") {
+                        profile.importedMusic = true
+                        profile.networkAccess = false
+                    }
+                }
                 Section {
                     booleanChoice("手柄摇杆模拟倾斜", value: $profile.analogTilt)
                     Picker("游戏语言", selection: $profile.language) {
@@ -1462,6 +1470,10 @@ private struct SettingsView: View {
                     } label: {
                         Label("系统资源包", systemImage: "archivebox")
                     }
+                }
+
+                Section("本地音乐") {
+                    NavigationLink { ImportedMusicView() } label: { Label("本地音乐", systemImage: "music.note.list") }
                 }
 
                 Section("Advanced") {

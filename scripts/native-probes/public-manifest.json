@@ -566,6 +566,7 @@
   },
   {
     "fixture": "MusicIOS9.3.ipa",
+    "local_music_fixture": true,
     "native_alert_choice": "OK",
     "native_alert_delay": 112,
     "reject_javascript_exceptions": true,
@@ -585,9 +586,9 @@
     "observation": 30,
     "install_original_ipa": true,
     "trace_startup": true,
-    "simulator_authorizations": ["media-library"],
+    "simulator_authorizations": [],
     "launch_options": ["--preferred-languages=zh-Hans"],
-    "network_access": true,
+    "network_access": false,
     "resource_pack": "Music-iOS9.3.2-original-frameworks-v6.zip"
   }
 ]
