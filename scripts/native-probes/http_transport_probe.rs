@@ -17,7 +17,17 @@ fn check_queue(env: &mut Environment) {
 pub(crate) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation OldNewiOSHTTPDelegate:NSObject
-- (())operation:(id)_op willSendRequest:(id)_request {assert_eq!(STORE_PHASE.swap(1,SeqCst),0);}
+- (())operation:(id)_op willSendRequest:(id)request {
+    let key=ns_string::get_static_str(env,"User-Agent");
+    let agent:id=msg![env;request valueForHTTPHeaderField:key];
+    assert_ne!(agent,nil);
+    let length:u32=msg![env;agent length];
+    assert!(length>0);
+    if env.options.network_access {
+        assert_eq!(ns_string::to_rust_string(env,agent).as_ref(), "Guest/1.0");
+    }
+    assert_eq!(STORE_PHASE.swap(1,SeqCst),0);
+}
 - (())operation:(id)_op didReceiveResponse:(id)response {
     let status:i32=msg![env;response statusCode];
     assert_eq!(status,200);
@@ -264,6 +274,11 @@ fn verify_store_request(env: &mut Environment, request: id) {
         STORE_PHASE.store(0, SeqCst);
         let props: id = msg_class![env;SSMutableURLRequestProperties alloc];
         let props: id = msg![env;props initWithURLRequest:request];
+        if enabled {
+            let key = ns_string::get_static_str(env, "user-agent");
+            let ua = ns_string::get_static_str(env, "Guest/1.0");
+            () = msg![env;props setValue:ua forHTTPHeaderField:key];
+        }
         let op: id = msg_class![env;ISStoreURLOperation new];
         () = msg![env;op setRequestProperties:props];
         let field = ns_string::get_static_str(env, "X-Probe");

@@ -8,6 +8,7 @@ use super::{
     NSUInteger,
 };
 use crate::{
+    dyld::{export_c_func, FunctionExports},
     mem::MutPtr,
     objc::{
         autorelease, id, msg, msg_class, nil, objc_classes, release, retain, weak, ClassExports,
@@ -89,6 +90,13 @@ fn changed(env: &mut Environment, table: id) {
 }
 
 fn purge(env: &mut Environment, table: id) {
+    let h = env.objc.borrow::<MapTable>(table);
+    if ![h.key_options, h.value_options]
+        .iter()
+        .any(|v| matches!(v & 0xff, 1 | WEAK))
+    {
+        return;
+    }
     let entries = env.objc.borrow::<MapTable>(table).entries.clone();
     let mut removed = Vec::new();
     let mut live = Vec::new();
@@ -132,6 +140,38 @@ fn find(env: &mut Environment, table: id, key: id) -> Option<usize> {
         candidate == key || (!identity && msg![env; candidate isEqual:key])
     })
 }
+// Backing stores that track eviction order must use the retained key, not
+// a possibly short-lived, equal lookup key supplied by the caller.
+pub(super) fn stored_key(env: &mut Environment, table: id, key: id) -> id {
+    let Some(i) = find(env, table, key) else {
+        return nil;
+    };
+    env.objc.borrow::<MapTable>(table).entries[i].0.raw(env)
+}
+
+pub(crate) fn NSMapGet(env: &mut Environment, table: id, key: id) -> id {
+    msg![env;table objectForKey:key]
+}
+pub(crate) fn NSMapInsert(env: &mut Environment, table: id, key: id, value: id) {
+    () = msg![env;table setObject:value forKey:key];
+}
+pub(crate) fn NSMapRemove(env: &mut Environment, table: id, key: id) {
+    () = msg![env;table removeObjectForKey:key];
+}
+pub(crate) fn NSResetMapTable(env: &mut Environment, table: id) {
+    () = msg![env;table removeAllObjects];
+}
+pub(crate) fn NSCountMapTable(env: &mut Environment, table: id) -> NSUInteger {
+    msg![env;table count]
+}
+pub const FUNCTIONS: FunctionExports = &[
+    export_c_func!(NSMapGet(_, _)),
+    export_c_func!(NSMapInsert(_, _, _)),
+    export_c_func!(NSMapRemove(_, _)),
+    export_c_func!(NSResetMapTable(_)),
+    export_c_func!(NSCountMapTable(_)),
+];
+
 fn objects(env: &mut Environment, table: id, keys: bool) -> id {
     let values = pairs(env, table)
         .into_iter()

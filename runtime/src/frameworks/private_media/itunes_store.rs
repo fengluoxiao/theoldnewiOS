@@ -81,6 +81,9 @@ fn run_url(env: &mut Environment, op: id) {
         set_error(env, op, failure);
         return;
     }
+    let mutable: id = msg![env;request mutableCopy];
+    super::store_services::apply_store_headers(env, mutable);
+    let request = crate::objc::autorelease(env, mutable);
     url_notice(env, op, "operation:willSendRequest:", request);
     // Use the normal sandboxed session. A guest trust hint never changes
     // certificate validation, credentials, cookies, or network permissions.

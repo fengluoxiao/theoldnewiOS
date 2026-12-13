@@ -19,7 +19,8 @@ def apply(root, replace_once):
     let value=super::oldnewios_attributed::from_drawing_string(env,this,attrs);
     ()=msg![env;value drawInRect:rect];release(env,value);
 }
-- (())drawWithRect:(CGRect)rect options:(NSUInteger)_options attributes:(id)attrs context:(id)_context {
-    ()=msg![env;this drawInRect:rect withAttributes:attrs];
+- (())drawWithRect:(CGRect)rect options:(NSUInteger)options attributes:(id)attrs context:(id)context {
+    let value=super::oldnewios_attributed::from_drawing_string(env,this,attrs);
+    ()=msg![env;value drawWithRect:rect options:options context:context];release(env,value);
 }
 - (CGSize)sizeWithFont:(id)font {''')

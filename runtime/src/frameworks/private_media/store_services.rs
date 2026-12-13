@@ -250,6 +250,12 @@ fn configuration_request(env: &mut Environment, context: id) -> id {
     if headers != nil {
         () = msg![env;request setAllHTTPHeaderFields:headers];
     }
+    apply_store_headers(env, request);
+    () = msg![env;request setTimeoutInterval:20.0f64];
+    request
+}
+
+pub(super) fn apply_store_headers(env: &mut Environment, request: id) {
     for name in ["User-Agent", "X-Apple-Store-Front"] {
         let key = ns_string::get_static_str(env, name);
         let existing: id = msg![env;request valueForHTTPHeaderField:key];
@@ -265,8 +271,6 @@ fn configuration_request(env: &mut Environment, context: id) -> id {
             () = msg![env;request setValue:value forHTTPHeaderField:key];
         }
     }
-    () = msg![env;request setTimeoutInterval:20.0f64];
-    request
 }
 pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
     let h = env.objc.borrow::<Bag>(this);

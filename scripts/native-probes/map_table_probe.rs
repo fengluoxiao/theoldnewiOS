@@ -40,6 +40,31 @@ pub(crate) fn run(env: &mut Environment) {
     let count: u32 = msg![env; map count];
     assert_eq!(count, 0);
 
+    use crate::frameworks::foundation::ns_map_table::*;
+    NSMapInsert(env, map, key_a, first);
+    assert_eq!(NSMapGet(env, map, key_b), first);
+    NSMapRemove(env, map, key_b);
+    assert_eq!(NSCountMapTable(env, map), 0);
+    NSMapInsert(env, map, key_a, second);
+    NSResetMapTable(env, map);
+    assert_eq!(NSMapGet(env, map, key_a), nil);
+
+    let cache: id = msg_class![env;NSCache new];
+    let noncopying: id = msg_class![env;NSObject new];
+    () = msg![env;cache setTotalCostLimit:4u32];
+    () = msg![env;cache setObject:first forKey:key_a cost:3u32];
+    () = msg![env;cache setObject:second forKey:key_b cost:1u32];
+    () = msg![env;cache setObject:first forKey:noncopying cost:3u32];
+    let a: id = msg![env;cache objectForKey:key_a];
+    let b: id = msg![env;cache objectForKey:noncopying];
+    assert_eq!((a, b), (second, first));
+    () = msg![env;cache removeObjectForKey:key_b];
+    () = msg![env;cache setObject:second forKey:key_a cost:1u32];
+    let b: id = msg![env;cache objectForKey:noncopying];
+    assert_eq!(b, first);
+    release(env, noncopying);
+    release(env, cache);
+
     let identity = make(env, 0x200, 0);
     let _: () = msg![env; identity setObject:first forKey:key_a];
     let found: id = msg![env; identity objectForKey:key_b];

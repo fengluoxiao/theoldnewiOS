@@ -324,6 +324,15 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())setMinimumScaleFactor:(f32)value {env.objc.borrow_mut::<DrawingContext>(this).minimum=value;}
 - (f32)actualScaleFactor {env.objc.borrow::<DrawingContext>(this).actual}
 - (CGRect)totalBounds {env.objc.borrow::<DrawingContext>(this).bounds}
+- (u32)maximumNumberOfLines {env.objc.borrow::<DrawingContext>(this).lines}
+- (())setMaximumNumberOfLines:(u32)value {env.objc.borrow_mut::<DrawingContext>(this).lines=value;}
+- (bool)wrapsForTruncationMode {env.objc.borrow::<DrawingContext>(this).wraps}
+- (())setWrapsForTruncationMode:(bool)value {env.objc.borrow_mut::<DrawingContext>(this).wraps=value;}
+- (bool)wantsBaselineOffset {env.objc.borrow::<DrawingContext>(this).wants_baseline}
+- (())setWantsBaselineOffset:(bool)value {env.objc.borrow_mut::<DrawingContext>(this).wants_baseline=value;}
+- (f32)baselineOffset {env.objc.borrow::<DrawingContext>(this).baseline}
+- (bool)cachesLayout {env.objc.borrow::<DrawingContext>(this).caches}
+- (())setCachesLayout:(bool)value {env.objc.borrow_mut::<DrawingContext>(this).caches=value;}
 @end
 @implementation NSShadow:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Shadow>::default(),&mut env.mem)}
@@ -359,13 +368,17 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (CGSize)size {let(text,font,_,_,_)=drawing(env,this);let length:u32=msg![env;text length];if length==0{CGSize::default()}else{msg![env;text sizeWithFont:font]}}
 - (CGRect)boundingRectWithSize:(CGSize)limit options:(u32)options context:(id)context {
     #[cfg(target_os = "ios")]
-    if context!=nil {
-        if let Some(rect)=measurement::measure(env,this,limit,options,context){return rect;}
-    }
+    if let Some(rect)=measurement::layout(env,this,limit,options,context,None){return rect;}
     let(text,font,_,_,mode)=drawing(env,this);let size:CGSize=msg![env;text sizeWithFont:font constrainedToSize:limit lineBreakMode:mode];CGRect{origin:CGPoint::default(),size}
 }
 - (())drawAtPoint:(CGPoint)point {let(text,font,color,_,_)=drawing(env,this);()=msg![env;color setFill];let _:CGSize=msg![env;text drawAtPoint:point withFont:font];}
 - (())drawInRect:(CGRect)rect {let(text,font,color,alignment,mode)=drawing(env,this);()=msg![env;color setFill];let _:CGSize=msg![env;text drawInRect:rect withFont:font lineBreakMode:mode alignment:alignment];}
+- (())drawWithRect:(CGRect)rect options:(u32)options context:(id)context {
+    if !(rect.size.width>0.0 && rect.size.height>0.0) {return;}
+    #[cfg(target_os = "ios")]
+    if measurement::layout(env,this,rect.size,options,context,Some(rect.origin)).is_some(){return;}
+    ()=msg![env;this drawInRect:rect];
+}
 - (id)attributesAtIndex:(NSUInteger)index effectiveRange:(MutPtr<NSRange>)out {attributes(env,this,index,out)}
 - (id)attribute:(id)key atIndex:(NSUInteger)index effectiveRange:(MutPtr<NSRange>)out {let attrs=attributes(env,this,index,out);msg![env;attrs objectForKey:key]}
 - (())enumerateAttribute:(id)key inRange:(NSRange)range options:(NSUInteger)options usingBlock:(ConstVoidPtr)block {enumerate(env,this,Some(key),range,options,block)}

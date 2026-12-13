@@ -198,6 +198,56 @@ fn verify_text_measurement(env: &mut Environment, font: id) {
     assert!(bounds.size.width > 0.0 && bounds.size.height > 0.0);
     assert!(total.size.width > 0.0 && total.size.height > 0.0);
     assert!((0.6..=1.0).contains(&scale));
+    use crate::abi::CallFromHost;
+    use crate::frameworks::{core_graphics::cg_bitmap_context, uikit::ui_graphics};
+    let sample = get_static_str(env, "First line\nSecond line\nThird line");
+    let value: id = msg_class![env;NSAttributedString alloc];
+    let value: id = msg![env;value initWithString:sample attributes:attrs];
+    let unbounded = CGSize {
+        width: 200.0,
+        height: f32::MAX,
+    };
+    let all: CGRect = msg![env;value boundingRectWithSize:unbounded options:33u32 context:nil];
+    () = msg![env;ctx setMaximumNumberOfLines:1u32];
+    () = msg![env;ctx setWantsBaselineOffset:true];
+    () = msg![env;ctx setWrapsForTruncationMode:true];
+    () = msg![env;ctx setCachesLayout:true];
+    let one: CGRect = msg![env;value boundingRectWithSize:unbounded options:33u32 context:ctx];
+    let baseline: f32 = msg![env;ctx baselineOffset];
+    assert!(one.size.width > 0.0 && one.size.height > 0.0 && one.size.height < all.size.height);
+    assert!(baseline > 0.0);
+    let begin = env
+        .dyld
+        .create_proc_address(
+            &mut env.mem,
+            &mut env.cpu,
+            "_UIGraphicsBeginImageContextWithOptions",
+        )
+        .unwrap();
+    let end = env
+        .dyld
+        .create_proc_address(&mut env.mem, &mut env.cpu, "_UIGraphicsEndImageContext")
+        .unwrap();
+    let rect = CGRect {
+        origin: Default::default(),
+        size: CGSize {
+            width: 200.0,
+            height: 100.0,
+        },
+    };
+    let _: () = begin.call_from_host(env, (rect.size, false, 2.0f32));
+    () = msg![env;value drawWithRect:rect options:33u32 context:ctx];
+    let bitmap = ui_graphics::UIGraphicsGetCurrentContext(env);
+    let (width, height, data) = cg_bitmap_context::get_data(&env.objc, bitmap);
+    let pixels = env.mem.bytes_at(data.cast(), width * height * 4);
+    let (top, bottom) = pixels.split_at(pixels.len() / 2);
+    assert!(top.chunks_exact(4).any(|p| p[3] > 0), "missing first line");
+    assert!(
+        bottom.chunks_exact(4).all(|p| p[3] == 0),
+        "unexpected lower line or inverted bitmap"
+    );
+    let _: () = end.call_from_host(env, ());
+    release(env, value);
     release(env, ctx);
     eprintln!("[CI-TEXT-MEASUREMENT] native text bounds, drawing context and shadow copy passed");
 }

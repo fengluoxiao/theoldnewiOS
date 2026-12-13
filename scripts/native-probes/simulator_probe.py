@@ -145,6 +145,18 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    metrics = RUNTIME/'src/frameworks/foundation/oldnewios_attributed/measurement.rs'
+    if metrics.exists():
+        source = metrics.read_text()
+        marker = '    if ok == 0 {'
+        assert source.count(marker) == 1
+        metrics.write_text(source.replace(marker,'''    static SAMPLES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    if SAMPLES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 160 {
+        let length: u32 = msg![env;text length];
+        eprintln!("[CI-TEXT-LAYOUT] value={:?} len={} limit={:?} opts={:#x} ok={} bounds={:?} draw={} ink={}",
+            string, length, limit, options, ok, &out[..4], origin.is_some(), pixels.chunks_exact(4).any(|p|p[3]!=0));
+    }
+'''+marker))
     from audio_route_instrument import instrument as instrument_audio_route
     instrument_audio_route(RUNTIME)
     from asset_io_instrument import instrument as instrument_asset_io
