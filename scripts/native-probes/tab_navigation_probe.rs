@@ -10,6 +10,26 @@ use crate::{
     Environment,
 };
 pub(crate) fn run(env: &mut Environment) {
+    let title = get_static_str(env, "Not available");
+    let message = get_static_str(env, "The resource could not be loaded.");
+    let alert: id = msg_class![env;UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:1i32];
+    () = msg![env;alert setTitle:title];
+    () = msg![env;alert setMessage:message];
+    let saved_title: id = msg![env;alert title];
+    let saved_message: id = msg![env;alert message];
+    let title_ok: bool = msg![env;saved_title isEqualToString:title];
+    let message_ok: bool = msg![env;saved_message isEqualToString:message];
+    assert!(title_ok && message_ok);
+    let button = get_static_str(env, "Close");
+    let action: id = msg_class![env;UIAlertAction _actionWithTitle:button image:nil style:0i32 handler:nil shouldDismissHandler:nil];
+    () = msg![env;alert addAction:action];
+    let actions: id = msg![env;alert actions];
+    let first: id = msg![env;actions objectAtIndex:0u32];
+    assert_eq!(first,action);
+    let decimal = get_static_str(env, " -4294967297;");
+    let parsed: i64 = msg![env;decimal longLongValue];
+    assert_eq!(parsed,-4294967297);
+    eprintln!("[CI-DOCUMENT-UI] alert properties, document action, signed long long passed");
     // Compare the navigation-container contract with the actual iOS 27 UIKit.
     unsafe {
         use std::ffi::{c_char, c_void};

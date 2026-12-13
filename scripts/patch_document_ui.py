@@ -1,0 +1,123 @@
+"""Bridge the UIKit actions and text properties used by document controllers."""
+
+
+def apply(root, replace_once):
+    ui = root / 'src/frameworks/uikit/ui_alert_controller.rs'
+    replace_once(ui, '    handler: id,\n    enabled: bool,', '''    handler: id,
+    should_dismiss: id,
+    image: id,
+    alignment: NSInteger,
+    enabled: bool,''')
+    replace_once(ui, '        handler: nil,', '''        handler: nil,
+        should_dismiss: nil,
+        image: nil,
+        alignment: 1,''')
+    replace_once(ui, '- (id)initWithTitle:(id)title style:', '''+ (id)_actionWithTitle:(id)title image:(id)image style:(UIAlertActionStyle)style handler:(id)handler shouldDismissHandler:(id)predicate {
+    let action: id = msg![env; this actionWithTitle:title style:style handler:handler];
+    let predicate = objc_retainBlock(env, predicate);
+    let image = retain(env, image);
+    let state = env.objc.borrow_mut::<UIAlertActionHostObject>(action);
+    state.should_dismiss = predicate;
+    state.image = image;
+    action
+}
+
+- (id)image {env.objc.borrow::<UIAlertActionHostObject>(this).image}
+- (())_setTitleTextAlignment:(NSInteger)alignment {
+    env.objc.borrow_mut::<UIAlertActionHostObject>(this).alignment = alignment;
+}
+- (NSInteger)_titleTextAlignment {env.objc.borrow::<UIAlertActionHostObject>(this).alignment}
+
+- (id)initWithTitle:(id)title style:''')
+    replace_once(ui, 'let UIAlertActionHostObject { title, handler, .. } =',
+                 'let UIAlertActionHostObject { title, handler, image, should_dismiss, .. } =')
+    replace_once(ui, '    release(env, handler);',
+                 '    release(env, handler);\n    release(env, image);\n    release(env, should_dismiss);')
+    # UIViewController's inherited title setter targets different storage.
+    for prop in ('title', 'message'):
+        replace_once(ui, f'- (id){prop} {{\n    env.objc.borrow::<UIAlertControllerHostObject>(this).{prop}',
+                     f'''- (())set{prop.title()}:(id)value {{
+    let new: id = msg![env;value copy];
+    let old = std::mem::replace(&mut env.objc.borrow_mut::<UIAlertControllerHostObject>(this).{prop}, new);
+    release(env, old);
+}}
+- (id){prop} {{
+    env.objc.borrow::<UIAlertControllerHostObject>(this).{prop}''')
+    replace_once(ui, '''    let title = retain(env, title);
+    let message = retain(env, message);''', '''    let title: id = msg![env; title copy];
+    let message: id = msg![env; message copy];''')
+    replace_once(ui, '''    let (title, message, actions) = {
+        let host = env.objc.borrow::<UIAlertControllerHostObject>(this);
+        (host.title, host.message, host.actions)
+    };''', '''    let title: id = msg![env;this title];
+    let message: id = msg![env;this message];
+    let actions: id = msg![env;this actions];''')
+    replace_once(ui, '        "Alert".to_string()', '''        if message == nil { "Alert".to_string() } else { String::new() }''')
+    replace_once(ui, '''    let clicked = window::show_alert_dialog(
+        env,
+        &title_str,
+        &message_str,
+        &ordered_titles.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+    );''', '''    let clicked = loop {
+        let clicked = window::show_alert_dialog(
+            env, &title_str, &message_str,
+            &ordered_titles.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        );
+        let Some(&action) = ordered_actions.get(clicked as usize) else { break clicked; };
+        let predicate = env.objc.borrow::<UIAlertActionHostObject>(action).should_dismiss;
+        if predicate == nil { break clicked; }
+        use crate::abi::{CallFromHost, GuestFunction};
+        let address: u32 = env.mem.read(predicate.cast::<u32>() + 3u32);
+        let invoke = GuestFunction::from_addr_with_thumb_bit(address);
+        let allowed: bool = invoke.call_from_host(env, (predicate, action));
+        if allowed { break clicked; }
+    };''')
+    replace_once(ui, '    let _: () = msg![env; this dismissViewControllerAnimated:false completion:nil];',
+                 '''    env.objc.borrow_mut::<UIAlertControllerHostObject>(this).presented = false;
+    let _: () = msg![env; this dismissViewControllerAnimated:false completion:nil];''')
+
+    string = root / 'src/frameworks/foundation/ns_string.rs'
+    replace_once(string, '- (NSInteger)integerValue { msg![env; this intValue] }', '''- (NSInteger)integerValue { msg![env; this intValue] }
+- (i64)longLongValue {
+    let text = to_rust_string(env, this);
+    let text = text.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let negative = text.starts_with('-');
+    let digits = text.strip_prefix('-').or_else(||text.strip_prefix('+')).unwrap_or(text);
+    digits.bytes().take_while(u8::is_ascii_digit).fold(0i64, |n,d| {
+        let digit = (d - b'0') as i64;
+        n.saturating_mul(10).saturating_add(if negative { -digit } else { digit })
+    })
+}''')
+    preferences = root / 'src/frameworks/core_foundation/cf_preferences.rs'
+    replace_once(preferences, 'pub const FUNCTIONS: FunctionExports = &[', '''fn numeric_preference(
+    env: &mut Environment, key: id, app: id, valid: crate::mem::MutPtr<u8>,
+) -> id {
+    let value = if app_id_is_current(env, app) {
+        CFPreferencesCopyAppValue(env, key, app)
+    } else {
+        nil
+    };
+    let number = env.objc.get_known_class("NSNumber", &mut env.mem);
+    let numeric: bool = msg![env;value isKindOfClass:number];
+    if !valid.is_null() { env.mem.write(valid, u8::from(numeric)); }
+    if numeric { value } else { crate::objc::release(env, value); nil }
+}
+fn CFPreferencesGetAppIntegerValue(
+    env: &mut Environment, key: id, app: id, valid: crate::mem::MutPtr<u8>,
+) -> i32 {
+    let number = numeric_preference(env, key, app, valid);
+    let value: i32 = msg![env;number intValue];
+    crate::objc::release(env, number);
+    value
+}
+fn CFPreferencesGetAppBooleanValue(
+    env: &mut Environment, key: id, app: id, valid: crate::mem::MutPtr<u8>,
+) -> bool {
+    let number = numeric_preference(env, key, app, valid);
+    let value: bool = msg![env;number boolValue];
+    crate::objc::release(env, number);
+    value
+}
+pub const FUNCTIONS: FunctionExports = &[
+    export_c_func!(CFPreferencesGetAppIntegerValue(_, _, _)),
+    export_c_func!(CFPreferencesGetAppBooleanValue(_, _, _)),''')

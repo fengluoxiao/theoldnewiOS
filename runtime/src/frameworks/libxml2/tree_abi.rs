@@ -437,6 +437,14 @@ fn notify_removed(env: &mut Environment, objects: &[usize]) {
     }
 }
 #[allow(non_snake_case)]
+fn xsltIsBlank(env: &mut Environment, text: u32) -> i32 {
+    if text == 0 {
+        return 1;
+    }
+    let bytes = env.mem.cstr_at(crate::mem::ConstPtr::<u8>::from_bits(text));
+    i32::from(bytes.iter().all(|b| matches!(*b, b' ' | b'\n' | b'\r' | b'\t')))
+}
+
 fn xmlInitParser(_env: &mut Environment) {
     xml::init_once();
 }
@@ -463,6 +471,7 @@ fn xmlThrDefDeregisterNodeDefault(env: &mut Environment, value: u32) -> u32 {
     std::mem::replace(&mut state(env).default_deregister, value)
 }
 pub(super) const FUNCTIONS: FunctionExports = &[
+    export_c_func!(xsltIsBlank(_)),
     export_c_func!(xmlInitParser()),
     export_c_func!(xmlRegisterNodeDefault(_)),
     export_c_func!(xmlDeregisterNodeDefault(_)),

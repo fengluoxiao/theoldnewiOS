@@ -1790,6 +1790,9 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
     if record.get('trace_audio_route',False):
         env['SIMCTL_CHILD_OLDNEWIOS_AUDIO_ROUTE_TRACE']='1'
     env['SIMCTL_CHILD_OLDNEWIOS_PROBE_NETWORK']='1' if record.get('network_access',False) else '0'
+    if record.get('native_alert_choice'):
+        env['SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_CHOICE']=record['native_alert_choice']
+        env['SIMCTL_CHILD_OLDNEWIOS_NATIVE_ALERT_DELAY']=str(record.get('native_alert_delay',2))
     if record.get('resource_pack'):
         pack=ROOT/'resource-packs'/record['resource_pack']
         if not pack.is_file():raise RuntimeError('Original support resource fixture was not provisioned')

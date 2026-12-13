@@ -242,6 +242,8 @@ def prepare():
     patch_counted_set(destination, replace_once)
     from patch_string_drawing import apply as patch_string_drawing
     patch_string_drawing(destination, replace_once)
+    from patch_document_ui import apply as patch_document_ui
+    patch_document_ui(destination, replace_once)
     from patch_button_attributed import apply as patch_button_attributed
     patch_button_attributed(destination, replace_once)
     from patch_image_view_metrics import apply as patch_image_view_metrics

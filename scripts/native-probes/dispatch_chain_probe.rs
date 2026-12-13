@@ -138,6 +138,32 @@ pub fn enter(env: &Environment, owner: usize, receiver: id, selector: SEL, depth
 // values or change the arguments, returned objects, or application state.
 pub fn contract(env: &Environment, owner: usize, receiver: id, selector: SEL, returned: bool) {
     let name = selector.as_str(&env.mem);
+    let document = matches!(name, "title" | "text" | "string" | "message" | "buttons" |
+        "count" | "children" | "childElements" | "elementType" | "templateElement" |
+        "dialogType" | "alertControllerWithTitle:message:preferredStyle:" |
+        "initWithDOMElement:parent:elementFactory:" | "elementForDOMElement:parent:" |
+        "shouldParseChildDOMElements" | "enumerateChildrenUsingBlock:" |
+        "elementTypeByTagName:" | "setTabBarItems:" | "setViewControllers:animated:" |
+        "setItems:animated:" | "setItems:" | "setChildren:");
+    if document && !receiver.is_null() {
+        let class = crate::objc::ObjC::read_isa(receiver, &env.mem);
+        let class_name = env.objc.try_get_class_name(class).unwrap_or("?");
+        if class_name.starts_with("IK") || class_name.starts_with("SKUI") ||
+            class_name.contains("TabBar") || class_name.contains("AlertController") {
+            let count = STATE.with(|state| {
+                let mut state = state.borrow_mut();
+                let count = state.contract_calls.entry((owner,selector,returned)).or_default();
+                *count += 1;
+                *count
+            });
+            if count <= 80 {
+                eprintln!("[CI-DOCUMENT] {} {} {:?} {} r0={:#x} r2={:#x} r3={:#x}",
+                    if returned {"return"} else {"call"}, class_name, receiver, name,
+                    env.cpu.regs()[0],env.cpu.regs()[2],env.cpu.regs()[3]);
+            }
+        }
+        return;
+    }
     if !matches!(
         name,
         "jsFoundation"

@@ -84,5 +84,7 @@ __attribute__((constructor)) static void initialize_probe(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_audio_route();});
     }
     if (!getenv("OLDNEWIOS_NATIVE_ALERT_CHOICE")) return;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
+    const char *delay = getenv("OLDNEWIOS_NATIVE_ALERT_DELAY");
+    NSInteger seconds = delay ? MAX(2, MIN(180, atoi(delay))) : 2;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,seconds*NSEC_PER_SEC),dispatch_get_main_queue(),^{tick();});
 }

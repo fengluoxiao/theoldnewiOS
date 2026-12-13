@@ -566,6 +566,8 @@
   },
   {
     "fixture": "MusicIOS9.3.ipa",
+    "native_alert_choice": "OK",
+    "native_alert_delay": 112,
     "reject_javascript_exceptions": true,
     "required_final_content": [0.06, 0.26, 0.94, 0.75],
     "observation_passes": 2,
