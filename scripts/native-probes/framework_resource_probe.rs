@@ -90,6 +90,22 @@ pub(crate) fn run(env: &mut Environment) {
     let screen: id = msg_class![env;UIScreen mainScreen];
     let scale: CGFloat = msg![env;screen scale];
     let view: id = msg_class![env;UIView new];
+    // Real method calls with dirty upper register bits exercise every
+    // bridged BOOL argument's shared decoder, not one application's branch.
+    for (raw,expected) in [(0x100u32,false),(0xffff_ff00,false),(0x101,true),(0xffff_ffff,true)] {
+        let hidden:bool=crate::abi::GuestArg::from_regs(&[raw]);
+        ()=msg![env;view setHidden:hidden];let got:bool=msg![env;view isHidden];assert_eq!(got,expected);
+    }
+    ()=msg![env;view setHidden:false];
+    // ARM32 scalar return registers, with the app's real linked SDK/idiom.
+    let legacy = crate::dyld::search_host_dylibs(|d| d.function_exports,"__UIApplicationUsesLegacyUI").unwrap();
+    legacy.1.call_from_guest(env);let legacy=env.cpu.regs()[0]&0xff!=0;
+    let device:id=msg_class![env;UIDevice currentDevice];let idiom:i32=msg![env;device userInterfaceIdiom];
+    let expected=if !legacy{0.4f32}else if idiom==1{0.5}else{0.8};
+    let alpha=crate::dyld::search_host_dylibs(|d| d.function_exports,"_UIInterfaceGetContentDisabledAlpha").unwrap();
+    alpha.1.call_from_guest(env);let alpha=f32::from_bits(env.cpu.regs()[0]);
+    assert_eq!(alpha,expected,"disabled text must not become transparent through a missing float return");
+    ()=msg![env;view setAlpha:alpha];let actual:f32=msg![env;view alpha];assert_eq!(actual,expected);
     for (name, operation) in [
         ("_UIRoundToViewScale", 0),
         ("_UIFloorToViewScale", 1),

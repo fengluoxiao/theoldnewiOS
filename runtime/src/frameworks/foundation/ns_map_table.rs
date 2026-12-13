@@ -166,12 +166,82 @@ pub(crate) fn NSResetMapTable(env: &mut Environment, table: id) {
 pub(crate) fn NSCountMapTable(env: &mut Environment, table: id) -> NSUInteger {
     msg![env;table count]
 }
+pub(crate) fn NSMapMember(env: &mut Environment, table: id, key: id, original_key: MutPtr<id>, value: MutPtr<id>) -> bool {
+    let Some(index) = find(env,table,key) else { return false; };
+    let (k,v) = env.objc.borrow::<MapTable>(table).entries[index];
+    if !original_key.is_null() { let k=k.snapshot(env);env.mem.write(original_key,k); }
+    if !value.is_null() { let v=v.snapshot(env);env.mem.write(value,v); }
+    true
+}
+pub(crate) fn NSMapInsertIfAbsent(env: &mut Environment, table: id, key: id, value: id) -> id {
+    if let Some(index)=find(env,table,key) { let stored=env.objc.borrow::<MapTable>(table).entries[index].0;return stored.snapshot(env); }
+    NSMapInsert(env,table,key,value);nil
+}
+pub(crate) fn NSMapInsertKnownAbsent(env: &mut Environment, table: id, key: id, value: id) {
+    assert!(find(env,table,key).is_none(),"NSMapInsertKnownAbsent received an existing key");
+    NSMapInsert(env,table,key,value);
+}
+pub(crate) fn NSFreeMapTable(env: &mut Environment, table: id) { release(env,table); }
+pub(crate) fn NSCopyMapTableWithZone(env: &mut Environment, table: id, zone: NSZonePtr) -> id { msg![env;table copyWithZone:zone] }
+pub(crate) fn NSAllMapTableKeys(env: &mut Environment, table: id) -> id { objects(env,table,true) }
+pub(crate) fn NSAllMapTableValues(env: &mut Environment, table: id) -> id { objects(env,table,false) }
+// iOS ARM32 Foundation uses {count, index, keysAndValues}, returned via
+// the hidden structure-result pointer. The buffer contains all keys followed
+// by all values; it owns only the buffer, never the pointed-to objects.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NSMapEnumerator {
+    count: u32,
+    index: u32,
+    buffer: MutPtr<id>,
+}
+unsafe impl crate::mem::SafeRead for NSMapEnumerator {}
+crate::abi::impl_GuestRet_for_large_struct!(NSMapEnumerator);
+pub(crate) fn NSEnumerateMapTable(env: &mut Environment, table: id) -> NSMapEnumerator {
+    let entries = pairs(env, table);
+    let count = entries.len() as u32;
+    let buffer = env.mem.alloc(count.checked_mul(8).unwrap()).cast::<id>();
+    for (index, (key, value)) in entries.into_iter().enumerate() {
+        env.mem.write(buffer + index as u32, key);
+        env.mem.write(buffer + count + index as u32, value);
+    }
+    NSMapEnumerator { count, index: 0, buffer }
+}
+pub(crate) fn NSEndMapTableEnumeration(env: &mut Environment, state: MutPtr<NSMapEnumerator>) {
+    let mut cursor = env.mem.read(state);
+    if !cursor.buffer.is_null() { env.mem.free(cursor.buffer.cast()); }
+    cursor.buffer = MutPtr::null();
+    cursor.index = cursor.count;
+    env.mem.write(state, cursor);
+}
+pub(crate) fn NSNextMapEnumeratorPair(env: &mut Environment, state: MutPtr<NSMapEnumerator>, key: MutPtr<id>, value: MutPtr<id>) -> bool {
+    let mut cursor = env.mem.read(state);
+    if cursor.index >= cursor.count {
+        NSEndMapTableEnumeration(env, state);
+        return false;
+    }
+    if !key.is_null() { let object = env.mem.read(cursor.buffer + cursor.index); env.mem.write(key, object); }
+    if !value.is_null() { let object = env.mem.read(cursor.buffer + cursor.count + cursor.index); env.mem.write(value, object); }
+    cursor.index += 1;
+    env.mem.write(state, cursor);
+    true
+}
 pub const FUNCTIONS: FunctionExports = &[
     export_c_func!(NSMapGet(_, _)),
     export_c_func!(NSMapInsert(_, _, _)),
     export_c_func!(NSMapRemove(_, _)),
     export_c_func!(NSResetMapTable(_)),
     export_c_func!(NSCountMapTable(_)),
+    export_c_func!(NSMapMember(_, _, _, _)),
+    export_c_func!(NSMapInsertIfAbsent(_, _, _)),
+    export_c_func!(NSMapInsertKnownAbsent(_, _, _)),
+    export_c_func!(NSFreeMapTable(_)),
+    export_c_func!(NSCopyMapTableWithZone(_, _)),
+    export_c_func!(NSAllMapTableKeys(_)),
+    export_c_func!(NSAllMapTableValues(_)),
+    export_c_func!(NSEnumerateMapTable(_)),
+    export_c_func!(NSNextMapEnumeratorPair(_, _, _)),
+    export_c_func!(NSEndMapTableEnumeration(_)),
 ];
 
 fn objects(env: &mut Environment, table: id, keys: bool) -> id {

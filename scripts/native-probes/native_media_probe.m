@@ -64,6 +64,15 @@ int32_t oldnewios_ci_scalar_maps(void) {
     @autoreleasepool { @try {
         uintptr_t keys[]={1,0x7fffffffU,0x80000000U,0xffffffffU};
         NSUInteger options[]={0x102,0x502};
+        NSMapTable *objects=[NSMapTable strongToStrongObjectsMapTable];
+        NSMutableString *original=[@"equal" mutableCopy];NSString *equal=[@"equal" mutableCopy];
+        NSMapInsertKnownAbsent(objects,(__bridge const void *)original,(__bridge const void *)@10);
+        void *old=NSMapInsertIfAbsent(objects,(__bridge const void *)equal,(__bridge const void *)@20);
+        // Check the SDK's actual returned pointer as well as the stored value.
+        if(old!=(__bridge void *)original)return 11;
+        void *originalKey=NULL,*oldValue=NULL;
+        if(!NSMapMember(objects,(__bridge const void *)equal,&originalKey,&oldValue)||originalKey!=(__bridge void *)original||oldValue!=(__bridge void *)@10)return 12;
+        if(NSAllMapTableKeys(objects).count!=1||NSAllMapTableValues(objects).count!=1)return 13;
         for(NSUInteger mode=0;mode<2;mode++) {
             NSMapTable *map=[[NSMapTable alloc] initWithKeyOptions:options[mode] valueOptions:0 capacity:4];
             for(NSUInteger i=0;i<4;i++)NSMapInsert(map,(const void *)keys[i],(__bridge const void *)@(i+10));
@@ -78,6 +87,24 @@ int32_t oldnewios_ci_scalar_maps(void) {
         NSMapTable *raw=[[NSMapTable alloc] initWithKeyOptions:0x502 valueOptions:0x502 capacity:1];
         NSMapInsert(raw,(const void *)1,(const void *)0x87654321U);
         if(NSMapGet(raw,(const void *)1)!=(const void *)0x87654321U)return 5;
+        NSMapInsert(raw,(const void *)0xffffffffU,(const void *)0xabcdef01U);
+        NSMapEnumerator cursor=NSEnumerateMapTable(raw);void *key=NULL,*value=NULL;NSUInteger seen=0;
+        // Enumeration takes a snapshot and never messages integer pointers.
+        NSMapRemove(raw,(const void *)1);
+        while(NSNextMapEnumeratorPair(&cursor,&key,&value)) {
+            if(key==(void *)1&&value==(void *)0x87654321U)seen|=1;
+            else if(key==(void *)0xffffffffU&&value==(void *)0xabcdef01U)seen|=2;
+            else return 6;
+        }
+        if(seen!=3)return 7;
+        NSEndMapTableEnumeration(&cursor);NSEndMapTableEnumeration(&cursor);
+        cursor=NSEnumerateMapTable(raw);
+        if(!NSNextMapEnumeratorPair(&cursor,NULL,NULL))return 8;
+        NSEndMapTableEnumeration(&cursor);
+        if(NSNextMapEnumeratorPair(&cursor,NULL,NULL))return 9;
+        NSResetMapTable(raw);cursor=NSEnumerateMapTable(raw);
+        if(NSNextMapEnumeratorPair(&cursor,NULL,NULL))return 10;
+        NSEndMapTableEnumeration(&cursor);
     } @catch(NSException *error) { NSLog(@"[CI-SCALAR-MAP] %@",error);return 99; } }
     return 0;
 }

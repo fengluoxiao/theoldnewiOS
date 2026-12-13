@@ -25,6 +25,7 @@ pub(super) struct State {
     refreshed: Option<Instant>,
     snapshot: Option<Dictionary>,
     observing: u32,
+    availability_observers: u32,
 }
 #[derive(Default)]
 struct Loader {
@@ -287,6 +288,19 @@ fn observe(env: &mut Environment, begin: bool) {
         refresh(env);
     }
 }
+fn observe_availability(env: &mut Environment, cloud: id, begin: bool) {
+    let state = &mut env.framework_state.private_media.online;
+    let previous = state.availability_observers;
+    state.availability_observers = if begin { previous.saturating_add(1) } else { previous.saturating_sub(1) };
+    let current = state.availability_observers;
+    if previous == 0 && current > 0 {
+        let loader = shared(env, 0);
+        () = msg![env;loader addBagObserver:cloud];
+    } else if previous > 0 && current == 0 {
+        let loader = shared(env, 0);
+        () = msg![env;loader removeBagObserver:cloud];
+    }
+}
 fn schedule(env: &mut Environment, owner: id, block: ConstVoidPtr) {
     let block = if block.is_null() {
         block
@@ -415,8 +429,12 @@ pub(crate) const CLOUD_CLASSES: ClassExports = objc_classes! {
     ()=msg![env;center postNotificationName:name object:this];
 }
 - (id)subscriptionStatus {last_status(env)}
-- (())beginObservingSubscriptionAvailability {observe(env,true)}
-- (())endObservingSubscriptionAvailability {observe(env,false)}
+- (())beginObservingSubscriptionAvailability {observe_availability(env,this,true)}
+- (())endObservingSubscriptionAvailability {observe_availability(env,this,false)}
+- (())_beginObservingURLBag {observe_availability(env,this,true)}
+- (())_endObservingURLBag {observe_availability(env,this,false)}
+- (())_reloadURLBag {let loader=shared(env,0);schedule(env,loader,ConstVoidPtr::null());}
+- (())bagDidChange:(id)dictionary {update_availability(env,dictionary);}
 - (())beginObservingSubscriptionStatus {observe(env,true)}
 - (())endObservingSubscriptionStatus {observe(env,false)}
 @end

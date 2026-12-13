@@ -40,5 +40,23 @@ pub(super) fn ci_verify_bag_observer(env: &mut Environment) {
     assert_eq!(CI_BAG_NOTICES.load(SeqCst), 1);
     release(env, observer);
     release(env, owner);
+    // Availability observing must actually subscribe to configuration loads;
+    // it is independent of account/subscription-status observers.
+    let network=env.options.network_access;env.options.network_access=false;
+    let cloud: id=msg_class![env;MPCloudServiceStatusController sharedController];
+    let loader=shared(env,0);
+    let before=env.objc.borrow::<Loader>(loader).observers.len();
+    let status_count=env.framework_state.private_media.online.observing;
+    ()=msg![env;cloud beginObservingSubscriptionAvailability];
+    ()=msg![env;cloud beginObservingSubscriptionAvailability];
+    assert_eq!(env.objc.borrow::<Loader>(loader).observers.len(),before+1);
+    assert_eq!(env.framework_state.private_media.online.observing,status_count);
+    ()=msg![env;cloud endObservingSubscriptionAvailability];
+    assert_eq!(env.objc.borrow::<Loader>(loader).observers.len(),before+1);
+    ()=msg![env;cloud endObservingSubscriptionAvailability];
+    assert_eq!(env.objc.borrow::<Loader>(loader).observers.len(),before);
+    let queue=env.objc.borrow::<Loader>(loader).queue;
+    ()=msg![env;queue waitUntilAllOperationsAreFinished];
+    env.options.network_access=network;
     log!("[CI-BAG-OBSERVER] dictionary payload, main delivery, equal-content suppression, failed load and observer removal passed");
 }

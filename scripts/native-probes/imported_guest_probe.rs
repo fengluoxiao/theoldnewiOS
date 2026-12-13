@@ -6,6 +6,7 @@ pub(crate) fn ci_verify_imported_guest(env: &mut Environment) {
     let items:id=msg![env;query items];let count:u32=msg![env;items count];
     assert_eq!(count,1,"production importer must publish exactly one fixture");
     let library:id=msg_class![env;MPMediaLibrary defaultMediaLibrary];
+    let query_library:id=msg![env;query mediaLibrary];assert_eq!(query_library,library);
     let has:bool=msg![env;library hasMedia];assert!(has);
     let has:bool=msg![env;library hasSongs];assert!(has);
     let has:bool=msg![env;library hasMediaOfType:1u32];assert!(has);
@@ -39,6 +40,8 @@ pub(crate) fn ci_verify_imported_guest(env: &mut Environment) {
     let range:NSRange=msg![env;first_section range];
     assert_eq!((range.location,range.length),(0,1));
     let first:id=msg![env;items objectAtIndex:0u32];
+    let item_library:id=msg![env;first mediaLibrary];assert_eq!(item_library,library);
+    let representative:id=msg![env;first representativeItem];assert_eq!(representative,first);
     let identifier:u64=msg![env;first persistentID];
     let title:id=msg![env;first title];
     assert_eq!(ns_string::to_rust_string(env,title),"Local Audio Test");
@@ -53,6 +56,15 @@ pub(crate) fn ci_verify_imported_guest(env: &mut Environment) {
     assert_eq!(&bytes[..4],b"RIFF");
     let context:id=msg_class![env;MPQueryPlaybackContext alloc];
     let context:id=msg![env;context initWithQuery:query];
+    let default_index:i32=msg![env;context startIndex];assert_eq!(default_index,i32::MAX);
+    ()=msg![env;context setStartIndex:0i32];let index:i32=msg![env;context startIndex];assert_eq!(index,0);
+    let albums:id=msg_class![env;MPMediaQuery albumsQuery];let collections:id=msg![env;albums collections];
+    let album:id=msg![env;collections firstObject];let album_query:id=msg![env;album itemsQuery];assert_ne!(album_query,nil);
+    let grouping:i32=msg![env;album_query _representativeCollectionGroupingType];assert_eq!(grouping,1);
+    let representative:id=msg![env;album_query _representativeCollection];assert_ne!(representative,nil);
+    let original_pid:u64=msg![env;album persistentID];let representative_pid:u64=msg![env;representative persistentID];assert_eq!(original_pid,representative_pid);
+    let grouped_items:id=msg![env;album_query items];let grouped_count:u32=msg![env;grouped_items count];assert_eq!(grouped_count,1);
+    let copied_query:id=msg![env;album_query copy];let copied_library:id=msg![env;copied_query mediaLibrary];assert_eq!(copied_library,library);release(env,copied_query);
     let player:id=msg_class![env;MPAVController new];
     ()=msg![env;player reloadWithPlaybackContext:context];
     let current:id=msg![env;player currentItem];let media:id=msg![env;current mediaItem];

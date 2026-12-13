@@ -230,6 +230,23 @@ def receiver_contract(classes, receiver, kind, selector):
     return 'not_declared'
 
 
+def api_surface_losses(baseline, runtime):
+    """Find formerly declared APIs lost during preparation, including inheritance.
+
+    This is independent of the application's trace: a faulty text splice must
+    be caught before building even if the current fixture never calls the API.
+    Dynamic method providers remain inventory candidates for manual review.
+    """
+    before, after = host_classes(baseline), host_classes(runtime)
+    return [dict(receiver=name, kind=kind, selector=selector,
+                 baseline_sources=item['sources'],
+                 prepared_sources=after.get(name, {}).get('sources', []))
+            for name, item in sorted(before.items()) for kind in ['+', '-']
+            for selector in sorted(item[kind])
+            if receiver_contract(after, name, kind, selector) in
+               ('not_declared', 'unknown_receiver_or_ancestor')]
+
+
 def compare_traces(paths, classes, symbols):
     # Recheck historical misses against *this* source tree. Never copy log
     # lines, command arguments, URLs, cookies or JS exception text to a report.
@@ -430,10 +447,15 @@ def main():
     parser.add_argument('--framework', action='append', required=True)
     parser.add_argument('--trace', type=Path, action='append', default=[],
                         help='Optional historical native log; repeat in launch order')
+    parser.add_argument('--baseline', type=Path,
+                        help='Pinned source tree for detecting APIs removed by preparation')
+    parser.add_argument('--require-preserved-class', action='append', default=[],
+                        help='Fail when an explicitly required class loses a baseline API')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     cache = Cache(args.cache)
     report = scan(cache, args.framework, args.runtime, args.trace)
+    report['baseline_api_surface_loss_candidates'] = api_surface_losses(args.baseline,args.runtime) if args.baseline else []
     report['cache_sha256'] = hashlib.sha256(cache.data).hexdigest()
     report['runtime'] = str(args.runtime.resolve())
     report['source_commit'] = json.loads((args.runtime / 'oldnewios-build.json').read_text()).get('commit') if (args.runtime / 'oldnewios-build.json').exists() else None
@@ -463,6 +485,10 @@ def main():
           [(item['family'],item['selector']) for item in edges
            if item['required_by_selected_guest'] and item['status']=='no_source_dispatch_found'])
     print(f'Saved static candidate inventory: {args.output}')
+    lost=[item for item in report['baseline_api_surface_loss_candidates']
+          if item['receiver'] in args.require_preserved_class]
+    if lost:
+        raise SystemExit('Required baseline APIs were removed: '+json.dumps(lost))
 
 
 if __name__ == '__main__':

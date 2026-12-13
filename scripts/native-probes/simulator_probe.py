@@ -1811,7 +1811,6 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
         launch_name=install(ROOT,filename,apps)
     else:
         shutil.copy2(ROOT/'fixtures'/filename,apps/filename)
-    record=next(item for item in json.loads((ROOT/'public-manifest.json').read_text()) if item['fixture']==filename)
     # The pinned tracer calls glGetError after every GL export, consuming an
     # error before the application can observe it. Ordinary app observations
     # must preserve the default error path. Keep explicit diagnostic runs

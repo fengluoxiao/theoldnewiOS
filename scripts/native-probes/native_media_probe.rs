@@ -17,6 +17,25 @@ pub(crate) fn ci_verify_media(env: &mut Environment) {
     assert_eq!(library, same);
     let device: id = msg_class![env;MPMediaLibrary deviceMediaLibrary];
     assert_eq!(device, library);
+    let libraries:id=msg_class![env;MPMediaLibrary mediaLibraries];let count:u32=msg![env;libraries count];assert_eq!(count,1);
+    let first_library:id=msg![env;libraries firstObject];assert_eq!(first_library,library);
+    let media_type=crate::dyld::search_host_dylibs(|d|d.function_exports,"_MPMediaPlaybackItemContentTypeFromMPMediaInformation").unwrap();
+    // Exact scalar ARM32 call ABI and flag precedence, including unknown bits.
+    for (flags,store,expected) in [(0u32,false,0),(1,false,1),(0x800,false,2),(0x200,false,3),(0x100,false,4),(1,true,5),(0x100,true,6),(0x2000,false,7),(8,false,8),(0x1000,false,9),(2,false,10),(0x400,false,11),(0x8000_0000,false,0),(0x101,false,4)] {
+        env.cpu.regs_mut()[0]=flags;env.cpu.regs_mut()[1]=u32::from(store);
+        media_type.1.call_from_guest(env);assert_eq!(env.cpu.regs()[0],expected,"media type {flags:#x}, store {store}");
+    }
+    let inverse=crate::dyld::search_host_dylibs(|d|d.function_exports,"_MPMediaPlaybackItemGetMPMediaInformationFromContentType").unwrap();
+    let avtype=crate::dyld::search_host_dylibs(|d|d.function_exports,"_MPMediaPlaybackItemContentTypeToMPAVItemType").unwrap();
+    let output=env.mem.alloc(8).cast::<u32>();
+    for (content,kind,store,av) in [(0u32,0u32,0u32,0u32),(1,1,0,1),(2,0x800,0,2),(3,0x200,0,2),(4,0x100,0,2),(5,1,1,1),(6,0x800,1,2),(7,0x2000,0,2),(8,8,0,1),(9,0x1000,0,2),(10,2,0,1),(11,0x400,0,2)] {
+        env.mem.write(output+1,0xa5a5_a5a5u32);
+        env.cpu.regs_mut()[0]=content;env.cpu.regs_mut()[1]=output.to_bits();env.cpu.regs_mut()[2]=(output+1).to_bits();inverse.1.call_from_guest(env);
+        assert_eq!(env.mem.read(output),kind);assert_eq!(env.mem.read(output+1),0xa5a5_a500|store,"BOOL out argument must write one byte");
+        env.cpu.regs_mut()[0]=kind;env.cpu.regs_mut()[1]=store;media_type.1.call_from_guest(env);assert_eq!(env.cpu.regs()[0],content);
+        env.cpu.regs_mut()[0]=content;avtype.1.call_from_guest(env);assert_eq!(env.cpu.regs()[0],av);
+    }
+    env.mem.free(output.cast());
     let status: i32 = msg_class![env;MPMediaLibrary authorizationStatus];
     assert_eq!(status, unsafe { oldnewios_ci_media_authorization() });
     let query: id = msg_class![env;MPMediaQuery songsQuery];

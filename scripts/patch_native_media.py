@@ -4,6 +4,7 @@ def apply(root, replace_once):
     path=root/'src/frameworks/media_player.rs'
     replace_once(path,'mod media_entity;', 'mod media_entity;\npub(crate) mod native_media;\nmod media_properties;')
     replace_once(path,'    constant_exports: &[','    constant_exports: &[\n        media_properties::CONSTANTS,')
+    replace_once(path,'    function_exports: &[','    function_exports: &[\n        native_media::FUNCTIONS,')
     # Replace the partial/guessed property tables, preserving their unrelated
     # notifications. Static imports and dlsym must share the same verified keys.
     import re

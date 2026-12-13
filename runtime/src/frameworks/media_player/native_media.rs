@@ -94,6 +94,7 @@ pub(crate) fn claim(env: &mut Environment) {
 struct Entity {
     properties: id,
     items: id,
+    items_query: id,
     native_item: Option<u64>,
     property_cache: HashMap<String, id>,
 }
@@ -102,6 +103,7 @@ struct Query {
     kind: i32,
     grouping: i32,
     predicates: Vec<id>,
+    library: id,
 }
 impl Default for Query {
     fn default() -> Self {
@@ -109,6 +111,7 @@ impl Default for Query {
             kind: -1,
             grouping: -1,
             predicates: Vec::new(),
+            library: nil,
         }
     }
 }
@@ -141,6 +144,31 @@ struct Player {
 }
 impl HostObject for Player {}
 pub(super) mod av_controller;
+// Exact iOS9 ARM32 helper: media-type flags and an 8-bit store-content flag.
+pub(crate) fn MPMediaPlaybackItemContentTypeFromMPMediaInformation(_env: &mut Environment, media_type: u32, store: bool) -> i32 {
+    if store { return if media_type & 0xff00 == 0 { 5 } else { 6 }; }
+    for (mask, content) in [(0x100,4),(0x2000,7),(0x800,2),(0x200,3),(1,1),(8,8),(0x1000,9),(2,10),(0x400,11)] {
+        if media_type & mask != 0 { return content; }
+    }
+    0
+}
+pub(crate) fn MPMediaPlaybackItemContentTypeToMPAVItemType(_env: &mut Environment, content: u32) -> i32 {
+    const TYPES: [i32;11] = [1,2,2,2,1,2,2,1,2,1,2];
+    content.checked_sub(1).and_then(|i|TYPES.get(i as usize)).copied().unwrap_or(0)
+}
+pub(crate) fn MPMediaPlaybackItemGetMPMediaInformationFromContentType(env: &mut Environment, content: u32, media_type: MutPtr<u32>, store: MutPtr<u8>) {
+    let (kind,is_store) = match content {
+        1=>(1,0),2=>(0x800,0),3=>(0x200,0),4=>(0x100,0),5=>(1,1),6=>(0x800,1),
+        7=>(0x2000,0),8=>(8,0),9=>(0x1000,0),10=>(2,0),11=>(0x400,0),_=>(0,0)
+    };
+    if !media_type.is_null(){env.mem.write(media_type,kind);}
+    if !store.is_null(){env.mem.write(store,is_store);}
+}
+pub(crate) const FUNCTIONS: crate::dyld::FunctionExports = &[
+    crate::dyld::export_c_func!(MPMediaPlaybackItemContentTypeFromMPMediaInformation(_, _)),
+    crate::dyld::export_c_func!(MPMediaPlaybackItemContentTypeToMPAVItemType(_)),
+    crate::dyld::export_c_func!(MPMediaPlaybackItemGetMPMediaInformationFromContentType(_, _, _)),
+];
 #[derive(Default)]
 struct Artwork {
     persistent_id: u64,
@@ -342,13 +370,48 @@ fn results(env: &mut Environment, this: id, groups: bool) -> id {
     let mut result = Vec::new();
     for value in values.iter().filter_map(Value::as_dictionary) {
         result.push(if groups {
-            collection(env, value)
+            let object = collection(env, value);
+            let grouping: i32 = msg![env;this groupingType];
+            let property = match grouping { 1=>"albumPID",2=>"artistPID",3=>"albumArtistPID",4=>"composerPID",5=>"genrePID",6=>"playlistPersistentID",_=>"persistentID" };
+            let property = ns_string::get_static_str(env, property);
+            let pid: u64 = msg![env;object persistentID];
+            let number: id = msg_class![env;NSNumber numberWithUnsignedLongLong:pid];
+            let predicate: id = msg_class![env;MPMediaPropertyPredicate predicateWithValue:number forProperty:property];
+            let query: id = msg![env;this copy];
+            () = msg![env;query setFilterPropertyPredicate:predicate];
+            env.objc.borrow_mut::<Entity>(object).items_query = query;
+            object
         } else {
             entity(env, value, "MPMediaItem")
         });
     }
     let result = ns_array::from_vec(env, result);
     autorelease(env, result)
+}
+fn representative_group(env: &mut Environment, query: id) -> (i32, id) {
+    for (grouping, property) in [(1,"albumPID"),(2,"artistPID"),(3,"albumArtistPID"),(4,"composerPID"),(5,"genrePID")] {
+        let property = ns_string::get_static_str(env, property);
+        let predicate: id = msg![env;query predicateForProperty:property];
+        if predicate != nil { return (grouping,predicate); }
+    }
+    (0,nil)
+}
+fn representative_collection(env: &mut Environment, query: id) -> id {
+    let key = ns_string::get_static_str(env,"persistentID");
+    let item_filter: id = msg![env;query predicateForProperty:key];
+    if item_filter != nil { return nil; }
+    let playlist = ns_string::get_static_str(env,"playlistPersistentID");
+    let playlist_filter: id = msg![env;query predicateForProperty:playlist];
+    let (grouping,predicate) = if playlist_filter != nil { (6,playlist_filter) } else { representative_group(env,query) };
+    if predicate == nil { return nil; }
+    let value: id = msg![env;predicate value];
+    let pid: u64 = msg![env;value unsignedLongLongValue];
+    if pid == 0 { return nil; }
+    let grouped: id = msg![env;query copy];
+    () = msg![env;grouped setGroupingType:grouping];
+    let collections = results(env,grouped,true);
+    let result: id = msg![env;collections firstObject];
+    retain(env,result);release(env,grouped);autorelease(env,result)
 }
 fn sections(env: &mut Environment, this: id, groups: bool) -> id {
     let Some(snapshot) = query_snapshot(env, this, groups) else {
@@ -744,9 +807,11 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
         result
     }
     - (u64)persistentID{integer(env,this,"persistentID")}
-    - (())dealloc{let p=env.objc.borrow::<Entity>(this);let(props,items)=(p.properties,p.items);let cache=std::mem::take(&mut env.objc.borrow_mut::<Entity>(this).property_cache);for (_,value) in cache{release(env,value);}release(env,props);release(env,items);env.objc.dealloc_object(this,&mut env.mem);}
+    - (id)mediaLibrary{shared(env,None)}
+    - (())dealloc{let p=env.objc.borrow::<Entity>(this);let(props,items,query)=(p.properties,p.items,p.items_query);let cache=std::mem::take(&mut env.objc.borrow_mut::<Entity>(this).property_cache);for (_,value) in cache{release(env,value);}release(env,props);release(env,items);release(env,query);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation MPMediaItem:MPMediaEntity
+    - (id)representativeItem{this}
     - (id)title{value(env,this,"title")}
     - (id)artist{value(env,this,"artist")}
     - (id)albumTitle{value(env,this,"albumTitle")}
@@ -768,8 +833,10 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     @implementation MPMediaItemCollection:MPMediaEntity
     + (id)collectionWithItems:(id)items{let result:id=msg![env;this alloc];let result:id=msg![env;result initWithItems:items];autorelease(env,result)}
     - (id)initWithItems:(id)items{retain(env,items);let old=std::mem::replace(&mut env.objc.borrow_mut::<Entity>(this).items,items);release(env,old);this}
+    - (id)initWithItemsQuery:(id)query{let copied:id=msg![env;query copy];let old=std::mem::replace(&mut env.objc.borrow_mut::<Entity>(this).items_query,copied);release(env,old);let items:id=msg![env;query items];msg![env;this initWithItems:items]}
+    - (id)itemsQuery{env.objc.borrow::<Entity>(this).items_query}
     - (id)items{env.objc.borrow::<Entity>(this).items}
-    - (i32)groupingType{integer(env,this,"groupingType") as i32}
+    - (i32)groupingType{let stored=value(env,this,"groupingType");if stored!=nil{msg![env;stored intValue]}else{let query=env.objc.borrow::<Entity>(this).items_query;msg![env;query groupingType]}}
     - (u32)count{let items=env.objc.borrow::<Entity>(this).items;msg![env;items count]}
     - (id)representativeItem{let items=env.objc.borrow::<Entity>(this).items;let count:u32=msg![env;items count];if count==0{nil}else{msg![env;items objectAtIndex:0u32]}}
     - (u32)mediaTypes{let stored=integer(env,this,"mediaType");if stored!=0{return stored as u32;}let items=env.objc.borrow::<Entity>(this).items;let count:u32=msg![env;items count];let mut types=0u32;for i in 0..count{let item:id=msg![env;items objectAtIndex:i];let t:u32=msg![env;item mediaType];types|=t;}types}
@@ -802,10 +869,11 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     - (id)initWithFilterPredicates:(id)predicates{replace_predicates(env,this,predicates);this}
     - (id)copyWithZone:(NSZonePtr)_zone{
         let p=env.objc.borrow::<Query>(this);
-        let(kind,grouping,predicates)=(p.kind,p.grouping,p.predicates.clone());
+        let(kind,grouping,predicates,library)=(p.kind,p.grouping,p.predicates.clone(),p.library);
         let copied:id=msg_class![env;MPMediaQuery new];
         for &predicate in &predicates{retain(env,predicate);}
-        *env.objc.borrow_mut::<Query>(copied)=Query{kind,grouping,predicates};
+        retain(env,library);
+        *env.objc.borrow_mut::<Query>(copied)=Query{kind,grouping,predicates,library};
         copied
     }
     - (id)filterPredicates{let predicates=env.objc.borrow::<Query>(this).predicates.clone();let list=ns_array::from_vec(env,predicates);let result:id=msg_class![env;NSSet setWithArray:list];release(env,list);result}
@@ -828,11 +896,16 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     - (id)collectionSectionInfo{section_info(env,this,true)}
     - (id)items{results(env,this,false)}
     - (id)collections{results(env,this,true)}
+    - (id)mediaLibrary{let library=env.objc.borrow::<Query>(this).library;if library==nil{shared(env,None)}else{library}}
+    - (())setMediaLibrary:(id)library{retain(env,library);let old=std::mem::replace(&mut env.objc.borrow_mut::<Query>(this).library,library);release(env,old);}
+    - (id)_representativeCollection{representative_collection(env,this)}
+    - (i32)_representativeCollectionGroupingType{representative_group(env,this).0}
+    - (())_getRepresentativeCollectionGrouping:(MutPtr<i32>)grouping propertyPredicate:(MutPtr<id>)predicate{let(g,p)=representative_group(env,this);if !grouping.is_null(){env.mem.write(grouping,g);}if !predicate.is_null(){env.mem.write(predicate,p);}}
     - (())setGroupingType:(i32)grouping{env.objc.borrow_mut::<Query>(this).grouping=grouping;}
     - (i32)groupingType{let q=env.objc.borrow::<Query>(this);if q.grouping>=0{q.grouping}else{match q.kind{1=>1,2=>2,3=>6,4=>7,6=>4,8=>5,_=>0}}}
     - (())addFilterPredicate:(id)predicate{if predicate!=nil&&!env.objc.borrow::<Query>(this).predicates.contains(&predicate){retain(env,predicate);env.objc.borrow_mut::<Query>(this).predicates.push(predicate);}}
     - (())removeFilterPredicate:(id)predicate{if let Some(index)=env.objc.borrow::<Query>(this).predicates.iter().position(|p|*p==predicate){env.objc.borrow_mut::<Query>(this).predicates.remove(index);release(env,predicate);}}
-    - (())dealloc{let predicates=std::mem::take(&mut env.objc.borrow_mut::<Query>(this).predicates);for p in predicates{release(env,p);}env.objc.dealloc_object(this,&mut env.mem);}
+    - (())dealloc{let predicates=std::mem::take(&mut env.objc.borrow_mut::<Query>(this).predicates);let library=env.objc.borrow::<Query>(this).library;for p in predicates{release(env,p);}release(env,library);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation MPMediaQuerySection:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<QuerySection>::default(),&mut env.mem)}
@@ -857,6 +930,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     - (())dealloc{let p=env.objc.borrow::<SectionInfo>(this);let(rows,titles)=(p.sections,p.titles);release(env,rows);release(env,titles);env.objc.dealloc_object(this,&mut env.mem);}
     @end
     @implementation MPMediaLibrary:NSObject
+    + (id)mediaLibraries{let library=shared(env,None);msg_class![env;NSArray arrayWithObject:library]}
     + (id)defaultMediaLibrary{shared(env,None)}
     + (id)deviceMediaLibrary{shared(env,None)}
     + (i32)authorizationStatus{authorization()}

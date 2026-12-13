@@ -36,6 +36,8 @@ def prepare():
     )
     shutil.copytree(ROOT / "runtime", destination, dirs_exist_ok=True)
     shutil.copytree(ROOT / "ios", destination / "platform/ios", dirs_exist_ok=True)
+    from patch_boolean_abi import apply as patch_boolean_abi
+    patch_boolean_abi(destination, replace_once)
     from patch_touch import apply as patch_touch
     patch_touch(destination, replace_once)
     from patch_touch_queries import apply as patch_touch_queries
@@ -519,7 +521,15 @@ pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_
         "interpreter_commit": "c3df30cc84f64c618f0fef234b1792c8d2bafa8a",
         "cpu_backend": "interpreter", "guest_jit": False, "guest_aot": False,
     }, indent=2) + "\n", encoding="utf-8")
-    print(f"Prepared interpreter-only engine: {destination}")
+    from scan_cached_framework_contracts import api_surface_losses
+    protected = {'UIView', 'UIScrollView', 'UITableView', 'UICollectionView',
+                 'UIViewController', 'UINavigationController', 'NSObject',
+                 'NSArray', 'NSDictionary', 'NSSet', 'NSString', 'NSOperation'}
+    lost = [entry for entry in api_surface_losses(upstream,destination)
+            if entry['receiver'] in protected]
+    if lost:
+        raise RuntimeError('Preparation removed existing core APIs: '+json.dumps(lost))
+    print(f"Prepared interpreter-only engine: {destination}; core API surface preserved")
 
 
 if __name__ == "__main__":

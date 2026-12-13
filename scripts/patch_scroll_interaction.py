@@ -6,7 +6,9 @@ def apply(root,replace_once):
     replace_once(scroll,'pub struct UIScrollViewHostObject {','pub struct UIScrollViewHostObject {\n    pub(crate) interaction: oldnewios_interaction::State,')
     replace_once(scroll,'            scroll_enabled: true,','            interaction: Default::default(),\n            scroll_enabled: true,')
     source=scroll.read_text(encoding='utf-8')
-    a=source.index('// MARK: - Touch handling');b=source.index('@end',a)
+    # Match the complete section name, never the earlier "Touch handling
+    # properties" prefix: that would also delete unrelated scrolling APIs.
+    a=source.index('// MARK: - Touch handling\n');b=source.index('@end',a)
     source=source[:a]+'''// MARK: - Touch handling
 - (())touchesBegan:(id)touches withEvent:(id)_event {oldnewios_interaction::touches(env,this,touches,0);}
 - (())touchesMoved:(id)touches withEvent:(id)_event {oldnewios_interaction::touches(env,this,touches,1);}

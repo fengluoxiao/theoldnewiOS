@@ -1,6 +1,7 @@
 //! Public NSMapTable contracts, including actual zeroing weak object lifetimes.
 use crate::frameworks::foundation::ns_string::from_rust_string;
 use crate::{
+    abi::CallFromHost,
     mem::MutPtr,
     objc::{id, msg, msg_class, nil, release, weak},
     Environment,
@@ -49,6 +50,16 @@ pub(crate) fn run(env: &mut Environment) {
     NSMapRemove(env, map, key_b);
     assert_eq!(NSCountMapTable(env, map), 0);
     NSMapInsert(env, map, key_a, second);
+    let original_key=env.mem.alloc_and_write(nil);let original_value=env.mem.alloc_and_write(nil);
+    assert_eq!(NSMapInsertIfAbsent(env,map,key_b,first),key_a);
+    assert!(NSMapMember(env,map,key_b,original_key,original_value));
+    assert_eq!((env.mem.read(original_key),env.mem.read(original_value)),(key_a,second));
+    let keys=NSAllMapTableKeys(env,map);let values=NSAllMapTableValues(env,map);
+    let k:id=msg![env;keys firstObject];let v:id=msg![env;values firstObject];assert_eq!((k,v),(key_a,second));
+    let copied=NSCopyMapTableWithZone(env,map,crate::mem::Ptr::null());
+    NSMapRemove(env,map,key_a);assert_eq!(NSMapGet(env,copied,key_a),second);NSFreeMapTable(env,copied);
+    NSMapInsertKnownAbsent(env,map,key_a,second);
+    env.mem.free(original_key.cast());env.mem.free(original_value.cast());
     NSResetMapTable(env, map);
     assert_eq!(NSMapGet(env, map, key_a), nil);
 
@@ -111,7 +122,27 @@ pub(crate) fn run(env: &mut Environment) {
     }
     let raw=make(env,0x502,0x502);
     let key:id=crate::mem::Ptr::from_bits(1);let value:id=crate::mem::Ptr::from_bits(0x8765_4321);
-    NSMapInsert(env,raw,key,value);assert_eq!(NSMapGet(env,raw,key),value);release(env,raw);
+    NSMapInsert(env,raw,key,value);assert_eq!(NSMapGet(env,raw,key),value);
+    let key2:id=crate::mem::Ptr::from_bits(0xffff_ffff);let value2:id=crate::mem::Ptr::from_bits(0xabcd_ef01);
+    NSMapInsert(env,raw,key2,value2);
+    let function=env.dyld.create_guest_function(&mut env.mem,"__CIMapEnumeratorSret",&(NSEnumerateMapTable as fn(&mut Environment,id)->NSMapEnumerator));
+    let cursor:NSMapEnumerator=function.call_from_host(env,(raw,));
+    assert_eq!(std::mem::size_of::<NSMapEnumerator>(),12);
+    let cursor=env.mem.alloc_and_write(cursor);
+    let out_key=env.mem.alloc_and_write(nil);let out_value=env.mem.alloc_and_write(nil);
+    NSMapRemove(env,raw,key);
+    let mut seen=Vec::new();
+    while NSNextMapEnumeratorPair(env,cursor,out_key,out_value){seen.push((env.mem.read(out_key),env.mem.read(out_value)));}
+    assert_eq!(seen,vec![(key,value),(key2,value2)]);
+    NSEndMapTableEnumeration(env,cursor);NSEndMapTableEnumeration(env,cursor);
+    let next=NSEnumerateMapTable(env,raw);env.mem.write(cursor,next);
+    assert!(NSNextMapEnumeratorPair(env,cursor,MutPtr::null(),MutPtr::null()));
+    NSEndMapTableEnumeration(env,cursor);
+    assert!(!NSNextMapEnumeratorPair(env,cursor,MutPtr::null(),MutPtr::null()));
+    NSResetMapTable(env,raw);let next=NSEnumerateMapTable(env,raw);env.mem.write(cursor,next);
+    assert!(!NSNextMapEnumeratorPair(env,cursor,out_key,out_value));NSEndMapTableEnumeration(env,cursor);
+    for pointer in [cursor.cast(),out_key.cast(),out_value.cast()]{env.mem.free(pointer);}
+    release(env,raw);
     let state = env.mem.alloc_and_write(
         crate::frameworks::foundation::ns_enumerator::NSFastEnumerationState {
             state: 0,

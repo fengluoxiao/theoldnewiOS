@@ -6,6 +6,39 @@ use crate::{
     objc::{id, msg, msg_class, nil},
     Environment,
 };
+fn program_sdk(env: &Environment) -> u32 {
+    let Some(binary) = env.bins.first() else { return 0; };
+    if binary.text_base == 0 { return 0; }
+    let base = crate::mem::ConstPtr::<u32>::from_bits(binary.text_base);
+    if env.mem.read(base) != 0xfeed_face { return 0; }
+    let count: u32 = env.mem.read(base + 4);
+    let bytes: u32 = env.mem.read(base + 5);
+    let mut offset = 28u32;
+    let Some(end) = offset.checked_add(bytes) else { return 0; };
+    for _ in 0..count {
+        if offset > end || end - offset < 8 { break; }
+        let command = base.cast::<u8>() + offset;
+        let kind: u32 = env.mem.read(command.cast());
+        let size: u32 = env.mem.read((command + 4).cast());
+        if size < 8 || size > end - offset { break; }
+        if kind == 0x25 && size >= 16 { return env.mem.read((command + 12).cast()); }
+        if kind == 0x32 && size >= 24 { return env.mem.read((command + 20).cast()); }
+        offset += size;
+    }
+    0
+}
+// UIKit 9's reference implementation distinguishes pre-iOS7 linked clients,
+// not the OS version of the modern host running the compatibility layer.
+pub(crate) fn _UIApplicationUsesLegacyUI(env: &mut Environment) -> bool {
+    let sdk = program_sdk(env);
+    sdk != 0 && sdk < 0x0007_0000
+}
+pub(crate) fn UIInterfaceGetContentDisabledAlpha(env: &mut Environment) -> CGFloat {
+    if !_UIApplicationUsesLegacyUI(env) { return 0.4; }
+    let device: id = msg_class![env;UIDevice currentDevice];
+    let idiom: i32 = msg![env;device userInterfaceIdiom];
+    if idiom == 1 { 0.5 } else { 0.8 }
+}
 fn screen_scale(env: &mut Environment, screen: id) -> CGFloat {
     let screen = if screen == nil {
         msg_class![env;UIScreen mainScreen]
@@ -89,6 +122,8 @@ pub(crate) fn UIRectCenteredIntegralRectScale(
     UIRectCenteredYInRectScale(env, rect, bounds, scale)
 }
 pub(crate) const FUNCTIONS: FunctionExports = &[
+    export_c_func!(_UIApplicationUsesLegacyUI()),
+    export_c_func!(UIInterfaceGetContentDisabledAlpha()),
     export_c_func!(UIRectCenteredIntegralRectScale(_, _, _)),
     export_c_func!(UIRectCenteredXInRectScale(_, _, _)),
     export_c_func!(UIRectCenteredYInRectScale(_, _, _)),

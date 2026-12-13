@@ -2,13 +2,20 @@
 //! Legacy private playback controllers share the public native audio queue.
 use super::*;
 
-#[derive(Default)]
 struct PlaybackContext {
     query: id,
+    index: i32,
     start: bool,
     restart: bool,
     shuffle: i32,
     repeat: i32,
+}
+impl Default for PlaybackContext {
+    fn default() -> Self {
+        // Verified MPPlaybackContext initializer, including its signed
+        // NSNotFound start index and private "use current mode" sentinels.
+        Self { query: nil, index: i32::MAX, start: true, restart: false, shuffle: 1000, repeat: 3 }
+    }
 }
 impl HostObject for PlaybackContext {}
 #[derive(Default)]
@@ -61,6 +68,12 @@ fn reload(env: &mut Environment, player: id, context: id, block: ConstVoidPtr) {
     let collection: id = msg_class![env;MPMediaItemCollection collectionWithItems:items];
     () = msg![env;player setQueueWithItemCollection:collection];
     let count: u32 = msg![env;items count];
+    let index: i32 = msg![env;context startIndex];
+    if index >= 0 && (index as u32) < count {
+        let media: id = msg![env;items objectAtIndex:(index as u32)];
+        let pid: u64 = msg![env;media persistentID];
+        command(env, player, 11, 0.0, &[pid]);
+    }
     let start: bool = msg![env;context shouldStartPlayback];
     if start && count > 0 {
         () = msg![env;player play];
@@ -101,6 +114,8 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (i32)repeatType{env.objc.borrow::<PlaybackContext>(this).repeat}
 - (())setRepeatType:(i32)value{env.objc.borrow_mut::<PlaybackContext>(this).repeat=value;}
 - (id)query{env.objc.borrow::<PlaybackContext>(this).query}
+- (i32)startIndex{env.objc.borrow::<PlaybackContext>(this).index}
+- (())setStartIndex:(i32)value{env.objc.borrow_mut::<PlaybackContext>(this).index=value;}
 - (())dealloc{let query=env.objc.borrow::<PlaybackContext>(this).query;release(env,query);env.objc.dealloc_object(this,&mut env.mem);}
 @end
 @implementation MPQueryPlaybackContext:MPPlaybackContext
@@ -136,6 +151,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())skipToNextItem{command(env,this,3,0.0,&[]);}
 - (())skipToPreviousItem{command(env,this,4,0.0,&[]);}
 - (i32)playbackState{player_number(env,this,"state") as i32}
+- (f32)_playerRate{let state:i32=msg![env;this playbackState];if state==1{1.0}else{0.0}}
 - (i32)repeatMode{player_number(env,this,"repeat") as i32}
 - (i32)shuffleMode{player_number(env,this,"shuffle") as i32}
 - (f32)volume{player_number(env,this,"volume") as f32}
