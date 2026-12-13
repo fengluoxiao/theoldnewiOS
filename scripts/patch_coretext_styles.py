@@ -20,11 +20,11 @@ fn CTFontDescriptorCreateWithAttributes(''')
     replace_once(path, '    export_c_func!(CTFontDescriptorCreateWithAttributes(_)),',
                  '''    export_c_func!(CTFontDescriptorCreateWithAttributes(_)),
     export_c_func!(CTFontDescriptorCreateWithTextStyle(_, _, _)),''')
-    replace_once(root / 'src/frameworks/uikit/ui_application.rs', '@implementation UIApplication: UIResponder',
-                 '''@implementation UIApplication: UIResponder
-- (id)preferredContentSizeCategory {
+    replace_once(root / 'src/frameworks/uikit/ui_application.rs', '- (bool)isNetworkActivityIndicatorVisible {',
+                 '''- (id)preferredContentSizeCategory {
     crate::frameworks::foundation::ns_string::get_static_str(env, "UICTContentSizeCategoryL")
-}''')
+}
+- (bool)isNetworkActivityIndicatorVisible {''')
     font = root / 'src/frameworks/uikit/ui_font.rs'
     replace_once(font, '    let (size, bold) = match style_name.as_str() {',
                  '''    let emphasized = style_name.starts_with("UICTFontUsageEmphasized");
