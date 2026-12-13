@@ -196,11 +196,13 @@ fn verify_container_geometry(env:&mut Environment){
     }
     let preferred=CGSize{width:320.0,height:120.0};()=msg![env;child setPreferredContentSize:preferred];
     let actual:CGSize=msg![env;child preferredContentSize];assert_eq!(actual,preferred);
-    let key=get_static_str(env,"preferredContentSize");let boxed:id=msg![env;NSValue valueWithCGSize:CGSize{width:280.0,height:140.0}];
+    let key=get_static_str(env,"preferredContentSize");let updated=CGSize{width:280.0,height:140.0};
+    let boxed:id=msg![env;NSValue valueWithCGSize:updated];
     ()=msg![env;child setValue:boxed forKey:key];
     assert_eq!(PREFERRED_EVENTS.load(std::sync::atomic::Ordering::SeqCst),2);
-    ()=msg![env;scroll setContentSize:CGSize{width:320.0,height:640.0}];
-    ()=msg![env;scroll setContentOffset:CGPoint{x:4.0,y:9.0}];
+    let content=CGSize{width:320.0,height:640.0};let offset=CGPoint{x:4.0,y:9.0};
+    ()=msg![env;scroll setContentSize:content];
+    ()=msg![env;scroll setContentOffset:offset];
     let inset=crate::frameworks::uikit::ui_geometry::UIEdgeInsets{top:1.0,left:2.0,bottom:3.0,right:4.0};
     let boxed:id=msg![env;NSValue valueWithUIEdgeInsets:inset];let key=get_static_str(env,"contentInset");
     ()=msg![env;scroll setValue:boxed forKey:key];
