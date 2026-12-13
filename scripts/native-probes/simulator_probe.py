@@ -145,6 +145,17 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    if (RUNTIME/'src/objc/oldnewios_runtime_contracts.rs').exists():
+        path=RUNTIME/'src/objc/oldnewios_runtime_contracts.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'runtime_contracts_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/foundation.rs'
+        source=path.read_text(encoding='utf-8');before='    class_exports: &[';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n        crate::objc::oldnewios_runtime_contracts::ci_runtime_contracts::CLASSES,'),encoding='utf-8')
+        path=RUNTIME/'native/widgets.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'runtime_contracts_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/environment.rs';source=path.read_text(encoding='utf-8')
+        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n                    if std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").as_deref()==Ok("1") { crate::objc::oldnewios_runtime_contracts::ci_runtime_contracts::run(env); }'),encoding='utf-8')
     metrics = RUNTIME/'src/frameworks/foundation/oldnewios_attributed/measurement.rs'
     if metrics.exists():
         source = metrics.read_text()
@@ -1475,6 +1486,8 @@ def synthetic_selftest(suite):
             '[CI-MOTION-TEST] native iOS27 synthetic samples, copied ARM32 handlers, requested main/background queues, timestamps, deduplication and stop cancellation passed; hardware tilt untested']),
     }
     module,variable,markers=settings[suite]
+    if suite=='filesystem' and (ROOT/'runtime_contracts_probe.rs').exists():
+        markers.append('[CI-RUNTIME-CONTRACTS]')
     if suite=='filesystem' and (ROOT/'math_leaf_probe.rs').exists():
         markers.append('[CI-MATH-LEAF-TEST]')
     if suite=='filesystem' and (ROOT/'resource_pack_probe.rs').exists():
