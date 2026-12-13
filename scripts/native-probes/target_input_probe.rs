@@ -50,17 +50,21 @@ fn find(env: &mut Environment, view: id, target: &Target, within: bool) -> Optio
 pub(super) fn poll(env: &mut Environment) {
     let Some(lock) = DRIVER.get_or_init(|| {
         let input = std::env::var("OLDNEWIOS_PROBE_TARGETS").ok()?;
-        let parsed: serde_json::Value = serde_json::from_str(&input).ok()?;
+        let parsed = plist::Value::from_reader(std::io::Cursor::new(input.as_bytes())).ok()?;
         let targets = parsed
             .as_array()?
             .iter()
             .filter_map(|t| {
+                let t = t.as_dictionary()?;
                 Some(Target {
-                    seconds: t.get("seconds")?.as_f64()?,
-                    class: t.get("view_class")?.as_str()?.into(),
+                    seconds: t
+                        .get("seconds")?
+                        .as_real()
+                        .or_else(|| t.get("seconds")?.as_unsigned_integer().map(|v| v as f64))?,
+                    class: t.get("view_class")?.as_string()?.into(),
                     descendant: t
                         .get("descendant_class")
-                        .and_then(|v| v.as_str())
+                        .and_then(|v| v.as_string())
                         .map(str::to_owned),
                     done: false,
                 })

@@ -1838,7 +1838,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
         from imported_music_fixture import prepare
         env['SIMCTL_CHILD_OLDNEWIOS_IMPORT_AUDIO_FIXTURE']=str(prepare(documents))
     if record.get('target_inputs'):
-        env['SIMCTL_CHILD_OLDNEWIOS_PROBE_TARGETS']=json.dumps(record['target_inputs'])
+        import plistlib
+        env['SIMCTL_CHILD_OLDNEWIOS_PROBE_TARGETS']=plistlib.dumps(record['target_inputs']).decode()
         point=documents/'ci-target-point.json'
         if point.exists():point.unlink()
         env['SIMCTL_CHILD_OLDNEWIOS_PROBE_TARGET_POINT']=str(point)
