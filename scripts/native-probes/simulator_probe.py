@@ -153,9 +153,6 @@ def instrument():
         path.write_text(source.replace(before,before+'\n        crate::objc::oldnewios_runtime_contracts::ci_runtime_contracts::CLASSES,'),encoding='utf-8')
         path=RUNTIME/'native/widgets.m'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'runtime_contracts_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
-        path=RUNTIME/'src/environment.rs';source=path.read_text(encoding='utf-8')
-        before='                    env.cpu.regs_mut()[Cpu::SP] = 0xFFFFF000;';assert source.count(before)==1
-        path.write_text(source.replace(before,before+'\n                    if std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").as_deref()==Ok("1") { crate::objc::oldnewios_runtime_contracts::ci_runtime_contracts::run(env); }'),encoding='utf-8')
     metrics = RUNTIME/'src/frameworks/foundation/oldnewios_attributed/measurement.rs'
     if metrics.exists():
         source = metrics.read_text()
@@ -599,6 +596,13 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
                         loop { env.sleep(std::time::Duration::from_millis(50)); }
                     }
 '''))
+        if (RUNTIME/'src/objc/oldnewios_runtime_contracts.rs').exists():
+            source=path.read_text(encoding='utf-8')
+            before='                        crate::oldnewios_ci_imp::run(env);'
+            assert source.count(before)==1
+            source=source.replace(before,'                        crate::objc::oldnewios_runtime_contracts::ci_runtime_contracts::run(env);\n'+before)
+            assert source.index('ci_runtime_contracts::run(env)')<source.index('loop { env.sleep(std::time::Duration::from_millis(50)); }')
+            path.write_text(source,encoding='utf-8')
 
     if (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
         path=RUNTIME/'src/environment.rs';source=path.read_text()
