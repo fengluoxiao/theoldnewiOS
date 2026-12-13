@@ -381,6 +381,18 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, saved);
     release(env, builder);
     log!("[CI-DOCUMENT-TEXT] non-nil empty value, append, copy, self-append and UTF-16 attributes passed");
+    for (object, selector, positive) in [
+        (text, "isNSString__", true),
+        (font, "isNSString__", false),
+        (attributed, "isNSString__", false),
+    ] {
+        use crate::abi::{CallFromHost, GuestFunction};
+        let sel = env.objc.register_host_selector(selector.into(), &mut env.mem);
+        let imp: u32 = msg![env;object methodForSelector:sel];
+        assert_ne!(imp, 0);
+        let actual: bool = GuestFunction::from_addr_with_thumb_bit(imp).call_from_host(env,(object,sel));
+        assert_eq!(actual, positive);
+    }
     let paragraph: id = msg_class![env;NSMutableParagraphStyle new];
     let alignment: i32 = msg![env;paragraph alignment];
     assert_eq!(alignment, 4);

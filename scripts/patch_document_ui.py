@@ -2,6 +2,15 @@
 
 
 def apply(root, replace_once):
+    predicates = []
+    for kind in ("NSString", "NSNumber", "NSValue", "NSArray", "NSDictionary", "NSData", "NSDate", "NSSet", "NSURL"):
+        predicates.append(f'''- (bool)is{kind}__ {{
+    let class = env.objc.get_known_class("{kind}", &mut env.mem);
+    msg![env;this isKindOfClass:class]
+}}''')
+    replace_once(root / 'src/frameworks/foundation/ns_object.rs',
+                 '- (bool)isMemberOfClass:(Class)class {',
+                 '\n'.join(predicates)+'\n- (bool)isMemberOfClass:(Class)class {')
     replace_once(root / 'src/frameworks/uikit/ui_view.rs', '    pub ui_window: ui_window::State,',
                  '''    pub ui_window: ui_window::State,
     summary: oldnewios_trace::Summary,''')

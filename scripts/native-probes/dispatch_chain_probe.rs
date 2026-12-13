@@ -144,12 +144,16 @@ pub fn contract(env: &Environment, owner: usize, receiver: id, selector: SEL, re
         "initWithDOMElement:parent:elementFactory:" | "elementForDOMElement:parent:" |
         "shouldParseChildDOMElements" | "enumerateChildrenUsingBlock:" |
         "elementTypeByTagName:" | "setTabBarItems:" | "setViewControllers:animated:" |
-        "setItems:animated:" | "setItems:" | "setChildren:");
+        "setItems:animated:" | "setItems:" | "setChildren:" |
+        "canShowRadio" | "canShowSubscriptionContent" | "canShowConnect" |
+        "tabConfigurations" | "isRadioAvailable" | "supportedTabIdentifiersForTraitCollection:");
     if document && !receiver.is_null() {
         let class = crate::objc::ObjC::read_isa(receiver, &env.mem);
         let class_name = env.objc.try_get_class_name(class).unwrap_or("?");
         if class_name.starts_with("IK") || class_name.starts_with("SKUI") ||
-            class_name.contains("TabBar") || class_name.contains("AlertController") {
+            class_name.contains("TabBar") || class_name.contains("AlertController") ||
+            class_name.contains("Availability") || class_name.contains("UserInterfaceStatus") ||
+            class_name == "MusicStoreBag" {
             let count = STATE.with(|state| {
                 let mut state = state.borrow_mut();
                 let count = state.contract_calls.entry((owner,selector,returned)).or_default();

@@ -244,7 +244,10 @@ fn verify_text_measurement(env: &mut Environment, font: id) {
     let _: () = begin.call_from_host(env, (rect.size, false, 2.0f32));
     let center = env.dyld.create_proc_address(&mut env.mem, &mut env.cpu, "_UIRectCenteredIntegralRectScale").unwrap();
     let inner = CGRect { origin: Default::default(), size: CGSize { width: 101.0, height: 21.0 } };
-    let centered: CGRect = center.call_from_host(env, (inner, rect, 2.0f32));
+    let destination = env.mem.alloc(crate::mem::guest_size_of::<CGRect>()).cast::<CGRect>();
+    let _: () = center.call_from_host(env, (destination, inner, rect, 2.0f32));
+    let centered: CGRect = env.mem.read(destination);
+    env.mem.free(destination.cast());
     assert_eq!({centered.size}, {inner.size});
     assert_eq!(({centered.origin.x}, {centered.origin.y}), (49.5, 39.5));
     use crate::frameworks::core_foundation::cf_type;

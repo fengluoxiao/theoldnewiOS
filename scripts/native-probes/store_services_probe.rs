@@ -24,6 +24,7 @@ fn ci_play_activity_completion(env: &mut Environment, block: ConstVoidPtr, failu
     ci_bag_completion(env, block, nil, failure);
 }
 pub(crate) fn ci_verify_store_services(env: &mut Environment) {
+    super::online_media::ci_verify_bag_observer(env);
     use std::{
         sync::atomic::Ordering::SeqCst,
         time::{Duration, Instant},

@@ -299,12 +299,25 @@ fn schedule(env: &mut Environment, owner: id, block: ConstVoidPtr) {
 fn loaded(env: &mut Environment, owner: id) -> (id, id) {
     let bag = env.objc.borrow::<Loader>(owner).bag;
     let (dictionary, error) = super::store_services::load_dictionary(env, bag);
+    publish_dictionary(env, owner, dictionary, error);
+    (dictionary, error)
+}
+fn publish_dictionary(env: &mut Environment, owner: id, dictionary: id, error: id) {
+    let dictionary: id = msg![env;dictionary copy];
+    let previous = env.objc.borrow::<Loader>(owner).last_dictionary;
+    let changed = previous != dictionary
+        && !(previous != nil && dictionary != nil
+            && msg![env;previous isEqualToDictionary:dictionary]);
+    retain(env, dictionary);
+    retain(env, error);
     let h = env.objc.borrow_mut::<Loader>(owner);
-    let changed = h.last_dictionary != dictionary || h.last_error != error;
+    let old = (h.last_dictionary, h.last_error);
     h.last_dictionary = dictionary;
     h.last_error = error;
     let observers = h.observers.clone();
-    if changed {
+    release(env, old.0);
+    release(env, old.1);
+    if changed && dictionary != nil {
         for slot in observers {
             let object = crate::objc::weak::objc_loadWeakRetained(env, slot);
             if object != nil
@@ -315,12 +328,12 @@ fn loaded(env: &mut Environment, owner: id) -> (id, id) {
                 let selector = env
                     .objc
                     .register_host_selector("bagDidChange:".into(), &mut env.mem);
-                () = msg![env;object performSelectorOnMainThread:selector withObject:owner waitUntilDone:false];
+                () = msg![env;object performSelectorOnMainThread:selector withObject:dictionary waitUntilDone:false];
             }
             release(env, object);
         }
     }
-    (dictionary, error)
+    release(env, dictionary);
 }
 pub(super) const BAG_CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
@@ -354,9 +367,9 @@ pub(super) const BAG_CLASSES: ClassExports = objc_classes! {
     }
 }
 - (())dealloc {
-    let h=env.objc.borrow::<Loader>(this);let (bag,queue,slots)=(h.bag,h.queue,h.observers.clone());
+    let h=env.objc.borrow::<Loader>(this);let (bag,queue,slots,previous,failure)=(h.bag,h.queue,h.observers.clone(),h.last_dictionary,h.last_error);
     for slot in slots {crate::objc::weak::objc_destroyWeak(env,slot);env.mem.free(slot.cast());}
-    release(env,bag);release(env,queue);env.objc.dealloc_object(this,&mut env.mem);
+    release(env,bag);release(env,queue);release(env,previous);release(env,failure);env.objc.dealloc_object(this,&mut env.mem);
 }
 @end
 @implementation _OldNewiOSBagAccess:NSObject

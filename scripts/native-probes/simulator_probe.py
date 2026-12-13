@@ -1181,6 +1181,13 @@ impl Drop for CiGuestCall {
         text=path.read_text(encoding='utf-8');before='pub fn run(env: &mut Environment) {'
         assert text.count(before)==1
         path.write_text(text.replace(before,before+'\n    crate::mach_o::ci_verify_cache_imports(env);'),encoding='utf-8')
+    if (ROOT/'bag_observer_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/private_media/online_media.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'bag_observer_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/private_media.rs'
+        text=path.read_text(encoding='utf-8')
+        assert text.count('online_media::BAG_CLASSES')==1
+        path.write_text(text.replace('online_media::BAG_CLASSES','online_media::BAG_CLASSES, online_media::CI_BAG_CLASSES'),encoding='utf-8')
     if (ROOT/'store_services_probe.rs').exists():
         path=RUNTIME/'src/frameworks/private_media/store_services.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'store_services_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
