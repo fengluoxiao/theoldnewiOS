@@ -28,6 +28,13 @@ pub(crate) fn run(env: &mut Environment) {
         let make: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void, f64) -> *mut c_void =
             std::mem::transmute(objc_msgSend as *const ());
         let font_class = objc_getClass(c"UIFont".as_ptr());
+        let weighted: unsafe extern "C" fn(*mut c_void,*mut c_void,f64,f64)->*mut c_void=std::mem::transmute(objc_msgSend as *const ());
+        for weight in [-0.8,-0.6,-0.4,0.0,0.23,0.3,0.4,0.56,0.62] {
+            for name in [c"systemFontOfSize:weight:",c"monospacedDigitSystemFontOfSize:weight:"] {
+                let font=weighted(font_class,sel_registerName(name.as_ptr()),20.0,weight);
+                assert!(!font.is_null());assert_eq!(number(font,sel_registerName(c"pointSize".as_ptr())),20.0);
+            }
+        }
         let base = sized(
             font_class,
             sel_registerName(c"systemFontOfSize:".as_ptr()),
@@ -60,6 +67,30 @@ pub(crate) fn run(env: &mut Environment) {
         }
     }
     let pool: id = msg_class![env;NSAutoreleasePool new];
+    use crate::abi::CallFromHost;
+    let lookup=env.dyld.create_proc_address(&mut env.mem,&mut env.cpu,"_dlsym").unwrap();
+    let global=crate::mem::MutVoidPtr::from_bits((-2i32) as u32);
+    for (name,expected) in [("UIFontWeightUltraLight",-0.8f32),("UIFontWeightThin",-0.6),("UIFontWeightLight",-0.4),("UIFontWeightRegular",0.0),("UIFontWeightMedium",0.23),("UIFontWeightSemibold",0.3),("UIFontWeightBold",0.4),("UIFontWeightHeavy",0.56),("UIFontWeightBlack",0.62)] {
+        let symbol=env.mem.alloc_and_write_cstr(name.as_bytes());let address:crate::mem::MutVoidPtr=lookup.call_from_host(env,(global,symbol.cast_const()));
+        assert!(!address.is_null());let value:f32=env.mem.read(address.cast());assert_eq!(value,expected);env.mem.free(symbol.cast());
+    }
+    for (name,expected) in [("UIFontDescriptorOpticalSizeAttribute","NSCTFontOpticalSizeAttribute"),("UIFontDescriptorPostScriptNameAttribute","NSCTFontPostScriptNameAttribute"),("UIFontDescriptorVariationAttribute","NSCTFontVariationAttribute"),("UIFontFeatureTypeIdentifierKey","CTFeatureTypeIdentifier"),("UIFontFeatureSelectorIdentifierKey","CTFeatureSelectorIdentifier"),("UIFontWidthTrait","NSCTFontProportionTrait")] {
+        let symbol=env.mem.alloc_and_write_cstr(name.as_bytes());let address:crate::mem::MutVoidPtr=lookup.call_from_host(env,(global,symbol.cast_const()));
+        assert!(!address.is_null());let value:id=env.mem.read(address.cast());assert_eq!(crate::frameworks::foundation::ns_string::to_rust_string(env,value),expected);env.mem.free(symbol.cast());
+    }
+    let trait_key=get_static_str(env,"NSCTFontTraitsAttribute");let weight_key=get_static_str(env,"NSCTFontWeightTrait");
+    let feature_key=get_static_str(env,"NSCTFontFeatureSettingsAttribute");
+    for weight in [-0.8f32,-0.6,-0.4,0.0,0.23,0.3,0.4,0.56,0.62] {
+        let font:id=msg_class![env;UIFont systemFontOfSize:20.0f32 weight:weight];assert_ne!(font,nil);
+        let height:f32=msg![env;font lineHeight];assert!(height>0.0);
+        let resized:id=msg![env;font fontWithSize:24.0f32];
+        let descriptor:id=msg![env;resized fontDescriptor];let attributes:id=msg![env;descriptor fontAttributes];
+        let traits:id=msg![env;attributes objectForKey:trait_key];let value:id=msg![env;traits objectForKey:weight_key];
+        let actual:f32=msg![env;value floatValue];assert_eq!(actual,weight);
+        let digits:id=msg_class![env;UIFont monospacedDigitSystemFontOfSize:20.0f32 weight:weight];
+        let descriptor:id=msg![env;digits fontDescriptor];let attributes:id=msg![env;descriptor fontAttributes];
+        let features:id=msg![env;attributes objectForKey:feature_key];let count:u32=msg![env;features count];assert_eq!(count,1);
+    }
     let name = get_static_str(env, "Helvetica");
     let attrs: id = msg_class![env;NSMutableDictionary dictionary];
     let name_key = get_static_str(env, "NSFontNameAttribute");
@@ -220,6 +251,7 @@ fn verify_text_measurement(env: &mut Environment, font: id) {
     () = msg![env;ctx setCachesLayout:true];
     let one: CGRect = msg![env;value boundingRectWithSize:unbounded options:33u32 context:ctx];
     let baseline: f32 = msg![env;ctx baselineOffset];
+    let first_baseline:f32=msg![env;ctx firstBaselineOffset];assert_eq!(first_baseline,baseline);
     assert!(one.size.width > 0.0 && one.size.height > 0.0 && one.size.height < all.size.height);
     assert!(baseline > 0.0);
     let begin = env

@@ -331,6 +331,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (bool)wantsBaselineOffset {env.objc.borrow::<DrawingContext>(this).wants_baseline}
 - (())setWantsBaselineOffset:(bool)value {env.objc.borrow_mut::<DrawingContext>(this).wants_baseline=value;}
 - (f32)baselineOffset {env.objc.borrow::<DrawingContext>(this).baseline}
+- (f32)firstBaselineOffset {env.objc.borrow::<DrawingContext>(this).baseline}
 - (bool)cachesLayout {env.objc.borrow::<DrawingContext>(this).caches}
 - (())setCachesLayout:(bool)value {env.objc.borrow_mut::<DrawingContext>(this).caches=value;}
 @end

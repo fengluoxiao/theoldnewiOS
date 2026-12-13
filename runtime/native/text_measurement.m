@@ -25,7 +25,18 @@ uint8_t oldnewios_text_bounds(const uint8_t *data, size_t length,
                 NSRange range = NSMakeRange(start, end-start);
                 CGFloat size = [run[@"size"] doubleValue];
                 UIFont *font = run[@"font"] ? [UIFont fontWithName:run[@"font"] size:size] : nil;
-                [text addAttribute:NSFontAttributeName value:font ?: [UIFont systemFontOfSize:size] range:range];
+                font=font ?: [UIFont systemFontOfSize:size];
+                if(run[@"fontTraits"] || run[@"fontFeatures"]) {
+                    NSMutableDictionary *attributes=[font.fontDescriptor.fontAttributes mutableCopy];
+                    if([run[@"fontTraits"] isKindOfClass:NSDictionary.class]) {
+                        NSMutableDictionary *traits=[attributes[UIFontDescriptorTraitsAttribute] mutableCopy] ?: [NSMutableDictionary new];
+                        [traits addEntriesFromDictionary:run[@"fontTraits"]];attributes[UIFontDescriptorTraitsAttribute]=traits;
+                    }
+                    if([run[@"fontFeatures"] isKindOfClass:NSArray.class])attributes[UIFontDescriptorFeatureSettingsAttribute]=run[@"fontFeatures"];
+                    UIFontDescriptor *descriptor=[UIFontDescriptor fontDescriptorWithFontAttributes:attributes];
+                    font=[UIFont fontWithDescriptor:descriptor size:size] ?: font;
+                }
+                [text addAttribute:NSFontAttributeName value:font range:range];
                 NSArray<NSNumber *> *rgba = run[@"rgba"];
                 if (rgba.count == 4) {
                     UIColor *color = [UIColor colorWithRed:rgba[0].doubleValue green:rgba[1].doubleValue

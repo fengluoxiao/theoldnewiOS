@@ -1,7 +1,6 @@
 //! Public NSMapTable contracts, including actual zeroing weak object lifetimes.
 use crate::frameworks::foundation::ns_string::from_rust_string;
 use crate::{
-    abi::CallFromHost,
     mem::MutPtr,
     objc::{id, msg, msg_class, nil, release, weak},
     Environment,
@@ -125,10 +124,14 @@ pub(crate) fn run(env: &mut Environment) {
     NSMapInsert(env,raw,key,value);assert_eq!(NSMapGet(env,raw,key),value);
     let key2:id=crate::mem::Ptr::from_bits(0xffff_ffff);let value2:id=crate::mem::Ptr::from_bits(0xabcd_ef01);
     NSMapInsert(env,raw,key2,value2);
-    let function=env.dyld.create_guest_function(&mut env.mem,"__CIMapEnumeratorSret",&(NSEnumerateMapTable as fn(&mut Environment,id)->NSMapEnumerator));
-    let cursor:NSMapEnumerator=function.call_from_host(env,(raw,));
+    let function=crate::dyld::search_host_dylibs(|d|d.function_exports,"_NSEnumerateMapTable").unwrap();
     assert_eq!(std::mem::size_of::<NSMapEnumerator>(),12);
-    let cursor=env.mem.alloc_and_write(cursor);
+    let guarded=env.mem.alloc(20).cast::<u32>();
+    env.mem.write(guarded,0x1234_5678u32);env.mem.write(guarded+4,0x8765_4321u32);
+    let cursor=(guarded+1).cast::<NSMapEnumerator>();
+    env.cpu.regs_mut()[0]=cursor.to_bits();env.cpu.regs_mut()[1]=raw.to_bits();
+    function.1.call_from_guest(env);
+    assert_eq!(env.mem.read(guarded),0x1234_5678u32);assert_eq!(env.mem.read(guarded+4),0x8765_4321u32);
     let out_key=env.mem.alloc_and_write(nil);let out_value=env.mem.alloc_and_write(nil);
     NSMapRemove(env,raw,key);
     let mut seen=Vec::new();
@@ -141,7 +144,7 @@ pub(crate) fn run(env: &mut Environment) {
     assert!(!NSNextMapEnumeratorPair(env,cursor,MutPtr::null(),MutPtr::null()));
     NSResetMapTable(env,raw);let next=NSEnumerateMapTable(env,raw);env.mem.write(cursor,next);
     assert!(!NSNextMapEnumeratorPair(env,cursor,out_key,out_value));NSEndMapTableEnumeration(env,cursor);
-    for pointer in [cursor.cast(),out_key.cast(),out_value.cast()]{env.mem.free(pointer);}
+    for pointer in [guarded.cast(),out_key.cast(),out_value.cast()]{env.mem.free(pointer);}
     release(env,raw);
     let state = env.mem.alloc_and_write(
         crate::frameworks::foundation::ns_enumerator::NSFastEnumerationState {

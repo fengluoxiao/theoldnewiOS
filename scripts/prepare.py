@@ -510,6 +510,8 @@ mod oldnewios_frame_times;
 pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_count() }
 ''')
     # No alternate JIT packaging modes or JIT source tree in the prepared build.
+    from patch_text_style_contracts import apply as patch_text_style_contracts
+    patch_text_style_contracts(destination,replace_once)
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
         path = destination / relative
         if path.exists():

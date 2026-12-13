@@ -6,7 +6,7 @@ use crate::{
         foundation::ns_string::get_static_str,
     },
     image::Image,
-    objc::{id, msg, msg_class, nil, release},
+    objc::{id, msg, msg_class, nil, release, retain},
     Environment,
 };
 pub(crate) fn run(env: &mut Environment) {
@@ -194,6 +194,36 @@ pub(crate) fn run(env: &mut Environment) {
         cg_image::borrow_image(&env.objc, source).pixels(),
         &[20, 30, 40, 128, 0, 0, 0, 0]
     );
+    // Both public animated array setters must update real bar content and
+    // survive an array supplied by the receiver's own unretained getter.
+    let button:id=msg_class![env;UIBarButtonItem new];
+    for left in [true,false] {
+        retain(env,button);
+        let list=crate::frameworks::foundation::ns_array::from_vec(env,vec![button]);
+        if left{()=msg![env;navigation_item setLeftBarButtonItems:list animated:false];}
+        else{()=msg![env;navigation_item setRightBarButtonItems:list animated:false];}
+        release(env,list);
+        let held:id=if left{msg![env;navigation_item leftBarButtonItems]}else{msg![env;navigation_item rightBarButtonItems]};
+        if left{()=msg![env;navigation_item setLeftBarButtonItems:held animated:false];()=msg![env;navigation_item setLeftBarButtonItems:nil animated:false];}
+        else{()=msg![env;navigation_item setRightBarButtonItems:held animated:false];()=msg![env;navigation_item setRightBarButtonItems:nil animated:false];}
+        let single:id=if left{msg![env;navigation_item leftBarButtonItem]}else{msg![env;navigation_item rightBarButtonItem]};assert_eq!(single,nil);
+    }
+    release(env,button);
+    // Guides stay stable, describe the real bar in child coordinates, and
+    // retain a full 16-byte inset adjustment through the normal method ABI.
+    ()=msg![env;vc setEdgesForExtendedLayout:15u32];()=msg![env;nav setNavigationBarHidden:false];
+    ()=msg![env;container setNeedsLayout];()=msg![env;container layoutIfNeeded];
+    let top:id=msg![env;vc topLayoutGuide];let again:id=msg![env;vc topLayoutGuide];assert_eq!(top,again);
+    let length:f32=msg![env;top length];assert_eq!(length,44.0);
+    let bottom:id=msg![env;vc bottomLayoutGuide];let length:f32=msg![env;bottom length];assert_eq!(length,0.0);
+    ()=msg![env;nav setNavigationBarHidden:true];
+    let top:id=msg![env;vc topLayoutGuide];let length:f32=msg![env;top length];assert_eq!(length,0.0);
+    use crate::frameworks::uikit::ui_geometry::UIEdgeInsets;
+    let inset=UIEdgeInsets{top:5.0,left:2.0,bottom:7.0,right:4.0};
+    ()=msg![env;vc _setNavigationControllerContentInsetAdjustment:inset];
+    let actual:UIEdgeInsets=msg![env;vc _navigationControllerContentInsetAdjustment];assert_eq!(actual,inset);
+    let top:id=msg![env;vc topLayoutGuide];let length:f32=msg![env;top length];assert_eq!(length,5.0);
+    let bottom:id=msg![env;vc bottomLayoutGuide];let length:f32=msg![env;bottom length];assert_eq!(length,7.0);
     release(env, nav);
     release(env, vc);
     release(env, pool);

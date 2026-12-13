@@ -211,7 +211,7 @@ def host_c_exports(root):
         source = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
         exports.update('_' + name for name in re.findall(r'export_c_func!\(\s*(\w+)\s*\(', source))
         exports.update('_' + name for name in re.findall(r'export_c_func_aliased!\(\s*"([^"]+)"', source))
-        exports.update(re.findall(r'\(\s*"([^"]+)"\s*,\s*(?:&|HostConstant::)', source))
+        exports.update(re.findall(r'\(\s*"([^"]+)"\s*,\s*(?:&|(?:\w+::)*HostConstant::)', source))
     return exports
 
 

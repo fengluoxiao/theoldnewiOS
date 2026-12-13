@@ -3,6 +3,16 @@
 use super::*;
 use crate::objc::{release, retain};
 
+// Remaining descriptor/feature keys verified against the original image.
+// The existing UIKit provider already supplies the nine float weight axes.
+pub(crate) const CONSTANTS: crate::dyld::ConstantExports = &[
+    ("_UIFontDescriptorOpticalSizeAttribute",crate::dyld::HostConstant::NSString("NSCTFontOpticalSizeAttribute")),
+    ("_UIFontDescriptorPostScriptNameAttribute",crate::dyld::HostConstant::NSString("NSCTFontPostScriptNameAttribute")),
+    ("_UIFontDescriptorVariationAttribute",crate::dyld::HostConstant::NSString("NSCTFontVariationAttribute")),
+    ("_UIFontFeatureTypeIdentifierKey",crate::dyld::HostConstant::NSString("CTFeatureTypeIdentifier")),
+    ("_UIFontFeatureSelectorIdentifierKey",crate::dyld::HostConstant::NSString("CTFeatureSelectorIdentifier")),
+];
+
 #[derive(Default)]
 struct Descriptor {
     attributes: id,
@@ -41,6 +51,27 @@ fn with_value(env: &mut Environment, this: id, key: &'static str, value: id) -> 
     let additions: id = msg_class![env;NSMutableDictionary dictionary];
     set(env, additions, key, value);
     updated(env, this, additions)
+}
+pub(super) fn weighted(env: &mut Environment, class: id, size: CGFloat, weight: CGFloat, digits: bool) -> id {
+    let base: id = msg_class![env;UIFont systemFontOfSize:size];
+    let descriptor: id = msg![env;base fontDescriptor];
+    let attributes: id = msg![env;descriptor fontAttributes];
+    let attributes: id = msg![env;attributes mutableCopy];
+    let traits: id = msg_class![env;NSMutableDictionary dictionary];
+    let number: id = msg_class![env;NSNumber numberWithFloat:weight];
+    set(env,traits,"NSCTFontWeightTrait",number);
+    set(env,attributes,"NSCTFontTraitsAttribute",traits);
+    if digits {
+        let feature: id = msg_class![env;NSMutableDictionary dictionary];
+        let kind: id = msg_class![env;NSNumber numberWithInt:6i32];
+        let selector: id = msg_class![env;NSNumber numberWithInt:0i32];
+        set(env,feature,"CTFeatureTypeIdentifier",kind);set(env,feature,"CTFeatureSelectorIdentifier",selector);
+        let features: id = msg_class![env;NSArray arrayWithObject:feature];
+        set(env,attributes,"NSCTFontFeatureSettingsAttribute",features);
+    }
+    let descriptor: id = msg_class![env;UIFontDescriptor fontDescriptorWithFontAttributes:attributes];
+    release(env,attributes);
+    font(env,class,descriptor,size)
 }
 pub(super) fn font(env: &mut Environment, class: id, descriptor: id, size: CGFloat) -> id {
     if descriptor == nil {

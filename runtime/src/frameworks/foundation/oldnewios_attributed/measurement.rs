@@ -127,6 +127,15 @@ pub(super) fn layout(
                 Value::String(ns_string::to_rust_string(env, name).into_owned()),
             );
         }
+        let descriptor:id=msg![env;font fontDescriptor];
+        let font_attributes:id=msg![env;descriptor fontAttributes];
+        for (key,field) in [("NSCTFontTraitsAttribute","fontTraits"),("NSCTFontFeatureSettingsAttribute","fontFeatures")] {
+            let key=ns_string::get_static_str(env,key);
+            let value:id=msg![env;font_attributes objectForKey:key];
+            if value!=nil {
+                span.insert(field.into(),crate::frameworks::foundation::ns_property_list_serialization::serialize_plist(env,value));
+            }
+        }
         let paragraph: id = msg![env;attrs objectForKey:paragraph_key];
         if paragraph != nil {
             let mode: i32 = msg![env;paragraph lineBreakMode];
