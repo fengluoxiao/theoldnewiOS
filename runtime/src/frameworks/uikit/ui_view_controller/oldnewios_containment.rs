@@ -2,6 +2,7 @@
 //! UIKit containment ownership and balanced manual appearance transitions.
 use super::*;
 use crate::frameworks::foundation::ns_array;
+use crate::frameworks::core_graphics::CGSize;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -9,6 +10,34 @@ pub(super) struct State {
     frames: Vec<Transition>,
     serial: u64,
     target: Option<(bool, bool)>,
+    preferred_content_size: CGSize,
+}
+pub(super) fn preferred_size(env:&Environment,this:id)->CGSize {
+    env.objc.borrow::<UIViewControllerHostObject>(this).containment.preferred_content_size
+}
+pub(super) fn set_preferred_size(env:&mut Environment,this:id,size:CGSize) {
+    if preferred_size(env,this)==size{return;}
+    let key=crate::frameworks::foundation::ns_string::get_static_str(env,"preferredContentSize");
+    ()=msg![env;this willChangeValueForKey:key];
+    env.objc.borrow_mut::<UIViewControllerHostObject>(this).containment.preferred_content_size=size;
+    ()=msg![env;this didChangeValueForKey:key];
+    let parent=env.objc.borrow::<UIViewControllerHostObject>(this).parent_view_controller;
+    if parent!=nil {()=msg![env;parent preferredContentSizeDidChangeForChildContentContainer:this];}
+}
+pub(super) fn content_scroll_view(env:&mut Environment,this:id)->id {
+    // Inspect the already loaded hierarchy. A measurement request must not
+    // recursively load another controller or guess between independent lists.
+    let root=env.objc.borrow::<UIViewControllerHostObject>(this).view;
+    if root==nil{return nil;}
+    let class=env.objc.get_known_class("UIScrollView",&mut env.mem);
+    let mut pending=vec![root];let mut found=Vec::new();
+    while let Some(view)=pending.pop(){
+        let scroll:bool=msg![env;view isKindOfClass:class];
+        if scroll{found.push(view);continue;}
+        let children:id=msg![env;view subviews];let count:u32=msg![env;children count];
+        for index in 0..count{let child:id=msg![env;children objectAtIndex:index];pending.push(child);}
+    }
+    if found.len()==1{found[0]}else{nil}
 }
 struct Transition {
     serial: u64,

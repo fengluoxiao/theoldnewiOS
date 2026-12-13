@@ -4,6 +4,41 @@
 #include <pthread.h>
 #include <math.h>
 int32_t oldnewios_ci_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
+@interface OldNewiOSGeometryOracle:NSObject
+@property(nonatomic,strong) NSMutableArray *changes;
+@end
+@implementation OldNewiOSGeometryOracle
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if(!self.changes)self.changes=[NSMutableArray new];
+    [self.changes addObject:@{@"key":key,@"change":change}];
+}
+@end
+int32_t oldnewios_ci_container_geometry(void) {
+    @autoreleasepool {
+        UIScrollView *scroll=[UIScrollView new];UIViewController *child=[UIViewController new];
+        if(child.viewIfLoaded)return 1;
+        OldNewiOSGeometryOracle *observer=[OldNewiOSGeometryOracle new];
+        for(NSString *key in @[@"contentSize",@"contentOffset",@"contentInset"])
+            [scroll addObserver:observer forKeyPath:key options:NSKeyValueObservingOptionOld|NSKeyValueObservingOptionNew context:NULL];
+        [child addObserver:observer forKeyPath:@"preferredContentSize" options:NSKeyValueObservingOptionOld|NSKeyValueObservingOptionNew context:NULL];
+        scroll.contentSize=CGSizeMake(320,640);scroll.contentOffset=CGPointMake(4,9);scroll.contentInset=UIEdgeInsetsMake(1,2,3,4);
+        [child setValue:[NSValue valueWithCGSize:CGSizeMake(280,140)] forKey:@"preferredContentSize"];
+        if(!CGSizeEqualToSize([[child valueForKey:@"preferredContentSize"] CGSizeValue],CGSizeMake(280,140)))return 2;
+        BOOL size=NO,offset=NO,inset=NO,preferred=NO;
+        for(NSDictionary *event in observer.changes){
+            NSString *key=event[@"key"];NSDictionary *change=event[@"change"];
+            id old=change[NSKeyValueChangeOldKey],value=change[NSKeyValueChangeNewKey];
+            if(![old isKindOfClass:NSValue.class]||![value isKindOfClass:NSValue.class])return 3;
+            if([key isEqual:@"contentSize"])size=CGSizeEqualToSize([old CGSizeValue],CGSizeZero)&&CGSizeEqualToSize([value CGSizeValue],CGSizeMake(320,640));
+            if([key isEqual:@"contentOffset"])offset=CGPointEqualToPoint([value CGPointValue],CGPointMake(4,9));
+            if([key isEqual:@"contentInset"])inset=UIEdgeInsetsEqualToEdgeInsets([value UIEdgeInsetsValue],UIEdgeInsetsMake(1,2,3,4));
+            if([key isEqual:@"preferredContentSize"])preferred=CGSizeEqualToSize([value CGSizeValue],CGSizeMake(280,140));
+        }
+        for(NSString *key in @[@"contentSize",@"contentOffset",@"contentInset"])[scroll removeObserver:observer forKeyPath:key];
+        [child removeObserver:observer forKeyPath:@"preferredContentSize"];
+        return size&&offset&&inset&&preferred?0:4;
+    }
+}
 int32_t oldnewios_ci_scalar_maps(void) {
     @autoreleasepool { @try {
         uintptr_t keys[]={1,0x7fffffffU,0x80000000U,0xffffffffU};

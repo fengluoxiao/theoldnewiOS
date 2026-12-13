@@ -18,6 +18,8 @@ static LAYOUT_EVENTS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new
 static APPEARANCE_EVENTS: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 static APPEARANCE_PARENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static APPEARANCE_CHILD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static GEOMETRY_EVENTS:std::sync::Mutex<Vec<(String,Vec<f32>,Vec<f32>)>>=std::sync::Mutex::new(Vec::new());
+static PREFERRED_EVENTS:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
 static SUPPRESS_FORWARDING: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 fn appearance_event(this: id, base: u8) {
@@ -75,6 +77,33 @@ pub const CLASSES: ClassExports = objc_classes! {
     let window=env.objc.borrow::<Launch>(this).window;
     ()=msg![env;window setHidden:true];
     release(env,window);env.objc.dealloc_object(this,&mut env.mem);
+}
+@end
+@implementation OldNewiOSSizeContainerProbe: UIViewController
+- (())preferredContentSizeDidChangeForChildContentContainer:(id)_child {
+    PREFERRED_EVENTS.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+}
+@end
+@implementation OldNewiOSGeometryObserverProbe: NSObject
+- (())observeValueForKeyPath:(id)key ofObject:(id)_object change:(id)change context:(id)_context {
+    let old_key=crate::frameworks::foundation::ns_string::get_static_str(env,"old");
+    let new_key=crate::frameworks::foundation::ns_string::get_static_str(env,"new");
+    let old:id=msg![env;change objectForKey:old_key];let new:id=msg![env;change objectForKey:new_key];
+    let key=crate::frameworks::foundation::ns_string::to_rust_string(env,key).into_owned();
+    let pair=if key=="contentOffset"{
+        let a:crate::frameworks::core_graphics::CGPoint=msg![env;old CGPointValue];
+        let b:crate::frameworks::core_graphics::CGPoint=msg![env;new CGPointValue];
+        (vec![a.x,a.y],vec![b.x,b.y])
+    }else if key=="contentInset"{
+        let a:crate::frameworks::uikit::ui_geometry::UIEdgeInsets=msg![env;old UIEdgeInsetsValue];
+        let b:crate::frameworks::uikit::ui_geometry::UIEdgeInsets=msg![env;new UIEdgeInsetsValue];
+        (vec![a.top,a.left,a.bottom,a.right],vec![b.top,b.left,b.bottom,b.right])
+    }else{
+        let a:crate::frameworks::core_graphics::CGSize=msg![env;old CGSizeValue];
+        let b:crate::frameworks::core_graphics::CGSize=msg![env;new CGSizeValue];
+        (vec![a.width,a.height],vec![b.width,b.height])
+    };
+    GEOMETRY_EVENTS.lock().unwrap().push((key,pair.0,pair.1));
 }
 @end
 @implementation OldNewiOSLegacyLaunchProbe: NSObject
@@ -140,9 +169,51 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(env.objc.borrow::<Launch>(modern).calls, [2]);
     release(env, modern);
     verify_layout_callbacks(env);
+    verify_container_geometry(env);
     verify_appearance(env);
     crate::oldnewios_ci_collection_view::run(env);
     eprintln!("[CI-APPLICATION-LAUNCH] native iOS27 will/did callback order, shared options identity, false return continuing launch, window/root visibility and optional/legacy delegates passed");
+}
+
+fn verify_container_geometry(env:&mut Environment){
+    use crate::frameworks::{core_graphics::{CGPoint,CGSize},foundation::ns_string::get_static_str};
+    extern "C"{fn oldnewios_ci_container_geometry()->i32;}
+    let native=env.on_parent_stack_in_coroutine(|_,_|unsafe{oldnewios_ci_container_geometry()});
+    assert_eq!(native,0,"native UIKit geometry oracle stage {}",native);
+    GEOMETRY_EVENTS.lock().unwrap().clear();PREFERRED_EVENTS.store(0,std::sync::atomic::Ordering::SeqCst);
+    let parent:id=msg_class![env;OldNewiOSSizeContainerProbe new];
+    let child:id=msg_class![env;UIViewController new];
+    let loaded:id=msg![env;child viewIfLoaded];assert_eq!(loaded,nil);
+    let content:id=msg![env;child contentScrollView];assert_eq!(content,nil);
+    let loaded:id=msg![env;child viewIfLoaded];assert_eq!(loaded,nil,"content lookup must not load a view");
+    ()=msg![env;parent addChildViewController:child];
+    let root:id=msg_class![env;UIView new];let scroll:id=msg_class![env;UIScrollView new];
+    ()=msg![env;root addSubview:scroll];()=msg![env;child setView:root];
+    let content:id=msg![env;child contentScrollView];assert_eq!(content,scroll);
+    let observer:id=msg_class![env;OldNewiOSGeometryObserverProbe new];
+    for (object,key)in[(child,"preferredContentSize"),(scroll,"contentSize"),(scroll,"contentOffset"),(scroll,"contentInset")]{
+        let key=get_static_str(env,key);()=msg![env;object addObserver:observer forKeyPath:key options:3u32 context:nil];
+    }
+    let preferred=CGSize{width:320.0,height:120.0};()=msg![env;child setPreferredContentSize:preferred];
+    let actual:CGSize=msg![env;child preferredContentSize];assert_eq!(actual,preferred);
+    let key=get_static_str(env,"preferredContentSize");let boxed:id=msg![env;NSValue valueWithCGSize:CGSize{width:280.0,height:140.0}];
+    ()=msg![env;child setValue:boxed forKey:key];
+    assert_eq!(PREFERRED_EVENTS.load(std::sync::atomic::Ordering::SeqCst),2);
+    ()=msg![env;scroll setContentSize:CGSize{width:320.0,height:640.0}];
+    ()=msg![env;scroll setContentOffset:CGPoint{x:4.0,y:9.0}];
+    let inset=crate::frameworks::uikit::ui_geometry::UIEdgeInsets{top:1.0,left:2.0,bottom:3.0,right:4.0};
+    let boxed:id=msg![env;NSValue valueWithUIEdgeInsets:inset];let key=get_static_str(env,"contentInset");
+    ()=msg![env;scroll setValue:boxed forKey:key];
+    let events=GEOMETRY_EVENTS.lock().unwrap().clone();
+    assert!(events.iter().any(|e|e.0=="contentSize"&&e.1==[0.0,0.0]&&e.2==[320.0,640.0]));
+    assert!(events.iter().any(|e|e.0=="contentOffset"&&e.2==[4.0,9.0]));
+    assert!(events.iter().any(|e|e.0=="contentInset"&&e.2==[1.0,2.0,3.0,4.0]));
+    for(object,key)in[(child,"preferredContentSize"),(scroll,"contentSize"),(scroll,"contentOffset"),(scroll,"contentInset")]{
+        let key=get_static_str(env,key);()=msg![env;object removeObserver:observer forKeyPath:key];
+    }
+    ()=msg![env;scroll removeFromSuperview];let content:id=msg![env;child contentScrollView];assert_eq!(content,nil);
+    release(env,observer);release(env,scroll);release(env,root);release(env,child);release(env,parent);
+    eprintln!("[CI-CONTAINER-GEOMETRY] iOS27 native geometry KVC/KVO oracle, loaded content lookup, preferred size roundtrip/parent notification and ARM32 size/offset/inset change values passed");
 }
 
 fn verify_appearance(env: &mut Environment) {

@@ -282,6 +282,8 @@ def prepare():
     patch_arc(destination, replace_once)
     from patch_imported_music import apply as patch_imported_music
     patch_imported_music(destination, replace_once)
+    from patch_scroll_containers import apply as patch_scroll_containers
+    patch_scroll_containers(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth
     patch_dispatch_depth(destination, replace_once)
     from patch_host_imps import apply as patch_host_imps

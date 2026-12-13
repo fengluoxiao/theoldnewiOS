@@ -1,5 +1,9 @@
 # 用户指定的兼容目标和执行约束
 
+- 386/dd8eff4设备IPA已校验交付D:/OldNewiOS/outputs/OldNewiOS-dd8eff4-build/OldNewiOS-dd8eff4.ipa（SHA256 38da981a2ce9a1a3ef504b5ea3e5ceab80e6d1db7db0fff11a90569296b4001c）。全部iOS27原生API通过，含实际Foundation 0x102/0x502整数/指针键对照；原版两次回归无fatal，确实点击分类并通过原生可访问性选择“歌曲”，但目标歌曲行不可见，故应用回归不通过。截图仍错位且列表空白，不能称可用。
+- 用户“还是闪退”后的首批回传仍为57a21b8旧进程0x502退出，随后新回传已确认dd8eff4正在运行，用户新截图分类为“歌曲”而列表空白。当前是列表容器/布局未恢复，不能把previous.log旧崩溃算作dd8的新崩溃，也不能据此说用户操作有误。
+- 新批按通用容器契约补contentScrollView/viewIfLoaded、保存preferredContentSize及父容器通知、UIView/UIScrollView/UIViewController几何属性的KVC装箱/解箱与尺寸/偏移/inset的KVO通知；原首选尺寸setter是空实现，原滚动setter不发观察通知。已通过准备脚本、Rust解析和类宏语法检查；新iOS27原生对照及原版回归尚待执行，不能提前称列表已显示。
+
 - 最新57a21b8真机反馈为闪退，自动日志确认同提交仅呈现2帧，panic位置ns_map_table.rs:207：Unsupported NSMapTable personality 0x502；图像缓存已进入此前未覆盖的整数键/不托管内存模式。须按通用NSPointerFunctionsIntegerPersonality/NSPointerFunctionsOpaquePersonality比较及已有独立内存所有权修复，不能退回空属性或跳过缓存执行。设备IPA已交付D:/OldNewiOS/outputs/OldNewiOS-57a21b8-build/OldNewiOS-57a21b8.ipa（SHA256 ae4012348c823e85b028c95ae427c3500a44467ef67f7de434dc6c8558ad30a4），不能称可用。
 - 384/57a21b8仅模拟器的CI点击驱动因serde_json未依赖而编译失败，设备构建成功。385/1d51adb改用现有plist解析后，全部iOS27原生API通过（包括新菜单/集合/FlowLayout自动失效），但原版观察在启动前因Python局部import遮蔽全局plistlib而失败，没有原版新截图或点击结果。已删除该局部import；若只改测试脚本可复用385编译宿主，但新NSMapTable运行时修复需要新构建，不得复用旧宿主冒充修复结果。
 
