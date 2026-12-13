@@ -927,6 +927,29 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
     }
 '''
         path.write_text(source.replace(before,before+trace))
+        # Observe the decoded return, not the guest's register or raw wire
+        # handle. Do not print string contents, headers or URLs.
+        path=RUNTIME/'native/javascript_core.m';source=path.read_text()
+        before='    return decode(worker,ctx,response[@"value"]?:@{@"kind":@"undefined"});'
+        assert source.count(before)==1
+        path.write_text(source.replace(before,r'''    JSValue *decoded=decode(worker,ctx,response[@"value"]?:@{@"kind":@"undefined"});
+    if ([name isEqual:@"getBag"] || [name isEqual:@"networkConnectionType"] ||
+        [name isEqual:@"makeStoreXMLHttpRequest"] || [name isEqual:@"eligibilityForService"]) {
+        const char *kind=!decoded ? "nil" : decoded.isUndefined ? "undefined" : decoded.isNull ? "null" :
+            decoded.isString ? "string" : decoded.isObject ? "object" : "scalar";
+        long count=-1;
+        if (decoded.isString) count=(long)decoded.toString.length;
+        if ([name isEqual:@"getBag"] && decoded.isObject && !ctx.exception) {
+            JSObjectRef object=JSValueToObject(ctx.JSGlobalContextRef,decoded.JSValueRef,NULL);
+            if (object) {
+                JSPropertyNameArrayRef keys=JSObjectCopyPropertyNames(ctx.JSGlobalContextRef,object);
+                count=(long)JSPropertyNameArrayGetCount(keys);
+                JSPropertyNameArrayRelease(keys);
+            }
+        }
+        fprintf(stderr,"[CI-JS-RETURN] name=%s kind=%s count=%ld\n",name.UTF8String,kind,count);
+    }
+    return decoded;'''))
         path=RUNTIME/'src/objc/js_export.rs'
         path.write_text(path.read_text()+'''\npub(crate) fn ci_attach_protocols(env:&mut Environment,class:id,list:u32) {
     env.objc.borrow_mut::<ClassHostObject>(class).binary_protocols=ConstVoidPtr::from_bits(list);
@@ -1891,6 +1914,12 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
     receipt['capture_attempts']=capture_attempts
     receipt['visual_evidence_available']=any(attempt['captured'] for attempt in capture_attempts)
     receipt['execution_receipt_passed'] &= receipt['visual_evidence_available']
+    if record.get('required_final_content'):
+        from content_check import final_content
+        content = final_content(folder, capture_attempts, observation, record['required_final_content'])
+        receipt['final_content'] = content
+        receipt['execution_receipt_passed'] &= content['nonblank']
+        print(filename, 'final content:', content, flush=True)
     receipt.update(app=filename,core_commit=core_commit,
                    observation_pass=pass_index,preserved_guest_sandbox=pass_index>1,
                    installation_mode="original-ipa" if record.get("install_original_ipa",False) else "original-payload-directory",
