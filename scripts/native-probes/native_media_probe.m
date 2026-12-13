@@ -29,10 +29,10 @@ int32_t oldnewios_ci_container_geometry(void) {
             NSString *key=event[@"key"];NSDictionary *change=event[@"change"];
             id old=change[NSKeyValueChangeOldKey],value=change[NSKeyValueChangeNewKey];
             if(![old isKindOfClass:NSValue.class]||![value isKindOfClass:NSValue.class])return 3;
-            if([key isEqual:@"contentSize"])size=CGSizeEqualToSize([old CGSizeValue],CGSizeZero)&&CGSizeEqualToSize([value CGSizeValue],CGSizeMake(320,640));
-            if([key isEqual:@"contentOffset"])offset=CGPointEqualToPoint([value CGPointValue],CGPointMake(4,9));
-            if([key isEqual:@"contentInset"])inset=UIEdgeInsetsEqualToEdgeInsets([value UIEdgeInsetsValue],UIEdgeInsetsMake(1,2,3,4));
-            if([key isEqual:@"preferredContentSize"])preferred=CGSizeEqualToSize([value CGSizeValue],CGSizeMake(280,140));
+            if([key isEqual:@"contentSize"])size|=CGSizeEqualToSize([old CGSizeValue],CGSizeZero)&&CGSizeEqualToSize([value CGSizeValue],CGSizeMake(320,640));
+            if([key isEqual:@"contentOffset"])offset|=CGPointEqualToPoint([value CGPointValue],CGPointMake(4,9));
+            if([key isEqual:@"contentInset"])inset|=UIEdgeInsetsEqualToEdgeInsets([value UIEdgeInsetsValue],UIEdgeInsetsMake(1,2,3,4));
+            if([key isEqual:@"preferredContentSize"])preferred|=CGSizeEqualToSize([value CGSizeValue],CGSizeMake(280,140));
         }
         for(NSString *key in @[@"contentSize",@"contentOffset",@"contentInset"])[scroll removeObserver:observer forKeyPath:key];
         [child removeObserver:observer forKeyPath:@"preferredContentSize"];
