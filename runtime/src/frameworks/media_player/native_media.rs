@@ -853,6 +853,14 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     + (id)defaultMediaLibrary{shared(env,None)}
     + (id)deviceMediaLibrary{shared(env,None)}
     + (i32)authorizationStatus{authorization()}
+    + (())requestAuthorization:(ConstVoidPtr)handler{
+        if handler.is_null(){return;}
+        claim(env);
+        let block=crate::libc::blocks::copy(env,handler);
+        #[cfg(target_os="ios")]let token=native_call(env,||unsafe{oldnewios_media_request_authorization()});
+        #[cfg(not(target_os="ios"))]let token=0;
+        env.framework_state.media_player.native_media.pending.push(Permission{token,block});
+    }
     - (bool)hasMedia{library_has(env,-1,u32::MAX)}
     - (bool)hasMediaOfType:(u32)media_types{library_has(env,-1,media_types)}
     - (bool)hasSongs{library_has(env,0,1)}
@@ -870,14 +878,6 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     - (bool)hasVideoPodcasts{library_has(env,-1,0x400)}
     - (bool)hasMusicVideos{library_has(env,-1,0x800)}
     - (bool)hasHomeVideos{library_has(env,-1,0x2000)}
-    + (())requestAuthorization:(ConstVoidPtr)handler{
-        if handler.is_null(){return;}
-        claim(env);
-        let block=crate::libc::blocks::copy(env,handler);
-        #[cfg(target_os="ios")]let token=native_call(env,||unsafe{oldnewios_media_request_authorization()});
-        #[cfg(not(target_os="ios"))]let token=0;
-        env.framework_state.media_player.native_media.pending.push(Permission{token,block});
-    }
     - (())beginGeneratingLibraryChangeNotifications{generate(env,this,true,true);}
     - (())endGeneratingLibraryChangeNotifications{generate(env,this,false,true);}
     - (id)lastModifiedDate{
