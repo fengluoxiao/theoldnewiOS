@@ -100,6 +100,7 @@ pub(crate) fn run(env: &mut Environment) {
     assert!(!equal);
     release(env, other);
     let ordinary: id = msg_class![env;UIFont systemFontOfSize:19.0f32];
+    verify_text_measurement(env, ordinary);
     let style = get_static_str(env, "UICTFontTextStyleBody");
     let standard: id = msg_class![env;UIFont preferredFontForTextStyle:style];
     let styled_desc: id =
@@ -161,4 +162,42 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, pool);
     eprintln!("[CI-TRAIT-BACKDROP] guest size/idiom traits, trait composition, backdrop content ownership/resizing, descendant queries and unchanged standard font scaling passed; blur rendering not certified");
     eprintln!("[CI-FONT-DESCRIPTOR] native UIKit oracle and guest immutable attributes, symbolic traits, zero/explicit sizing, descriptor preservation on resize passed; exact system font glyph equivalence not certified");
+}
+
+fn verify_text_measurement(env: &mut Environment, font: id) {
+    use crate::frameworks::core_graphics::{CGRect, CGSize};
+    let shadow: id = msg_class![env;NSShadow new];
+    let color: id = msg_class![env;UIColor blackColor];
+    let offset = CGSize {
+        width: -1.0,
+        height: 2.0,
+    };
+    () = msg![env;shadow setShadowColor:color];
+    () = msg![env;shadow setShadowOffset:offset];
+    () = msg![env;shadow setShadowBlurRadius:3.5f32];
+    let copy: id = msg![env;shadow copy];
+    release(env, shadow);
+    let saved: id = msg![env;copy shadowColor];
+    let size: CGSize = msg![env;copy shadowOffset];
+    let blur: f32 = msg![env;copy shadowBlurRadius];
+    assert_eq!((saved, size, blur), (color, offset, 3.5));
+    release(env, copy);
+    let ctx: id = msg_class![env;NSStringDrawingContext new];
+    let key = get_static_str(env, "NSFont");
+    let attrs: id = msg_class![env;NSDictionary dictionaryWithObject:font forKey:key];
+    let text = get_static_str(env, "A line of text for measurement");
+    let limit = CGSize {
+        width: 350.0,
+        height: 80.0,
+    };
+    () = msg![env;ctx setMinimumScaleFactor:0.6f32];
+    let bounds: CGRect =
+        msg![env;text boundingRectWithSize:limit options:1u32 attributes:attrs context:ctx];
+    let scale: f32 = msg![env;ctx actualScaleFactor];
+    let total: CGRect = msg![env;ctx totalBounds];
+    assert!(bounds.size.width > 0.0 && bounds.size.height > 0.0);
+    assert!(total.size.width > 0.0 && total.size.height > 0.0);
+    assert!((0.6..=1.0).contains(&scale));
+    release(env, ctx);
+    eprintln!("[CI-TEXT-MEASUREMENT] native text bounds, drawing context and shadow copy passed");
 }

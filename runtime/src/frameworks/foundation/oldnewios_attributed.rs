@@ -24,6 +24,8 @@ struct Attributed {
     runs: Vec<Run>,
 }
 impl HostObject for Attributed {}
+mod measurement;
+use measurement::{DrawingContext, Shadow};
 /// NSString's UIKit drawing defaults are independent of UILabel defaults.
 pub(crate) fn from_drawing_string(env: &mut Environment, text: id, attrs: id) -> id {
     let attrs: id = if attrs == nil {
@@ -313,6 +315,40 @@ fn enumerate(
 }
 pub(crate) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
+@implementation NSStringDrawingContext:NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {
+    let state=DrawingContext{actual:1.0,..Default::default()};
+    env.objc.alloc_object(this,Box::new(state),&mut env.mem)
+}
+- (f32)minimumScaleFactor {env.objc.borrow::<DrawingContext>(this).minimum}
+- (())setMinimumScaleFactor:(f32)value {env.objc.borrow_mut::<DrawingContext>(this).minimum=value;}
+- (f32)actualScaleFactor {env.objc.borrow::<DrawingContext>(this).actual}
+- (CGRect)totalBounds {env.objc.borrow::<DrawingContext>(this).bounds}
+@end
+@implementation NSShadow:NSObject
++ (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Shadow>::default(),&mut env.mem)}
+- (CGSize)shadowOffset {env.objc.borrow::<Shadow>(this).offset}
+- (())setShadowOffset:(CGSize)value {env.objc.borrow_mut::<Shadow>(this).offset=value;}
+- (f32)shadowBlurRadius {env.objc.borrow::<Shadow>(this).blur}
+- (())setShadowBlurRadius:(f32)value {env.objc.borrow_mut::<Shadow>(this).blur=value;}
+- (id)shadowColor {env.objc.borrow::<Shadow>(this).color}
+- (())setShadowColor:(id)value {
+    retain(env,value);
+    let old=std::mem::replace(&mut env.objc.borrow_mut::<Shadow>(this).color,value);
+    release(env,old);
+}
+- (id)copyWithZone:(NSZonePtr)_zone {
+    let state=*env.objc.borrow::<Shadow>(this);
+    retain(env,state.color);
+    let class=env.objc.get_known_class("NSShadow",&mut env.mem);
+    env.objc.alloc_object(class,Box::new(state),&mut env.mem)
+}
+- (())dealloc {
+    let color=env.objc.borrow::<Shadow>(this).color;
+    release(env,color);
+    env.objc.dealloc_object(this,&mut env.mem);
+}
+@end
 @implementation NSAttributedString:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Attributed>::default(),&mut env.mem)}
 - (id)initWithString:(id)text {initialize(env,this,text,nil)}
@@ -321,7 +357,11 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (id)string {env.objc.borrow::<Attributed>(this).text}
 - (NSUInteger)length {let text=env.objc.borrow::<Attributed>(this).text;msg![env;text length]}
 - (CGSize)size {let(text,font,_,_,_)=drawing(env,this);let length:u32=msg![env;text length];if length==0{CGSize::default()}else{msg![env;text sizeWithFont:font]}}
-- (CGRect)boundingRectWithSize:(CGSize)limit options:(u32)_options context:(id)_context {
+- (CGRect)boundingRectWithSize:(CGSize)limit options:(u32)options context:(id)context {
+    #[cfg(target_os = "ios")]
+    if context!=nil {
+        if let Some(rect)=measurement::measure(env,this,limit,options,context){return rect;}
+    }
     let(text,font,_,_,mode)=drawing(env,this);let size:CGSize=msg![env;text sizeWithFont:font constrainedToSize:limit lineBreakMode:mode];CGRect{origin:CGPoint::default(),size}
 }
 - (())drawAtPoint:(CGPoint)point {let(text,font,color,_,_)=drawing(env,this);()=msg![env;color setFill];let _:CGSize=msg![env;text drawAtPoint:point withFont:font];}

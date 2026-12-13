@@ -274,6 +274,8 @@ def prepare():
     patch_javascript_core(destination, replace_once)
     from patch_date_parser import apply as patch_date_parser
     patch_date_parser(destination, replace_once)
+    replace_once(destination / 'build.rs', '"date_parser"] {',
+                 '"date_parser", "text_measurement"] {')
     from patch_arc import apply as patch_arc
     patch_arc(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth
