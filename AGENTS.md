@@ -1,5 +1,8 @@
 # 用户指定的兼容目标和执行约束
 
+- 最新57a21b8真机反馈为闪退，自动日志确认同提交仅呈现2帧，panic位置ns_map_table.rs:207：Unsupported NSMapTable personality 0x502；图像缓存已进入此前未覆盖的整数键/不托管内存模式。须按通用NSPointerFunctionsIntegerPersonality/NSPointerFunctionsOpaquePersonality比较及已有独立内存所有权修复，不能退回空属性或跳过缓存执行。设备IPA已交付D:/OldNewiOS/outputs/OldNewiOS-57a21b8-build/OldNewiOS-57a21b8.ipa（SHA256 ae4012348c823e85b028c95ae427c3500a44467ef67f7de434dc6c8558ad30a4），不能称可用。
+- 384/57a21b8仅模拟器的CI点击驱动因serde_json未依赖而编译失败，设备构建成功。385/1d51adb改用现有plist解析后，全部iOS27原生API通过（包括新菜单/集合/FlowLayout自动失效），但原版观察在启动前因Python局部import遮蔽全局plistlib而失败，没有原版新截图或点击结果。已删除该局部import；若只改测试脚本可复用385编译宿主，但新NSMapTable运行时修复需要新构建，不得复用旧宿主冒充修复结果。
+
 - 383/de86c6c设备IPA已下载校验交付（SHA256 ed7be36c9c89999b9e94c7aa9148070a3cecd0bcdf2347fc911c17d659138c61），游戏设置里的本地音乐入口已移除，只留全局；全部iOS27原生API及生产导入/客体播放器检查通过。原版首次/重启仍仅显示排版错误的专辑卡片和分类按钮，不能称已可用。用户真机同提交确认“点不了、页面不对”；自动日志确认为1首歌曲且文件存在，分类按钮有UIControl回调，但没有正常弹出分类菜单。静态原版调用链证实依赖未实现的UIAlertAction descriptiveText工厂；继续补此通用创建接口、媒体批量属性/分组、NSSet集合操作及FlowLayout度量自动失效（原setter只存值不重排）。新批等待原生验证，不能用383的截图当新结果。
 
 - 2026-12-13最新真机反馈：b5e6e98导入后原版Music仍没有歌曲，不得标记为修复。用户指出其他游戏设置也出现本地音乐入口；统一仅保留全局“设置 → 本地音乐”，资料库使用全局开关，不再保留单应用开关或快捷禁网按钮。继续按通用MPMediaLibrary资料库判空、MPMediaQuery复制/批量过滤/计数接口排查，并通过自动日志记录资料库数量和来源（不包含歌曲文本），不得要求用户重新导入或清除数据。

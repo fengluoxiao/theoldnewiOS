@@ -19,6 +19,8 @@ use crate::{
 
 const WEAK: u32 = 5;
 const IDENTITY: u32 = 2 << 8;
+const OPAQUE: u32 = 1 << 8;
+const INTEGER: u32 = 5 << 8;
 const COPY_IN: u32 = 1 << 16;
 #[derive(Clone, Copy)]
 enum Stored {
@@ -129,7 +131,7 @@ fn find(env: &mut Environment, table: id, key: id) -> Option<usize> {
         return None;
     }
     purge(env, table);
-    let identity = env.objc.borrow::<MapTable>(table).key_options & 0xff00 == IDENTITY;
+    let identity = matches!(env.objc.borrow::<MapTable>(table).key_options & 0xff00, OPAQUE | IDENTITY | INTEGER);
     let entries = env.objc.borrow::<MapTable>(table).entries.clone();
     entries.into_iter().position(|(candidate, _)| {
         let candidate = if identity {
@@ -204,7 +206,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (id)initWithKeyOptions:(NSUInteger)key valueOptions:(NSUInteger)value capacity:(NSUInteger)_capacity {
     for options in [key,value] {
         assert!(matches!(options & 0xff, 0 | 1 | 2 | 5), "Unsupported NSMapTable memory options {options:#x}");
-        assert!(matches!(options & 0xff00, 0 | 0x200), "Unsupported NSMapTable personality {options:#x}");
+        assert!(matches!(options & 0xff00, 0 | OPAQUE | IDENTITY | INTEGER), "Unsupported NSMapTable personality {options:#x}");
     }
     let _: () = msg![env; this removeAllObjects];
     let host=env.objc.borrow_mut::<MapTable>(this);host.key_options=key;host.value_options=value;

@@ -4,6 +4,27 @@
 #include <pthread.h>
 #include <math.h>
 int32_t oldnewios_ci_media_authorization(void){return (int32_t)MPMediaLibrary.authorizationStatus;}
+int32_t oldnewios_ci_scalar_maps(void) {
+    @autoreleasepool { @try {
+        uintptr_t keys[]={1,0x7fffffffU,0x80000000U,0xffffffffU};
+        NSUInteger options[]={0x102,0x502};
+        for(NSUInteger mode=0;mode<2;mode++) {
+            NSMapTable *map=[[NSMapTable alloc] initWithKeyOptions:options[mode] valueOptions:0 capacity:4];
+            for(NSUInteger i=0;i<4;i++)NSMapInsert(map,(const void *)keys[i],(__bridge const void *)@(i+10));
+            if(map.count!=4)return 1;
+            for(NSUInteger i=0;i<4;i++)if([(__bridge id)NSMapGet(map,(const void *)keys[i]) unsignedIntegerValue]!=i+10)return 2;
+            NSMapInsert(map,(const void *)keys[0],(__bridge const void *)@99);
+            NSMapTable *copy=[map copy];
+            if(copy.count!=4||[(__bridge id)NSMapGet(copy,(const void *)keys[0]) unsignedIntegerValue]!=99)return 3;
+            NSMapRemove(map,(const void *)keys[0]);
+            if(NSMapGet(map,(const void *)keys[0])!=NULL||copy.count!=4)return 4;
+        }
+        NSMapTable *raw=[[NSMapTable alloc] initWithKeyOptions:0x502 valueOptions:0x502 capacity:1];
+        NSMapInsert(raw,(const void *)1,(const void *)0x87654321U);
+        if(NSMapGet(raw,(const void *)1)!=(const void *)0x87654321U)return 5;
+    } @catch(NSException *error) { NSLog(@"[CI-SCALAR-MAP] %@",error);return 99; } }
+    return 0;
+}
 static NSDictionary *ci_media_decoded(void *bytes,uint32_t length) {
     if(!bytes)return @{};
     NSData *copy=[NSData dataWithBytes:bytes length:length];

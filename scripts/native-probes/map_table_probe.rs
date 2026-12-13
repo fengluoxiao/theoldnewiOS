@@ -20,6 +20,9 @@ fn free_observer(env: &mut Environment, slot: MutPtr<id>) {
     env.mem.free(slot.cast());
 }
 pub(crate) fn run(env: &mut Environment) {
+    extern "C" { fn oldnewios_ci_scalar_maps()->i32; }
+    let oracle=env.on_parent_stack_in_coroutine(|_,_|unsafe{oldnewios_ci_scalar_maps()});
+    assert_eq!(oracle,0,"actual iOS27 scalar-pointer map contract stage {}",oracle);
     let regs = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
     let key_a = from_rust_string(env, "equal map keys".into());
@@ -93,6 +96,22 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(found, raw_value);
     let _: () = msg![env; opaque removeAllObjects];
     release(env, opaque);
+    for options in [0x102u32,0x502] {
+        let scalar=make(env,options,0);
+        let keys=[1u32,0x7fff_ffff,0x8000_0000,0xffff_ffff];
+        for bits in keys {let key:id=crate::mem::Ptr::from_bits(bits);NSMapInsert(env,scalar,key,first);}
+        assert_eq!(NSCountMapTable(env,scalar),4);
+        for bits in keys {let key:id=crate::mem::Ptr::from_bits(bits);assert_eq!(NSMapGet(env,scalar,key),first);}
+        let key:id=crate::mem::Ptr::from_bits(keys[0]);
+        NSMapInsert(env,scalar,key,second);
+        let copied:id=msg![env;scalar copy];assert_eq!(NSMapGet(env,copied,key),second);
+        NSMapRemove(env,scalar,key);assert_eq!(NSMapGet(env,scalar,key),nil);
+        assert_eq!(NSCountMapTable(env,copied),4);
+        release(env,copied);release(env,scalar);
+    }
+    let raw=make(env,0x502,0x502);
+    let key:id=crate::mem::Ptr::from_bits(1);let value:id=crate::mem::Ptr::from_bits(0x8765_4321);
+    NSMapInsert(env,raw,key,value);assert_eq!(NSMapGet(env,raw,key),value);release(env,raw);
     let state = env.mem.alloc_and_write(
         crate::frameworks::foundation::ns_enumerator::NSFastEnumerationState {
             state: 0,
