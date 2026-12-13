@@ -18,6 +18,25 @@ use std::hash::{Hash, Hasher};
 #[derive(Default)]
 pub(super) struct State {
     bags: Vec<(id, id)>,
+    sessions: [id; 2],
+}
+fn session(env: &mut Environment, class: id, index: usize) -> id {
+    let existing = env.framework_state.private_media.store_services.sessions[index];
+    if existing != nil {
+        return existing;
+    }
+    let object: id = msg![env;class new];
+    env.framework_state.private_media.store_services.sessions[index] = object;
+    object
+}
+#[derive(Default)]
+struct RequestProperties {
+    request: id,
+    retry_count: i32,
+}
+impl HostObject for RequestProperties {}
+fn request(env: &Environment, this: id) -> id {
+    env.objc.borrow::<RequestProperties>(this).request
 }
 #[derive(Default)]
 struct Context {
@@ -473,6 +492,71 @@ pub(super) const FUNCTIONS: FunctionExports = &[
 
 pub(super) const CLASSES: ClassExports = objc_classes! {
     (env,this,_cmd);
+    @implementation SSVFairPlaySAPSession:NSObject
+    + (id)sharedDefaultSession {session(env,this,0)}
+    + (id)sharedPrimeSession {session(env,this,1)}
+    - (bool)primed {false}
+    - (())primeSessionWithCompletionBlock:(ConstVoidPtr)block {
+        // No private authentication service. Report unavailability through
+        // the original BOOL callback, including to synchronous waiters.
+        if !block.is_null() {
+            let address:u32=env.mem.read(block.cast::<u32>()+3);
+            if address!=0 {
+                let _:()=GuestFunction::from_addr_with_thumb_bit(address).call_from_host(env,(block,false));
+            }
+        }
+    }
+    @end
+    @implementation SSRestrictions:NSObject
+    + (())shouldDisplayExplicitRestrictionAlertOfType:(i32)_kind completionBlock:(ConstVoidPtr)block {
+        // No managed profile service in the guest. Match the no-alert
+        // branch (false, nil); this callback grants no playback rights.
+        if !block.is_null() {
+            let address:u32=env.mem.read(block.cast::<u32>()+3);
+            if address!=0 {
+                let _:()=GuestFunction::from_addr_with_thumb_bit(address).call_from_host(env,(block,false,nil));
+            }
+        }
+    }
+    @end
+    @implementation SSURLRequestProperties:NSObject
+    + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<RequestProperties>::default(),&mut env.mem)}
+    - (id)initWithURLRequest:(id)source {
+        if source==nil {release(env,this);return nil;}
+        let copy:id=msg![env;source mutableCopy];
+        let old=std::mem::replace(&mut env.objc.borrow_mut::<RequestProperties>(this).request,copy);
+        release(env,old);this
+    }
+    - (id)initWithURL:(id)url {
+        let source:id=msg_class![env;NSURLRequest requestWithURL:url];
+        msg![env;this initWithURLRequest:source]
+    }
+    - (id)URLRequest {let source=request(env,this);let copy:id=msg![env;source copy];autorelease(env,copy)}
+    - (id)URL {let source=request(env,this);msg![env;source URL]}
+    - (id)HTTPHeaders {let source=request(env,this);msg![env;source allHTTPHeaderFields]}
+    - (id)HTTPMethod {let source=request(env,this);msg![env;source HTTPMethod]}
+    - (id)HTTPBody {let source=request(env,this);msg![env;source HTTPBody]}
+    - (u32)cachePolicy {let source=request(env,this);msg![env;source cachePolicy]}
+    - (i32)allowedRetryCount {env.objc.borrow::<RequestProperties>(this).retry_count}
+    - (id)copyWithZone:(NSZonePtr)_zone {
+        let source=request(env,this);
+        let copy:id=msg_class![env;SSURLRequestProperties alloc];
+        let copy:id=msg![env;copy initWithURLRequest:source];
+        let count=env.objc.borrow::<RequestProperties>(this).retry_count;
+        if copy!=nil {env.objc.borrow_mut::<RequestProperties>(copy).retry_count=count;}
+        copy
+    }
+    - (())dealloc {let source=request(env,this);release(env,source);env.objc.dealloc_object(this,&mut env.mem);}
+    @end
+    @implementation SSMutableURLRequestProperties:SSURLRequestProperties
+    - (())setValue:(id)value forHTTPHeaderField:(id)key {let source=request(env,this);()=msg![env;source setValue:value forHTTPHeaderField:key];}
+    - (())setHTTPHeaders:(id)fields {let source=request(env,this);()=msg![env;source setAllHTTPHeaderFields:fields];}
+    - (())setHTTPMethod:(id)method {let source=request(env,this);()=msg![env;source setHTTPMethod:method];}
+    - (())setHTTPBody:(id)body {let source=request(env,this);()=msg![env;source setHTTPBody:body];}
+    - (())setURL:(id)url {let source=request(env,this);()=msg![env;source setURL:url];}
+    - (())setCachePolicy:(u32)policy {let source=request(env,this);()=msg![env;source setCachePolicy:policy];}
+    - (())setAllowedRetryCount:(i32)count {env.objc.borrow_mut::<RequestProperties>(this).retry_count=count;}
+    @end
     @implementation SSVPlayActivityController:NSObject
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<PlayActivityController>::default(),&mut env.mem)}
     - (id)init{msg![env;this initWithWritingStyle:0u32]}

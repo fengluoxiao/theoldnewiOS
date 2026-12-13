@@ -317,6 +317,22 @@ pub(crate) fn decode(env: &mut Environment, value: Value) -> (id, id, id) {
     (response, data, failure)
 }
 pub(crate) fn perform(env: &mut Environment, request: id, connection: id) -> (id, id, id) {
+    perform_cancellable(env, request, |env| {
+        connection != nil
+            && env
+                .objc
+                .borrow::<super::ns_url_connection::Connection>(connection)
+                .cancelled
+    })
+}
+pub(crate) fn perform_cancellable(
+    env: &mut Environment,
+    request: id,
+    cancelled: impl Fn(&mut Environment) -> bool,
+) -> (id, id, id) {
+    if cancelled(env) {
+        return (nil, nil, error(env, -999, "The request was cancelled."));
+    }
     let task = match start(env, request) {
         Ok(task) => task,
         Err(error) => return (nil, nil, error),
@@ -329,12 +345,7 @@ pub(crate) fn perform(env: &mut Environment, request: id, connection: id) -> (id
         60.0
     };
     loop {
-        if connection != nil
-            && env
-                .objc
-                .borrow::<super::ns_url_connection::Connection>(connection)
-                .cancelled
-        {
+        if cancelled(env) {
             return (nil, nil, error(env, -999, "The request was cancelled."));
         }
         if let Some(value) = task.poll() {

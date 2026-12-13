@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::time::Instant;
 static PHASE: AtomicU32 = AtomicU32::new(0);
 static CANCEL: AtomicBool = AtomicBool::new(false);
+static STORE_PHASE: AtomicU32 = AtomicU32::new(0);
 static QUEUE: AtomicU32 = AtomicU32::new(0);
 fn check_queue(env: &mut Environment) {
     let current: id = msg_class![env;NSOperationQueue currentQueue];
@@ -16,6 +17,21 @@ fn check_queue(env: &mut Environment) {
 pub(crate) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation OldNewiOSHTTPDelegate:NSObject
+- (())operation:(id)_op willSendRequest:(id)_request {assert_eq!(STORE_PHASE.swap(1,SeqCst),0);}
+- (())operation:(id)_op didReceiveResponse:(id)response {
+    let status:i32=msg![env;response statusCode];
+    assert_eq!(status,200);
+    assert_eq!(STORE_PHASE.swap(2,SeqCst),1);
+}
+- (())operation:(id)_op finishedWithOutput:(id)data {
+    assert_eq!(ns_data::to_rust_slice(env,data),b"POST:snapshot:\0\xff\x07");
+    assert_eq!(STORE_PHASE.swap(3,SeqCst),2);
+}
+- (())operation:(id)_op failedWithError:(id)error {
+    let code:i32=msg![env;error code];
+    assert_eq!(code,-1009);
+    assert_eq!(STORE_PHASE.swap(4,SeqCst),1);
+}
 - (())connection:(id)connection didReceiveResponse:(id)response {
     check_queue(env);assert_eq!(PHASE.swap(1,SeqCst),0);
     let status:i32=msg![env;response statusCode];assert_eq!(status,200);
@@ -42,6 +58,7 @@ fn make_request(env: &mut Environment, base: &str, path: &str) -> id {
     request
 }
 pub(crate) fn run(env: &mut Environment) {
+    verify_storage(env);
     let base = ns_string::get_static_str(
         env,
         "https://example.invalid/a/manifest.json?token=original",
@@ -171,6 +188,7 @@ pub(crate) fn run(env: &mut Environment) {
     );
     let length: i64 = msg![env;response expectedContentLength];
     assert_eq!(length, 17);
+    verify_store_request(env, request);
     let redirect = make_request(env, &base, "/redirect");
     let (response, _, error) = native_http::perform(env, redirect, nil);
     assert_eq!(error, nil);
@@ -237,4 +255,61 @@ pub(crate) fn run(env: &mut Environment) {
     env.options.network_access = saved;
     release(env, pool);
     log!("[CI-HTTP-TRANSPORT] real native HTTP binary POST, status/length, redirects, 404, scoped cookies, timeout, network-disabled error, delegate order/queue and cancellation passed");
+}
+
+fn verify_store_request(env: &mut Environment, request: id) {
+    let delegate: id = msg_class![env;OldNewiOSHTTPDelegate new];
+    for enabled in [false, true] {
+        env.options.network_access = enabled;
+        STORE_PHASE.store(0, SeqCst);
+        let props: id = msg_class![env;SSMutableURLRequestProperties alloc];
+        let props: id = msg![env;props initWithURLRequest:request];
+        let op: id = msg_class![env;ISStoreURLOperation new];
+        () = msg![env;op setRequestProperties:props];
+        let field = ns_string::get_static_str(env, "X-Probe");
+        let other = ns_string::get_static_str(env, "different");
+        () = msg![env;props setValue:other forHTTPHeaderField:field];
+        release(env, props);
+        () = msg![env;op setDelegate:delegate];
+        () = msg![env;op start];
+        let success: bool = msg![env;op success];
+        assert_eq!(success, enabled);
+        assert_eq!(STORE_PHASE.load(SeqCst), if enabled { 3 } else { 4 });
+        release(env, op);
+    }
+    let cancelled: id = msg_class![env;ISStoreURLOperation new];
+    () = msg![env;cancelled cancel];
+    () = msg![env;cancelled start];
+    let done: bool = msg![env;cancelled isFinished];
+    assert!(done);
+    release(env, cancelled);
+    release(env, delegate);
+    eprintln!("[CI-STORE-REQUEST] snapshot, network denial, HTTP result, delegate order and cancellation passed");
+}
+
+fn verify_storage(env: &mut Environment) {
+    let key = ns_string::get_static_str(env, "key");
+    let value = ns_string::get_static_str(env, "saved");
+    let root: id = msg_class![env;NSDictionary dictionaryWithObject:value forKey:key];
+    let error = env.mem.alloc_and_write(nil);
+    let detected = env.mem.alloc_and_write(0u32);
+    for format in [100u32, 200u32] {
+        let data: id = msg_class![env;NSPropertyListSerialization dataWithPropertyList:root format:format options:0u32 error:error];
+        assert_ne!(data, nil);
+        let result: id = msg_class![env;NSPropertyListSerialization propertyListWithData:data options:0u32 format:detected error:error];
+        assert_eq!(env.mem.read(error), nil);
+        assert_eq!(env.mem.read(detected), format);
+        let read: id = msg![env;result objectForKey:key];
+        assert_eq!(ns_string::to_rust_string(env, read), "saved");
+    }
+    let cycle: id = msg_class![env;NSMutableArray new];
+    () = msg![env;cycle addObject:cycle];
+    let invalid: id = msg_class![env;NSPropertyListSerialization dataWithPropertyList:cycle format:200u32 options:0u32 error:error];
+    assert_eq!(invalid, nil);
+    assert_ne!(env.mem.read(error), nil);
+    () = msg![env;cycle removeAllObjects];
+    release(env, cycle);
+    env.mem.free(detected.cast());
+    env.mem.free(error.cast());
+    eprintln!("[CI-PLIST-WRITE] XML, binary and cyclic graph rejection passed");
 }

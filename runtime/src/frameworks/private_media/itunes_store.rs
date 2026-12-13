@@ -19,6 +19,7 @@ pub(super) struct State {
 }
 #[derive(Default)]
 struct Extra {
+    url: UrlOperation,
     error: id,
     bag_dictionary: id,
     context: id,
@@ -27,6 +28,109 @@ struct Extra {
     success: bool,
     message_main: bool,
     background: bool,
+}
+#[derive(Default)]
+struct UrlOperation {
+    properties: id,
+    response: id,
+    output: id,
+    passthrough: id,
+    needs_bag: bool,
+    metrics: bool,
+    trusted_hint: bool,
+}
+fn url_state(env: &mut Environment, op: id) -> &mut UrlOperation {
+    &mut env
+        .framework_state
+        .private_media
+        .itunes_store
+        .operations
+        .entry(op)
+        .or_default()
+        .url
+}
+fn url_notice(env: &mut Environment, op: id, name: &'static str, value: id) {
+    let delegate: id = msg![env;op delegate];
+    if delegate == nil {
+        return;
+    }
+    let sel = env.objc.register_host_selector(name.into(), &mut env.mem);
+    let responds: bool = msg![env;delegate respondsToSelector:sel];
+    if !responds {
+        return;
+    }
+    retain(env, delegate);
+    match name {
+        "operation:willSendRequest:" => () = msg![env;delegate operation:op willSendRequest:value],
+        "operation:didReceiveResponse:" => {
+            () = msg![env;delegate operation:op didReceiveResponse:value]
+        }
+        "operation:finishedWithOutput:" => {
+            () = msg![env;delegate operation:op finishedWithOutput:value]
+        }
+        _ => unreachable!(),
+    }
+    release(env, delegate);
+}
+fn run_url(env: &mut Environment, op: id) {
+    use crate::frameworks::foundation::native_http;
+    let properties = url_state(env, op).properties;
+    let request: id = msg![env;properties URLRequest];
+    if request == nil {
+        let failure = native_http::error(env, -1000, "Missing URL request");
+        set_error(env, op, failure);
+        return;
+    }
+    url_notice(env, op, "operation:willSendRequest:", request);
+    // Use the normal sandboxed session. A guest trust hint never changes
+    // certificate validation, credentials, cookies, or network permissions.
+    let (response, data, error) = native_http::perform_cancellable(env, request, |env| {
+        let cancelled: bool = msg![env;op isCancelled];
+        cancelled
+    });
+    let cancelled: bool = msg![env;op isCancelled];
+    if cancelled {
+        return;
+    }
+    if response != nil {
+        retain(env, response);
+        let old = std::mem::replace(&mut url_state(env, op).response, response);
+        release(env, old);
+        url_notice(env, op, "operation:didReceiveResponse:", response);
+    }
+    let cancelled: bool = msg![env;op isCancelled];
+    if cancelled {
+        return;
+    }
+    if error != nil {
+        let code: i32 = msg![env;error code];
+        log!("[STORE-HTTP] transport error={}", code);
+        set_error(env, op, error);
+        return;
+    }
+    let status: i32 = msg![env;response statusCode];
+    let length: u32 = msg![env;data length];
+    log!("[STORE-HTTP] status={} bytes={}", status, length);
+    let codes = url_state(env, op).passthrough;
+    if status >= 400 {
+        let number: id = msg_class![env;NSNumber numberWithInt:status];
+        let pass: bool = msg![env;codes containsObject:number];
+        if !pass {
+            let failure = native_http::error(env, -1011, "The server returned an HTTP error");
+            set_error(env, op, failure);
+            return;
+        }
+    }
+    let output: id = if data != nil {
+        data
+    } else {
+        msg_class![env;NSData data]
+    };
+    retain(env, output);
+    let old = std::mem::replace(&mut url_state(env, op).output, output);
+    release(env, old);
+    () = msg![env;op setSuccess:true];
+    url_notice(env, op, "operation:finishedWithOutput:", output);
 }
 #[derive(Default)]
 struct Queue {
@@ -190,7 +294,37 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
     - (id)uniqueKey{nil}
     - (id)loadedURLBagWithContext:(id)context returningError:(MutPtr<id>)out_error{let(bag,error)=super::url_bag::loaded(env,context);if !out_error.is_null(){env.mem.write(out_error,error);}bag}
     - (bool)loadURLBagWithContext:(id)context returningError:(MutPtr<id>)out_error{let bag:id=msg![env;this loadedURLBagWithContext:context returningError:out_error];bag!=nil}
-    - (())dealloc{if let Some(extra)=env.framework_state.private_media.itunes_store.operations.remove(&this){release(env,extra.error);release(env,extra.context);release(env,extra.bag_dictionary);}()=msg_super![env;this dealloc];}
+    - (())dealloc{
+        if let Some(extra)=env.framework_state.private_media.itunes_store.operations.remove(&this){
+            for object in [extra.error,extra.context,extra.bag_dictionary,extra.url.properties,extra.url.response,extra.url.output,extra.url.passthrough] {
+                release(env,object);
+            }
+        }
+        ()=msg_super![env;this dealloc];
+    }
+    @end
+    @implementation ISURLOperation:ISOperation
+    - (())run {run_url(env,this)}
+    - (())setRequestProperties:(id)value {
+        let copy:id=msg![env;value copy];
+        let old=std::mem::replace(&mut url_state(env,this).properties,copy);release(env,old);
+    }
+    - (id)requestProperties {url_state(env,this).properties}
+    - (id)response {url_state(env,this).response}
+    - (id)output {url_state(env,this).output}
+    - (())setPassThroughErrors:(id)codes {
+        let copy:id=msg![env;codes copy];
+        let old=std::mem::replace(&mut url_state(env,this).passthrough,copy);release(env,old);
+    }
+    - (id)passThroughErrors {url_state(env,this).passthrough}
+    - (())setNeedsURLBag:(bool)value {url_state(env,this).needs_bag=value;}
+    - (bool)needsURLBag {url_state(env,this).needs_bag}
+    - (())setTracksPerformanceMetrics:(bool)value {url_state(env,this).metrics=value;}
+    - (bool)tracksPerformanceMetrics {url_state(env,this).metrics}
+    - (())setUrlKnownToBeTrusted:(bool)value {url_state(env,this).trusted_hint=value;}
+    - (bool)urlKnownToBeTrusted {url_state(env,this).trusted_hint}
+    @end
+    @implementation ISStoreURLOperation:ISURLOperation
     @end
     @implementation ISLoadURLBagOperation:ISOperation
     - (id)initWithBagContext:(id)context{let result:id=msg_super![env;this init];if result!=nil{let copied:id=msg![env;context copy];let old=std::mem::replace(&mut env.framework_state.private_media.itunes_store.operations.entry(result).or_default().context,copied);release(env,old);}result}

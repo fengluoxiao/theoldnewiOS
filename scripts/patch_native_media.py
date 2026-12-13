@@ -23,6 +23,19 @@ def apply(root, replace_once):
     path=root/'src/frameworks/foundation/ns_property_list_serialization.rs'
     replace_once(path,'fn deserialize_plist(', 'pub(crate) fn deserialize_plist(')
     replace_once(path,'fn serialize_plist(', 'pub(crate) fn serialize_plist(')
+    before='+ (id)dataFromPropertyList:(id)plist'
+    replace_once(path,before,''' + (id)dataWithPropertyList:(id)plist
+                            format:(NSPropertyListFormat)format
+                           options:(NSUInteger)_options
+                             error:(MutPtr<id>)out_error {
+    writer::write(env,plist,format,out_error)
+}
++ (bool)propertyList:(id)plist isValidForFormat:(NSPropertyListFormat)format {
+    writer::encode(env,plist,format).is_some()
+}
+''' + before)
+    with path.open('a',encoding='utf-8') as stream:
+        stream.write('\nmod writer;\n')
     replace_once(path,'            let time_interval = time.duration_since(apple_epoch()).unwrap().as_secs_f64();',
                  '''            let time_interval = match time.duration_since(apple_epoch()) {
                 Ok(duration) => duration.as_secs_f64(),
