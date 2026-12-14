@@ -1,0 +1,259 @@
+{
+  "purpose": "Read-only original SDK text-cache request/index insertion/index lookup/view-assignment chain. No production behavior changes or UI pass implied.",
+  "compiled_source": "bce029ebbfbf083151759742ef0707bd99a85da0",
+  "source_run": "49197517275",
+  "framework": "StoreKitUI",
+  "slide": "0x40000000",
+  "observations": [
+    {
+      "original_pc": "0x2ae1bb2c",
+      "observed_pc": "0x6ae1bb2c",
+      "label": "SKUIContentUnavailableView.requestLayoutForViewElement:width:context: entry"
+    },
+    {
+      "original_pc": "0x2ae1bf10",
+      "observed_pc": "0x6ae1bf10",
+      "label": "SKUIContentUnavailableView.reloadWithViewElement:width:context: entry"
+    },
+    {
+      "original_pc": "0x2af894b8",
+      "observed_pc": "0x6af894b8",
+      "label": "SKUIViewElementLayoutContext.labelLayoutCache entry"
+    },
+    {
+      "original_pc": "0x2b047e14",
+      "observed_pc": "0x6b047e14",
+      "label": "text view setLayout entry"
+    },
+    {
+      "original_pc": "0x2b0704d0",
+      "observed_pc": "0x6b0704d0",
+      "label": "SKUIViewElementTextLayoutCache.initWithLayoutCache: entry"
+    },
+    {
+      "original_pc": "0x2b070b68",
+      "observed_pc": "0x6b070b68",
+      "label": "layoutForWidth:viewElement entry"
+    },
+    {
+      "original_pc": "0x2b070c38",
+      "observed_pc": "0x6b070c38",
+      "label": "SKUIViewElementTextLayoutCache.requestLayoutForLabel:attributedString:width: entry"
+    },
+    {
+      "original_pc": "0x2b07100c",
+      "observed_pc": "0x6b07100c",
+      "label": "text cache add request entry"
+    },
+    {
+      "original_pc": "0x2b07103c",
+      "observed_pc": "0x6b07103c",
+      "label": "request CGFloat width return"
+    },
+    {
+      "original_pc": "0x2b071058",
+      "observed_pc": "0x6b071058",
+      "label": "request width converted to integer"
+    },
+    {
+      "original_pc": "0x2b07105e",
+      "observed_pc": "0x6b07105e",
+      "label": "existing layout before adding request"
+    },
+    {
+      "original_pc": "0x2b0710ca",
+      "observed_pc": "0x6b0710ca",
+      "label": "layout request range hidden result pointer"
+    },
+    {
+      "original_pc": "0x2b0710de",
+      "observed_pc": "0x6b0710de",
+      "label": "layout request range available in stack"
+    },
+    {
+      "original_pc": "0x2b071106",
+      "observed_pc": "0x6b071106",
+      "label": "index NSNumber init argument"
+    },
+    {
+      "original_pc": "0x2b07110a",
+      "observed_pc": "0x6b07110a",
+      "label": "index NSNumber init result"
+    },
+    {
+      "original_pc": "0x2b07111a",
+      "observed_pc": "0x6b07111a",
+      "label": "width NSNumber init argument"
+    },
+    {
+      "original_pc": "0x2b07111e",
+      "observed_pc": "0x6b07111e",
+      "label": "width NSNumber init result"
+    },
+    {
+      "original_pc": "0x2b071142",
+      "observed_pc": "0x6b071142",
+      "label": "outer width dictionary lookup call"
+    },
+    {
+      "original_pc": "0x2b071146",
+      "observed_pc": "0x6b071146",
+      "label": "outer width dictionary lookup result"
+    },
+    {
+      "original_pc": "0x2b071178",
+      "observed_pc": "0x6b071178",
+      "label": "weak identity map initialization"
+    },
+    {
+      "original_pc": "0x2b07117c",
+      "observed_pc": "0x6b07117c",
+      "label": "weak identity map initialization result"
+    },
+    {
+      "original_pc": "0x2b071192",
+      "observed_pc": "0x6b071192",
+      "label": "store per-width map in dictionary"
+    },
+    {
+      "original_pc": "0x2b0711a8",
+      "observed_pc": "0x6b0711a8",
+      "label": "request element uniquing key call"
+    },
+    {
+      "original_pc": "0x2b0711ac",
+      "observed_pc": "0x6b0711ac",
+      "label": "request element uniquing key result"
+    },
+    {
+      "original_pc": "0x2b0711ba",
+      "observed_pc": "0x6b0711ba",
+      "label": "request map element lookup call"
+    },
+    {
+      "original_pc": "0x2b0711be",
+      "observed_pc": "0x6b0711be",
+      "label": "request map element lookup result"
+    },
+    {
+      "original_pc": "0x2b07128e",
+      "observed_pc": "0x6b07128e",
+      "label": "request map store nested dictionary"
+    },
+    {
+      "original_pc": "0x2b0712ec",
+      "observed_pc": "0x6b0712ec",
+      "label": "request index store"
+    },
+    {
+      "original_pc": "0x2b071f2c",
+      "observed_pc": "0x6b071f2c",
+      "label": "SKUIViewElementTextLayoutCache._createLayoutRequestForLabel:attributedString:width: entry"
+    },
+    {
+      "original_pc": "0x2b072108",
+      "observed_pc": "0x6b072108",
+      "label": "existing layout lookup entry"
+    },
+    {
+      "original_pc": "0x2b072120",
+      "observed_pc": "0x6b072120",
+      "label": "existing layout index result"
+    },
+    {
+      "original_pc": "0x2b072148",
+      "observed_pc": "0x6b072148",
+      "label": "lookup index integerValue call"
+    },
+    {
+      "original_pc": "0x2b07214c",
+      "observed_pc": "0x6b07214c",
+      "label": "lookup numeric index result"
+    },
+    {
+      "original_pc": "0x2b07215c",
+      "observed_pc": "0x6b07215c",
+      "label": "underlying layout cache lookup call"
+    },
+    {
+      "original_pc": "0x2b072160",
+      "observed_pc": "0x6b072160",
+      "label": "underlying layout cache lookup result"
+    },
+    {
+      "original_pc": "0x2b07217c",
+      "observed_pc": "0x6b07217c",
+      "label": "text cache lookup index entry"
+    },
+    {
+      "original_pc": "0x2b0721b2",
+      "observed_pc": "0x6b0721b2",
+      "label": "lookup width NSNumber creation argument"
+    },
+    {
+      "original_pc": "0x2b0721b6",
+      "observed_pc": "0x6b0721b6",
+      "label": "lookup width NSNumber creation result"
+    },
+    {
+      "original_pc": "0x2b0721de",
+      "observed_pc": "0x6b0721de",
+      "label": "lookup width dictionary call"
+    },
+    {
+      "original_pc": "0x2b0721e2",
+      "observed_pc": "0x6b0721e2",
+      "label": "lookup width dictionary result"
+    },
+    {
+      "original_pc": "0x2b0721fa",
+      "observed_pc": "0x6b0721fa",
+      "label": "lookup element uniquing key call"
+    },
+    {
+      "original_pc": "0x2b0721fe",
+      "observed_pc": "0x6b0721fe",
+      "label": "lookup element uniquing key result"
+    },
+    {
+      "original_pc": "0x2b07220c",
+      "observed_pc": "0x6b07220c",
+      "label": "lookup element map call"
+    },
+    {
+      "original_pc": "0x2b072210",
+      "observed_pc": "0x6b072210",
+      "label": "lookup element map result"
+    },
+    {
+      "original_pc": "0x2b072250",
+      "observed_pc": "0x6b072250",
+      "label": "lookup nested dictionary class result"
+    },
+    {
+      "original_pc": "0x2b07226e",
+      "observed_pc": "0x6b07226e",
+      "label": "lookup nested element result"
+    },
+    {
+      "original_pc": "0x2b0722a6",
+      "observed_pc": "0x6b0722a6",
+      "label": "lookup nested NSNull result"
+    },
+    {
+      "original_pc": "0x2b0c9482",
+      "observed_pc": "0x6b0c9482",
+      "label": "label uniquing key ivar load"
+    },
+    {
+      "original_pc": "0x2b0c9484",
+      "observed_pc": "0x6b0c9484",
+      "label": "label own uniquing key branch"
+    },
+    {
+      "original_pc": "0x2b0c94b0",
+      "observed_pc": "0x6b0c94b0",
+      "label": "label superclass uniquing key result"
+    }
+  ]
+}
