@@ -197,6 +197,39 @@ pub(crate) fn run(env: &mut Environment) {
     // Both public animated array setters must update real bar content and
     // survive an array supplied by the receiver's own unretained getter.
     let button:id=msg_class![env;UIBarButtonItem new];
+    let no_action:crate::objc::SEL=msg![env;button action];
+    assert!(no_action.is_null());
+    ()=msg![env;button setTitle:title];
+    ()=msg![env;button setTitle:message];
+    let caption:id=msg![env;button label];
+    let shown:id=msg![env;caption text];
+    let matches:bool=msg![env;shown isEqualToString:message];
+    assert!(matches);
+    ()=msg![env;button setImage:image];
+    ()=msg![env;button setImage:image];
+    let hidden:bool=msg![env;caption isHidden];
+    assert!(hidden);
+    ()=msg![env;button setImage:nil];
+    let hidden:bool=msg![env;caption isHidden];
+    assert!(!hidden);
+    let first:id=msg_class![env;UIView new];
+    let second:id=msg_class![env;UIView new];
+    let holder:id=msg_class![env;UIView new];
+    ()=msg![env;holder addSubview:first];
+    ()=msg![env;holder addSubview:second];
+    let action=env.objc.lookup_selector("removeFromSuperview").unwrap();
+    ()=msg![env;button setTarget:first];
+    ()=msg![env;button setAction:action];
+    ()=msg![env;button setTarget:second];
+    ()=msg![env;button sendActionsForControlEvents:(1u32<<6)];
+    let previous:id=msg![env;first superview];
+    let current:id=msg![env;second superview];
+    assert_eq!((previous,current),(holder,nil));
+    ()=msg![env;button setAction:no_action];
+    ()=msg![env;button setTarget:nil];
+    release(env,first);
+    release(env,second);
+    release(env,holder);
     for left in [true,false] {
         retain(env,button);
         let list=crate::frameworks::foundation::ns_array::from_vec(env,vec![button]);

@@ -26,16 +26,26 @@ def measure(image, region):
     # Count contrasting horizontal edges in multiple rows. A solid splash,
     # separator or smooth background should not be mistaken for loaded text.
     rows = edges = 0
+    dark_height = max_dark_height = 0
+    min_bar_width = max(16, (right-left)//9)
     step = bits // 8
     for y in range(top, bottom):
         row = offset + (y if height < 0 else height-1-y) * stride
-        count = 0
+        count = dark_run = widest = 0
         for i in range(row+(left+1)*step, row+right*step, step):
+            if max(image[i:i+3]) < 12:
+                dark_run += 1
+                widest = max(widest, dark_run)
+            else:
+                dark_run = 0
             if any(abs(image[i+c]-image[i+c-step]) >= 22 for c in range(3)):
                 count += 1
+        dark_height = dark_height + 1 if widest >= min_bar_width else 0
+        max_dark_height = max(max_dark_height, dark_height)
         edges += count
         rows += count >= 3
     return dict(edges=edges, textured_rows=rows, height=bottom-top, width=right-left,
+                black_bar=max_dark_height >= max(5, (bottom-top)//50),
                 nonblank=rows >= max(4, (bottom-top)//40))
 
 

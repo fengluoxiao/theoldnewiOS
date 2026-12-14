@@ -20,6 +20,12 @@ def apply(root, replace_once):
     // Stub — we don't render popovers, so we just swallow the value.
 }''', '''- (())setPreferredContentSize:(CGSize)size {oldnewios_containment::set_preferred_size(env,this,size);}
 - (id)viewIfLoaded {env.objc.borrow::<UIViewControllerHostObject>(this).view}
+- (())loadViewIfNeeded {
+    if env.objc.borrow::<UIViewControllerHostObject>(this).view == nil {
+        let _:id = msg![env;this view];
+    }
+}
+- (())loadViewIfRequired { () = msg![env;this loadViewIfNeeded]; }
 - (id)_existingView {env.objc.borrow::<UIViewControllerHostObject>(this).view}
 - (id)contentScrollView {oldnewios_containment::content_scroll_view(env,this)}
 - (())preferredContentSizeDidChangeForChildContentContainer:(id)_child {
@@ -69,6 +75,45 @@ def apply(root, replace_once):
 '''
         replace_once(path,anchor,methods+anchor)
     scroll=root/'src/frameworks/uikit/ui_view/ui_scroll_view.rs'
+    replace_once(scroll, '    content_inset: UIEdgeInsets,', '''    content_inset: UIEdgeInsets,
+    scroll_inset: UIEdgeInsets,
+    indicator_inset: UIEdgeInsets,
+    automatic_content_offset: bool,''')
+    replace_once(scroll, '            content_inset: UIEdgeInsets::default(),',
+                 '''            content_inset: UIEdgeInsets::default(),
+            scroll_inset: UIEdgeInsets::default(),
+            indicator_inset: UIEdgeInsets::default(),
+            automatic_content_offset: true,''')
+    replace_once(scroll, '- (UIEdgeInsets)contentInset {', '''- (UIEdgeInsets)scrollIndicatorInsets {
+    env.objc.borrow::<UIScrollViewHostObject>(this).indicator_inset
+}
+- (())setScrollIndicatorInsets:(UIEdgeInsets)inset {
+    env.objc.borrow_mut::<UIScrollViewHostObject>(this).indicator_inset = inset;
+}
+- (bool)_isAutomaticContentOffsetAdjustmentEnabled {
+    env.objc.borrow::<UIScrollViewHostObject>(this).automatic_content_offset
+}
+- (())_setAutomaticContentOffsetAdjustmentEnabled:(bool)enabled {
+    env.objc.borrow_mut::<UIScrollViewHostObject>(this).automatic_content_offset = enabled;
+}
+- (UIEdgeInsets)_contentScrollInset {
+    env.objc.borrow::<UIScrollViewHostObject>(this).scroll_inset
+}
+- (())_setContentScrollInset:(UIEdgeInsets)inset {
+    let h = env.objc.borrow_mut::<UIScrollViewHostObject>(this);
+    if h.scroll_inset == inset { return; }
+    let old = std::mem::replace(&mut h.scroll_inset, inset);
+    let public = h.content_inset;
+    let offset = h.content_offset;
+    if h.automatic_content_offset {
+        let mut adjusted = offset;
+        if offset.y == -(public.top + old.top) { adjusted.y = -(public.top + inset.top); }
+        if offset.x == -(public.left + old.left) { adjusted.x = -(public.left + inset.left); }
+        if adjusted != offset { () = msg![env;this setContentOffset:adjusted]; }
+    }
+    () = msg![env;this setNeedsLayout];
+}
+- (UIEdgeInsets)contentInset {''')
     for key,kind,field,argument in [('contentSize','CGSize','content_size','size'),
                                   ('contentInset','UIEdgeInsets','content_inset','inset')]:
         setter=key[0].upper()+key[1:]

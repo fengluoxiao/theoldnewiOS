@@ -39,6 +39,7 @@ fn find(
         return None;
     }
     let class = env.objc.get_class_name(ObjC::read_isa(view, &env.mem));
+    let bar_item = class == "UIBarButtonItem";
     let matches = class == target.class;
     if (matches && target.descendant.is_none())
         || (within && target.descendant.as_deref() == Some(class))
@@ -52,7 +53,15 @@ fn find(
                 {
                     return None;
                 }
-                let title: id = msg![env;view title];
+                let mut title: id = msg![env;view title];
+                // System items can draw localized text without a custom title.
+                if title == nil && bar_item {
+                    let label: id = msg![env;view label];
+                    if label != nil {
+                        let hidden: bool = msg![env;label isHidden];
+                        if !hidden { title = msg![env;label text]; }
+                    }
+                }
                 if title == nil {
                     return None;
                 }

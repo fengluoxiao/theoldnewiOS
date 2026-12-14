@@ -94,6 +94,25 @@ fn verify_insets_and_layout(env: &mut Environment) {
     }
     let inset = UIEdgeInsets {top:1.25,left:-2.5,bottom:3.75,right:4.5};
     let scroll:id=msg_class![env;UIScrollView new];
+    let zero = UIEdgeInsets::default();
+    ()=msg![env;scroll setScrollIndicatorInsets:inset];
+    let indicator:UIEdgeInsets=msg![env;scroll scrollIndicatorInsets];
+    assert_eq!(indicator,inset);
+    ()=msg![env;scroll _setContentScrollInset:inset];
+    let extra:UIEdgeInsets=msg![env;scroll _contentScrollInset];
+    let public:UIEdgeInsets=msg![env;scroll contentInset];
+    assert_eq!((extra,public),(inset,zero));
+    let mut offset:crate::frameworks::core_graphics::CGPoint=msg![env;scroll contentOffset];
+    assert_eq!((offset.x,offset.y),(-inset.left,-inset.top));
+    offset.y=90.0;
+    ()=msg![env;scroll setContentOffset:offset];
+    ()=msg![env;scroll _setContentScrollInset:zero];
+    let moved:crate::frameworks::core_graphics::CGPoint=msg![env;scroll contentOffset];
+    assert_eq!((moved.x,moved.y),(0.0,90.0));
+    ()=msg![env;scroll _setAutomaticContentOffsetAdjustmentEnabled:false];
+    ()=msg![env;scroll _setContentScrollInset:inset];
+    let unchanged:crate::frameworks::core_graphics::CGPoint=msg![env;scroll contentOffset];
+    assert_eq!(unchanged,moved);
     ()=msg![env;scroll setContentInset:inset];
     let result:UIEdgeInsets=msg![env;scroll contentInset];
     assert_eq!(result,inset);

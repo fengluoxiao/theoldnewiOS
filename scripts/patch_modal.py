@@ -6,7 +6,23 @@ def apply(destination, replace_once):
     replace_once(path, 'pub mod ui_navigation_controller;',
                  'pub mod ui_navigation_controller;\npub(crate) mod oldnewios_modal;')
     replace_once(path, '    presented_view_controller: id,',
-                 '    presented_view_controller: id,\n    presentation_pending: Option<bool>,')
+                 '    presented_view_controller: id,\n    presentation_pending: Option<bool>,\n    presentation_completion: id,')
+    replace_once(path, '''                completion:(id)_completion {
+    msg![env; this presentModalViewController:vc animated:animated]
+}''', '''                completion:(id)completion {
+    oldnewios_modal::present(env, this, vc, animated, completion);
+}''')
+    replace_once(path, '''                         completion:(id)_completion {
+    msg![env; this dismissModalViewControllerAnimated:animated]
+}''', '''                         completion:(id)completion {
+    oldnewios_modal::dismiss(env, this, animated, completion);
+}''')
+    replace_once(path, '''        release(env, old_modal);''',
+                 '''        if old_modal != modal_vc {
+            oldnewios_modal::forget(env, this);
+            env.objc.borrow_mut::<UIViewControllerHostObject>(old_modal).presenting_view_controller = nil;
+        }
+        release(env, old_modal);''')
     replace_once(path, '- (())dealloc {', '- (())dealloc {\n    oldnewios_modal::forget(env, this);')
     replace_once(path, '- (())dismissModalViewControllerAnimated:(bool)animated {',
                  '- (())dismissModalViewControllerAnimated:(bool)animated {\n    oldnewios_modal::forget(env, this);')

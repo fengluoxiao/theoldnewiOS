@@ -591,6 +591,15 @@
     "native_alert_delay": 70,
     "reject_javascript_exceptions": true,
     "required_final_content": [0.06, 0.26, 0.94, 0.75],
+    "light_content_checks": {
+      "2": {
+        "105": [0.0, 0.16, 1.0, 0.75],
+        "180": [0.0, 0.16, 1.0, 0.75],
+        "210": [0.0, 0.26, 1.0, 0.75],
+        "240": [0.0, 0.26, 1.0, 0.75],
+        "270": [0.0, 0.26, 1.0, 0.75]
+      }
+    },
     "observation_passes": 2,
     "observation_seconds_by_pass": [180, 420],
     "capture_seconds": [30, 65, 105, 145, 180, 210, 240, 270, 300, 320, 340, 375, 410, 420],

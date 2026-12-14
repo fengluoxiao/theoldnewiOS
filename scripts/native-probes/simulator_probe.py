@@ -2079,6 +2079,16 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
         receipt['final_content'] = content
         receipt['execution_receipt_passed'] &= content['nonblank']
         print(filename, 'final content:', content, flush=True)
+    # Check intermediate pages separately: a later modal can mask an empty tab.
+    checks = record.get('light_content_checks', {}).get(str(pass_index), {})
+    if checks:
+        from content_check import final_content
+        pages = {sec: final_content(folder, capture_attempts, int(sec), region)
+                 for sec, region in checks.items()}
+        receipt['light_content'] = pages
+        receipt['execution_receipt_passed'] &= all(
+            page['nonblank'] and not page['black_bar'] for page in pages.values())
+        print(filename, 'light content:', pages, flush=True)
     receipt.update(app=filename,core_commit=core_commit,
                    observation_pass=pass_index,preserved_guest_sandbox=pass_index>1,
                    installation_mode="original-ipa" if record.get("install_original_ipa",False) else "original-payload-directory",
@@ -2100,7 +2110,8 @@ def run_case(device, filename, aspect, observation, selection, core_commit, pass
                        '[CI-NATIVE-ALERT] public control action delivered' in log)
         receipt.update(target_inputs_planned=planned,target_inputs_queued=queued,
                        target_inputs_missed=log.count('[CI-TARGET-MISSED]'),native_alert_action=native_action)
-        receipt['execution_receipt_passed'] &= queued==len(planned) and receipt['inputs_delivered']>=len(planned) and native_action
+        receipt['execution_receipt_passed'] &= (queued == len(planned) and receipt['target_inputs_missed'] == 0
+                                                and receipt['inputs_delivered'] >= len(planned) and native_action)
     (folder/('result.json' if pass_index==1 else 'receipt.json')).write_text(json.dumps(receipt,indent=2)+'\n')
     stop_host()
     return receipt

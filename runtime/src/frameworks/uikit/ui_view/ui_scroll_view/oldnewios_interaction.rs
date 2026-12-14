@@ -106,7 +106,13 @@ pub(crate) fn touches(env:&mut Environment,view:id,touches:id,phase:u8){
         env.objc.borrow_mut::<UIScrollViewHostObject>(view).interaction.touches.insert(touch,track);
         let delegate:id=msg![env;view delegate];retain(env,delegate);
         let bounds:CGRect=msg![env;view bounds];let size:CGSize=msg![env;view contentSize];
-        let inset:UIEdgeInsets=msg![env;view contentInset];let enabled:bool=msg![env;view scrollEnabled];
+        let public:UIEdgeInsets=msg![env;view contentInset];
+        let extra:UIEdgeInsets=msg![env;view _contentScrollInset];
+        let inset=UIEdgeInsets{
+            top:public.top+extra.top, left:public.left+extra.left,
+            bottom:public.bottom+extra.bottom, right:public.right+extra.right,
+        };
+        let enabled:bool=msg![env;view scrollEnabled];
         let x_axis=size.width+inset.left+inset.right>bounds.size.width;
         let y_axis=size.height+inset.top+inset.bottom>bounds.size.height;
         if phase==1&&track.moved&&enabled&&(x_axis||y_axis) {
