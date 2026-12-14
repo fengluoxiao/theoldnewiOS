@@ -1576,6 +1576,7 @@ def synthetic_selftest(suite):
             markers.append('[CI-JAVASCRIPT-C-API-TEST]')
         markers.append('[CI-NETWORK-CLASS-TEST]')
         markers.append('[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed')
+        markers.append('[CI-BITMAP-BLENDS]')
     if suite=='filesystem' and (RUNTIME/'src/oldnewios_ci_tsd.rs').exists():
         markers.append('[CI-PTHREAD-ATTR-TEST]')
         markers.append('[CI-FAST-TSD-TEST]')
@@ -1628,6 +1629,7 @@ def synthetic_selftest(suite):
         if (RUNTIME/'src/frameworks/uikit/ui_view_controller/oldnewios_containment.rs').exists():
             markers.append('[CI-CONTROLLER-APPEARANCE]')
         markers.append('[CI-COLLECTION-VIEW]')
+        markers.append('[CI-COLLECTION-SUPPLEMENTARY]')
         markers.append('[CI-AUTORESIZING]')
         markers.append('[CI-SUPER-STRET]')
         markers.append('[CI-FONT-DESCRIPTOR]')

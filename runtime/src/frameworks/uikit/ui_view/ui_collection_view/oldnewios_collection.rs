@@ -328,6 +328,7 @@ pub(super) fn attributes_in_rect(env: &mut Environment, view: id, rect: CGRect) 
         let value = attributes(env, view, p);
         () = msg![env;array addObject:value];
     }
+    super::oldnewios_supplementary::append_flow_attributes(env,view,rect,array);
     array
 }
 fn flow_frames(
@@ -366,6 +367,7 @@ fn flow_frames(
     let mut major = 0.0f32;
     let mut max_cross = 0.0f32;
     for section in 0..sections {
+        major+=super::oldnewios_supplementary::flow_element(env,view,layout,delegate,section,true,horizontal,major,bounds);
         let insets: crate::frameworks::uikit::ui_geometry::UIEdgeInsets = if layout != nil {
             msg![env;layout sectionInset]
         } else {
@@ -424,6 +426,7 @@ fn flow_frames(
             max_cross = max_cross.max(cross - spacing + cross_end);
         }
         major += line_extent + trailing;
+        major+=super::oldnewios_supplementary::flow_element(env,view,layout,delegate,section,false,horizontal,major,bounds);
     }
     let content = if horizontal {
         CGSize {
@@ -472,6 +475,7 @@ pub(super) fn layout(env: &mut Environment, view: id) {
         let isa = ObjC::read_isa(layout, &env.mem);
         env.objc.class_is_subclass_of(isa, flow_class)
     };
+    super::oldnewios_supplementary::clear_flow(env,view);
     let (base_frames, base_content) = if source == nil || !flow {
         (BTreeMap::new(), CGSize::default())
     } else {
@@ -519,6 +523,7 @@ pub(super) fn layout(env: &mut Environment, view: id) {
             }
         }
     }
+    super::oldnewios_supplementary::layout(env,view,attrs,reload);
     let content: CGSize = if layout == nil {
         base_content
     } else {
@@ -666,6 +671,8 @@ pub(super) fn path_at(env:&mut Environment,view:id,point:CGPoint)->id {
 #[derive(Default, Clone, Copy)]
 struct Attributes {
     path: id,
+    kind: id,
+    category: NSInteger,
     frame: CGRect,
     alpha: CGFloat,
     hidden: bool,
@@ -679,8 +686,16 @@ pub const CLASSES: ClassExports = objc_classes! {
 + (id)layoutAttributesForCellWithIndexPath:(id)path {
     let result:id=msg![env;this new];retain(env,path);env.objc.borrow_mut::<Attributes>(result).path=path;autorelease(env,result)
 }
++ (id)layoutAttributesForSupplementaryViewOfKind:(id)kind withIndexPath:(id)path {
+    let result:id=msg![env;this layoutAttributesForCellWithIndexPath:path];let kind:id=msg![env;kind copy];
+    let h=env.objc.borrow_mut::<Attributes>(result);h.kind=kind;h.category=1;result
+}
++ (id)layoutAttributesForDecorationViewOfKind:(id)kind withIndexPath:(id)path {
+    let result:id=msg![env;this layoutAttributesForSupplementaryViewOfKind:kind withIndexPath:path];env.objc.borrow_mut::<Attributes>(result).category=2;result
+}
 - (id)indexPath {env.objc.borrow::<Attributes>(this).path}
-- (NSInteger)representedElementCategory {0}
+- (id)representedElementKind {env.objc.borrow::<Attributes>(this).kind}
+- (NSInteger)representedElementCategory {env.objc.borrow::<Attributes>(this).category}
 - (CGRect)frame {env.objc.borrow::<Attributes>(this).frame}
 - (())setFrame:(CGRect)frame {env.objc.borrow_mut::<Attributes>(this).frame=frame;}
 - (CGSize)size {env.objc.borrow::<Attributes>(this).frame.size}
@@ -694,10 +709,10 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (NSInteger)zIndex {env.objc.borrow::<Attributes>(this).z}
 - (())setZIndex:(NSInteger)value {env.objc.borrow_mut::<Attributes>(this).z=value;}
 - (id)copyWithZone:(NSZonePtr)_zone {
-    let value=*env.objc.borrow::<Attributes>(this);retain(env,value.path);
+    let value=*env.objc.borrow::<Attributes>(this);retain(env,value.path);retain(env,value.kind);
     let class:id=msg![env;this class];let copy:id=msg![env;class new];
     *env.objc.borrow_mut::<Attributes>(copy)=value;copy
 }
-- (())dealloc {let path=env.objc.borrow::<Attributes>(this).path;release(env,path);env.objc.dealloc_object(this,&mut env.mem);}
+- (())dealloc {let h=env.objc.borrow::<Attributes>(this);let(path,kind)=(h.path,h.kind);release(env,path);release(env,kind);env.objc.dealloc_object(this,&mut env.mem);}
 @end
 };

@@ -119,3 +119,7 @@
 
 - 402/d34ac13设备IPA已交付D:/OldNewiOS/outputs/OldNewiOS-d34ac13-build/OldNewiOS-d34ac13.ipa（SHA256 711dea242f4de15051c3f7ed0e3d78fce1829d8602cb73734f3657d07101272b，Xcode27.1）。原生GLKit全部通过；runtime contracts再次通过，新UI批次在首个tile像素oracle失败：桥接输出上下行倒置，后续API未执行，不能称它们回归失败。已查明生产快照复制多做一次CTM翻转，下一提交删除多余翻转并把UI测试改为遍历独立场景后汇总，失败时不发成功marker，继续旧API测试。
 - 402原版两次回放无fatal/JS异常，首次正文白；缓存断网重启7次点击全部执行，145/180/210/240/270秒五图已实际查看，本地歌曲可见，三个正文仍白，头像搜索/最近添加/迷你播放器和加号黑块均未恢复，不能称新UI批次解决主要画面问题。页眉自己的字体高度链仍需定位。扫描新增识别真实Class 0x… (metaclass "Name",…)的类方法日志（旧正则漏报）；4项本地扫描测试通过只是逻辑证据。下一轮仅重验像素/容器API并独立交付修正设备包，不重复把已知白屏的旧截图当成新验证。
+
+- 403/3a1e995设备IPA已校验并交付D:/OldNewiOS/outputs/OldNewiOS-3a1e995-build/OldNewiOS-3a1e995.ipa（SHA256 14884ea0ab18d8434043eb045e05c762497b03087bafd1bb08917485aca08af4）。全部既有原生API通过，新增UI矩阵完整执行后仍97项差异：48个UIImageView像素、48个UIImage.draw像素和1个全局alpha恢复后的实际填充。导航palette/页眉测量断言通过，但不能据此称Music相应界面恢复。403是API-only，没有新的原版页面回放。用户最新反馈真机仍一样，具体安装提交未核验；保留402五图仍白页及缺控件结论。
+- 下一批集中修真实绘制链：UIImage直接绘到目标位图，去掉中间快照；支持的位图格式把fill/image/clear直接桥到宿主CoreGraphics，传原始byte order、CTM、alpha、blend、interpolation且复用客体像素缓冲，宿主拒绝的格式保留既有fallback。此前Drawer实际没有使用context全局alpha/blend。新增独立Quartz对照覆盖28混合模式×3alpha×RGBA/BGRA、行与外界保护字；不能把这个桥接说成所有path/clip/shadow能力已齐。
+- 同批补UICollectionView supplementary注册/独立复用/尺寸预置/附加视图属性及z/显示结束回调/可见路径查询，FlowLayout实际生成并预留标准header/footer空间（含delegate尺寸）；此前注册dequeue空实现且布局跳过全部非cell类别。Decoration仅保留正确attributes元数据，注册呈现仍未完成，不能称所有collection类别支持。新增原生custom layout附加视图滚动复用和标准Flow header占位检查。准备+完整CI插桩+403条消息/3类宏语法及4项扫描逻辑检查通过，仅静态证据，iOS27新行为与五页画面尚待下一轮。保留operations_probe.rs。

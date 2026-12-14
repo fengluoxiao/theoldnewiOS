@@ -73,6 +73,22 @@ macro_rules! verify_ne {
         }
     };
 }
+fn compare_pixels(failures: &mut Vec<String>, actual: &[u8], expected: &[u8], label: &str) {
+    if actual != expected {
+        let first = actual
+            .iter()
+            .zip(expected)
+            .position(|(a, b)| a != b)
+            .unwrap_or(actual.len().min(expected.len()));
+        failures.push(format!(
+            "{label}: first_byte={first} actual={:?} expected={:?}; lengths={}/{}",
+            actual.get(first),
+            expected.get(first),
+            actual.len(),
+            expected.len()
+        ));
+    }
+}
 fn images(env: &mut Environment, failures: &mut Vec<String>) {
     let mut source = Vec::new();
     for y in 0..4 {
@@ -154,7 +170,12 @@ fn images(env: &mut Environment, failures: &mut Vec<String>) {
                         ));
                         continue;
                     }
-                    verify_eq!(failures;cg_image::borrow_image(&env.objc,displayed).pixels(),expected.as_slice(),"UIImageView cap/orientation output differs from UIKit oracle: {orientation}/{mode}/{scale}/{width}x{height}");
+                    compare_pixels(
+                        failures,
+                        cg_image::borrow_image(&env.objc, displayed).pixels(),
+                        &expected,
+                        &format!("UIImageView {orientation}/{mode}/{scale}/{width}x{height}"),
+                    );
                     () = msg![env;view layoutSubviews];
                     let unchanged: id = msg![env;layer contents];
                     verify_eq!(failures;
@@ -167,10 +188,13 @@ fn images(env: &mut Environment, failures: &mut Vec<String>) {
                     () = msg![env;image drawInRect:(rectangle(width as f32,height as f32))];
                     verify_eq!(failures;cg_context::CGContextGetCTM(env, context), ctm);
                     let (w, h, data) = cg_bitmap_context::get_data(&env.objc, context);
-                    verify_eq!(failures;
+                    compare_pixels(
+                        failures,
                         env.mem.bytes_at(data.cast(), w * h * 4),
-                        expected.as_slice(),
-                        "UIImage drawInRect transport differs from UIKit oracle"
+                        &expected,
+                        &format!(
+                            "UIImage.drawInRect {orientation}/{mode}/{scale}/{width}x{height}"
+                        ),
                     );
                     let _: () = end.call_from_host(env, ());
                 }
@@ -235,10 +259,11 @@ fn images(env: &mut Environment, failures: &mut Vec<String>) {
     );
     let (_, _, data) = cg_bitmap_context::get_data(&env.objc, context);
     let alpha = env.mem.bytes_at(data.cast(), 64)[63];
-    verify!(failures;
-        (62..=65).contains(&alpha),
-        "UIImage draw leaked its alpha: {alpha}"
-    );
+    if !(62..=65).contains(&alpha) {
+        failures.push(format!(
+            "restored CGContext alpha should yield 64; actual={alpha}"
+        ));
+    }
     let _: () = end.call_from_host(env, ());
     cg_image::CGImageRelease(env, cg);
 }

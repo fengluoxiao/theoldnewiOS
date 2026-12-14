@@ -308,6 +308,10 @@ def prepare():
     patch_class_method_handles(destination, replace_once)
     from patch_bitmap_formats import apply as patch_bitmap_formats
     patch_bitmap_formats(destination, replace_once)
+    from patch_native_bitmap_drawing import apply as patch_native_bitmap_drawing
+    patch_native_bitmap_drawing(destination, replace_once)
+    from patch_collection_supplementary import apply as patch_collection_supplementary
+    patch_collection_supplementary(destination, replace_once)
     from patch_image_context import apply as patch_image_context
     patch_image_context(destination, replace_once)
     from patch_game_profiles import apply as patch_game_profiles

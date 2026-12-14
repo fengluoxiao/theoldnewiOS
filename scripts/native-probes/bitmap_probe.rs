@@ -36,10 +36,15 @@ extern "C" {
     fn native_color(ctx: *mut c_void, r: f64, g: f64, b: f64, a: f64);
     #[link_name = "CGContextFillRect"]
     fn native_fill(ctx: *mut c_void, rect: NativeRect);
+    #[link_name = "CGContextSetAlpha"]
+    fn native_alpha(ctx: *mut c_void, alpha: f64);
+    #[link_name = "CGContextSetBlendMode"]
+    fn native_blend(ctx: *mut c_void, mode: i32);
     #[link_name = "CGContextRelease"]
     fn native_release(ctx: *mut c_void);
 }
 pub fn run(env: &mut Environment) {
+    verify_blends(env);
     let space = cg_color_space::CGColorSpaceCreateDeviceRGB(env);
     let buffer = env.mem.alloc(48);
     let mut native_555_supported = false;
@@ -147,4 +152,78 @@ pub fn run(env: &mut Environment) {
     env.mem.free(buffer);
     cg_color_space::CGColorSpaceRelease(env, space);
     eprintln!("[CI-BITMAP-TEST] native iOS27 RGBA/BGRA Quartz reference, packed RGB555 byte order, row padding, external-buffer guards, image snapshots and invalid-layout rejection passed; modern Quartz RGB555 available={native_555_supported}");
+}
+
+fn verify_blends(env: &mut Environment) {
+    let space = cg_color_space::CGColorSpaceCreateDeviceRGB(env);
+    let buffer = env.mem.alloc(32);
+    let mut failures = Vec::new();
+    for info in [0x4001u32, 0x2002u32] {
+        for mode in 0..=27i32 {
+            for alpha in [0.0f32, 0.4, 1.0] {
+                env.mem.bytes_at_mut(buffer.cast(), 32).fill(0);
+                let guest = bitmap::CGBitmapContextCreate(env, buffer, 2, 2, 8, 12, space, info);
+                let mut native = [0u8; 32];
+                unsafe {
+                    let colors = native_space();
+                    let reference =
+                        native_create(native.as_mut_ptr().cast(), 2, 2, 8, 12, colors, info);
+                    assert!(!reference.is_null());
+                    native_color(reference, 0.1, 0.2, 0.3, 0.6);
+                    native_fill(
+                        reference,
+                        NativeRect {
+                            x: 0.0,
+                            y: 0.0,
+                            w: 2.0,
+                            h: 2.0,
+                        },
+                    );
+                    native_alpha(reference, alpha as f64);
+                    native_blend(reference, mode);
+                    native_color(reference, 0.8, 0.1, 0.6, 0.7);
+                    native_fill(
+                        reference,
+                        NativeRect {
+                            x: 0.0,
+                            y: 0.0,
+                            w: 2.0,
+                            h: 2.0,
+                        },
+                    );
+                    native_release(reference);
+                    native_space_release(colors);
+                }
+                let rect = CGRect {
+                    origin: CGPoint::default(),
+                    size: CGSize {
+                        width: 2.0,
+                        height: 2.0,
+                    },
+                };
+                cg_context::CGContextSetRGBFillColor(env, guest, 0.1, 0.2, 0.3, 0.6);
+                cg_context::CGContextFillRect(env, guest, rect);
+                cg_context::CGContextSetAlpha(env, guest, alpha);
+                cg_context::CGContextSetBlendMode(env, guest, mode);
+                cg_context::CGContextSetRGBFillColor(env, guest, 0.8, 0.1, 0.6, 0.7);
+                cg_context::CGContextFillRect(env, guest, rect);
+                let actual = env.mem.bytes_at(buffer.cast(), 32);
+                if actual.iter().zip(native).any(|(a, b)| a.abs_diff(b) > 1) {
+                    failures.push(format!("info={info:#x} mode={mode} alpha={alpha} actual={actual:?} expected={native:?}"));
+                }
+                cg_context::CGContextRelease(env, guest);
+            }
+        }
+    }
+    env.mem.free(buffer);
+    cg_color_space::CGColorSpaceRelease(env, space);
+    for error in &failures {
+        eprintln!("[CI-BITMAP-BLENDS-FAILED] {error}");
+    }
+    assert!(
+        failures.is_empty(),
+        "{} Quartz blend/alpha cases differed",
+        failures.len()
+    );
+    eprintln!("[CI-BITMAP-BLENDS] 28 Quartz modes, three global alpha values, RGBA/BGRA and row/outer guards matched independent native CoreGraphics");
 }

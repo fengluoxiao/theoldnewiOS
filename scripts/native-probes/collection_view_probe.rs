@@ -14,8 +14,34 @@ static REQUESTED: AtomicU32 = AtomicU32::new(0);
 static SHOWN: AtomicU32 = AtomicU32::new(0);
 static ENDED: AtomicU32 = AtomicU32::new(0);
 static LAYER_LAYOUTS: AtomicU32 = AtomicU32::new(0);
+static SUP_SHOWN: AtomicU32 = AtomicU32::new(0);
+static SUP_ENDED: AtomicU32 = AtomicU32::new(0);
+static SUP_REUSED: AtomicU32 = AtomicU32::new(0);
 pub const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
+@implementation OldNewiOSSupplementaryViewProbe:UICollectionReusableView
+- (())prepareForReuse {SUP_REUSED.fetch_add(1,SeqCst);}
+@end
+@implementation OldNewiOSSupplementaryLayoutProbe:UICollectionViewFlowLayout
+- (id)layoutAttributesForElementsInRect:(CGRect)rect {
+    let base:id=msg_super![env;this layoutAttributesForElementsInRect:rect];let result:id=msg![env;base mutableCopy];
+    let path:id=msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
+    let kind=ns_string::get_static_str(env,"ci-supplementary-header");
+    let attr:id=msg_class![env;UICollectionViewLayoutAttributes layoutAttributesForSupplementaryViewOfKind:kind withIndexPath:path];
+    let frame=CGRect{origin:CGPoint::default(),size:CGSize{width:200.0,height:24.0}};
+    ()=msg![env;attr setFrame:frame];()=msg![env;attr setZIndex:3i32];()=msg![env;result addObject:attr];
+    crate::objc::autorelease(env,result)
+}
+@end
+@implementation OldNewiOSSupplementaryDataProbe:OldNewiOSCollectionDataProbe
+- (id)collectionView:(id)view viewForSupplementaryElementOfKind:(id)kind atIndexPath:(id)path {
+    let identifier=ns_string::get_static_str(env,"header-reuse");
+    let result:id=msg![env;view dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:identifier forIndexPath:path];
+    assert_ne!(result,nil);let frame:CGRect=msg![env;result frame];assert_eq!((frame.size.width,frame.size.height),(200.0,24.0));result
+}
+- (())collectionView:(id)_view willDisplaySupplementaryView:(id)_item forElementKind:(id)_kind atIndexPath:(id)_path {SUP_SHOWN.fetch_add(1,SeqCst);}
+- (())collectionView:(id)_view didEndDisplayingSupplementaryView:(id)_item forElementOfKind:(id)_kind atIndexPath:(id)_path {SUP_ENDED.fetch_add(1,SeqCst);}
+@end
 @implementation OldNewiOSReusableCellProbe: UICollectionViewCell
 - (id)initWithFrame:(CGRect)frame {CREATED.fetch_add(1,SeqCst);msg_super![env;this initWithFrame:frame]}
 - (())prepareForReuse {REUSED.fetch_add(1,SeqCst);()=msg_super![env;this prepareForReuse];}
@@ -69,6 +95,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 @end
 };
 pub(crate) fn run(env: &mut Environment) {
+    verify_supplementary(env);
     verify_autoresizing(env);
     CREATED.store(0, SeqCst);
     REUSED.store(0, SeqCst);
@@ -211,33 +238,48 @@ pub(crate) fn run(env: &mut Environment) {
     release(env, delegate);
     // Resolving metrics after the initial layout must update the existing
     // cells without an explicit invalidateLayout or reloadData from the app.
-    let data:id=msg_class![env;OldNewiOSFlowMetricsDataProbe new];
-    let flow:id=msg_class![env;UICollectionViewFlowLayout new];
-    let metrics:id=msg_class![env;UICollectionView alloc];
-    let metrics:id=msg![env;metrics initWithFrame:bounds collectionViewLayout:flow];
-    ()=msg![env;metrics registerClass:cell_class forCellWithReuseIdentifier:identifier];
-    ()=msg![env;metrics setDataSource:data];
-    ()=msg![env;metrics layoutIfNeeded];
-    let first_path:id=msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
-    let first:id=msg![env;metrics cellForItemAtIndexPath:first_path];
-    let expected=CGSize{width:80.0,height:70.0};
-    ()=msg![env;flow setItemSize:expected];
-    ()=msg![env;metrics layoutIfNeeded];
-    let same:id=msg![env;metrics cellForItemAtIndexPath:first_path];assert_eq!(same,first);
-    let frame:CGRect=msg![env;same frame];assert_eq!(frame.size,expected);
-    let insets=crate::frameworks::uikit::ui_geometry::UIEdgeInsets{top:7.0,left:11.0,bottom:13.0,right:17.0};
-    ()=msg![env;flow setSectionInset:insets];
-    ()=msg![env;flow setMinimumInteritemSpacing:20.0f32];
-    ()=msg![env;metrics layoutIfNeeded];
-    let frame:CGRect=msg![env;first frame];assert_eq!((frame.origin.x,frame.origin.y),(11.0,7.0));
-    let second_path:id=msg_class![env;NSIndexPath indexPathForItem:1u32 inSection:0u32];
-    let attribute:id=msg![env;metrics layoutAttributesForItemAtIndexPath:second_path];
-    let frame:CGRect=msg![env;attribute frame];assert_eq!({frame.origin.x},111.0);
-    ()=msg![env;flow setScrollDirection:1i32];
-    ()=msg![env;metrics layoutIfNeeded];
-    let attribute:id=msg![env;metrics layoutAttributesForItemAtIndexPath:second_path];
-    let frame:CGRect=msg![env;attribute frame];assert_eq!({frame.origin.y},97.0);
-    release(env,metrics);release(env,flow);release(env,data);
+    let data: id = msg_class![env;OldNewiOSFlowMetricsDataProbe new];
+    let flow: id = msg_class![env;UICollectionViewFlowLayout new];
+    let metrics: id = msg_class![env;UICollectionView alloc];
+    let metrics: id = msg![env;metrics initWithFrame:bounds collectionViewLayout:flow];
+    () = msg![env;metrics registerClass:cell_class forCellWithReuseIdentifier:identifier];
+    () = msg![env;metrics setDataSource:data];
+    () = msg![env;metrics layoutIfNeeded];
+    let first_path: id = msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
+    let first: id = msg![env;metrics cellForItemAtIndexPath:first_path];
+    let expected = CGSize {
+        width: 80.0,
+        height: 70.0,
+    };
+    () = msg![env;flow setItemSize:expected];
+    () = msg![env;metrics layoutIfNeeded];
+    let same: id = msg![env;metrics cellForItemAtIndexPath:first_path];
+    assert_eq!(same, first);
+    let frame: CGRect = msg![env;same frame];
+    assert_eq!(frame.size, expected);
+    let insets = crate::frameworks::uikit::ui_geometry::UIEdgeInsets {
+        top: 7.0,
+        left: 11.0,
+        bottom: 13.0,
+        right: 17.0,
+    };
+    () = msg![env;flow setSectionInset:insets];
+    () = msg![env;flow setMinimumInteritemSpacing:20.0f32];
+    () = msg![env;metrics layoutIfNeeded];
+    let frame: CGRect = msg![env;first frame];
+    assert_eq!((frame.origin.x, frame.origin.y), (11.0, 7.0));
+    let second_path: id = msg_class![env;NSIndexPath indexPathForItem:1u32 inSection:0u32];
+    let attribute: id = msg![env;metrics layoutAttributesForItemAtIndexPath:second_path];
+    let frame: CGRect = msg![env;attribute frame];
+    assert_eq!({ frame.origin.x }, 111.0);
+    () = msg![env;flow setScrollDirection:1i32];
+    () = msg![env;metrics layoutIfNeeded];
+    let attribute: id = msg![env;metrics layoutAttributesForItemAtIndexPath:second_path];
+    let frame: CGRect = msg![env;attribute frame];
+    assert_eq!({ frame.origin.y }, 97.0);
+    release(env, metrics);
+    release(env, flow);
+    release(env, data);
     let title = ns_string::get_static_str(env, "Library");
     let tab: id = msg_class![env;UITabBarItem alloc];
     let tab: id = msg![env;tab initWithTitle:title image:nil tag:0i32];
@@ -245,6 +287,82 @@ pub(crate) fn run(env: &mut Environment) {
     assert_eq!(actual, title);
     release(env, tab);
     eprintln!("[CI-COLLECTION-VIEW] native iOS27 registered subclasses, viewport reuse, balanced display callbacks, stable nested page during invalidation, custom FlowLayout frame/alpha/content-size overrides and tab title contracts passed");
+}
+
+fn verify_supplementary(env: &mut Environment) {
+    SUP_SHOWN.store(0, SeqCst);
+    SUP_ENDED.store(0, SeqCst);
+    SUP_REUSED.store(0, SeqCst);
+    let data: id = msg_class![env;OldNewiOSSupplementaryDataProbe new];
+    let layout: id = msg_class![env;OldNewiOSSupplementaryLayoutProbe new];
+    let view: id = msg_class![env;UICollectionView alloc];
+    let frame = CGRect {
+        origin: CGPoint::default(),
+        size: CGSize {
+            width: 200.0,
+            height: 100.0,
+        },
+    };
+    let view: id = msg![env;view initWithFrame:frame collectionViewLayout:layout];
+    let kind = ns_string::get_static_str(env, "ci-supplementary-header");
+    let reuse = ns_string::get_static_str(env, "header-reuse");
+    let class = env
+        .objc
+        .get_known_class("OldNewiOSSupplementaryViewProbe", &mut env.mem);
+    () = msg![env;view registerClass:class forSupplementaryViewOfKind:kind withReuseIdentifier:reuse];
+    let cell = env
+        .objc
+        .get_known_class("OldNewiOSReusableCellProbe", &mut env.mem);
+    let cell_reuse = ns_string::get_static_str(env, "shared-reusable");
+    () = msg![env;view registerClass:cell forCellWithReuseIdentifier:cell_reuse];
+    () = msg![env;view setDelegate:data];
+    () = msg![env;view setDataSource:data];
+    () = msg![env;view reloadData];
+    () = msg![env;view layoutSubviews];
+    let path: id = msg_class![env;NSIndexPath indexPathForItem:0u32 inSection:0u32];
+    let first: id = msg![env;view supplementaryViewForElementKind:kind atIndexPath:path];
+    assert_ne!(first, nil);
+    let parent: id = msg![env;first superview];
+    assert_eq!(parent, view);
+    assert_eq!(SUP_SHOWN.load(SeqCst), 1);
+    let paths: id = msg![env;view indexPathsForVisibleSupplementaryElementsOfKind:kind];
+    let count: u32 = msg![env;paths count];
+    assert_eq!(count, 1);
+    () = msg![env;view setContentOffset:(CGPoint{x:0.0,y:300.0})];
+    () = msg![env;view layoutSubviews];
+    assert_eq!(SUP_ENDED.load(SeqCst), 1);
+    () = msg![env;view setContentOffset:(CGPoint::default())];
+    () = msg![env;view layoutSubviews];
+    let second: id = msg![env;view supplementaryViewForElementKind:kind atIndexPath:path];
+    assert_eq!(second, first);
+    assert_eq!(SUP_REUSED.load(SeqCst), 1);
+    assert_eq!(SUP_SHOWN.load(SeqCst), 2);
+    release(env, view);
+    release(env, layout);
+    let flow: id = msg_class![env;UICollectionViewFlowLayout new];
+    () = msg![env;flow setHeaderReferenceSize:(CGSize{width:0.0,height:24.0})];
+    let view: id = msg_class![env;UICollectionView alloc];
+    let view: id = msg![env;view initWithFrame:frame collectionViewLayout:flow];
+    let kind = ns_string::get_static_str(env, "UICollectionElementKindSectionHeader");
+    () = msg![env;view registerClass:class forSupplementaryViewOfKind:kind withReuseIdentifier:reuse];
+    () = msg![env;view registerClass:cell forCellWithReuseIdentifier:cell_reuse];
+    () = msg![env;view setDelegate:data];
+    () = msg![env;view setDataSource:data];
+    () = msg![env;view reloadData];
+    () = msg![env;view layoutSubviews];
+    let header: id = msg![env;view supplementaryViewForElementKind:kind atIndexPath:path];
+    assert_ne!(header, nil);
+    let attr: id = msg![env;flow layoutAttributesForItemAtIndexPath:path];
+    let first_frame: CGRect = msg![env;attr frame];
+    assert_eq!(
+        { first_frame.origin.y },
+        24.0,
+        "FlowLayout must reserve the header's extent before its first item"
+    );
+    release(env, view);
+    release(env, flow);
+    release(env, data);
+    eprintln!("[CI-COLLECTION-SUPPLEMENTARY] typed registration, real frames and hierarchy, viewport display/end callbacks, visible paths and reuse passed");
 }
 
 fn verify_autoresizing(env: &mut Environment) {
