@@ -1,4 +1,4 @@
-//! CI-only value semantics, including a parser-like key that copies its text.
+// CI-only value semantics, including a parser-like key that copies its text.
 pub(crate) mod ci_attributed_values {
     use super::*;
     #[derive(Default)]
