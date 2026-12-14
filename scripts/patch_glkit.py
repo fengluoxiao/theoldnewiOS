@@ -92,7 +92,21 @@ pub(crate) fn pump(env: &mut Environment) -> Option<std::time::Instant> { contro
     replace_once(root/'src/frameworks/opengles.rs',"fn sync_context<'objc, 'win: 'objc>(",
                  "pub(crate) fn sync_context<'objc, 'win: 'objc>(")
     replace_once(root/'src/frameworks/uikit/ui_view_controller.rs','    view: id,','    pub(crate) view: id,')
-    replace_once(root/'src/frameworks/foundation/ns_run_loop.rs','''            let next_due = core_animation::recomposite_if_necessary(env, false);''',
-                 '''            let next_due = crate::frameworks::gl_kit::pump(env);
-            limit_sleep_time(&mut sleep_until, next_due);
-            let next_due = core_animation::recomposite_if_necessary(env, false);''')
+    replace_once(root/'src/frameworks/foundation/ns_run_loop.rs','''            let next_due = core_animation::recomposite_if_necessary(env, false);
+            limit_sleep_time(&mut sleep_until, next_due);''',
+                 '''            // Keep pumping events and timers so a foreground transition is observed.
+            #[cfg(target_os = "ios")]
+            let background = {
+                extern "C" { fn oldnewios_host_backgrounded() -> u8; }
+                unsafe { oldnewios_host_backgrounded() != 0 }
+            };
+            #[cfg(not(target_os = "ios"))]
+            let background = false;
+            if !background {
+                let next_due = crate::frameworks::gl_kit::pump(env);
+                limit_sleep_time(&mut sleep_until, next_due);
+                let next_due = core_animation::recomposite_if_necessary(env, false);
+                limit_sleep_time(&mut sleep_until, next_due);
+            } else {
+                limit_sleep_time(&mut sleep_until, Some(Instant::now() + std::time::Duration::from_millis(100)));
+            }''')

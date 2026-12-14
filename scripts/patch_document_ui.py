@@ -90,6 +90,26 @@ pub fn CFDataGetTypeID(''')
     replace_once(sets, '- (bool)containsObject:(id)object {', '''- (id)mutableCopyWithZone:(NSZonePtr)_zone {
     let copy:id=msg_class![env;NSMutableSet alloc];msg![env;copy initWithSet:this]
 }
+- (bool)isEqualToSet:(id)other {
+    if this == other { return true; }
+    if other == nil { return false; }
+    let count: NSUInteger = msg![env; this count];
+    let other_count: NSUInteger = msg![env; other count];
+    if count != other_count { return false; }
+    let objects: id = msg![env; this allObjects];
+    for index in 0..count {
+        let object: id = msg![env; objects objectAtIndex:index];
+        let stored: id = msg![env; other member:object];
+        if stored == nil { return false; }
+    }
+    true
+}
+- (bool)isEqual:(id)other {
+    let class: id = msg_class![env; NSSet class];
+    let is_set: bool = msg![env; other isKindOfClass:class];
+    is_set && msg![env; this isEqualToSet:other]
+}
+- (NSUInteger)hash { msg![env; this count] }
 - (bool)intersectsSet:(id)other {
     let objects: id = msg![env;this allObjects];
     let count: NSUInteger = msg![env;objects count];

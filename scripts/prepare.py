@@ -294,6 +294,20 @@ def prepare():
     patch_foundation_duplicates(destination, replace_once)
     from patch_table_display import apply as patch_table_display
     patch_table_display(destination, replace_once)
+    from patch_table_updates import apply as patch_table_updates
+    patch_table_updates(destination, replace_once)
+    # A null callback otherwise reaches the interpreter with only the return
+    # trampoline in LR. Report its origin without altering the call or result.
+    abi = destination / "src/abi.rs"
+    for signature in ["    fn call_from_host(&self, env: &mut Environment, args: P) -> R;",
+                      "    pub fn call_without_pushing_stack_frame(self, env: &mut Environment) {"]:
+        replace_once(abi, signature, "    #[track_caller]\n" + signature)
+    for target, indent in [("self", "        "), ("*self", "                ")]:
+        branch = f".branch_with_link({target}, env.dyld.return_to_host_routine());"
+        replace_once(abi, branch, branch + "\n" + indent +
+            'if self.addr_with_thumb_bit() & !1 == 0 {\n' + indent +
+            '    log!("[CALLBACK-ERROR] null guest function from {} previous_pc={:?} previous_lr={:?}", std::panic::Location::caller(), old_pc, old_lr);\n' +
+            indent + "}")
     from patch_scroll_interaction import apply as patch_scroll_interaction
     patch_scroll_interaction(destination, replace_once)
     from patch_dispatch_depth import apply as patch_dispatch_depth

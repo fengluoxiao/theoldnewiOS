@@ -44,12 +44,46 @@ enum DiagnosticReport {
         parts.append("Imported catalog: present=\(catalogExists); tracks=\(imported.tracks.count); files=\(available)")
         for name in ["touchHLE_log.txt", "touchhle-host.log", "touchhle-host-previous.log"] {
             let url = documents.appendingPathComponent(name)
+            if name != "touchHLE_log.txt" {
+                parts.append("\n===== \(name) (launch and UI markers) =====\n" + markers(url))
+            }
             if name != "touchhle-host-previous.log" {
                 parts.append("\n===== \(name) (first 16 KiB: launch provenance) =====\n" + head(url))
             }
             parts.append("\n===== \(name) (last 64 KiB) =====\n" + tail(url))
         }
         return parts.joined(separator: "\n")
+    }
+
+    // A burst of graphics-driver messages can displace the whole launch from
+    // the 64 KiB tail. Keep just the bounded, non-content markers separately.
+    private static func markers(_ url: URL) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? handle.close() }
+        let tags = ["[STORE-BAG]", "[UPDATABLE-ASSETS]", "[UI-SUMMARY]", "[TABLE-UPDATE]",
+                    "[CALLBACK-ERROR]", "Guest execution stopped at ", "entering emulator:"]
+        var lines = [Substring]()
+        var bytes = 0
+        func collect(_ data: Data) {
+            for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+                guard line.utf8.count <= 1024, tags.contains(where: { line.contains($0) }),
+                      !lines.contains(line) else { continue }
+                if bytes + line.utf8.count > 16384 { break }
+                lines.append(line)
+                bytes += line.utf8.count
+            }
+        }
+        do {
+            let length = try handle.seekToEnd()
+            let chunk = 512 * 1024
+            try handle.seek(toOffset: 0)
+            collect(try handle.read(upToCount: chunk) ?? Data())
+            if length > UInt64(chunk) {
+                try handle.seek(toOffset: max(UInt64(chunk), length - UInt64(chunk)))
+                collect(try handle.read(upToCount: chunk) ?? Data())
+            }
+        } catch { return "" }
+        return lines.joined(separator: "\n")
     }
 
     private static func head(_ url: URL) -> String {
