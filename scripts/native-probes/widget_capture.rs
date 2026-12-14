@@ -1,4 +1,4 @@
-// CI-only raw label bitmaps separate rasterization from final composition.
+// CI-only raw drawing bitmaps separate rasterization from final composition.
 fn ci_capture_widget(env: &mut Environment, view: id, context: CGContextRef) {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
@@ -7,22 +7,24 @@ fn ci_capture_widget(env: &mut Environment, view: id, context: CGContextRef) {
         return;
     };
     let class = ObjC::read_isa(view, &env.mem);
-    if !env.objc.class_has_method_named(class, "text")
-        || !env.objc.class_has_method_named(class, "font")
-    {
-        return;
-    }
-    let text: id = msg![env; view text];
-    let text = if text == nil {
-        String::new()
+    let label = env.objc.class_has_method_named(class, "text")
+        && env.objc.class_has_method_named(class, "font");
+    let (text, font_size) = if label {
+        let text: id = msg![env; view text];
+        let text = if text == nil {
+            String::new()
+        } else {
+            crate::frameworks::foundation::ns_string::to_rust_string(env, text).into_owned()
+        };
+        let font: id = msg![env; view font];
+        let size: f32 = msg![env; font pointSize];
+        (text, size)
     } else {
-        crate::frameworks::foundation::ns_string::to_rust_string(env, text).into_owned()
+        (format!("<drawing {}>", env.objc.get_class_name(class)), 0.0)
     };
     if text.is_empty() {
         return;
     }
-    let font: id = msg![env; view font];
-    let font_size: f32 = msg![env; font pointSize];
     let bounds: CGRect = msg![env; view bounds];
     let (width, height, ptr) =
         crate::frameworks::core_graphics::cg_bitmap_context::get_data(&env.objc, context);

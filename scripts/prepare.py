@@ -336,6 +336,8 @@ def prepare():
         '    CGContextRestoreGState(env, context);')
     from patch_composition import apply as patch_composition
     patch_composition(destination, replace_once)
+    from patch_bitmap_composition_alpha import apply as patch_bitmap_composition_alpha
+    patch_bitmap_composition_alpha(destination, replace_once)
     replace_once(destination / "src/frameworks/opengles/gles_guest.rs",
         'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {',
         'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {\n'

@@ -1,0 +1,42 @@
+// Independent UIKit rendering of the same default-opaque bitmap/image views.
+#import <UIKit/UIKit.h>
+#include <stdint.h>
+#include <string.h>
+@interface ONAlphaDrawingView : UIView
+@end
+@implementation ONAlphaDrawingView
+- (void)drawRect:(CGRect)rect {
+    [[UIColor redColor] setFill];UIRectFill(CGRectMake(12,0,12,36));
+    [[UIColor colorWithRed:0 green:0 blue:1 alpha:128.0/255] setFill];
+    UIRectFillUsingBlendMode(CGRectMake(24,0,12,36),kCGBlendModeNormal);
+}
+@end
+uint32_t oldnewios_ci_alpha_oracle(uint8_t *output) {
+    @autoreleasepool {
+        uint8_t pixels[36*36*4]={0},canvas[36*36*4];
+        for(int y=0;y<36;y++)for(int x=12;x<36;x++) {
+            uint8_t *p=pixels+(y*36+x)*4;
+            if(x<24){p[0]=255;p[3]=255;}else{p[2]=128;p[3]=128;}
+        }
+        CGColorSpaceRef color=CGColorSpaceCreateDeviceRGB();
+        CGDataProviderRef provider=CGDataProviderCreateWithData(NULL,pixels,sizeof pixels,NULL);
+        CGImageRef cg=CGImageCreate(36,36,8,32,144,color,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast,provider,NULL,NO,kCGRenderingIntentDefault);
+        UIImageView *image=[[UIImageView alloc] initWithImage:[UIImage imageWithCGImage:cg]];
+        image.opaque=YES;
+        ONAlphaDrawingView *view=[[ONAlphaDrawingView alloc] initWithFrame:CGRectMake(0,0,36,36)];
+        view.opaque=YES;[view setNeedsDisplay];[view.layer displayIfNeeded];
+        uint32_t passed=0;
+        for(int i=0;i<2;i++) {
+            memset(canvas,0,sizeof canvas);
+            CGContextRef context=CGBitmapContextCreate(canvas,36,36,8,144,color,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);
+            CGContextSetRGBFillColor(context,1,1,1,1);CGContextFillRect(context,CGRectMake(0,0,36,36));
+            CGContextTranslateCTM(context,0,36);CGContextScaleCTM(context,1,-1);
+            [(i?(UIView *)view:(UIView *)image).layer renderInContext:context];CGContextRelease(context);
+            for(int j=0;j<3;j++)memcpy(output+i*12+j*4,canvas+(18*36+(6+j*12))*4,4);
+            if(output[i*12]==255 && output[i*12+1]==255 && output[i*12+2]==255 &&
+               output[i*12+4]==255 && output[i*12+5]==0 && output[i*12+6]==0 &&
+               output[i*12+10]>=254 && output[i*12+8]>=126 && output[i*12+8]<=128)passed|=1u<<i;
+        }
+        CGImageRelease(cg);CGDataProviderRelease(provider);CGColorSpaceRelease(color);return passed;
+    }
+}

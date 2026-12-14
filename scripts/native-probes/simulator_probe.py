@@ -145,6 +145,13 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    if (ROOT/'composition_alpha_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/core_animation/composition.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'composition_alpha_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'native/widgets.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'composition_alpha_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/core_animation.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\npub(crate) use composition::ci_bitmap_alpha;\n',encoding='utf-8')
     if (ROOT/'attributed_value_probe.rs').exists():
         path=RUNTIME/'src/frameworks/foundation/oldnewios_attributed.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'attributed_value_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -1550,6 +1557,7 @@ def synthetic_selftest(suite):
         if (ROOT/'camera_picker_probe.rs').exists():markers.append('[CI-CAMERA-PICKER-TEST]')
         if (ROOT/'camera_application_probe.rs').exists():markers.append('[CI-CAMERA-APPLICATION-TEST]')
     if suite=='glkit' and (ROOT/'picker_sheet_probe.rs').exists():
+        if (ROOT/'composition_alpha_probe.rs').exists():markers.append('[CI-COMPOSITION-ALPHA]')
         if (ROOT/'application_options_probe.rs').exists():markers.append('[CI-STOREKIT-OPTIONS-TEST]')
         if (ROOT/'animation_scope_probe.rs').exists():markers.append('[CI-ANIMATION-SCOPE-TEST]')
         markers.append('[CI-PICKER-SHEET-TEST]')

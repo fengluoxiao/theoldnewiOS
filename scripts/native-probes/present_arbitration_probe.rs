@@ -3,6 +3,7 @@ use crate::{Environment,objc::{id,msg,msg_class,nil,release},frameworks::{
     core_graphics::{CGRect,CGPoint,CGSize},core_animation::ca_eagl_layer::find_fullscreen_eagl_layer,
     foundation::ns_string::get_static_str}};
 pub(crate) fn run(env: &mut Environment) {
+    crate::frameworks::core_animation::ci_bitmap_alpha(env);
     let previous=(env.options.ios_es2_direct_present,env.options.force_composition);
     env.options.ios_es2_direct_present=true;env.options.force_composition=false;
     let screen:id=msg_class![env;UIScreen mainScreen];
