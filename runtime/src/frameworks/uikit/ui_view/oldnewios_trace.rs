@@ -31,12 +31,23 @@ fn summarize(env: &mut Environment) {
     }
     state.last = Some(Instant::now());
     let mut stack = env.framework_state.uikit.ui_view.ui_window.windows.clone();
+    // Include the last attached window child even if a large list exhausts
+    // the traversal limit. No guest accessors, labels or track data.
+    let front = stack.iter().rev().find_map(|&window| {
+        let view = *env.objc.borrow::<UIViewHostObject>(window).subviews.last()?;
+        env.objc.try_get_class_name(ObjC::read_isa(view, &env.mem)).map(str::to_owned)
+    }).unwrap_or_default();
     let mut count = 0;
+    let mut tab_buttons = 0;
     let mut controllers = Vec::new();
     while let Some(view) = stack.pop() {
-        if count >= 128 { break; }
+        if count >= 512 { break; }
         count += 1;
         let h = env.objc.borrow::<UIViewHostObject>(view);
+        if env.objc.try_get_class_name(ObjC::read_isa(view, &env.mem))
+            .is_some_and(|name| name.ends_with("TabBarButton")) {
+            tab_buttons += 1;
+        }
         let controller = h.view_controller;
         if controller != nil && controllers.len() < 14 {
             let class = ObjC::read_isa(controller, &env.mem);
@@ -44,9 +55,10 @@ fn summarize(env: &mut Environment) {
                 controllers.push(name.to_owned());
             }
         }
-        stack.extend(h.subviews.iter().rev().take(128 - count).copied());
+        stack.extend(h.subviews.iter().rev().take(512 - count).copied());
     }
-    let entry = format!("views={} controllers={}", count, controllers.join(">"));
+    let entry = format!("views={} tab_buttons={} last_window_child={} controllers={}",
+        count, tab_buttons, front, controllers.join(">"));
     let state = &mut env.framework_state.uikit.ui_view.summary;
     if entry != state.previous {
         log!("[UI-SUMMARY] {}", entry);

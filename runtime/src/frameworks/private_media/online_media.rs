@@ -146,6 +146,18 @@ pub(crate) fn pump(env: &mut Environment) {
 fn available(env: &mut Environment) -> bool {
     // iOS9 records service availability from the URL bag, independently of
     // account status. Lack of a route does not erase that recorded capability.
+    if !env.options.network_access {
+        // The first layout can precede delivery of the asynchronous bag change.
+        // Inspect only already-restored configuration; never request an account.
+        let loader = shared(env, 0);
+        let bag = env.objc.borrow::<Loader>(loader).bag;
+        let dictionary: id = msg![env;bag existingBagDictionary];
+        if dictionary != nil {
+            let key = crate::frameworks::foundation::ns_string::get_static_str(env,"musicSubscription");
+            let value: id = msg![env;dictionary objectForKey:key];
+            return value != nil;
+        }
+    }
     let defaults:id=msg_class![env;NSUserDefaults standardUserDefaults];
     let key=crate::frameworks::foundation::ns_string::get_static_str(env,"_MPCloudServiceStatusControllerSubscriptionAvailability");
     msg![env;defaults boolForKey:key]

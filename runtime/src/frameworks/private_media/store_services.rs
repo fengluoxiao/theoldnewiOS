@@ -101,6 +101,53 @@ struct Bag {
     error: id,
     last_attempt: Option<std::time::Instant>,
     cached_at:f64,
+    bundled_ui: bool,
+}
+// Extracted from the anonymous iOS URL bag (init.itunes.apple.com/bag.xml?ix=6).
+// This is navigation metadata, not an account, entitlement or network response.
+fn offline_ui(env: &mut Environment, context: id) -> id {
+    if env.options.network_access || !env.fs.is_file(crate::fs::GuestPath::new("/Library/MusicUISupport/js/index.js")) {
+        return nil;
+    }
+    let h = env.objc.borrow::<Context>(context);
+    if h.kind != 0 || h.flags & 4 != 0 || h.user != nil {
+        return nil;
+    }
+    // Use the same anonymous-only restriction as the persisted cache.
+    let Some(key) = disk_key(env, context) else { return nil; };
+    release(env, key);
+    let bytes = include_bytes!("store_ui.plist");
+    let Ok(value) = plist::Value::from_reader(std::io::Cursor::new(&bytes[..])) else {
+        return nil;
+    };
+    crate::frameworks::foundation::ns_property_list_serialization::deserialize_plist(env, &value, 0)
+}
+
+fn restore_configuration(env: &mut Environment, this: id) {
+    restore_disk_bag(env, this);
+    let h = env.objc.borrow::<Bag>(this);
+    let (context, cached_at, existing) = (h.context, h.cached_at, h.dictionary);
+    if env.options.network_access { return; }
+    let flags = env.objc.borrow::<Context>(context).flags;
+    if existing != nil {
+        let now: f64 = msg_class![env;NSDate timeIntervalSinceReferenceDate];
+        if flags & 2 != 0 || (now >= cached_at && now - cached_at < 900.0) {
+            return;
+        }
+    }
+    install_ui_fallback(env, this, context);
+}
+
+fn install_ui_fallback(env: &mut Environment, this: id, context: id) -> id {
+    let fallback = offline_ui(env, context);
+    if fallback == nil { return nil; }
+    let h = env.objc.borrow_mut::<Bag>(this);
+    let previous = std::mem::replace(&mut h.dictionary, fallback);
+    h.bundled_ui = true;
+    h.cached_at = 0.0;
+    release(env, previous);
+    log!("[STORE-BAG] offline public navigation metadata; disk_cache_present={}", previous != nil);
+    fallback
 }
 fn disk_key(env:&mut Environment,context:id)->Option<id>{
     let h=env.objc.borrow::<Context>(context);let(kind,headers,user)=(h.kind,h.headers,h.user);
@@ -359,6 +406,7 @@ pub(super) fn apply_store_headers(env: &mut Environment, request: id) {
 }
 pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
     let h = env.objc.borrow::<Bag>(this);
+    let bundled_ui = h.bundled_ui;
     let (context, generation, dictionary, last_error, last_attempt,cached_at) = (
         h.context,
         h.generation,
@@ -371,9 +419,16 @@ pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
     let flags = env.objc.borrow::<Context>(context).flags;
     if dictionary != nil
         && flags & 4 == 0
-        && (flags & 2 != 0 || (cached_at>0.0&&now>=cached_at&&now-cached_at<900.0))
+        && (if bundled_ui { !env.options.network_access } else {
+            flags & 2 != 0 || (cached_at>0.0&&now>=cached_at&&now-cached_at<900.0)
+        })
     {
         return (dictionary, nil);
+    }
+    if !env.options.network_access && dictionary != nil && !bundled_ui && flags & 4 == 0 {
+        // The in-memory cache can expire while a guest is in the background.
+        let fallback = install_ui_fallback(env, this, context);
+        if fallback != nil { return (fallback, nil); }
     }
     if flags & 8 != 0 {
         return (nil, error(env, false));
@@ -416,7 +471,7 @@ pub(super) fn load_dictionary(env: &mut Environment, this: id) -> (id, id) {
     retain(env, failure);
     let h = env.objc.borrow_mut::<Bag>(this);
     let previous_error=h.error;
-    if dictionary!=nil{let old=std::mem::replace(&mut h.dictionary,dictionary);h.cached_at=now;release(env,old);}
+    if dictionary!=nil{let old=std::mem::replace(&mut h.dictionary,dictionary);h.bundled_ui=false;h.cached_at=now;release(env,old);}
     let h=env.objc.borrow_mut::<Bag>(this);
     h.error = failure;
     h.last_attempt = Some(std::time::Instant::now());
@@ -732,7 +787,8 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
         let queue:id=msg_class![env;NSOperationQueue new];()=msg![env;queue setMaxConcurrentOperationCount:1i32];
         let h=env.objc.borrow_mut::<Bag>(this);let old=(h.context,h.queue,h.dictionary,h.error);h.context=context;h.queue=queue;
         h.dictionary=nil;h.error=nil;h.cached_at=0.0;h.last_attempt=None;h.generation=h.generation.wrapping_add(1);
-        release(env,old.0);release(env,old.1);release(env,old.2);release(env,old.3);restore_disk_bag(env,this);this
+        h.bundled_ui=false;
+        release(env,old.0);release(env,old.1);release(env,old.2);release(env,old.3);restore_configuration(env,this);this
     }
     - (id)URLBagContext{env.objc.borrow::<Bag>(this).context}
     - (id)existingBagDictionary{env.objc.borrow::<Bag>(this).dictionary}
