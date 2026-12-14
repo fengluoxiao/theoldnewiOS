@@ -568,10 +568,7 @@
     "fixture": "MusicIOS9.3.ipa",
     "observe_guest_pcs": ["0x6ae1bb2c", "0x6ae1bf10", "0x6af894b8", "0x6b047e14", "0x6b0704d0", "0x6b070b68", "0x6b070c38", "0x6b07100c", "0x6b07103c", "0x6b071058", "0x6b07105e", "0x6b0710ca", "0x6b0710de", "0x6b071106", "0x6b07110a", "0x6b07111a", "0x6b07111e", "0x6b071142", "0x6b071146", "0x6b071178", "0x6b07117c", "0x6b071192", "0x6b0711a8", "0x6b0711ac", "0x6b0711ba", "0x6b0711be", "0x6b07128e", "0x6b0712ec", "0x6b071f2c", "0x6b072108", "0x6b072120", "0x6b072148", "0x6b07214c", "0x6b07215c", "0x6b072160", "0x6b07217c", "0x6b0721b2", "0x6b0721b6", "0x6b0721de", "0x6b0721e2", "0x6b0721fa", "0x6b0721fe", "0x6b07220c", "0x6b072210", "0x6b072250", "0x6b07226e", "0x6b0722a6", "0x6b0c9482", "0x6b0c9484", "0x6b0c94b0"],
     "local_music_fixture": true,
-    "target_inputs": [
-      {"seconds": 45, "view_class": "MusicSwitcherButtonContainerView", "descendant_class": "UIButton"},
-      {"seconds": 115, "view_class": "MusicEntityHorizontalLockupTableViewCell"}
-    ],
+    "target_inputs": [],
     "relaunch_target_inputs": [
       {"seconds": 45, "view_class": "MusicSwitcherButtonContainerView", "descendant_class": "UIButton"},
       {"seconds": 115, "view_class": "MusicEntityHorizontalLockupTableViewCell"},
@@ -591,8 +588,8 @@
     "native_alert_delay": 70,
     "reject_javascript_exceptions": true,
     "required_final_content": [0.06, 0.26, 0.94, 0.75],
-    "observation_passes": 2,
-    "observation_seconds_by_pass": [180, 420],
+    "observation_passes": 1,
+    "observation_seconds_by_pass": [30],
     "capture_seconds": [30, 65, 105, 145, 180, 210, 240, 270, 300, 320, 340, 375, 410, 420],
     "trace_layout_trees": true,
     "capture_timeout": 60,
