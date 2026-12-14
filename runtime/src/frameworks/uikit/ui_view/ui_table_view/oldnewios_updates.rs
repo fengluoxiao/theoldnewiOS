@@ -44,11 +44,14 @@ pub(super) fn end(env: &mut Environment, table: id) {
     }
     // A data source or completion may immediately start another transaction.
     let finished = std::mem::take(state);
-    log_once!(
-        "[TABLE-UPDATE] committing batch reload={} completions={}",
-        finished.reload,
-        finished.completions.len()
-    );
+    static FIRST_BATCH: std::sync::Once = std::sync::Once::new();
+    FIRST_BATCH.call_once(|| {
+        log!(
+            "[TABLE-UPDATE] committing batch reload={} completions={}",
+            finished.reload,
+            finished.completions.len()
+        );
+    });
     if finished.reload {
         () = msg![env; table reloadData];
     } else {
