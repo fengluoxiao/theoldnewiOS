@@ -1429,7 +1429,7 @@ pub(super) fn ci_observe_operation(env:&mut crate::Environment,queue:id,op:id,ph
 def profiles_selftest():
     device=prepare_device()
     stop_host()
-    data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data')).resolve()
+    data=Path(call('xcrun','simctl','get_app_container',device,IDENTIFIER,'data',timeout=180)).resolve()
     documents=data/'Documents';documents.mkdir(exist_ok=True)
     apps=documents/'touchHLE_apps';apps.mkdir(exist_ok=True)
     from materialize_fixture import install
@@ -1665,7 +1665,7 @@ def synthetic_selftest(suite):
         (assets/'Contents.json').write_text(json.dumps({'info':{'version':1,'author':'xcode'}}))
         (images/'sample.png').write_bytes(png)
         (images/'Contents.json').write_text(json.dumps({'images':[{'idiom':'universal','filename':'sample.png','scale':'2x'}],'info':{'version':1,'author':'xcode'}}))
-        call('xcrun','actool','--compile',str(catalog),'--platform','iphonesimulator','--minimum-deployment-target','27.0','--target-device','iphone','--target-device','ipad',str(assets),timeout=60)
+        call('xcrun','actool','--compile',str(catalog),'--platform','iphonesimulator','--minimum-deployment-target','27.0','--target-device','iphone','--target-device','ipad',str(assets),timeout=180)
     token=uuid.uuid4().hex
     env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_PROBE_APP=launch_name,
              SIMCTL_CHILD_OLDNEWIOS_OBSERVATION_TOKEN=token)
