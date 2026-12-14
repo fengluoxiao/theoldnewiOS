@@ -246,6 +246,8 @@ def prepare():
     patch_string_drawing(destination, replace_once)
     from patch_document_ui import apply as patch_document_ui
     patch_document_ui(destination, replace_once)
+    from patch_preference_domains import apply as patch_preference_domains
+    patch_preference_domains(destination, replace_once)
     from patch_button_attributed import apply as patch_button_attributed
     patch_button_attributed(destination, replace_once)
     from patch_image_view_metrics import apply as patch_image_view_metrics

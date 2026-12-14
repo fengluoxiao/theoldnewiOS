@@ -309,6 +309,20 @@ void *oldnewios_http_cookies(void *sessionHandle,const uint8_t *bytes,uint32_t l
     }
 }
 
+// StoreKit's current store is independent of Apple Music authorization.
+// Read the local property only; do not initiate a purchase or a cloud request.
+void *oldnewios_storefront_copy(uint32_t *length) {
+    @autoreleasepool {
+        if (@available(iOS 13.0, *)) {
+            NSString *identifier = SKPaymentQueue.defaultQueue.storefront.identifier;
+            if (identifier.length) {
+                return copyBytes([identifier dataUsingEncoding:NSUTF8StringEncoding], length);
+            }
+        }
+        return copyBytes(nil, length);
+    }
+}
+
 // A separate, asynchronous public StoreKit query. No Apple ID, DSID, private
 // account tokens or subscription leases are extracted or fabricated.
 void *oldnewios_cloud_query_start(void) {

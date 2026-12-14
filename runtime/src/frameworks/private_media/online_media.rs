@@ -282,7 +282,8 @@ pub(super) fn storefront(env: &mut Environment) -> id {
         .as_ref()
         .and_then(|d| d.get("storefront"))
         .and_then(Value::as_string)
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .or_else(native_http::current_storefront);
     text.map(|s| {
         let s = crate::frameworks::foundation::ns_string::from_rust_string(env, s);
         crate::objc::autorelease(env, s)

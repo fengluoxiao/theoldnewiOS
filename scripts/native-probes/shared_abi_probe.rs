@@ -44,8 +44,51 @@ pub(crate) fn verify_asprintf(env: &mut Environment) {
     env.cpu.regs_mut().copy_from_slice(&regs); env.cpu.set_cpsr(cpsr);
     eprintln!("[CI-ASPRINTF-ABI] native iOS27 exported varargs string, split register/stack u64, double, signed integer, terminator and output guards passed");
 }
+fn verify_preference_domains(env: &mut Environment) {
+    use crate::objc::{id, msg, msg_class, nil, release};
+    let a = ns_string::get_static_str(env, "org.example.ci.prefs-a");
+    let b = ns_string::get_static_str(env, "org.example.ci.prefs-b");
+    let key = ns_string::get_static_str(env, "CISharedPreference");
+    let standard: id = msg_class![env; NSUserDefaults standardUserDefaults];
+    let suite: id = msg_class![env; NSUserDefaults alloc];
+    let suite: id = msg![env; suite initWithSuiteName:a];
+    let valid: MutPtr<u8> = env.mem.alloc(1).cast();
+    () = msg![env; suite setInteger:37i32 forKey:key];
+    let args = [key.to_bits(), a.to_bits(), valid.to_bits()];
+    assert_eq!(call(env, "_CFPreferencesGetAppIntegerValue", &args)[0], 37);
+    assert_eq!(env.mem.read(valid), 1);
+    let flag: id = msg_class![env; NSNumber numberWithBool:false];
+    call(env, "_CFPreferencesSetAppValue", &[key.to_bits(), flag.to_bits(), b.to_bits()]);
+    let other = [key.to_bits(), b.to_bits(), valid.to_bits()];
+    assert_eq!(call(env, "_CFPreferencesGetAppBooleanValue", &other)[0] & 255, 0);
+    assert_eq!(env.mem.read(valid), 1);
+    () = msg![env; standard addSuiteNamed:a];
+    let inherited: i32 = msg![env; standard integerForKey:key];
+    assert_eq!(inherited, 37);
+    () = msg![env; standard removeSuiteNamed:a];
+    let missing: id = msg![env; standard objectForKey:key];
+    assert_eq!(missing, nil);
+    assert_eq!(call(env, "_CFPreferencesAppSynchronize", &[a.to_bits()])[0] & 255, 1);
+    let file = env.fs.home_directory().join("Library/Preferences/org.example.ci.prefs-a.plist");
+    let file = ns_string::from_rust_string(env, file.as_str().to_owned());
+    let disk: id = msg_class![env; NSDictionary dictionaryWithContentsOfFile:file];
+    let saved: id = msg![env; disk objectForKey:key];
+    let number: i32 = msg![env; saved intValue];
+    assert_eq!(number, 37);
+    call(env, "_CFPreferencesSetAppValue", &[key.to_bits(), 0, b.to_bits()]);
+    call(env, "_CFPreferencesGetAppBooleanValue", &other);
+    assert_eq!(env.mem.read(valid), 0);
+    () = msg![env; suite removeObjectForKey:key];
+    let ok: bool = msg![env; standard synchronize];
+    assert!(ok);
+    env.mem.free(valid.cast());
+    release(env, file);
+    release(env, suite);
+}
+
 pub fn run(env:&mut Environment) {
     let regs=*env.cpu.regs();let cpsr=env.cpu.cpsr();
+    verify_preference_domains(env);
     verify_insets_and_layout(env);
     let buffer:MutPtr<u8>=env.mem.alloc(52).cast();
     env.mem.bytes_at_mut(buffer,52).fill(0xa5);

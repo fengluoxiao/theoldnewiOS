@@ -191,11 +191,7 @@ pub fn CFDataGetTypeID(''')
     replace_once(preferences, 'pub const FUNCTIONS: FunctionExports = &[', '''fn numeric_preference(
     env: &mut Environment, key: id, app: id, valid: crate::mem::MutPtr<u8>,
 ) -> id {
-    let value = if app_id_is_current(env, app) {
-        CFPreferencesCopyAppValue(env, key, app)
-    } else {
-        nil
-    };
+    let value = CFPreferencesCopyAppValue(env, key, app);
     let number = env.objc.get_known_class("NSNumber", &mut env.mem);
     let numeric: bool = msg![env;value isKindOfClass:number];
     if !valid.is_null() { env.mem.write(valid, u8::from(numeric)); }

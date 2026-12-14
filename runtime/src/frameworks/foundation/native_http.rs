@@ -27,6 +27,7 @@ extern "C" {
         out_length: *mut u32,
     ) -> *mut c_void;
     fn oldnewios_cloud_query_start() -> *mut c_void;
+    fn oldnewios_storefront_copy(length: *mut u32) -> *mut c_void;
 }
 #[derive(Default)]
 pub(super) struct State {
@@ -119,6 +120,21 @@ impl Task {
         None
     }
 }
+pub(crate) fn current_storefront() -> Option<String> {
+    #[cfg(target_os = "ios")]
+    unsafe {
+        let mut length = 0;
+        let ptr = oldnewios_storefront_copy(&mut length);
+        if ptr.is_null() { return None; }
+        let bytes = std::slice::from_raw_parts(ptr.cast::<u8>(), length as usize);
+        let identifier = std::str::from_utf8(bytes).ok().filter(|s| !s.is_empty()).map(str::to_owned);
+        oldnewios_http_bytes_free(ptr);
+        identifier
+    }
+    #[cfg(not(target_os = "ios"))]
+    { None }
+}
+
 pub(crate) fn cloud_query() -> Option<Task> {
     #[cfg(target_os = "ios")]
     unsafe {
