@@ -283,6 +283,7 @@ def compare_traces(paths, classes, symbols):
         (re.compile(r'Object \S+ \(class "(\w+)", \S+\) does not respond to selector "([\w:]+)"'), '-'),
         (re.compile(r'Class "(\w+)" \(\S+\) is unimplemented\. Call to class method "([\w:]+)"'), '+'),
         (re.compile(r'Class "(\w+)" \(\S+\) does not respond to selector "([\w:]+)"'), '+'),
+        (re.compile(r'Class \S+ \(metaclass "(\w+)", \S+\) does not respond to selector "([\w:]+)"'), '+'),
     ]
     function = re.compile(r'call to unimplemented function (\w+) at ')
     misses = {}

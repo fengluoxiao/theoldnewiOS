@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
 
 spec=importlib.util.spec_from_file_location('contract_scan',Path(__file__).parents[1]/'scripts/scan_cached_framework_contracts.py')
 scan=importlib.util.module_from_spec(spec)
@@ -32,5 +33,12 @@ class InheritedContracts(unittest.TestCase):
     def test_cycles_and_unknown_ancestors_do_not_invent_providers(self):
         guests={'A':cls('B'),'B':cls('A'),'C':cls('Unknown')}
         self.assertEqual(scan.inherited_host_contracts({},guests,{'floating'}),[])
+
+    def test_real_metaclass_warning_is_included_in_historical_batch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'trace.log'
+            path.write_text('Warning: Class 0x3805f3d0 (metaclass "MPMediaQuery", 0x3805f3c0) does not respond to selector "setFilteringDisabled:"! Returning 0.\n',encoding='utf-8')
+            result=scan.compare_traces([path],{'MPMediaQuery':cls(None)},set())
+            self.assertEqual(result['observed_misses']['+[MPMediaQuery setFilteringDisabled:]']['current_inventory'],'not_declared')
 
 if __name__=='__main__':unittest.main()

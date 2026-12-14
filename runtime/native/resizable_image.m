@@ -32,7 +32,8 @@ int oldnewios_image_raster(const uint8_t *input, uint32_t w, uint32_t h,
             kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);
         if (bitmap && result.CGImage) {
             memset(output,0,ow*oh*4);
-            CGContextTranslateCTM(bitmap,0,oh);CGContextScaleCTM(bitmap,1,-1);
+            // The UIKit snapshot already has top-first CGImage storage. Drawing
+            // into this bitmap's default CTM preserves it; another flip inverted it.
             CGContextSetBlendMode(bitmap,kCGBlendModeCopy);
             CGContextDrawImage(bitmap,CGRectMake(0,0,ow,oh),result.CGImage);
         }

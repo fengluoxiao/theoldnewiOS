@@ -29,7 +29,51 @@ fn rectangle(width: f32, height: f32) -> CGRect {
         size: CGSize { width, height },
     }
 }
-fn images(env: &mut Environment) {
+// Complete independent cases and report every mismatch before returning to the
+// older suites. A failed batch never emits its required success marker.
+macro_rules! verify {
+    ($failures:expr; $condition:expr $(, $($message:tt)*)?) => {
+        if !$condition {
+            $failures.push(format!(
+                "{}:{}: {}",
+                file!(),
+                line!(),
+                stringify!($condition)
+            ));
+        }
+    };
+}
+macro_rules! verify_eq {
+    ($failures:expr; $left:expr,$right:expr $(, $($message:tt)*)?) => {
+        match (&$left, &$right) {
+            (a, b) => {
+                if a != b {
+                    $failures.push(format!(
+                        "{}:{}: {} != {}",
+                        file!(),
+                        line!(),
+                        stringify!($left),
+                        stringify!($right)
+                    ));
+                }
+            }
+        }
+    };
+}
+macro_rules! verify_ne {
+    ($failures:expr; $left:expr,$right:expr $(, $($message:tt)*)?) => {
+        if $left == $right {
+            $failures.push(format!(
+                "{}:{}: {} == {}",
+                file!(),
+                line!(),
+                stringify!($left),
+                stringify!($right)
+            ));
+        }
+    };
+}
+fn images(env: &mut Environment, failures: &mut Vec<String>) {
     let mut source = Vec::new();
     for y in 0..4 {
         for x in 0..5 {
@@ -61,11 +105,14 @@ fn images(env: &mut Environment) {
                 };
                 let image: id =
                     msg![env;original resizableImageWithCapInsets:caps resizingMode:mode];
-                assert_ne!(image, nil);
+                if image == nil {
+                    failures.push(format!("nil cap image: {orientation}/{mode}/{scale}"));
+                    continue;
+                }
                 let stored: UIEdgeInsets = msg![env;image capInsets];
-                assert_eq!(stored, caps);
+                verify_eq!(failures;stored, caps);
                 let factor: f32 = msg![env;image scale];
-                assert_eq!(factor, 1.0);
+                verify_eq!(failures;factor, 1.0);
                 let view: id = msg_class![env;UIImageView alloc];
                 let view: id = msg![env;view initWithImage:image];
                 () = msg![env;view setContentScaleFactor:scale];
@@ -81,7 +128,7 @@ fn images(env: &mut Environment) {
                             * 4
                     ];
                     let mut metadata = [0.0f32; 5];
-                    assert_eq!(
+                    verify_eq!(failures;
                         unsafe {
                             oldnewios_ci_image_oracle(
                                 source.as_ptr(),
@@ -101,11 +148,16 @@ fn images(env: &mut Environment) {
                     () = msg![env;view layoutSubviews];
                     let layer: id = msg![env;view layer];
                     let displayed: id = msg![env;layer contents];
-                    assert_ne!(displayed, nil);
-                    assert_eq!(cg_image::borrow_image(&env.objc,displayed).pixels(),expected.as_slice(),"UIImageView cap/orientation output differs from UIKit oracle: {orientation}/{mode}/{scale}/{width}x{height}");
+                    if displayed == nil {
+                        failures.push(format!(
+                            "nil layer contents: {orientation}/{mode}/{scale}/{width}x{height}"
+                        ));
+                        continue;
+                    }
+                    verify_eq!(failures;cg_image::borrow_image(&env.objc,displayed).pixels(),expected.as_slice(),"UIImageView cap/orientation output differs from UIKit oracle: {orientation}/{mode}/{scale}/{width}x{height}");
                     () = msg![env;view layoutSubviews];
                     let unchanged: id = msg![env;layer contents];
-                    assert_eq!(
+                    verify_eq!(failures;
                         unchanged, displayed,
                         "unchanged layout must reuse the output"
                     );
@@ -113,9 +165,9 @@ fn images(env: &mut Environment) {
                     let context = ui_graphics::UIGraphicsGetCurrentContext(env);
                     let ctm = cg_context::CGContextGetCTM(env, context);
                     () = msg![env;image drawInRect:(rectangle(width as f32,height as f32))];
-                    assert_eq!(cg_context::CGContextGetCTM(env, context), ctm);
+                    verify_eq!(failures;cg_context::CGContextGetCTM(env, context), ctm);
                     let (w, h, data) = cg_bitmap_context::get_data(&env.objc, context);
-                    assert_eq!(
+                    verify_eq!(failures;
                         env.mem.bytes_at(data.cast(), w * h * 4),
                         expected.as_slice(),
                         "UIImage drawInRect transport differs from UIKit oracle"
@@ -132,7 +184,7 @@ fn images(env: &mut Environment) {
         let caps: UIEdgeInsets = msg![env;image capInsets];
         let mut pixels = vec![0u8; 11 * 9 * 4];
         let mut meta = [0.0f32; 5];
-        assert_eq!(
+        verify_eq!(failures;
             unsafe {
                 oldnewios_ci_image_oracle(
                     source.as_ptr(),
@@ -148,7 +200,7 @@ fn images(env: &mut Environment) {
             },
             1
         );
-        assert_eq!([caps.top, caps.left, caps.bottom, caps.right], meta[..4]);
+        verify_eq!(failures;[caps.top, caps.left, caps.bottom, caps.right], meta[..4]);
     }
     // Explicit alpha/blend must restore the caller's graphics state.
     let _: () = begin.call_from_host(
@@ -183,14 +235,14 @@ fn images(env: &mut Environment) {
     );
     let (_, _, data) = cg_bitmap_context::get_data(&env.objc, context);
     let alpha = env.mem.bytes_at(data.cast(), 64)[63];
-    assert!(
+    verify!(failures;
         (62..=65).contains(&alpha),
         "UIImage draw leaked its alpha: {alpha}"
     );
     let _: () = end.call_from_host(env, ());
     cg_image::CGImageRelease(env, cg);
 }
-fn containers(env: &mut Environment) {
+fn containers(env: &mut Environment, failures: &mut Vec<String>) {
     let root: id = msg_class![env;UIViewController new];
     let nav: id = msg_class![env;UINavigationController alloc];
     let nav: id = msg![env;nav initWithRootViewController:root];
@@ -198,25 +250,25 @@ fn containers(env: &mut Environment) {
     () = msg![env;view setFrame:(rectangle(320.0,480.0))];
     let palette: id = msg![env;nav paletteForEdge:4u32 size:(CGSize{width:320.0,height:44.0})];
     let found: id = msg![env;nav existingPaletteForEdge:4u32];
-    assert_eq!(found, palette);
+    verify_eq!(failures;found, palette);
     () = msg![env;nav attachPalette:palette isPinned:true];
     let parent: id = msg![env;palette superview];
-    assert_eq!(parent, view);
+    verify_eq!(failures;parent, view);
     let frame: CGRect = msg![env;palette frame];
-    assert_eq!((frame.origin.y, frame.size.height), (436.0, 44.0));
+    verify_eq!(failures;(frame.origin.y, frame.size.height), (436.0, 44.0));
     () = msg![env;palette setAlpha:0.4f32];
     () = msg![env;palette setHidden:true];
     () = msg![env;palette setHidden:false];
     let alpha: f32 = msg![env;palette alpha];
-    assert_eq!(alpha, 0.4);
+    verify_eq!(failures;alpha, 0.4);
     () = msg![env;nav detachPalette:palette];
     let parent: id = msg![env;palette superview];
-    assert_eq!(parent, nil);
+    verify_eq!(failures;parent, nil);
     () = msg![env;nav attachPalette:palette isPinned:false];
     let attached: bool = msg![env;palette isAttached];
-    assert!(attached);
+    verify!(failures;attached);
     let pinned: bool = msg![env;palette isPinned];
-    assert!(!pinned);
+    verify!(failures;!pinned);
     release(env, nav);
     release(env, root);
     let header: id = msg_class![env;UITableViewHeaderFooterView alloc];
@@ -228,26 +280,34 @@ fn containers(env: &mut Environment) {
     () = msg![env;label setNumberOfLines:0i32];
     let wide: CGSize = msg![env;header sizeThatFits:(CGSize{width:320.0,height:0.0})];
     let narrow: CGSize = msg![env;header sizeThatFits:(CGSize{width:80.0,height:0.0})];
-    assert!(
+    verify!(failures;
         wide.height > 0.0 && narrow.height > wide.height,
         "header must measure actual label lines"
     );
     () = msg![env;header setFloating:true];
     let floating: bool = msg![env;header floating];
-    assert!(floating);
+    verify!(failures;floating);
     () = msg![env;header setMaxTitleWidth:50.0f32];
     let limited: CGSize = msg![env;header sizeThatFits:(CGSize{width:320.0,height:0.0})];
-    assert!(limited.height >= narrow.height);
+    verify!(failures;limited.height >= narrow.height);
     release(env, header);
 }
 pub(crate) fn run(env: &mut Environment) {
     let regs = *env.cpu.regs();
     let cpsr = env.cpu.cpsr();
     let pool: id = msg_class![env;NSAutoreleasePool new];
-    images(env);
-    containers(env);
+    let mut failures = Vec::new();
+    images(env, &mut failures);
+    containers(env, &mut failures);
     release(env, pool);
     env.cpu.regs_mut().copy_from_slice(&regs);
     env.cpu.set_cpsr(cpsr);
-    eprintln!("[CI-UI-BATCH] native UIKit pixel oracle, tile/stretch/8 orientations/resize/cache, draw state, navigation palettes and header measurement passed");
+    if failures.is_empty() {
+        eprintln!("[CI-UI-BATCH] native UIKit pixel oracle, tile/stretch/8 orientations/resize/cache, draw state, navigation palettes and header measurement passed");
+    } else {
+        for failure in &failures {
+            eprintln!("[CI-UI-BATCH-FAILED] {failure}");
+        }
+        eprintln!("[CI-UI-BATCH-FAILED] total={}", failures.len());
+    }
 }

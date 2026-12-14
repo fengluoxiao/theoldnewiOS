@@ -116,3 +116,6 @@
 
 - 2026-12-14：02d4285设备IPA已下载校验交付（SHA256 b25ac1052833e91643a62e37983bec797424fed338de0e0ae1b884615a400762）。401/a26365e复用400确切宿主执行iOS27原生API，含独立libobjc oracle的runtime contracts全部通过；后续测试提交未改变生产运行时。399两次原版Music仍失败：首次正文白，缓存断网重启虽五标签可切换/本地歌曲可见，但三个正文页白、FUSE.New.AllGenres未本地化、导航/迷你播放器/页眉缺失、加号黑块。用户新真机截图仅两个标签，安装提交未确认；不能用模拟器五标签覆盖真机反馈。自动真机日志最后仍45d763a旧进程。
 - 最新用户质问批量扫描仍漏项：已有日志中的缺口未纳入同批修复与界面验收不足必须承认。新批按通用UIKit能力集中补navigation palette真实挂载/布局/移除、UIImage cap/orientation借现代UIKit按尺寸缓存绘制且接通UIImageView图层链、HeaderFooter测量/floating状态/AutomaticDimension；保留显式零高度。静态发现Music页眉还有自己的字体高度链，不能断言基类测量已解决零高度。扫描新增按具体客体继承链归属宿主实现、客体override屏蔽与同一provider分组；1244组只是覆盖候选，不是1244项缺失或修复。新增iOS27独立直接UIKit像素oracle和容器集成，尚待新构建/行为验证，不能提前称UI通过。保留未跟踪operations_probe.rs。
+
+- 402/d34ac13设备IPA已交付D:/OldNewiOS/outputs/OldNewiOS-d34ac13-build/OldNewiOS-d34ac13.ipa（SHA256 711dea242f4de15051c3f7ed0e3d78fce1829d8602cb73734f3657d07101272b，Xcode27.1）。原生GLKit全部通过；runtime contracts再次通过，新UI批次在首个tile像素oracle失败：桥接输出上下行倒置，后续API未执行，不能称它们回归失败。已查明生产快照复制多做一次CTM翻转，下一提交删除多余翻转并把UI测试改为遍历独立场景后汇总，失败时不发成功marker，继续旧API测试。
+- 402原版两次回放无fatal/JS异常，首次正文白；缓存断网重启7次点击全部执行，145/180/210/240/270秒五图已实际查看，本地歌曲可见，三个正文仍白，头像搜索/最近添加/迷你播放器和加号黑块均未恢复，不能称新UI批次解决主要画面问题。页眉自己的字体高度链仍需定位。扫描新增识别真实Class 0x… (metaclass "Name",…)的类方法日志（旧正则漏报）；4项本地扫描测试通过只是逻辑证据。下一轮仅重验像素/容器API并独立交付修正设备包，不重复把已知白屏的旧截图当成新验证。
