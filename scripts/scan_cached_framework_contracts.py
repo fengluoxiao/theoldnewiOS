@@ -230,6 +230,35 @@ def receiver_contract(classes, receiver, kind, selector):
     return 'not_declared'
 
 
+def inherited_host_contracts(host, loaded, selectors):
+    """Report the host ancestor actually supplying a selected guest selector.
+
+    A global selector set hides missing behavior on a particular receiver.
+    These remain candidates: selrefs alone do not prove the receiving object.
+    Guest overrides mask host implementations, including constant bodies.
+    """
+    result={}
+    classes={**host,**loaded}
+    for receiver,definition in sorted(loaded.items()):
+        masked={kind:set(definition[kind]) for kind in ('+','-')}
+        ancestor=definition['superclass'];seen={receiver}
+        while ancestor and ancestor not in seen:
+            seen.add(ancestor)
+            info=classes.get(ancestor)
+            if info is None:break
+            for kind in ('+','-'):
+                inherited=(set(info[kind]) & selectors)-masked[kind]
+                if ancestor in host and ancestor not in loaded:
+                    for selector in sorted(inherited):
+                        entry=result.setdefault((ancestor,kind,selector),dict(kind=kind,selector=selector,
+                                           provider=ancestor,receivers=[],
+                                           inventory='constant_body' if kind+selector in info.get('constant_body',()) else 'declared_behavior_unverified'))
+                        entry['receivers'].append(receiver)
+                masked[kind].update(info[kind])
+            ancestor=info['superclass']
+    return list(result.values())
+
+
 def api_surface_losses(baseline, runtime):
     """Find formerly declared APIs lost during preparation, including inheritance.
 
@@ -427,6 +456,7 @@ def scan(cache, names, runtime, traces=()):
     return {'evidence': 'source inventory; optional historical observations are not a new run or UI pass',
             'duplicate_host_method_candidates':{name:item['duplicate_declarations'] for name,item in host.items() if item.get('duplicate_declarations')},
             'behavioral_contract_candidates':behavioral_edges(runtime,guest_selectors),
+            'guest_inherited_host_contract_candidates':inherited_host_contracts(host,loaded,guest_selectors),
             'historical': compare_traces(traces, {**host, **loaded}, available_symbols),
             'limits': ['Class references may be guarded/optional, not necessarily startup blockers.',
                        'Constant returns can be legitimate. Class and selector co-occurrence does not prove a call.',

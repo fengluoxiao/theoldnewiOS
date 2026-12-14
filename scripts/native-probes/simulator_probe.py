@@ -145,6 +145,12 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    if (ROOT/'ui_batch_probe.rs').exists():
+        shutil.copy2(ROOT/'ui_batch_probe.rs',RUNTIME/'src/oldnewios_ci_ui_batch.rs')
+        path=RUNTIME/'src/lib.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\nmod oldnewios_ci_ui_batch;\n',encoding='utf-8')
+        path=RUNTIME/'native/widgets.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'ui_batch_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
     if (RUNTIME/'src/objc/oldnewios_runtime_contracts.rs').exists():
         path=RUNTIME/'src/objc/oldnewios_runtime_contracts.rs'
         path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'runtime_contracts_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
@@ -601,7 +607,16 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
             before='                        crate::oldnewios_ci_imp::run(env);'
             assert source.count(before)==1
             source=source.replace(before,'                        crate::objc::oldnewios_runtime_contracts::ci_runtime_contracts::run(env);\n'+before)
-            assert source.index('ci_runtime_contracts::run(env)')<source.index('loop { env.sleep(std::time::Duration::from_millis(50)); }')
+            start=source.index('if std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").as_deref()==Ok("1")')
+            assert start<source.index('ci_runtime_contracts::run(env)')<source.index('loop { env.sleep(std::time::Duration::from_millis(50)); }',start)
+            path.write_text(source,encoding='utf-8')
+        if (RUNTIME/'src/oldnewios_ci_ui_batch.rs').exists():
+            source=path.read_text(encoding='utf-8')
+            before='                        crate::oldnewios_ci_imp::run(env);'
+            assert source.count(before)==1
+            source=source.replace(before,'                        crate::oldnewios_ci_ui_batch::run(env);\n'+before)
+            start=source.index('if std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").as_deref()==Ok("1")')
+            assert start<source.index('oldnewios_ci_ui_batch::run(env)')<source.index('loop { env.sleep(std::time::Duration::from_millis(50)); }',start)
             path.write_text(source,encoding='utf-8')
 
     if (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
@@ -1492,6 +1507,8 @@ def synthetic_selftest(suite):
     module,variable,markers=settings[suite]
     if suite=='filesystem' and (ROOT/'runtime_contracts_probe.rs').exists():
         markers.append('[CI-RUNTIME-CONTRACTS]')
+    if suite=='filesystem' and (ROOT/'ui_batch_probe.rs').exists():
+        markers.append('[CI-UI-BATCH]')
     if suite=='filesystem' and (ROOT/'math_leaf_probe.rs').exists():
         markers.append('[CI-MATH-LEAF-TEST]')
     if suite=='filesystem' and (ROOT/'resource_pack_probe.rs').exists():

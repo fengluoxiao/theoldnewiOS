@@ -441,6 +441,10 @@ pub(super) fn section(
     };
     let height = if requested.is_finite() && requested >= 0.0 {
         requested
+    } else if requested == -1.0 {
+        // UITableViewAutomaticDimension asks the supplied view to measure itself.
+        let fit:CGSize=msg![env;view sizeThatFits:(CGSize{width,height:f32::MAX})];
+        if fit.height.is_finite() {fit.height.max(0.0)}else{0.0}
     } else {
         22.0
     };
@@ -465,8 +469,24 @@ struct Header {
     text: id,
     detail: id,
     background: id,
+    floating: bool,
+    max_title_width: f32,
 }
 impl_HostObject_with_superclass!(Header);
+fn header_text_size(env:&mut Environment,this:id,width:f32)->CGSize {
+    let h=env.objc.borrow::<Header>(this);
+    let(text,detail,limit)=(h.text,h.detail,h.max_title_width);
+    let width=if limit>0.0 {width.min(limit)}else{width}.max(0.0);
+    let constraint=CGSize{width,height:f32::MAX};
+    let a:CGSize=if text!=nil {msg![env;text sizeThatFits:constraint]}else{CGSize::default()};
+    let b:CGSize=if detail!=nil {msg![env;detail sizeThatFits:constraint]}else{CGSize::default()};
+    CGSize{width:a.width.max(b.width).min(width),height:a.height.max(0.0)+b.height.max(0.0)}
+}
+fn header_fit(env:&mut Environment,this:id,size:CGSize,strip:bool)->CGSize {
+    let width=if size.width.is_finite()&&size.width>0.0 {size.width}else{0.0};
+    let text=header_text_size(env,this,(width-30.0).max(0.0));
+    CGSize{width,height:if text.height>0.0 {(text.height+if strip{0.0}else{12.0}).ceil().max(22.0)}else{22.0}}
+}
 fn header_label(env: &mut Environment, this: id, detail: bool) -> id {
     let h = env.objc.borrow::<Header>(this);
     let existing = if detail { h.detail } else { h.text };
@@ -499,6 +519,20 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (id)contentView {env.objc.borrow::<Header>(this).content}
 - (id)textLabel {header_label(env,this,false)}
 - (id)detailTextLabel {header_label(env,this,true)}
+- (bool)floating {env.objc.borrow::<Header>(this).floating}
+- (())setFloating:(bool)value {
+    let h=env.objc.borrow_mut::<Header>(this);if h.floating==value{return;}h.floating=value;
+    ()=msg![env;this setNeedsLayout];
+}
+- (f32)maxTitleWidth {env.objc.borrow::<Header>(this).max_title_width}
+- (())setMaxTitleWidth:(f32)value {env.objc.borrow_mut::<Header>(this).max_title_width=value;()=msg![env;this setNeedsLayout];}
+- (CGSize)_textSizeForWidth:(f32)width {header_text_size(env,this,width)}
+- (CGSize)sizeThatFits:(CGSize)size {header_fit(env,this,size,false)}
+- (CGSize)_sizeThatFits:(CGSize)size stripPaddingForAbuttingView:(bool)strip isTopHeader:(bool)_top {header_fit(env,this,size,strip)}
+- (CGSize)systemLayoutSizeFittingSize:(CGSize)size withHorizontalFittingPriority:(f32)horizontal verticalFittingPriority:(f32)vertical {
+    let mut fit:CGSize=msg![env;this sizeThatFits:size];
+    if horizontal>=1000.0 {fit.width=size.width;}if vertical>=1000.0 {fit.height=size.height;}fit
+}
 - (())prepareForReuse {}
 - (id)backgroundView {env.objc.borrow::<Header>(this).background}
 - (())setBackgroundView:(id)view {
@@ -511,9 +545,12 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     let h=env.objc.borrow::<Header>(this);let(content,text,detail,background)=(h.content,h.text,h.detail,h.background);
     ()=msg![env;content setFrame:bounds];if background!=nil{()=msg![env;background setFrame:bounds];}
     let width=(bounds.size.width-30.0).max(0.0);let height=bounds.size.height;
-    let text_height=if detail==nil{height}else{height*0.6};
-    if text!=nil{()=msg![env;text setFrame:(make_rect(15.0,0.0,width,text_height))];}
-    if detail!=nil{()=msg![env;detail setFrame:(make_rect(15.0,text_height,width,height-text_height))];}
+    let measured=header_text_size(env,this,width);
+    let top=((height-measured.height)/2.0).max(0.0);
+    let text_size:CGSize=if text!=nil {msg![env;text sizeThatFits:(CGSize{width,height:f32::MAX})]}else{CGSize::default()};
+    let text_height=text_size.height.min((height-top).max(0.0));
+    if text!=nil{()=msg![env;text setFrame:(make_rect(15.0,top,width,text_height))];}
+    if detail!=nil{()=msg![env;detail setFrame:(make_rect(15.0,top+text_height,width,(height-top-text_height).max(0.0)))];}
 }
 - (())dealloc {
     let h=env.objc.borrow::<Header>(this);let values=[h.identifier,h.content,h.text,h.detail,h.background];

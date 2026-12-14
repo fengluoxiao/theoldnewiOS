@@ -298,6 +298,10 @@ def prepare():
     patch_host_imps(destination, replace_once)
     from patch_runtime_contracts import apply as patch_runtime_contracts
     patch_runtime_contracts(destination, replace_once)
+    from patch_navigation_palettes import apply as patch_navigation_palettes
+    patch_navigation_palettes(destination, replace_once)
+    from patch_resizable_images import apply as patch_resizable_images
+    patch_resizable_images(destination, replace_once)
     from patch_super_stret import apply as patch_super_stret
     patch_super_stret(destination, replace_once)
     from patch_class_method_handles import apply as patch_class_method_handles
