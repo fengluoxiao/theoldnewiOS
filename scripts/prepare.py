@@ -296,6 +296,8 @@ def prepare():
     patch_table_display(destination, replace_once)
     from patch_table_updates import apply as patch_table_updates
     patch_table_updates(destination, replace_once)
+    from patch_collection_updates import apply as patch_collection_updates
+    patch_collection_updates(destination, replace_once)
     # A null callback otherwise reaches the interpreter with only the return
     # trampoline in LR. Report its origin without altering the call or result.
     abi = destination / "src/abi.rs"

@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Find discarded Objective-C callbacks before packaging a prepared runtime.
+
+This checks argument consumption, not execution, callback order or UI success.
+Passing a callback to a helper remains an unverified delegation.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+
+
+HEADER = re.compile(r'^[ \t]*([+-])\s*\((?:[^()]|\([^()]*\))*\)\s*(\w+)(.*?)\{', re.M | re.S)
+PARAMETER = re.compile(r':\s*\((?:[^()]|\([^()]*\))*\)\s*(\w+)')
+CALLBACK = re.compile(r'(?:updates|animations|actions|completion(?:_?(?:block|handler))?|handler|callback|block|predicate|comparator|visitor)$', re.I)
+CRITICAL = {
+    ('UICollectionView', '-', 'performBatchUpdates:completion:'),
+    ('UITableView', '-', 'performBatchUpdates:completion:'),
+    ('UIView', '+', 'animateWithDuration:delay:options:animations:completion:'),
+    ('UIViewController', '-', 'presentViewController:animated:completion:'),
+}
+
+
+def mask_noncode(text):
+    """Keep offsets/newlines while hiding Rust literals and nested comments."""
+    result = list(text)
+    index = 0
+    while index < len(text):
+        start = index
+        if text.startswith('//', index):
+            index = text.find('\n', index)
+            if index < 0:
+                index = len(text)
+        elif text.startswith('/*', index):
+            depth = 1
+            index += 2
+            while index < len(text) and depth:
+                if text.startswith('/*', index):
+                    depth += 1
+                    index += 2
+                elif text.startswith('*/', index):
+                    depth -= 1
+                    index += 2
+                else:
+                    index += 1
+        else:
+            raw = re.match(r'r(#{0,32})"', text[index:]) if text[index] == 'r' else None
+            if raw:
+                closing = '"' + raw[1]
+                end = text.find(closing, index + len(raw[0]))
+                index = len(text) if end < 0 else end + len(closing)
+            elif text[index] == '"':
+                index += 1
+                while index < len(text):
+                    if text[index] == '\\':
+                        index += 2
+                    elif text[index] == '"':
+                        index += 1
+                        break
+                    else:
+                        index += 1
+            elif text[index] == "'" and (char := re.match(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'", text[index:])):
+                index += len(char[0])
+            else:
+                index += 1
+                continue
+        for offset in range(start, min(index, len(text))):
+            if text[offset] != '\n':
+                result[offset] = ' '
+    return ''.join(result)
+
+
+def balanced_end(code, start):
+    stack = []
+    pairs = {'{': '}', '[': ']', '(': ')'}
+    for index in range(start, len(code)):
+        token = code[index]
+        if token in pairs:
+            stack.append(pairs[token])
+        elif token in '}])':
+            if not stack or token != stack.pop():
+                raise ValueError('Unbalanced Rust token tree')
+            if not stack:
+                return index + 1
+    raise ValueError('Unterminated Rust token tree')
+
+
+def without_diagnostics(code):
+    result = list(code)
+    for match in re.finditer(r'\b(?:log|log_dbg|log_once|log_no_panic|echo|echo_no_panic)!\s*([({\[])', code):
+        end = balanced_end(code, match.end() - 1)
+        result[match.start():end] = ' ' * (end - match.start())
+    return ''.join(result)
+
+
+def methods(source, path='fixture.rs'):
+    code = mask_noncode(source)
+    for cls in re.finditer(r'@implementation\s+(\w+)(?:\s*:\s*(\w+))?(.*?)@end', code, re.S):
+        name, superclass, body = cls.groups()
+        position = 0
+        while match := HEADER.search(body, position):
+            kind, first, signature = match.groups()
+            start = match.end() - 1
+            end = balanced_end(body, start)
+            position = end
+            selector = first
+            if re.match(r'\s*:', signature):
+                selector += ':' + ''.join(part + ':' for part in re.findall(r'\b(\w+)\s*:\s*\(', signature))
+            implementation = body[start:end]
+            meaningful = without_diagnostics(implementation)
+            identifiers = set(re.findall(r'\b\w+\b', meaningful))
+            callbacks = [arg for arg in PARAMETER.findall(signature) if CALLBACK.fullmatch(arg.lstrip('_'))]
+            ignored = [arg for arg in callbacks if arg not in identifiers]
+            yield dict(receiver=name, superclass=superclass, kind=kind, selector=selector,
+                       source=path, line=source.count('\n', 0, cls.start(3) + match.start()) + 1,
+                       callback_arguments=callbacks, discarded_callbacks=ignored,
+                       status='discarded_callback' if ignored else 'argument_used_execution_unverified',
+                       empty_setter=selector.startswith('set') and bool(re.fullmatch(r'\{\s*\}', meaningful)),
+                       null_initializer=selector.startswith('init') and bool(re.fullmatch(r'\{\s*(?:return\s+)?(?:nil|0)\s*;?\s*\}', meaningful)))
+
+
+def audit(root):
+    definitions = [method for path in sorted((root / 'src').rglob('*.rs'))
+                   for method in methods(path.read_text(encoding='utf-8'), str(path.relative_to(root)))]
+    by_key = {(m['receiver'], m['kind'], m['selector']): m for m in definitions}
+    critical = []
+    for key in sorted(CRITICAL):
+        definition = by_key.get(key)
+        if definition is None or definition['discarded_callbacks']:
+            critical.append(dict(receiver=key[0], kind=key[1], selector=key[2],
+                                 status='missing_method' if definition is None else 'discarded_callback'))
+    candidates = [m for m in definitions if m['discarded_callbacks'] or m['empty_setter'] or m['null_initializer']]
+    return dict(evidence='static argument consumption only; no application, ABI, ordering or drawing pass',
+                methods_scanned=len(definitions), callback_methods=sum(bool(m['callback_arguments']) for m in definitions),
+                critical_failures=critical, candidates=candidates,
+                limits=['Delegation/variable use does not prove invocation or correct callback lifetime.',
+                        'Argument-name candidates may include object-valued predicates or handlers; confirm their API signatures.',
+                        'An empty setter or null initializer can be intentional; review each candidate.',
+                        'Runtime-created methods and macro-generated class names may require separate review.'])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--runtime', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--check-critical', action='store_true')
+    args = parser.parse_args()
+    report = audit(args.runtime)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    print(json.dumps({key: report[key] for key in ['methods_scanned', 'callback_methods', 'critical_failures']}))
+    print(f'Static candidates: {len(report["candidates"])}; report: {args.output}')
+    if args.check_critical and report['critical_failures']:
+        raise SystemExit('Required UIKit callback arguments are missing or discarded')
+
+
+if __name__ == '__main__':
+    main()

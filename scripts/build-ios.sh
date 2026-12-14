@@ -18,6 +18,7 @@ if [ ! -f build/runtime/OLDNEWIOS_BUILD.json ]; then
     python3 scripts/prepare.py
 fi
 RUNTIME="$ROOT/build/runtime"
+python3 scripts/check_callback_contracts.py --runtime "$RUNTIME" --output build/callback-contracts.json --check-critical
 # The checked-in overlay lockfile pins the interpreter-only dependency graph.
 cargo metadata --locked --no-deps --format-version 1 --manifest-path "$RUNTIME/Cargo.toml" >/dev/null
 if cargo tree --manifest-path "$RUNTIME/Cargo.toml" --target aarch64-apple-ios | grep -iE 'dynarmic|oaknut'; then

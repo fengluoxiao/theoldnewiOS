@@ -261,6 +261,8 @@ jobs:
         run: python3 scripts/check_nojit.py
       - name: Test toolchain detection and error propagation
         run: python3 -m unittest discover -s tests -p 'test_build_tools.py' -v
+      - name: Test detection of discarded UIKit callbacks before packaging
+        run: python3 -m unittest discover -s tests -p 'test_callback_contracts.py' -v
       - name: Check out pinned runtime and native dependencies
         run: |
           git submodule update --init --depth 1 engine
@@ -304,6 +306,7 @@ jobs:
           path: |
             build-*.log
             build/runtime/Cargo.lock
+            build/callback-contracts.json
           if-no-files-found: ignore
           retention-days: 14
       - name: Run native iOS27 regression on this allocated builder after IPA delivery

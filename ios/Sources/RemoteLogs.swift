@@ -60,7 +60,7 @@ enum DiagnosticReport {
     private static func markers(_ url: URL) -> String {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? handle.close() }
-        let tags = ["[STORE-BAG]", "[UPDATABLE-ASSETS]", "[UI-SUMMARY]", "[TABLE-UPDATE]",
+        let tags = ["[STORE-BAG]", "[UPDATABLE-ASSETS]", "[UI-SUMMARY]", "[TABLE-UPDATE]", "[COLLECTION-UPDATE]",
                     "[CALLBACK-ERROR]", "Guest execution stopped at ", "entering emulator:"]
         var lines = [Substring]()
         var bytes = 0

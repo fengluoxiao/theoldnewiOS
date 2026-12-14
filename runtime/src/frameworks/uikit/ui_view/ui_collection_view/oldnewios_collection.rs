@@ -18,6 +18,7 @@ pub(super) struct State {
     frames: BTreeMap<Key, CGRect>,
     base_frames: BTreeMap<Key, CGRect>,
     base_content: CGSize,
+    size_adjustment: CGSize,
     paths: HashMap<id, Key>,
     dirty: bool,
     reload: bool,
@@ -32,6 +33,7 @@ impl Default for State {
             frames: Default::default(),
             base_frames: Default::default(),
             base_content: Default::default(),
+            size_adjustment: Default::default(),
             paths: Default::default(),
             dirty: true,
             reload: true,
@@ -59,6 +61,11 @@ pub(super) fn reload(env: &mut Environment, view: id) {
         .collection
         .reload = true;
     invalidate(env, view);
+}
+pub(super) fn adjust_size(env: &mut Environment, view: id, delta: CGSize) {
+    let value = &mut env.objc.borrow_mut::<UICollectionViewHostObject>(view).collection.size_adjustment;
+    value.width += delta.width;
+    value.height += delta.height;
 }
 pub(super) fn base_content(env: &Environment, view: id) -> CGSize {
     env.objc
@@ -222,6 +229,7 @@ pub(super) fn recycle(env: &mut Environment, view: id, cell: id) {
     }
 }
 pub(super) fn cleanup(env: &mut Environment, view: id) {
+    super::oldnewios_updates::cancel(env, view);
     let state = std::mem::take(
         &mut env
             .objc
@@ -442,6 +450,9 @@ fn flow_frames(
     (frames, content)
 }
 pub(super) fn layout(env: &mut Environment, view: id) {
+    if super::oldnewios_updates::active(env, view) {
+        return;
+    }
     let bounds: CGRect = msg![env;view bounds];
     let (dirty, busy, previous, source, delegate, layout) = {
         let h = env.objc.borrow::<UICollectionViewHostObject>(view);
@@ -454,7 +465,11 @@ pub(super) fn layout(env: &mut Environment, view: id) {
             h.layout,
         )
     };
-    if busy || (!dirty && previous == bounds) {
+    if busy {
+        return;
+    }
+    if !dirty && previous == bounds {
+        super::oldnewios_updates::complete_if_ready(env, view);
         return;
     }
     let reload = {
@@ -524,11 +539,14 @@ pub(super) fn layout(env: &mut Environment, view: id) {
         }
     }
     super::oldnewios_supplementary::layout(env,view,attrs,reload);
-    let content: CGSize = if layout == nil {
+    let mut content: CGSize = if layout == nil {
         base_content
     } else {
         msg![env;layout collectionViewContentSize]
     };
+    let adjustment = std::mem::take(&mut env.objc.borrow_mut::<UICollectionViewHostObject>(view).collection.size_adjustment);
+    content.width = (content.width + adjustment.width).max(0.0);
+    content.height = (content.height + adjustment.height).max(0.0);
     let (old_cells, mut old_paths) = {
         let h = env.objc.borrow_mut::<UICollectionViewHostObject>(view);
         h.collection.frames = frames;
@@ -618,6 +636,12 @@ pub(super) fn layout(env: &mut Environment, view: id) {
     for object in [source, delegate, layout] {
         release(env, object);
     }
+    super::oldnewios_updates::complete_if_ready(env, view);
+}
+
+pub(super) fn settled(env: &Environment, view: id) -> bool {
+    let state = &env.objc.borrow::<UICollectionViewHostObject>(view).collection;
+    !state.busy && !state.dirty
 }
 pub(super) fn scroll(
     env: &mut Environment,
