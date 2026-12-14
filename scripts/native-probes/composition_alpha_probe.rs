@@ -126,5 +126,5 @@ pub(crate) fn ci_bitmap_alpha(env: &mut Environment) {
             "compositor alpha pixel byte {i}: actual={actual:?} native={expected:?}"
         );
     }
-    eprintln!("[CI-COMPOSITION-ALPHA] actual GLES composition of opaque image/bitmap views preserves transparent and half-alpha coverage against independent UIKit pixels passed");
+    eprintln!("[CI-COMPOSITION-ALPHA] actual GLES image coverage alpha and opaque drawRect backing pixels match independent UIKit passed");
 }

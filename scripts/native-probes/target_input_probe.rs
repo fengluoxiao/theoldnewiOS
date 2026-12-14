@@ -14,7 +14,8 @@ struct Target {
     seconds: f64,
     class: String,
     descendant: Option<String>,
-    occurrence:usize,
+    titles: Vec<String>,
+    occurrence: usize,
     done: bool,
 }
 struct Driver {
@@ -23,7 +24,13 @@ struct Driver {
     targets: Vec<Target>,
 }
 static DRIVER: OnceLock<Option<Mutex<Driver>>> = OnceLock::new();
-fn find(env: &mut Environment, view: id, target: &Target, within: bool,remaining:&mut usize) -> Option<id> {
+fn find(
+    env: &mut Environment,
+    view: id,
+    target: &Target,
+    within: bool,
+    remaining: &mut usize,
+) -> Option<id> {
     let h = env.objc.borrow::<UIViewHostObject>(view);
     let children = h.subviews.clone();
     let hidden: bool = msg![env;view isHidden];
@@ -38,11 +45,30 @@ fn find(env: &mut Environment, view: id, target: &Target, within: bool,remaining
     {
         let bounds: CGRect = msg![env;view bounds];
         if bounds.size.width > 0.0 && bounds.size.height > 0.0 {
-            if *remaining==0{return Some(view);}*remaining-=1;
+            if !target.titles.is_empty() {
+                if !env
+                    .objc
+                    .class_has_method_named(ObjC::read_isa(view, &env.mem), "title")
+                {
+                    return None;
+                }
+                let title: id = msg![env;view title];
+                if title == nil {
+                    return None;
+                }
+                let title = crate::frameworks::foundation::ns_string::to_rust_string(env, title);
+                if !target.titles.iter().any(|t| t.as_str() == title.as_ref()) {
+                    return None;
+                }
+            }
+            if *remaining == 0 {
+                return Some(view);
+            }
+            *remaining -= 1;
         }
     }
     for child in children {
-        if let Some(found) = find(env, child, target, within || matches,remaining) {
+        if let Some(found) = find(env, child, target, within || matches, remaining) {
             return Some(found);
         }
     }
@@ -68,7 +94,19 @@ pub(super) fn poll(env: &mut Environment) {
                         .and_then(|v| v.as_string())
                         .map(str::to_owned),
                     done: false,
-                    occurrence:t.get("occurrence").and_then(|v|v.as_unsigned_integer()).unwrap_or(0) as usize,
+                    titles: t
+                        .get("titles")
+                        .and_then(|v| v.as_array())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_string().map(str::to_owned))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    occurrence: t
+                        .get("occurrence")
+                        .and_then(|v| v.as_unsigned_integer())
+                        .unwrap_or(0) as usize,
                 })
             })
             .collect();
@@ -98,10 +136,10 @@ pub(super) fn poll(env: &mut Environment) {
     };
     for (index, target) in due {
         let windows = env.framework_state.uikit.ui_view.ui_window.windows.clone();
-        let mut remaining=target.occurrence;
-        let found = windows
-            .iter()
-            .find_map(|&window| find(env, window, &target, false,&mut remaining).map(|view| (window, view)));
+        let mut remaining = target.occurrence;
+        let found = windows.iter().find_map(|&window| {
+            find(env, window, &target, false, &mut remaining).map(|view| (window, view))
+        });
         if let Some((window, view)) = found {
             let bounds: CGRect = msg![env;view bounds];
             let center = CGPoint {
@@ -117,6 +155,15 @@ pub(super) fn poll(env: &mut Environment) {
             }
             let hit: id = msg![env;window hitTest:point withEvent:nil];
             if hit == nil {
+                continue;
+            }
+            // A positive-size/offscreen sibling is not an actionable target.
+            // Deliver only if hit testing resolves to the target or its child.
+            let mut ancestor = hit;
+            while ancestor != nil && ancestor != view {
+                ancestor = env.objc.borrow::<UIViewHostObject>(ancestor).superview;
+            }
+            if ancestor != view {
                 continue;
             }
             let hit_class = env
@@ -143,7 +190,8 @@ pub(super) fn poll(env: &mut Environment) {
                 hit_class,
                 x,
                 y,
-                elapsed,target.occurrence
+                elapsed,
+                target.occurrence
             );
         } else if elapsed > target.seconds + 30.0 {
             lock.lock().unwrap().targets[index].done = true;

@@ -1,0 +1,155 @@
+{
+  "purpose": "Read-only original SDK resource lookup and header metric ABI observations; no guest behavior changes.",
+  "frameworks": [
+    "StoreKitUI",
+    "FuseUI",
+    "MPUFoundation"
+  ],
+  "observations": [
+    {
+      "original_pc": "0x2af77c28",
+      "observed_pc": "0x6af77c28",
+      "label": "loadResource entry"
+    },
+    {
+      "original_pc": "0x2af77c5c",
+      "observed_pc": "0x6af77c5c",
+      "label": "asset controller result"
+    },
+    {
+      "original_pc": "0x2af77c76",
+      "observed_pc": "0x6af77c76",
+      "label": "current manifest result"
+    },
+    {
+      "original_pc": "0x2af77c94",
+      "observed_pc": "0x6af77c94",
+      "label": "assetWithName call"
+    },
+    {
+      "original_pc": "0x2af77c98",
+      "observed_pc": "0x6af77c98",
+      "label": "assetWithName result"
+    },
+    {
+      "original_pc": "0x2af77cbe",
+      "observed_pc": "0x6af77cbe",
+      "label": "resource cacheURL result"
+    },
+    {
+      "original_pc": "0x2af77ce8",
+      "observed_pc": "0x6af77ce8",
+      "label": "UTF8 resource read call"
+    },
+    {
+      "original_pc": "0x2af77cec",
+      "observed_pc": "0x6af77cec",
+      "label": "UTF8 resource read result"
+    },
+    {
+      "original_pc": "0x2b047e14",
+      "observed_pc": "0x6b047e14",
+      "label": "text setLayout"
+    },
+    {
+      "original_pc": "0x2b072120",
+      "observed_pc": "0x6b072120",
+      "label": "layout cache result"
+    },
+    {
+      "original_pc": "0x2b07217c",
+      "observed_pc": "0x6b07217c",
+      "label": "nested lookup result"
+    },
+    {
+      "original_pc": "0x2b7d5f10",
+      "observed_pc": "0x6b7d5f10",
+      "label": "MPUFontDescriptor.fontDescriptorWithTextStyle:weight: entry"
+    },
+    {
+      "original_pc": "0x2b7d63a8",
+      "observed_pc": "0x6b7d63a8",
+      "label": "MPUFontDescriptor.preferredFont entry"
+    },
+    {
+      "original_pc": "0x2dfe5c58",
+      "observed_pc": "0x6dfe5c58",
+      "label": "header height entry"
+    },
+    {
+      "original_pc": "0x2dfe5c86",
+      "observed_pc": "0x6dfe5c86",
+      "label": "header display scale result"
+    },
+    {
+      "original_pc": "0x2dfe5c9e",
+      "observed_pc": "0x6dfe5c9e",
+      "label": "default metrics sret result"
+    },
+    {
+      "original_pc": "0x2dfe5cd0",
+      "observed_pc": "0x6dfe5cd0",
+      "label": "height with metrics call"
+    },
+    {
+      "original_pc": "0x2dfe5cd4",
+      "observed_pc": "0x6dfe5cd4",
+      "label": "height with metrics result"
+    },
+    {
+      "original_pc": "0x2dfe6808",
+      "observed_pc": "0x6dfe6808",
+      "label": "metrics for display scale entry"
+    },
+    {
+      "original_pc": "0x2dfe6834",
+      "observed_pc": "0x6dfe6834",
+      "label": "base default metrics result"
+    },
+    {
+      "original_pc": "0x2dfe6846",
+      "observed_pc": "0x6dfe6846",
+      "label": "scaled default metrics result"
+    },
+    {
+      "original_pc": "0x2e0fab8c",
+      "observed_pc": "0x6e0fab8c",
+      "label": "MusicActionableHeaderView.defaultActionableHeaderMetrics entry"
+    },
+    {
+      "original_pc": "0x2e0fac10",
+      "observed_pc": "0x6e0fac10",
+      "label": "actionable header height entry"
+    },
+    {
+      "original_pc": "0x2e0fac4a",
+      "observed_pc": "0x6e0fac4a",
+      "label": "header font descriptor result"
+    },
+    {
+      "original_pc": "0x2e0fac64",
+      "observed_pc": "0x6e0fac64",
+      "label": "header preferred font result"
+    },
+    {
+      "original_pc": "0x2e0fac8a",
+      "observed_pc": "0x6e0fac8a",
+      "label": "scaled header value call"
+    },
+    {
+      "original_pc": "0x2e0fac8e",
+      "observed_pc": "0x6e0fac8e",
+      "label": "scaled header value result"
+    },
+    {
+      "original_pc": "0x2e0faca2",
+      "observed_pc": "0x6e0faca2",
+      "label": "header rounding scale result"
+    },
+    {
+      "original_pc": "0x2e0facb2",
+      "observed_pc": "0x6e0facb2",
+      "label": "header rounded height result"
+    }
+  ]
+}

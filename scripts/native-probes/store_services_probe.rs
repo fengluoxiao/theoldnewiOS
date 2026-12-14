@@ -421,8 +421,10 @@ fn ci_verify_asset_manifest(env: &mut Environment) {
     env.fs
         .write(root.join("index.js"), b"var assetFixture=42;")
         .unwrap();
+    env.fs.create_dir_all(root.join("resources/localization/hash")).unwrap();
+    env.fs.write(root.join("resources/localization/hash/en-us.json"),br#"{"label":"Offline"}"#).unwrap();
     let path = root.join("manifest.json");
-    env.fs.write(&path,br#"{"name":"Fixture","version":"1.0","main":"index.js","extraInfo":{"source":"original"}}"#).unwrap();
+    env.fs.write(&path,br#"{"name":"Fixture","version":"1.0","main":"index.js","extraInfo":{"source":"original"},"dependencies":{"resources/localization/hash/en-us.json":"979236b78e541ca195191fe2495e64fb"}}"#).unwrap();
     let text = ns_string::from_rust_string(env, path.as_str().to_owned());
     let url: id = msg_class![env;NSURL fileURLWithPath:text];
     release(env, text);
@@ -433,6 +435,17 @@ fn ci_verify_asset_manifest(env: &mut Environment) {
     let version: id = msg![env;manifest version];
     assert_eq!(ns_string::to_rust_string(env, version), "1.0");
     let bootstrap: id = msg![env;manifest bootstrapAsset];
+    let short_name=ns_string::get_static_str(env,"en-us.json");
+    let full_name=ns_string::get_static_str(env,"resources/localization/hash/en-us.json");
+    let alias=ns_string::get_static_str(env,"other/directory/en-us.json");
+    let locale:id=msg![env;manifest assetWithName:short_name];assert_ne!(locale,nil);
+    for name in [full_name,alias] {let found:id=msg![env;manifest assetWithName:name];assert_eq!(found,locale);}
+    let name:id=msg![env;locale name];assert_eq!(ns_string::to_rust_string(env,name),"en-us.json");
+    let source:id=msg![env;locale cacheURL];
+    let localized:id=msg_class![env;NSString stringWithContentsOfURL:source encoding:4u32 error:(crate::mem::MutPtr::<id>::null())];
+    assert_eq!(ns_string::to_rust_string(env,localized),r#"{"label":"Offline"}"#);
+    let missing=ns_string::get_static_str(env,"missing.json");let missing:id=msg![env;manifest assetWithName:missing];assert_eq!(missing,nil);
+    eprintln!("[CI-ASSET-NAMES] basename/full-path fallback preserves original nested URL and UTF8 resource content passed");
     let source: id = msg![env;bootstrap cacheURL];
     let bytes: id = msg_class![env;NSData dataWithContentsOfURL:source];
     assert_eq!(

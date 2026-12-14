@@ -1,9 +1,9 @@
-"""Keep bitmap/image alpha meaningful when a view advertises opaque drawing."""
+"""Keep CGImage coverage alpha; opaque drawing backings keep their contract."""
 def apply(root, replace_once):
     replace_once(root/'src/frameworks/core_animation/composition.rs',
         'if opacity == 1.0 && host_obj.opaque && !have_background {',
-        '''// Only an opaque GL backing has had its alpha forced to one above.
-        // Image and UIView bitmap backings retain meaningful coverage alpha,
-        // including default-opaque custom views that draw glyphs or icons.
+        '''// A CGImage's coverage alpha remains meaningful even when its view
+        // advertises opaque drawing. Opaque GL and drawRect backings retain
+        // their existing behavior, independently checked against UIKit.
         if opacity == 1.0 && host_obj.opaque && !have_background
-            && host_obj.presented_pixels.is_some() {''')
+            && host_obj.contents == nil {''')

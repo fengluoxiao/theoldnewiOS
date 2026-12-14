@@ -6,41 +6,6 @@
 #import <dlfcn.h>
 static BOOL finished=NO;
 static NSUInteger attempts=0;
-@interface ONNativeOpacityProbe : UIView
-@end
-@implementation ONNativeOpacityProbe
-- (void)drawRect:(CGRect)rect {
-    [[UIColor redColor] setFill];UIRectFill(CGRectMake(12,0,12,36));
-    [[UIColor colorWithRed:0 green:0 blue:1 alpha:128.0/255] setFill];
-    UIRectFillUsingBlendMode(CGRectMake(24,0,12,36),kCGBlendModeNormal);
-}
-@end
-// Independent UIKit defaults, no guest object or visible test window.
-static void describe_opacity_defaults(void) {
-    @autoreleasepool {
-        for (int mode=0;mode<7;mode++) {
-            ONNativeOpacityProbe *view=[[ONNativeOpacityProbe alloc] initWithFrame:CGRectMake(0,0,36,36)];
-            BOOL initial=view.opaque,initialLayer=view.layer.opaque;
-            switch(mode) {
-                case 1:view.opaque=YES;break;
-                case 2:view.opaque=NO;break;
-                case 3:view.backgroundColor=UIColor.clearColor;break;
-                case 4:view.backgroundColor=nil;break;
-                case 5:view.backgroundColor=UIColor.clearColor;view.opaque=YES;break;
-                case 6:view.opaque=YES;view.backgroundColor=UIColor.clearColor;break;
-            }
-            [view setNeedsDisplay];[view.layer displayIfNeeded];
-            uint8_t canvas[36*36*4]={0};
-            CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
-            CGContextRef context=CGBitmapContextCreate(canvas,36,36,8,144,space,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);
-            CGContextSetRGBFillColor(context,1,1,1,1);CGContextFillRect(context,CGRectMake(0,0,36,36));
-            CGContextTranslateCTM(context,0,36);CGContextScaleCTM(context,1,-1);
-            [view.layer renderInContext:context];CGContextRelease(context);CGColorSpaceRelease(space);
-            uint8_t *p=canvas+(18*36+6)*4,*q=canvas+(18*36+30)*4;
-            fprintf(stderr,"[CI-NATIVE-OPACITY] mode=%d initial=%d initialLayer=%d view=%d layer=%d transparentPixel=%u,%u,%u,%u halfPixel=%u,%u,%u,%u\n",mode,initial,initialLayer,view.opaque,view.layer.opaque,p[0],p[1],p[2],p[3],q[0],q[1],q[2],q[3]);
-        }
-    }
-}
 static NSString *normalize(NSString *text) {
     return [[(text ?: @"") stringByReplacingOccurrencesOfString:@"’" withString:@"'"] lowercaseString];
 }
@@ -114,7 +79,6 @@ static void describe_audio_route(void) {
     }
 }
 __attribute__((constructor)) static void initialize_probe(void) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_opacity_defaults();});
     if (getenv("OLDNEWIOS_AUDIO_ROUTE_TRACE")) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_audio_route();});
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,30*NSEC_PER_SEC),dispatch_get_main_queue(),^{describe_audio_route();});

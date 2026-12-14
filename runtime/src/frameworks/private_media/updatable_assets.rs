@@ -196,7 +196,10 @@ fn parse(env: &mut Environment, data: id, url: id, server: id) -> Result<id, id>
             ));
         }
         let asset: id = msg_class![env;SSUpdatableAsset new];
-        set(env, asset, "name", name);
+        // The resource URL retains its full manifest path. The public asset
+        // name is the final component, as in StoreServices' manifest index.
+        let asset_name: id = msg![env;name lastPathComponent];
+        set(env, asset, "name", asset_name);
         set(env, asset, "version", version);
         let hash = if index == count {
             hash
@@ -355,7 +358,11 @@ fn refresh(env: &mut Environment, this: id) -> Result<(), id> {
         let destination = root.join(&name_text);
         if hash != nil {
             let digest = text(env, hash);
-            if env.fs.read(&destination).is_ok_and(|bytes| matches_bytes(&bytes, &digest)) {
+            if env
+                .fs
+                .read(&destination)
+                .is_ok_and(|bytes| matches_bytes(&bytes, &digest))
+            {
                 reused += 1;
                 continue;
             }
@@ -451,7 +458,16 @@ pub(super) const CLASSES: ClassExports = objc_classes! {
 - (id)serverURL {get(env,this,"server")}
 - (id)bootstrapAsset {get(env,this,"bootstrap")}
 - (id)assets {get(env,this,"assets")}
-- (id)assetWithName:(id)name {let assets=get(env,this,"assets");let count:u32=msg![env;assets count];for index in 0..count {let asset:id=msg![env;assets objectAtIndex:index];let stored=get(env,asset,"name");let same:bool=msg![env;stored isEqualToString:name];if same{return asset;}}nil}
+- (id)assetWithName:(id)name {
+    let assets=get(env,this,"assets");let count:u32=msg![env;assets count];
+    // The original method tries the supplied name, then lastPathComponent.
+    // This also accepts a dependency's full path without flattening cache URLs.
+    let component:id=msg![env;name lastPathComponent];
+    for candidate in [name,component] {for index in 0..count {
+        let asset:id=msg![env;assets objectAtIndex:index];let stored=get(env,asset,"name");
+        let same:bool=msg![env;stored isEqualToString:candidate];if same{return asset;}
+    }}nil
+}
 - (())dealloc {dispose(env,this);}
 @end
 @implementation SSUpdatableAssetController:NSObject
