@@ -3,6 +3,11 @@
 
 def apply(destination, replace_once):
     path = destination / 'src/frameworks/uikit/ui_view.rs'
+    replace_once(path, '- (())setNeedsDisplay {', '''- (())recursivelyForceDisplayIfNeeded {
+    oldnewios_layout::display_subtree(env, this);
+}
+
+- (())setNeedsDisplay {''')
     replace_once(path, '    pub(super) views: Vec<id>,',
                  '    pub(super) views: Vec<id>,\n    layout_pending: bool,')
     replace_once(path, '    subviews: Vec<id>,',

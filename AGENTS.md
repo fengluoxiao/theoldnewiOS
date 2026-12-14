@@ -1,3 +1,5 @@
+- 2026-12-14: 用户在交付 4caa4f4 后仍反馈 Music 没变化，必须保留未解决结论。实时接收端 12:14Z 的新报告 BUILD 和运行时均明确为 aa56108，不能当作 4caa4f4 的真机回归；不要要求用户整理日志。仅打真机包，不启动模拟器。下一批依据真实缺失调用和原版 UIKit ARM32 方法核验，补 _UIBackdropView 带 settings 的指定初始化、style 入口、设置保存释放及 autosizing；initWithFrame:settings: 默认 autosizes=false，禁止猜为 true。递归强制刷新按原版先 displayIfNeeded 再对子视图递归。内容容器恢复不等于毛玻璃或完整 Music UI 恢复，仍待真机验证。
+
 - 397/d2845f1的58点只读缓存回归已返回，38点141次。原版采用同步_populateCache路径，缓存取回确有非零对象，不能称异步队列未完成是白屏根因；仍setLayout:nil且页面不完整。新增一批25项通用ObjC运行时接口（23新导出+class_copyIvarList/method_getTypeEncoding语义修正）：Block IMP的完整参数/结构体返回与移除生命周期、原始Ivar列表/活偏移/强弱布局和访问、方法类型/参数、属性元数据。依据Apple objc4源码核对截断type缓冲不保证NUL、强弱ivar所有权。Windows11项既有Blocks/编码逻辑测试、prepare与宏语法通过，仅局部证据；新增iOS27独立libobjc对照与原生集成尚未执行。未证实25接口修复Music白屏，须构建验证。
 
 - 396/5abfa18复用395宿主完成，原版UI仍未通过。只读指令数据在touchhle-host.log（不在常规touchHLE_log.txt），缓存重启命中42/50点、156次；真实文字测量/CGRect返回/布局对象保存均有非零尺寸，例如293.137×31.05，但多个白页文字视图实际setLayout:nil。这排除了这批文字的测量和sret全零猜测，下一批集中观察SKUILayoutCache请求/批次/主线程回调与导航数组构造58点。禁止将观察点数量称为已修接口数量，不重复构建相同IPA。

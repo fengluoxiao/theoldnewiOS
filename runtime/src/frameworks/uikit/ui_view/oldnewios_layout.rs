@@ -91,6 +91,23 @@ pub(crate) fn needs(env: &Environment, view: id) -> bool {
     env.objc.borrow::<UIViewHostObject>(view).needs_layout
 }
 
+pub(crate) fn display_subtree(env: &mut Environment, view: id) {
+    retain(env, view);
+    let layer = env.objc.borrow::<UIViewHostObject>(view).layer;
+    () = msg![env; layer displayIfNeeded];
+    // Drawing guest code can change this subtree. Snapshot after the parent
+    // finishes and retain each child until its own draw callback has returned.
+    let children = env.objc.borrow::<UIViewHostObject>(view).subviews.clone();
+    for &child in &children {
+        retain(env, child);
+    }
+    for child in children {
+        () = msg![env; child recursivelyForceDisplayIfNeeded];
+        release(env, child);
+    }
+    release(env, view);
+}
+
 pub(crate) fn geometry_changed(env: &mut Environment, view: id) {
     invalidate(env, view);
     let class = ObjC::read_isa(view, &env.mem);

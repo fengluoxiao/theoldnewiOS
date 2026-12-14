@@ -5,7 +5,7 @@ use super::UIViewHostObject;
 use crate::{
     frameworks::core_graphics::CGRect,
     objc::{
-        id, impl_HostObject_with_superclass, msg, msg_class, msg_super, nil, objc_classes, release,
+        id, impl_HostObject_with_superclass, msg, msg_class, msg_super, nil, objc_classes, release, retain,
         ClassExports, NSZonePtr,
     },
     Environment,
@@ -15,6 +15,8 @@ struct Backdrop {
     superclass: UIViewHostObject,
     content: id,
     style: i32,
+    input_settings: id,
+    autosizes: bool,
 }
 impl_HostObject_with_superclass!(Backdrop);
 fn content(env: &mut Environment, this: id) -> id {
@@ -36,23 +38,65 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     @implementation _UIBackdropView:UIView
     + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Backdrop>::default(),&mut env.mem)}
     - (id)initWithFrame:(CGRect)frame{
+        msg![env;this initWithFrame:frame settings:nil]
+    }
+    - (id)initWithSettings:(id)settings {
+        let frame=CGRect::default();
+        msg![env;this initWithFrame:frame settings:settings]
+    }
+    - (id)initWithFrame:(CGRect)frame settings:(id)settings {
+        msg![env;this initWithFrame:frame autosizesToFitSuperview:false settings:settings]
+    }
+    - (id)initWithFrame:(CGRect)frame autosizesToFitSuperview:(bool)autosizes settings:(id)settings {
         let this:id=msg_super![env;this initWithFrame:frame];
-        content(env,this);this
+        if this==nil {return nil;}
+        content(env,this);
+        ()=msg![env;this setAutosizesToFitSuperview:autosizes];
+        if autosizes {()=msg![env;this setAutoresizingMask:18u32];}
+        ()=msg![env;this setInputSettings:settings];
+        ()=msg![env;this setOpaque:false];
+        ()=msg![env;this setUserInteractionEnabled:false];
+        this
+    }
+    - (id)initWithStyle:(i32)style {msg![env;this initWithPrivateStyle:style]}
+    - (id)initWithFrame:(CGRect)frame style:(i32)style {
+        msg![env;this initWithFrame:frame privateStyle:style]
     }
     - (id)initWithPrivateStyle:(i32)style{
-        let frame=CGRect::default();let this:id=msg![env;this initWithFrame:frame];
-        env.objc.borrow_mut::<Backdrop>(this).style=style;this
+        let frame=CGRect::default();msg![env;this initWithFrame:frame privateStyle:style]
     }
     - (id)initWithFrame:(CGRect)frame privateStyle:(i32)style{
-        let this:id=msg![env;this initWithFrame:frame];
+        let this:id=msg![env;this initWithFrame:frame autosizesToFitSuperview:false settings:nil];
+        if this==nil {return nil;}
         env.objc.borrow_mut::<Backdrop>(this).style=style;this
     }
     - (id)contentView{content(env,this)}
     - (i32)style{env.objc.borrow::<Backdrop>(this).style}
+    - (())setStyle:(i32)style {env.objc.borrow_mut::<Backdrop>(this).style=style;}
+    - (id)inputSettings {env.objc.borrow::<Backdrop>(this).input_settings}
+    - (())setInputSettings:(id)settings {
+        retain(env,settings);
+        let previous=std::mem::replace(&mut env.objc.borrow_mut::<Backdrop>(this).input_settings,settings);
+        release(env,previous);
+        if settings!=nil && env.objc.object_has_method_named(&env.mem,settings,"style") {
+            let style:i32=msg![env;settings style];
+            env.objc.borrow_mut::<Backdrop>(this).style=style;
+        }
+        ()=msg![env;this setNeedsLayout];
+    }
+    - (())applySettings:(id)settings {()=msg![env;this setInputSettings:settings];}
+    - (())transitionToSettings:(id)settings {()=msg![env;this applySettings:settings];}
+    - (bool)autosizesToFitSuperview {env.objc.borrow::<Backdrop>(this).autosizes}
+    - (())setAutosizesToFitSuperview:(bool)value {env.objc.borrow_mut::<Backdrop>(this).autosizes=value;}
     - (())layoutSubviews{
         ()=msg_super![env;this layoutSubviews];
         let content=content(env,this);let bounds:CGRect=msg![env;this bounds];
         ()=msg![env;content setFrame:bounds];
+    }
+    - (())dealloc {
+        let settings=env.objc.borrow::<Backdrop>(this).input_settings;
+        release(env,settings);
+        ()=msg_super![env;this dealloc];
     }
     @end
 };
