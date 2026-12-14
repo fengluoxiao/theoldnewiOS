@@ -145,6 +145,14 @@ def select():
     print('Native test target:', runtime, device['name'], device['udid'], flush=True)
 
 def instrument():
+    if (ROOT/'attributed_value_probe.rs').exists():
+        path=RUNTIME/'src/frameworks/foundation/oldnewios_attributed.rs'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'attributed_value_probe.rs').read_text(encoding='utf-8'),encoding='utf-8')
+        path=RUNTIME/'src/frameworks/foundation.rs'
+        source=path.read_text(encoding='utf-8');before='    class_exports: &[';assert source.count(before)==1
+        path.write_text(source.replace(before,before+'\n        oldnewios_attributed::ci_attributed_values::CLASSES,'),encoding='utf-8')
+        path=RUNTIME/'native/widgets.m'
+        path.write_text(path.read_text(encoding='utf-8')+'\n'+(ROOT/'attributed_value_probe.m').read_text(encoding='utf-8'),encoding='utf-8')
     if (ROOT/'ui_batch_probe.rs').exists():
         shutil.copy2(ROOT/'ui_batch_probe.rs',RUNTIME/'src/oldnewios_ci_ui_batch.rs')
         path=RUNTIME/'src/lib.rs'
@@ -618,6 +626,11 @@ pub(crate) fn ci_remove_backing_directory(fs: &Fs, path: &GuestPath) {
             start=source.index('if std::env::var("OLDNEWIOS_FILESYSTEM_SELFTEST_ONLY").as_deref()==Ok("1")')
             assert start<source.index('oldnewios_ci_ui_batch::run(env)')<source.index('loop { env.sleep(std::time::Duration::from_millis(50)); }',start)
             path.write_text(source,encoding='utf-8')
+        if (ROOT/'attributed_value_probe.rs').exists():
+            source=path.read_text(encoding='utf-8')
+            before='                        crate::oldnewios_ci_imp::run(env);'
+            assert source.count(before)==1
+            path.write_text(source.replace(before,'                        crate::frameworks::foundation::oldnewios_attributed::ci_attributed_values::run(env);\n'+before),encoding='utf-8')
 
     if (RUNTIME/'src/oldnewios_ci_bitmap.rs').exists():
         path=RUNTIME/'src/environment.rs';source=path.read_text()
@@ -1507,6 +1520,8 @@ def synthetic_selftest(suite):
     module,variable,markers=settings[suite]
     if suite=='filesystem' and (ROOT/'runtime_contracts_probe.rs').exists():
         markers.append('[CI-RUNTIME-CONTRACTS]')
+    if suite=='filesystem' and (ROOT/'attributed_value_probe.rs').exists():
+        markers.append('[CI-ATTRIBUTED-VALUES]')
     if suite=='filesystem' and (ROOT/'ui_batch_probe.rs').exists():
         markers.append('[CI-UI-BATCH]')
     if suite=='filesystem' and (ROOT/'math_leaf_probe.rs').exists():

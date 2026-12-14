@@ -7,7 +7,7 @@ use crate::{
     abi::{CallFromHost, GuestFunction},
     mem::{ConstVoidPtr, MutPtr},
     objc::{
-        autorelease, id, msg, msg_class, nil, objc_classes, release, retain, ClassExports,
+        autorelease, id, msg, msg_class, nil, objc_classes, release, retain, Class, ClassExports,
         HostObject, NSZonePtr,
     },
     Environment,
@@ -128,6 +128,49 @@ fn attributes(env: &mut Environment, this: id, index: u32, out: MutPtr<NSRange>)
         );
     }
     run.attributes
+}
+/// Equality is over UTF-16 text and attribute values, not storage/run identity.
+/// Use the public primitives so guest subclasses can supply their own storage.
+fn equal(env: &mut Environment, this: id, other: id) -> bool {
+    if this == other {
+        return true;
+    }
+    if other == nil {
+        return false;
+    }
+    let text: id = msg![env;this string];
+    let other_text: id = msg![env;other string];
+    if !msg![env;text isEqualToString:other_text] {
+        return false;
+    }
+    let length: NSUInteger = msg![env;text length];
+    let ranges: MutPtr<NSRange> = env.mem.alloc(16).cast();
+    let mut index = 0;
+    let mut same = true;
+    while index < length {
+        let left: id = msg![env;this attributesAtIndex:index effectiveRange:ranges];
+        let right: id = msg![env;other attributesAtIndex:index effectiveRange:(ranges + 1)];
+        if left != right && !msg![env;left isEqualToDictionary:right] {
+            same = false;
+            break;
+        }
+        let a: NSRange = env.mem.read(ranges);
+        let b: NSRange = env.mem.read(ranges + 1);
+        let end_a = a
+            .location
+            .checked_add(a.length)
+            .expect("attribute range overflow");
+        let end_b = b
+            .location
+            .checked_add(b.length)
+            .expect("attribute range overflow");
+        // Adjacent equal runs need not have been coalesced in either object.
+        assert!(a.location <= index && index < end_a);
+        assert!(b.location <= index && index < end_b);
+        index = end_a.min(end_b).min(length);
+    }
+    env.mem.free(ranges.cast());
+    same
 }
 fn change(env: &mut Environment, this: id, r: NSRange, values: id, key: id, replace: bool) {
     let (a, b) = checked_range(env, this, &r);
@@ -371,6 +414,18 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (id)initWithAttributedString:(id)other {copy_from(env,this,other);this}
 - (id)string {env.objc.borrow::<Attributed>(this).text}
 - (NSUInteger)length {let text=env.objc.borrow::<Attributed>(this).text;msg![env;text length]}
+- (NSUInteger)hash {
+    // Equal attributed strings must hash equally after copy/mutableCopy.
+    // Attributes may collide; isEqual: resolves different attribute values.
+    let text: id = msg![env;this string];
+    msg![env;text hash]
+}
+- (bool)isEqual:(id)other {
+    let class: Class = msg_class![env;NSAttributedString class];
+    if !msg![env;other isKindOfClass:class] {return false;}
+    msg![env;this isEqualToAttributedString:other]
+}
+- (bool)isEqualToAttributedString:(id)other {equal(env,this,other)}
 - (CGSize)size {let(text,font,_,_,_)=drawing(env,this);let length:u32=msg![env;text length];if length==0{CGSize::default()}else{msg![env;text sizeWithFont:font]}}
 - (CGRect)boundingRectWithSize:(CGSize)limit options:(u32)options context:(id)context {
     #[cfg(target_os = "ios")]
