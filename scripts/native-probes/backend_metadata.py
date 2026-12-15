@@ -14,9 +14,19 @@ OUTPUT=ROOT/'build/backend-metadata'
 
 
 def run(*args,timeout=60,check=True):
-    result=subprocess.run([str(arg) for arg in args],capture_output=True,text=True,timeout=timeout)
     with (OUTPUT/'tool.log').open('a',encoding='utf-8')as log:
         log.write('Command: '+' '.join(str(arg)for arg in args)+'\n')
+        log.flush()
+    try:
+        result=subprocess.run([str(arg) for arg in args],capture_output=True,text=True,timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        with (OUTPUT/'tool.log').open('a',encoding='utf-8')as log:
+            for value in (error.stdout,error.stderr):
+                if isinstance(value,bytes):value=value.decode('utf-8',errors='replace')
+                if value:log.write(value+'\n')
+            log.write('Timed out after '+str(timeout)+' seconds\n')
+        raise
+    with (OUTPUT/'tool.log').open('a',encoding='utf-8')as log:
         log.write(result.stdout+'\n'+result.stderr+'\n')
     if check:result.check_returncode()
     return result
@@ -47,8 +57,15 @@ def main():
     device=run('xcrun','simctl','create','OldNewiOS API metadata',preferred['identifier'],runtime['identifier']).stdout.strip()
     uuid.UUID(device)
     try:
-        run('xcrun','simctl','boot',device)
-        run('xcrun','simctl','bootstatus',device,'-b',timeout=180)
+        developer=Path(run('xcode-select','-p').stdout.strip())
+        simulator=developer/'Applications/Simulator.app'
+        (OUTPUT/'environment.json').write_text(json.dumps(dict(developer=str(developer),
+            simulator_gui_present=simulator.is_dir(),device=device,runtime=runtime['identifier']),indent=2))
+        if simulator.is_dir():
+            run('open','-a',simulator,'--args','-CurrentDeviceUDID',device,timeout=30)
+        # The GUI may have already booted this exact owned device.
+        run('xcrun','simctl','boot',device,check=False)
+        run('xcrun','simctl','bootstatus',device,'-b',timeout=300)
         result=run('xcrun','simctl','spawn',device,executable,timeout=90)
         report=json.loads(result.stdout)
         if not report.get('simulator')or not report.get('system_version','').startswith('27.'):
@@ -63,8 +80,11 @@ def main():
                           'exports':len(report['symbols']),'available_exports':sum(s['available']for s in report['symbols']),
                           'evidence':report['evidence']}),flush=True)
     finally:
-        run('xcrun','simctl','shutdown',device,check=False)
-        run('xcrun','simctl','delete',device,check=False)
+        # Cleanup failures must not hide the original boot/execution failure.
+        for operation in ('shutdown','delete'):
+            try:run('xcrun','simctl',operation,device,check=False,timeout=30)
+            except (OSError,subprocess.SubprocessError)as error:
+                with (OUTPUT/'tool.log').open('a',encoding='utf-8')as log:log.write('Owned simulator cleanup: '+str(error)+'\n')
 
 
 if __name__=='__main__':main()

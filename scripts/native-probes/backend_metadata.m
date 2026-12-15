@@ -31,9 +31,11 @@ int main(void) {
             fprintf(stderr,"An actual iOS 27 simulator runtime is required\n");return 2;
         }
         NSMutableArray *images=[NSMutableArray new];
+        NSMutableArray *handles=[NSMutableArray new];
         for(NSString *name in @[@"FrontBoardServices",@"BackBoardServices",@"GraphicsServices",@"BaseBoard"]) {
             NSString *path=[NSString stringWithFormat:@"/System/Library/PrivateFrameworks/%@.framework/%@",name,name];
             void *image=dlopen(path.UTF8String,RTLD_LAZY|RTLD_LOCAL);
+            if(image)[handles addObject:[NSValue valueWithPointer:image]];
             [images addObject:@{@"image":path,@"available":@(image!=NULL)}];
             // Keep successful loads alive while inspecting their classes.
         }
@@ -70,14 +72,20 @@ int main(void) {
         NSMutableArray *symbols=[NSMutableArray new];
         for(NSString *name in functions) {
             void *address=dlsym(RTLD_DEFAULT,name.UTF8String);Dl_info info={0};
+            NSString *scope=@"RTLD_DEFAULT";
+            if(!address)for(NSValue *handle in handles) {
+                address=dlsym(handle.pointerValue,name.UTF8String);
+                if(address){scope=@"explicit framework handle";break;}
+            }
             NSMutableDictionary *entry=[@{@"name":name,@"available":@(address!=NULL)}mutableCopy];
+            if(address)entry[@"lookup_scope"]=scope;
             if(address && dladdr(address,&info) && info.dli_fname)entry[@"image"]=@(info.dli_fname);
             // No address or guessed C signature is exported as a contract.
             [symbols addObject:entry];
         }
         NSDictionary *report=@{@"evidence":@"Native iOS27 class/method/export availability only; no old application or compatibility pass.",
             @"system_version":version,@"simulator":@(TARGET_OS_SIMULATOR),@"pointer_bytes":@(sizeof(void *)),
-            @"cgfloat_bytes":@(sizeof(CGFloat)),@"images":images,@"classes":classes,@"symbols":symbols};
+            @"cgfloat_bytes":@(sizeof(CGFloat)),@"coretext_type_id":@(CTFontGetTypeID()),@"images":images,@"classes":classes,@"symbols":symbols};
         NSError *error=nil;NSData *json=[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingSortedKeys error:&error];
         if(!json){fprintf(stderr,"Cannot encode native metadata: %s\n",error.description.UTF8String);return 3;}
         fwrite(json.bytes,1,json.length,stdout);fputc('\n',stdout);return 0;
