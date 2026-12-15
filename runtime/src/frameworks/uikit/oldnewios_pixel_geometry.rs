@@ -6,6 +6,11 @@ use crate::{
     objc::{id, msg, msg_class, nil},
     Environment,
 };
+mod rect;
+pub(crate) fn UIRectIntegralWithScale(_env: &mut Environment, value: CGRect, scale: CGFloat) -> CGRect {
+    let [x,y,width,height]=rect::integral([value.origin.x,value.origin.y,value.size.width,value.size.height],scale);
+    CGRect {origin:CGPoint{x,y},size:crate::frameworks::core_graphics::CGSize{width,height}}
+}
 fn program_sdk(env: &Environment) -> u32 {
     let Some(binary) = env.bins.first() else { return 0; };
     if binary.text_base == 0 { return 0; }
@@ -122,6 +127,7 @@ pub(crate) fn UIRectCenteredIntegralRectScale(
     UIRectCenteredYInRectScale(env, rect, bounds, scale)
 }
 pub(crate) const FUNCTIONS: FunctionExports = &[
+    export_c_func!(UIRectIntegralWithScale(_, _)),
     export_c_func!(_UIApplicationUsesLegacyUI()),
     export_c_func!(UIInterfaceGetContentDisabledAlpha()),
     export_c_func!(UIRectCenteredIntegralRectScale(_, _, _)),

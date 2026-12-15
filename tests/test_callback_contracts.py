@@ -53,5 +53,20 @@ class CallbackContracts(unittest.TestCase):
             self.assertEqual(report['critical_failures'][0]['status'], 'empty_implementation')
 
 
+    def test_required_struct_function_needs_an_export_and_uses_its_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);(root/'src').mkdir();file=root/'src/fixture.rs'
+            examples=[
+                ('fn Rect(env: &mut E, value: CGRect, scale: f32)->CGRect {value}', 'missing_export'),
+                ('export_c_func!(Rect(_, _)); fn Rect(env: &mut E, value: CGRect, scale: f32)->f32 {0.0}', 'missing_CGRect_return_contract'),
+                ('export_c_func!(Rect(_, _)); fn Rect(env: &mut E, value: CGRect, scale: f32)->CGRect {Default::default()}', 'discarded_arguments'),
+                ('export_c_func!(Rect(_, _)); fn Rect(env: &mut E, value: CGRect, scale: f32)->CGRect {align(value,scale)}', None),
+            ]
+            for source,want in examples:
+                file.write_text(source,encoding='utf-8')
+                with patch.object(scan,'CRITICAL',{('UIKit','C','Rect')}):report=scan.audit(root)
+                got=report['critical_failures'][0]['status'] if report['critical_failures'] else None
+                self.assertEqual(got,want)
+
 if __name__ == '__main__':
     unittest.main()

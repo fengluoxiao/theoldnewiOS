@@ -222,6 +222,8 @@ def prepare():
     patch_music_application(destination, replace_once)
     from patch_native_media import apply as patch_native_media
     patch_native_media(destination, replace_once)
+    from patch_remote_commands import apply as patch_remote_commands
+    patch_remote_commands(destination, replace_once)
     from patch_online_media import apply as patch_online_media
     patch_online_media(destination, replace_once)
     from patch_http_cookies import apply as patch_http_cookies
@@ -360,6 +362,8 @@ def prepare():
     patch_bitmap_composition_alpha(destination, replace_once)
     from patch_layer_masks import apply as patch_layer_masks
     patch_layer_masks(destination, replace_once)
+    from patch_slider_images import apply as patch_slider_images
+    patch_slider_images(destination, replace_once)
     replace_once(destination / "src/frameworks/opengles/gles_guest.rs",
         'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {',
         'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {\n'

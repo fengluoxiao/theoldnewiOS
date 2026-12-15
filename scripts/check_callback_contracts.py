@@ -42,7 +42,20 @@ CRITICAL.update({
     ('MPMediaLibraryPlaybackItemMetadata', '-', 'initWithMediaItem:'),
     ('MPMediaLibraryPlaybackItemMetadata', '-', 'setMediaItem:'),
     ('UIView', '-', 'setMaskView:'),
+    ('UIKit', 'C', 'UIRectIntegralWithScale'),
+    ('MPRemoteCommandCenter', '+', 'sharedCommandCenter'),
+    ('MPRemoteCommandCenter', '-', '_copySupportedCommands'),
+    ('MPRemoteCommandCenter', '-', '_pushMediaRemoteCommand:withOptions:'),
+    ('MPRemoteCommand', '-', 'addTarget:action:'),
+    ('MPRemoteCommand', '-', 'addTargetWithHandler:'),
+    ('MPRemoteCommand', '-', 'setEnabled:'),
+    ('MPRemoteCommand', '-', 'createCommandInfoRepresentation'),
 })
+for part in ['MinimumTrack','MaximumTrack','Thumb']:
+    CRITICAL.update(('UISlider','-',selector) for selector in [
+        'set'+part+'Image:forState:', 'set'+part+'Image:forStates:',
+        '_set'+part+'Image:forStates:', 'set'+part+'TintColor:',
+    ])
 
 
 def mask_noncode(text):
@@ -144,11 +157,25 @@ def methods(source, path='fixture.rs'):
 
 
 def audit(root):
-    definitions = [method for path in sorted((root / 'src').rglob('*.rs'))
-                   for method in methods(path.read_text(encoding='utf-8'), str(path.relative_to(root)))]
+    sources={str(path.relative_to(root)):path.read_text(encoding='utf-8') for path in sorted((root/'src').rglob('*.rs'))}
+    definitions = [method for path,source in sources.items() for method in methods(source,path)]
     by_key = {(m['receiver'], m['kind'], m['selector']): m for m in definitions}
     critical = []
     for key in sorted(CRITICAL):
+        if key[1]=='C':
+            exported=any(re.search(r'\bexport_c_func!\s*\(\s*'+re.escape(key[2])+r'\s*\(',mask_noncode(source)) for source in sources.values())
+            implementation=None
+            for source in sources.values():
+                masked=mask_noncode(source)
+                match=re.search(r'\bfn\s+'+re.escape(key[2])+r'\s*\((.*?)\)\s*->\s*CGRect\s*\{',masked,re.S)
+                if match:
+                    start=match.end()-1;body=without_diagnostics(source[start:balanced_end(masked,start)])
+                    args=re.findall(r'(?:^|,)\s*(\w+)\s*:',match[1])[1:]
+                    implementation=all(re.search(r'\b'+re.escape(arg)+r'\b',body) for arg in args)
+                    break
+            if not exported or implementation is not True:
+                critical.append(dict(receiver=key[0],kind='C',selector=key[2],status='missing_export' if not exported else 'missing_CGRect_return_contract' if implementation is None else 'discarded_arguments'))
+            continue
         definition = by_key.get(key)
         if definition is None or definition['discarded_callbacks'] or definition['empty_setter'] or definition['null_initializer']:
             critical.append(dict(receiver=key[0], kind=key[1], selector=key[2],
