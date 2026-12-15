@@ -1,5 +1,30 @@
 #[path="../../../runtime/src/frameworks/uikit/oldnewios_pixel_geometry/rect.rs"]
 mod geometry;
+#[path="../../../runtime/src/frameworks/core_animation/ca_layer/oldnewios_raster_size.rs"]
+mod raster;
+
+#[test]
+fn backing_preserves_rounding_and_handles_empty_bounds() {
+    assert_eq!(raster::dimensions([2.0,-3.0],[31.6,17.4]),Ok(Some((32,17,128))));
+    assert_eq!(raster::dimensions([0.0;2],[0.0,10.0]),Ok(None));
+    assert_eq!(raster::dimensions([0.0;2],[0.49,10.0]),Ok(None));
+    assert_eq!(raster::dimensions([0.0;2],[0.5,10.0]),Ok(Some((1,10,4))));
+}
+#[test]
+fn backing_rejects_non_finite_and_negative_geometry() {
+    for value in [f32::INFINITY,f32::NEG_INFINITY,f32::NAN] {
+        assert!(raster::dimensions([value,0.0],[32.0;2]).is_err());
+        assert!(raster::dimensions([0.0;2],[32.0,value]).is_err());
+    }
+    assert!(raster::dimensions([0.0;2],[-1.0,32.0]).is_err());
+}
+#[test]
+fn backing_rejects_stride_and_total_arm32_overflow() {
+    assert_eq!(raster::dimensions([0.0;2],[u32::MAX as f32,1.0]),Err("extent exceeds ARM32 size"));
+    assert_eq!(raster::dimensions([0.0;2],[1_073_741_824.0,1.0]),Err("row byte count overflow"));
+    assert_eq!(raster::dimensions([0.0;2],[32_768.0,32_768.0]),Err("bitmap byte count overflow"));
+    assert_eq!(raster::dimensions([0.0;2],[4096.0,4096.0]),Ok(Some((4096,4096,16384))));
+}
 
 #[test]
 fn expands_edges_on_the_requested_pixel_grid() {

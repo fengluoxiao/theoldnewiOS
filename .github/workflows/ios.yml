@@ -265,7 +265,7 @@ jobs:
         run: python3 -m unittest discover -s tests -p 'test_callback_contracts.py' -v
       - name: Test playback event wire fields and legacy enum domains
         run: cargo +stable test --manifest-path tests/play-activity-wire-harness/Cargo.toml --locked
-      - name: Test CGRect pixel expansion and fractional upper-edge boundaries
+      - name: Test pixel geometry and ARM32 layer bitmap bounds
         run: cargo +stable test --manifest-path tests/pixel-rectangle-harness/Cargo.toml --locked
       - name: Check out pinned runtime and native dependencies
         run: |

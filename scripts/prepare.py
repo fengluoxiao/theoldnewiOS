@@ -252,6 +252,8 @@ def prepare():
     patch_preference_domains(destination, replace_once)
     from patch_button_attributed import apply as patch_button_attributed
     patch_button_attributed(destination, replace_once)
+    from patch_button_factory import apply as patch_button_factory
+    patch_button_factory(destination, replace_once)
     from patch_image_view_metrics import apply as patch_image_view_metrics
     patch_image_view_metrics(destination, replace_once)
     from patch_navigation_bars import apply as patch_navigation_bars
@@ -274,6 +276,8 @@ def prepare():
     patch_layer_layout(destination, replace_once)
     from patch_layer_scale import apply as patch_layer_scale
     patch_layer_scale(destination, replace_once)
+    from patch_layer_bitmap_bounds import apply as patch_layer_bitmap_bounds
+    patch_layer_bitmap_bounds(destination, replace_once)
     from patch_operations import apply as patch_operations
     patch_operations(destination, replace_once)
     from patch_dispatch_main import apply as patch_dispatch_main
