@@ -18,7 +18,7 @@ impl HostObject for Center {}
 #[derive(Clone,Copy)]
 enum Target { Selector(MutPtr<id>,SEL), Block(ConstVoidPtr,id) }
 #[repr(C,packed(4))]
-#[derive(Clone,Copy,Default)]
+#[derive(Clone,Copy,Default,Debug)]
 struct SkipLimit { available:i32, frequency:i32, interval:f64 }
 unsafe impl crate::mem::SafeRead for SkipLimit {}
 crate::abi::impl_GuestRet_for_large_struct!(SkipLimit);
@@ -99,21 +99,21 @@ fn remove_target(env:&mut Environment,this:id,target:id,action:Option<SEL>) {
     env.objc.borrow_mut::<Command>(this).targets=keep;
     changed(env);
 }
-fn object_option(env:&mut Environment,this:id,key:&str)->id {
+fn object_option(env:&mut Environment,this:id,key:&'static str)->id {
     let options=env.objc.borrow::<Command>(this).options;
     let key=ns_string::get_static_str(env,key);msg![env;options objectForKey:key]
 }
-fn set_option(env:&mut Environment,this:id,key:&str,value:id) {
+fn set_option(env:&mut Environment,this:id,key:&'static str,value:id) {
     let mut options=env.objc.borrow::<Command>(this).options;
     if options==nil {options=msg_class![env;NSMutableDictionary new];env.objc.borrow_mut::<Command>(this).options=options;}
     let key=ns_string::get_static_str(env,key);
     if value==nil{()=msg![env;options removeObjectForKey:key];}else{()=msg![env;options setObject:value forKey:key];}
     changed(env);
 }
-fn set_integer(env:&mut Environment,this:id,key:&str,value:i32) {
+fn set_integer(env:&mut Environment,this:id,key:&'static str,value:i32) {
     let number:id=msg_class![env;NSNumber numberWithInt:value];set_option(env,this,key,number);
 }
-fn set_bool(env:&mut Environment,this:id,key:&str,value:bool) {
+fn set_bool(env:&mut Environment,this:id,key:&'static str,value:bool) {
     let number:id=msg_class![env;NSNumber numberWithBool:value];set_option(env,this,key,number);
 }
 fn set_skip_limit(env:&mut Environment,this:id,value:SkipLimit) {
@@ -136,7 +136,7 @@ fn supported(env:&mut Environment,this:id)->id {
     for command in commands {if has_targets(env,command){values.push(info(env,command));}}
     ns_array::from_vec(env,values) // Transfers the owned elements into the array.
 }
-fn event_number(env:&mut Environment,this:id,key:&str)->f64 {
+fn event_number(env:&mut Environment,this:id,key:&'static str)->f64 {
     let options=env.objc.borrow::<Event>(this).options;
     let key=ns_string::get_static_str(env,key);
     let number:id=msg![env;options objectForKey:key];msg![env;number doubleValue]

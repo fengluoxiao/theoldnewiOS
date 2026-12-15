@@ -1,3 +1,4 @@
+- 423/fabfee2 的前置检查通过，设备Rust编译失败，未产生IPA或新真机结果。真实日志 D:/OldNewiOS/outputs/OldNewiOS-fabfee2-build-logs/build-iphoneos.log 指出SkipLimit缺Debug、静态键参数缺'static；本地stub类型检查未覆盖真实trait与生命周期要求，已同步加强并修正源码，随后只重新派发device-only构建。
 - 2026-12-15 最新截图：cb1853a 后播放页仍只有默认封面、灰背景和粗滑条，曲名/歌手/播放按钮缺失，不能称完整UI已恢复。接收服务仍正常，最后自动日志仍f04bcac（02:46Z），手机Tailscale离线；不把旧日志当新版本行为证据。新批按原版静态调用链补通用 UIRectIntegralWithScale 的CGRect隐藏结果返回/像素epsilon与UISlider状态图片和几何；原先前者落入return-0 stub，后者setter丢弃图片。3项数学/7项扫描工具测试通过，仅局部证据。
 - 同批静态确认原版MusicRemoteController.copySupportedCommands直接调用缺失的MPRemoteCommandCenter._copySupportedCommands，播放按钮点击也调用该中心的_pushMediaRemoteCommand:withOptions:。新增通用命令注册/弱目标与复制block生命周期、支持/启用状态、33个原版命令getter及真实MR枚举、MediaRemote命令info读取、客体事件与回调分发；不替换原版UI或按应用跳过执行。skipLimit按16字节ARM32结构传递，repeat/shuffle双向枚举已核对原版。98方法体仅完成stub消息的类型/所有权检查与真实宏语法检查，不能称iOS行为通过。仅派发主账号公开xcode-27的device-only构建，不运行模拟器/私有回归；构建等待期间不继续写代码。保留v6资源包、歌曲/存档及未跟踪operations_probe.rs。
 
