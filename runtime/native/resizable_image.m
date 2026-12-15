@@ -46,7 +46,25 @@ int oldnewios_layer_blend(const uint8_t *source,const uint8_t *destination,uint3
         NSString *key=[NSString stringWithUTF8String:name];
         static NSDictionary<NSString *,NSNumber *> *modes;static dispatch_once_t once;
         dispatch_once(&once,^{modes=@{@"":@(kCGBlendModeNormal),@"normalBlendMode":@(kCGBlendModeNormal),@"sourceOver":@(kCGBlendModeNormal),@"multiplyBlendMode":@(kCGBlendModeMultiply),@"screenBlendMode":@(kCGBlendModeScreen),@"overlayBlendMode":@(kCGBlendModeOverlay),@"darkenBlendMode":@(kCGBlendModeDarken),@"lightenBlendMode":@(kCGBlendModeLighten),@"colorDodgeBlendMode":@(kCGBlendModeColorDodge),@"colorBurnBlendMode":@(kCGBlendModeColorBurn),@"softLightBlendMode":@(kCGBlendModeSoftLight),@"hardLightBlendMode":@(kCGBlendModeHardLight),@"differenceBlendMode":@(kCGBlendModeDifference),@"exclusionBlendMode":@(kCGBlendModeExclusion),@"hueBlendMode":@(kCGBlendModeHue),@"saturationBlendMode":@(kCGBlendModeSaturation),@"colorBlendMode":@(kCGBlendModeColor),@"luminosityBlendMode":@(kCGBlendModeLuminosity),@"plusD":@(kCGBlendModePlusDarker),@"plusL":@(kCGBlendModePlusLighter),@"plusDarker":@(kCGBlendModePlusDarker),@"plusLighter":@(kCGBlendModePlusLighter),@"sourceIn":@(kCGBlendModeSourceIn),@"sourceOut":@(kCGBlendModeSourceOut),@"sourceAtop":@(kCGBlendModeSourceAtop),@"destinationOver":@(kCGBlendModeDestinationOver),@"destinationIn":@(kCGBlendModeDestinationIn),@"destinationOut":@(kCGBlendModeDestinationOut),@"destinationAtop":@(kCGBlendModeDestinationAtop),@"xor":@(kCGBlendModeXOR),@"copy":@(kCGBlendModeCopy)};});
-        NSNumber *mode=modes[key];if(!mode)return 0;
+        NSNumber *mode=modes[key];
+        if(!mode){
+            // CoreImage supplies additional blend modes which have no Quartz
+            // enum, including linearLightBlendMode. Forward the filter name
+            // and real image inputs instead of inventing a blend formula.
+            if(![key hasSuffix:@"BlendMode"]||key.length<2)return 0;
+            NSString *filterName=[@"CI" stringByAppendingString:[[[key substringToIndex:1]uppercaseString]stringByAppendingString:[key substringFromIndex:1]]];
+            CIFilter *filter=[CIFilter filterWithName:filterName];if(!filter||![filter.inputKeys containsObject:kCIInputImageKey]||![filter.inputKeys containsObject:kCIInputBackgroundImageKey])return 0;
+            CGColorSpaceRef colors=CGColorSpaceCreateDeviceRGB();
+            @try{
+                NSData *a=[NSData dataWithBytesNoCopy:(void *)source length:(size_t)w*h*4 freeWhenDone:NO],*b=[NSData dataWithBytesNoCopy:(void *)destination length:(size_t)w*h*4 freeWhenDone:NO];
+                CIImage *foreground=[CIImage imageWithBitmapData:a bytesPerRow:(size_t)w*4 size:CGSizeMake(w,h) format:kCIFormatRGBA8 colorSpace:colors];
+                CIImage *background=[CIImage imageWithBitmapData:b bytesPerRow:(size_t)w*4 size:CGSizeMake(w,h) format:kCIFormatRGBA8 colorSpace:colors];
+                if(opacity!=1)foreground=[foreground imageByApplyingFilter:@"CIColorMatrix" withInputParameters:@{@"inputAVector":[CIVector vectorWithX:0 Y:0 Z:0 W:fmaxf(0,fminf(1,opacity))]}];
+                [filter setValue:foreground forKey:kCIInputImageKey];[filter setValue:background forKey:kCIInputBackgroundImageKey];CIImage *result=filter.outputImage;
+                if(result)[image_effect_context() render:result toBitmap:output rowBytes:(size_t)w*4 bounds:CGRectMake(0,0,w,h) format:kCIFormatRGBA8 colorSpace:colors];
+                CGColorSpaceRelease(colors);return result?1:0;
+            }@catch(NSException *exception){CGColorSpaceRelease(colors);return 0;}
+        }
         size_t bytes=(size_t)w*h*4;memcpy(output,destination,bytes);
         CGColorSpaceRef colors=CGColorSpaceCreateDeviceRGB();
         CGContextRef from=CGBitmapContextCreate((void *)source,w,h,8,(size_t)w*4,colors,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);

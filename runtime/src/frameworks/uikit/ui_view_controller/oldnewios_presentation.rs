@@ -3,14 +3,14 @@
 //! actual guest window, views and animation lifecycle. No replacement pages.
 use super::*;
 use crate::{abi::{CallFromHost,GuestFunction},libc::blocks,mem::{ConstVoidPtr,MutPtr}};
-use std::time::{Duration,Instant};
+use std::time::Instant;
 #[derive(Default)]
 pub(super) struct State{pub presentation:id,pub transition:id,pub delegate:MutPtr<id>}
 #[derive(Default)]
 struct Presentation{presented:MutPtr<id>,presenting:MutPtr<id>,delegate:MutPtr<id>}
 impl HostObject for Presentation{}
-struct Transition{from:MutPtr<id>,to:MutPtr<id>,container:id,started:Instant,duration:f64,dismissing:bool,done:bool,completions:Vec<ConstVoidPtr>,zero:Vec<ConstVoidPtr>}
-impl Default for Transition{fn default()->Self{Self{from:MutPtr::null(),to:MutPtr::null(),container:nil,started:Instant::now(),duration:0.0,dismissing:false,done:false,completions:Vec::new(),zero:Vec::new()}}}
+struct Transition{from:MutPtr<id>,to:MutPtr<id>,container:id,started:Instant,duration:f64,dismissing:bool,done:bool,cancelled:bool,animator:id,started_animation:bool,initial:[CGRect;2],completions:Vec<ConstVoidPtr>,zero:Vec<ConstVoidPtr>}
+impl Default for Transition{fn default()->Self{Self{from:MutPtr::null(),to:MutPtr::null(),container:nil,started:Instant::now(),duration:0.0,dismissing:false,done:false,cancelled:false,animator:nil,started_animation:false,initial:[CGRect::default();2],completions:Vec::new(),zero:Vec::new()}}}
 impl HostObject for Transition{}
 fn weak(env:&mut Environment,value:id)->MutPtr<id>{let slot=env.mem.alloc_and_write(nil);crate::objc::weak::objc_initWeak(env,slot,value);slot}
 fn read(env:&mut Environment,slot:MutPtr<id>)->id{if slot.is_null(){nil}else{let value=crate::objc::weak::objc_loadWeakRetained(env,slot);autorelease(env,value)}}
@@ -35,52 +35,61 @@ pub(super) fn coordinator(env:&mut Environment,controller:id)->id{
 }
 fn set_transition(env:&mut Environment,controller:id,value:id){retain(env,value);let old=std::mem::replace(&mut env.objc.borrow_mut::<UIViewControllerHostObject>(controller).presentation.transition,value);release(env,old);}
 pub(super) fn begin(env:&mut Environment,presenter:id,modal:id,container:id,animated:bool,dismissing:bool){
-    let pc=presentation(env,modal);retain(env,pc);
-    if dismissing{()=msg![env;pc dismissalTransitionWillBegin];}else{()=msg![env;pc presentationTransitionWillBegin];}
     let class=env.objc.get_known_class("ONViewControllerTransition",&mut env.mem);
     let from=weak(env,if dismissing{modal}else{presenter});let to=weak(env,if dismissing{presenter}else{modal});retain(env,container);
-    let duration=if animated{0.35}else{0.0};
-    let transition=env.objc.alloc_object(class,Box::new(Transition{from,to,container,duration,dismissing,..Default::default()}),&mut env.mem);
+    let a=if dismissing{modal}else{presenter};let b=if dismissing{presenter}else{modal};let av:id=msg![env;a view];let bv:id=msg![env;b view];
+    let initial=[msg![env;av frame],msg![env;bv frame]];
+    let transition=env.objc.alloc_object(class,Box::new(Transition{from,to,container,dismissing,initial,..Default::default()}),&mut env.mem);
     set_transition(env,presenter,transition);set_transition(env,modal,transition);
     env.framework_state.uikit.pending_modal.transitions.push(transition);
+    if animated{
+        let slot=env.objc.borrow::<UIViewControllerHostObject>(modal).presentation.delegate;let delegate=read(env,slot);retain(env,delegate);
+        let animator=if dismissing&&delegate!=nil&&env.objc.object_has_method_named(&env.mem,delegate,"animationControllerForDismissedController:"){msg![env;delegate animationControllerForDismissedController:modal]}
+        else if !dismissing&&delegate!=nil&&env.objc.object_has_method_named(&env.mem,delegate,"animationControllerForPresentedController:presentingController:sourceController:"){msg![env;delegate animationControllerForPresentedController:modal presentingController:presenter sourceController:presenter]}else{nil};
+        retain(env,animator);env.objc.borrow_mut::<Transition>(transition).animator=animator;
+        if animator!=nil{let duration:f64=msg![env;animator transitionDuration:transition];if duration.is_finite()&&duration>=0.0{env.objc.borrow_mut::<Transition>(transition).duration=duration;}}
+        release(env,delegate);
+        if animator==nil{log!("[HOST-TRANSITION] no guest animator; preserving presentation without a synthetic animation");}
+    }
+    let pc=presentation(env,modal);retain(env,pc);
+    if dismissing{()=msg![env;pc dismissalTransitionWillBegin];}else{()=msg![env;pc presentationTransitionWillBegin];}
     release(env,pc);
 }
-pub(super) fn animate(env:&mut Environment,modal:id,dismissing:bool){
-    let transition=coordinator(env,modal);if transition==nil{return;}let duration=env.objc.borrow::<Transition>(transition).duration;if duration==0.0{return;}
-    let view:id=msg![env;modal view];let layer:id=msg![env;view layer];let position:crate::frameworks::core_graphics::CGPoint=msg![env;layer position];let bounds:CGRect=msg![env;view bounds];
-    let shifted=crate::frameworks::core_graphics::CGPoint{x:position.x,y:position.y+bounds.size.height};
-    let key=get_static_str(env,"position");let animation:id=msg_class![env;CABasicAnimation animationWithKeyPath:key];
-    let a:id=msg_class![env;NSValue valueWithCGPoint:(if dismissing{position}else{shifted})];let b:id=msg_class![env;NSValue valueWithCGPoint:(if dismissing{shifted}else{position})];
-    ()=msg![env;animation setFromValue:a];()=msg![env;animation setToValue:b];()=msg![env;animation setDuration:duration];
-    let key=get_static_str(env,"OldNewiOS.presentation");()=msg![env;layer addAnimation:animation forKey:key];
+pub(super) fn animate(env:&mut Environment,modal:id,_dismissing:bool){
+    let transition=coordinator(env,modal);if transition==nil{return;}let h=env.objc.borrow_mut::<Transition>(transition);let animator=h.animator;if h.started_animation{return;}h.started_animation=true;h.started=Instant::now();
+    if animator==nil{retain(env,transition);finish(env,transition,true);release(env,transition);return;}
+    retain(env,animator);retain(env,transition);()=msg![env;animator animateTransition:transition];release(env,transition);release(env,animator);
 }
 pub(super) fn complete_block(env:&mut Environment,controller:id,block:ConstVoidPtr){
     let transition=coordinator(env,controller);if transition==nil{blocks::invoke(env,block.cast_mut().cast());}
     else{let block=blocks::copy(env,block);env.objc.borrow_mut::<Transition>(transition).zero.push(block);}
 }
-fn finish(env:&mut Environment,value:id){
+fn finish(env:&mut Environment,value:id,completed:bool){
     let h=env.objc.borrow_mut::<Transition>(value);if h.done{return;}h.done=true;
-    let(from,to,dismissing,completions,zero)=(h.from,h.to,h.dismissing,std::mem::take(&mut h.completions),std::mem::take(&mut h.zero));
+    h.cancelled=!completed;let(from,to,dismissing,animator,completions,zero)=(h.from,h.to,h.dismissing,h.animator,std::mem::take(&mut h.completions),std::mem::take(&mut h.zero));
     let from=read(env,from);let to=read(env,to);retain(env,from);retain(env,to);
     let(presenter,modal)=if dismissing{(to,from)}else{(from,to)};
     if modal!=nil{
         let pc=presentation(env,modal);retain(env,pc);
-        if dismissing{
+        if dismissing&&completed{
             let view:id=msg![env;modal view];()=msg![env;view removeFromSuperview];()=msg![env;modal endAppearanceTransition];
             ()=msg![env;pc dismissalTransitionDidEnd:true];
             env.objc.borrow_mut::<UIViewControllerHostObject>(modal).presenting_view_controller=nil;
             if presenter!=nil&&env.objc.borrow::<UIViewControllerHostObject>(presenter).presented_view_controller==modal{env.objc.borrow_mut::<UIViewControllerHostObject>(presenter).presented_view_controller=nil;release(env,modal);}
             let old=std::mem::replace(&mut env.objc.borrow_mut::<UIViewControllerHostObject>(modal).presentation.presentation,nil);release(env,old);
-        }else{()=msg![env;modal endAppearanceTransition];()=msg![env;pc presentationTransitionDidEnd:true];}
+        }else if dismissing{()=msg![env;modal beginAppearanceTransition:true animated:true];()=msg![env;modal endAppearanceTransition];()=msg![env;pc dismissalTransitionDidEnd:false];}
+        else if completed{()=msg![env;modal endAppearanceTransition];()=msg![env;pc presentationTransitionDidEnd:true];}
+        else{let view:id=msg![env;modal view];()=msg![env;view removeFromSuperview];()=msg![env;modal beginAppearanceTransition:false animated:true];()=msg![env;modal endAppearanceTransition];()=msg![env;pc presentationTransitionDidEnd:false];env.objc.borrow_mut::<UIViewControllerHostObject>(modal).presenting_view_controller=nil;if presenter!=nil&&env.objc.borrow::<UIViewControllerHostObject>(presenter).presented_view_controller==modal{env.objc.borrow_mut::<UIViewControllerHostObject>(presenter).presented_view_controller=nil;release(env,modal);}}
         release(env,pc);
     }
     for controller in [from,to]{if controller!=nil&&env.objc.borrow::<UIViewControllerHostObject>(controller).presentation.transition==value{set_transition(env,controller,nil);}}
+    if animator!=nil&&env.objc.object_has_method_named(&env.mem,animator,"animationEnded:"){()=msg![env;animator animationEnded:completed];}
     for block in completions{invoke(env,block,value);blocks::release_block(env,block);}for block in zero{blocks::invoke(env,block.cast_mut().cast());blocks::release_block(env,block);}
     release(env,from);release(env,to);
 }
 pub(crate) fn flush(env:&mut Environment){
     let transitions=env.framework_state.uikit.pending_modal.transitions.clone();for &t in &transitions{retain(env,t);}
-    for t in transitions{let h=env.objc.borrow::<Transition>(t);if !h.done&&h.started.elapsed()>=Duration::from_secs_f64(h.duration){finish(env,t);env.framework_state.uikit.pending_modal.transitions.retain(|&v|v!=t);release(env,t);}release(env,t);}
+    for t in transitions{let h=env.objc.borrow::<Transition>(t);if !h.done&&h.animator==nil{finish(env,t,true);}if env.objc.borrow::<Transition>(t).done{let list=&mut env.framework_state.uikit.pending_modal.transitions;if let Some(i)=list.iter().position(|&v|v==t){list.remove(i);release(env,t);}}release(env,t);}
 }
 pub(super) fn dismiss(env:&mut Environment,controller:id,animated:bool){
     super::oldnewios_modal::forget(env,controller);
@@ -119,13 +128,17 @@ pub(crate) const CLASSES:ClassExports=objc_classes!{
 - (bool)isAnimated{env.objc.borrow::<Transition>(this).duration>0.0}
 - (bool)isInteractive{false}
 - (bool)initiallyInteractive{false}
-- (bool)isCancelled{false}
+- (bool)isCancelled{env.objc.borrow::<Transition>(this).cancelled}
+- (bool)transitionWasCancelled{env.objc.borrow::<Transition>(this).cancelled}
+- (())completeTransition:(bool)completed{retain(env,this);finish(env,this,completed);release(env,this);}
+- (CGRect)initialFrameForViewController:(id)controller{let h=env.objc.borrow::<Transition>(this);let(a,b,initial)=(h.from,h.to,h.initial);let a=read(env,a);let b=read(env,b);if controller==a{initial[0]}else if controller==b{initial[1]}else{CGRect::default()}}
+- (CGRect)finalFrameForViewController:(id)controller{let h=env.objc.borrow::<Transition>(this);let to=h.to;let dismissing=h.dismissing;let to=read(env,to);if controller==to&&!dismissing{let pc=presentation(env,controller);msg![env;pc frameOfPresentedViewInContainerView]}else{let view:id=msg![env;controller view];msg![env;view frame]}}
 - (f64)percentComplete{let h=env.objc.borrow::<Transition>(this);if h.done||h.duration==0.0{1.0}else{(h.started.elapsed().as_secs_f64()/h.duration).clamp(0.0,1.0)}}
 - (f64)completionVelocity{1.0}
 - (i32)completionCurve{0}
 - (id)containerView{env.objc.borrow::<Transition>(this).container}
-- (id)viewControllerForKey:(id)key{let name=to_rust_string(env,key).into_owned();let h=env.objc.borrow::<Transition>(this);let slot=match name.as_str(){"UITransitionContextFromViewControllerKey"=>h.from,"UITransitionContextToViewControllerKey"=>h.to,_=>MutPtr::null()};read(env,slot)}
-- (id)viewForKey:(id)key{let name=to_rust_string(env,key).into_owned();let key=get_static_str(env,if name=="UITransitionContextFromViewKey"{"UITransitionContextFromViewControllerKey"}else{"UITransitionContextToViewControllerKey"});let c:id=msg![env;this viewControllerForKey:key];msg![env;c view]}
+- (id)viewControllerForKey:(id)key{let name=to_rust_string(env,key).into_owned();let h=env.objc.borrow::<Transition>(this);let slot=match name.as_str(){"UITransitionContextFromViewController"=>h.from,"UITransitionContextToViewController"=>h.to,_=>MutPtr::null()};read(env,slot)}
+- (id)viewForKey:(id)key{let name=to_rust_string(env,key).into_owned();let name=match name.as_str(){"UITransitionContextFromView"=>"UITransitionContextFromViewController","UITransitionContextToView"=>"UITransitionContextToViewController",_=>return nil};let key=get_static_str(env,name);let c:id=msg![env;this viewControllerForKey:key];msg![env;c view]}
 - (bool)animateAlongsideTransition:(ConstVoidPtr)animation completion:(ConstVoidPtr)completion{
     if env.objc.borrow::<Transition>(this).done{return false;}
     let animation=blocks::copy(env,animation);let completion=blocks::copy(env,completion);if !completion.is_null(){env.objc.borrow_mut::<Transition>(this).completions.push(completion);}
@@ -133,6 +146,6 @@ pub(crate) const CLASSES:ClassExports=objc_classes!{
     let context=crate::mem::MutVoidPtr::null();()=msg_class![env;UIView beginAnimations:nil context:context];()=msg_class![env;UIView setAnimationDuration:duration];invoke(env,animation,this);()=msg_class![env;UIView commitAnimations];blocks::release_block(env,animation);true
 }
 - (bool)animateAlongsideTransitionInView:(id)_view animation:(ConstVoidPtr)animation completion:(ConstVoidPtr)completion{msg![env;this animateAlongsideTransition:animation completion:completion]}
-- (())dealloc{let h=env.objc.borrow_mut::<Transition>(this);let(a,b,c)=(h.from,h.to,h.container);let blocks=std::mem::take(&mut h.completions);let zero=std::mem::take(&mut h.zero);for block in blocks.into_iter().chain(zero){crate::libc::blocks::release_block(env,block);}destroy(env,a);destroy(env,b);release(env,c);env.objc.dealloc_object(this,&mut env.mem);}
+- (())dealloc{let h=env.objc.borrow_mut::<Transition>(this);let(a,b,c,animator)=(h.from,h.to,h.container,h.animator);let blocks=std::mem::take(&mut h.completions);let zero=std::mem::take(&mut h.zero);for block in blocks.into_iter().chain(zero){crate::libc::blocks::release_block(env,block);}destroy(env,a);destroy(env,b);release(env,c);release(env,animator);env.objc.dealloc_object(this,&mut env.mem);}
 @end
 };
