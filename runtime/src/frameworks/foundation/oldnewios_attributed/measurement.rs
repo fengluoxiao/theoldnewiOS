@@ -32,8 +32,8 @@ pub(super) fn layout(
     origin: Option<CGPoint>,
 ) -> Option<CGRect> {
     use crate::frameworks::{
-        core_graphics::{cg_context, cg_image},
-        uikit::{ui_color, ui_graphics},
+        core_graphics::{cg_color, cg_context, cg_image},
+        uikit::ui_graphics,
     };
     use plist::{Dictionary, Value};
     extern "C" {
@@ -99,7 +99,11 @@ pub(super) fn layout(
                 false
             };
             if is_color {
-                let (r, g, b, a) = ui_color::get_rgba(&env.objc, color);
+                // UIColor can be an original framework object. Its CGColor
+                // accessor is the API boundary; never reinterpret its ivars
+                // as a UIColorHostObject from the superseded provider.
+                let cg_color: id = msg![env;color CGColor];
+                let (r, g, b, a) = cg_color::to_rgba(&env.objc, cg_color);
                 span.insert(
                     "rgba".into(),
                     Value::Array(

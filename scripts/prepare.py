@@ -566,6 +566,8 @@ pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_
     patch_text_style_contracts(destination,replace_once)
     from patch_original_providers import apply as patch_original_providers
     patch_original_providers(destination,replace_once)
+    from patch_original_ui_transport import apply as patch_original_ui_transport
+    patch_original_ui_transport(destination,replace_once)
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
         path = destination / relative
         if path.exists():
@@ -576,6 +578,7 @@ pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_
         "engine_commit": rev,
         "interpreter_commit": "c3df30cc84f64c618f0fef234b1792c8d2bafa8a",
         "cpu_backend": "interpreter", "guest_jit": False, "guest_aot": False,
+        "ui_backend": "original-uikit", "original_uikit_required": True,
     }, indent=2) + "\n", encoding="utf-8")
     from scan_cached_framework_contracts import api_surface_losses
     protected = {'UIView', 'UIScrollView', 'UITableView', 'UICollectionView',

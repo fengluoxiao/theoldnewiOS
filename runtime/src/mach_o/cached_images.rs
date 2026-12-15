@@ -88,6 +88,10 @@ pub(crate) struct ImageSet {
 pub(crate) fn load(imports: &[String], mem: &mut Mem) -> Result<ImageSet, String> {
     let mut candidates = Vec::new();
     let mut required = HashSet::new();
+    // This core uses original UIKit. A previous resource pack must produce a
+    // clear missing-provider error, not silently revive the HLE view classes.
+    const UIKIT: &str = "/System/Library/Frameworks/UIKit.framework/UIKit";
+    if imports.iter().any(|path| path == UIKIT) { required.insert(UIKIT.to_owned()); }
     for key in ["OLDNEWIOS_RESOURCE_ROOT", "OLDNEWIOS_SYSTEM_RESOURCE_ROOT"] {
         let Some(root) = std::env::var_os(key) else {
             continue;
@@ -123,7 +127,7 @@ pub(crate) fn load(imports: &[String], mem: &mut Mem) -> Result<ImageSet, String
         });
     }
     if !required.is_empty() {
-        return Err("No single original framework pack provides every required image".into());
+        return Err("Original UIKit is required. Import a complete iOS 9 UIKit system resource pack; the installed resource sets do not provide every required original image".into());
     }
     Ok(ImageSet::default())
 }

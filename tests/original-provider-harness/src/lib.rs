@@ -33,6 +33,11 @@ fn search_lists<T>(lists: &'static [&'static [(&'static str, T)]], symbol: &str)
 mod original_providers;
 #[path = "../../../runtime/src/mach_o/cached_images/manifest.rs"]
 mod manifest;
+#[path = "../../../runtime/src/objc/oldnewios_signature/encoding.rs"]
+pub mod encoding;
+mod objc { pub mod oldnewios_signature { pub use crate::encoding; } }
+#[path = "../../../runtime/src/frameworks/original_ui/contracts.rs"]
+mod input_contracts;
 
 #[cfg(test)]
 mod tests {
@@ -95,5 +100,21 @@ mod tests {
         let empty = plist::Value::Dictionary(plist::Dictionary::new());
         assert!(manifest::paths(&empty, "RequiredOriginalImages", false).unwrap().is_empty());
         assert!(manifest::paths(&empty, "Images", true).is_err());
+    }
+
+    #[test]
+    fn original_input_abi_ignores_compiler_offsets_but_keeps_real_types() {
+        assert!(input_contracts::compatible("v20@0:4{CGPoint=ff}8c16", "v@:{CGPoint=ff}c").unwrap());
+        assert!(input_contracts::compatible("v16@0:4d8", "v@:d").unwrap());
+        assert!(!input_contracts::compatible("v12@0:4f8", "v@:d").unwrap());
+        assert!(!input_contracts::compatible("{CGPoint=dd}8@0:4", "{CGPoint=ff}@:").unwrap());
+        assert!(!input_contracts::compatible("v16@0:4[2I]8", "v@:[3I]").unwrap());
+    }
+
+    #[test]
+    fn original_input_abi_accepts_object_annotations_and_bool_spelling_only() {
+        assert!(input_contracts::compatible("v16@0:4@\"UIView\"8B12", "v@:@c").unwrap());
+        assert!(!input_contracts::compatible("v12@0:4I8", "v@:f").unwrap());
+        assert!(!input_contracts::compatible("v12@0:4^v8", "v@:@").unwrap());
     }
 }

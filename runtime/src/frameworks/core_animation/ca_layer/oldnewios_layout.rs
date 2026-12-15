@@ -1,6 +1,9 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
 use super::*;
 fn owner(env: &mut Environment, layer: id) -> id {
+    // Original UIView instances have real UIKit ivars, not UIViewHostObject.
+    // CALayer must call their original layoutSublayersOfLayer: delegate.
+    if crate::frameworks::original_ui::enabled(env) { return nil; }
     let delegate = env.objc.borrow::<CALayerHostObject>(layer).delegate;
     if delegate == nil {
         return nil;
