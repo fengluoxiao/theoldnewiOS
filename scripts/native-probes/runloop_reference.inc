@@ -32,14 +32,21 @@ static NSDictionary *ONRunLoopReference(void) {
         .retain=ONLoopRetain,.release=ONLoopRelease};
     CFRunLoopTimerRef timer=CFRunLoopTimerCreate(NULL,CFAbsoluteTimeGetCurrent()-1,0,0,0,ONLoopTimer,&timerContext);
     CFRunLoopAddTimer(loop,timer,mode);
-    CFRunLoopRunInMode(mode,0,false);
-    BOOL timerOK=ONLoopTimers==1&&ONLoopRetains==1&&ONLoopReleases==1&&!CFRunLoopTimerIsValid(timer);
+    // A zero-time poll may return before the native timer-port message is
+    // delivered, even when its deadline is already past. Give it a bounded
+    // interval; preserve counts to distinguish dispatch from ownership.
+    CFRunLoopRunInMode(mode,0.03,false);
+    BOOL timerInvalid=!CFRunLoopTimerIsValid(timer);
+    unsigned releasesBeforeCFRelease=ONLoopReleases;
     CFRelease(timer);
+    BOOL timerOK=ONLoopTimers==1&&ONLoopRetains==1&&ONLoopReleases==1&&timerInvalid;
     CFRunLoopObserverInvalidate(first);CFRelease(first);CFRelease(once);
     CFRunLoopSourceInvalidate(source);CFRelease(source);
     NSDictionary *result=@{@"evidence":@"Native iOS27 public CF callbacks only",
         @"source_result":@(sourceResult),@"ordered_callbacks":order,@"order_passed":@(orderOK),
         @"oneshot_invalidated":@(onceInvalid),@"timer_context_passed":@(timerOK),
+        @"timer_calls":@(ONLoopTimers),@"context_retains":@(ONLoopRetains),
+        @"context_releases_before_final_release":@(releasesBeforeCFRelease),@"context_releases":@(ONLoopReleases),
         @"passed":@(orderOK&&onceInvalid&&timerOK&&sourceResult==kCFRunLoopRunHandledSource)};
     ONLoopEvents=nil;return result;
 }

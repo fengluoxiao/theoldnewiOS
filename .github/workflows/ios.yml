@@ -2,6 +2,10 @@ name: Check real main-thread dispatch and original iOS27 rendering regressions
 on:
   workflow_dispatch:
     inputs:
+      runloop_only:
+        description: Run native iOS27 public CF and interpreter callback contracts without original app fixtures
+        type: boolean
+        default: false
       backend_metadata_only:
         description: Read native iOS27 lower-framework class and method ABI without guest apps or packaging
         type: boolean
@@ -52,8 +56,55 @@ defaults:
   run:
     shell: bash
 jobs:
+  original-runloop-native:
+    if: ${{ inputs.runloop_only }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare the iOS27 interpreter host and isolated callback probe
+        run: |
+          bash scripts/xcode-version.sh
+          git submodule update --init --depth 1 engine
+          git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim
+          python3 scripts/prepare.py
+          python3 scripts/native-probes/runloop_host.py instrument
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/runtime/build/rust-ios-native
+            build/runtime/build/sdl-shared-iphonesimulator
+          key: ios27-runloop-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ios27-runloop-${{ hashFiles('runtime/Cargo.lock') }}-
+            ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-
+      - name: Compile the dedicated native callback host
+        run: |
+          set -euo pipefail
+          bash scripts/build-ios.sh iphonesimulator 2>&1 | tee runloop-build.log
+      - name: Execute native CF and actual ARM32 callback ABI checks on iOS27
+        env:
+          OLDNEWIOS_EPHEMERAL_SIM_RESET: ${{ runner.environment == 'github-hosted' }}
+        run: python3 -u scripts/native-probes/runloop_host.py run
+      - name: Preserve exact source and native callback results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-runloop-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            runloop-build.log
+            dist/build-manifest.json
+            build/runloop-native/*.json
+            build/runloop-native/*.log
+          retention-days: 7
+          if-no-files-found: ignore
   native-backend-metadata:
-    if: ${{ inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only) }}
+    if: ${{ !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -75,7 +126,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   original-uikit-sdk:
-    if: ${{ !inputs.backend_metadata_only && inputs.sdk_only }}
+    if: ${{ !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -111,7 +162,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   public-native-apps:
-    if: ${{ !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -274,7 +325,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
+    if: ${{ !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:
