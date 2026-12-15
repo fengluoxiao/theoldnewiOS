@@ -15,6 +15,8 @@ use std::{
     io,
     path::Path,
 };
+mod manifest;
+use manifest::paths as manifest_paths;
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -84,20 +86,44 @@ pub(crate) struct ImageSet {
     pub constant_strings: Vec<MachO>,
 }
 pub(crate) fn load(imports: &[String], mem: &mut Mem) -> Result<ImageSet, String> {
+    let mut candidates = Vec::new();
+    let mut required = HashSet::new();
     for key in ["OLDNEWIOS_RESOURCE_ROOT", "OLDNEWIOS_SYSTEM_RESOURCE_ROOT"] {
         let Some(root) = std::env::var_os(key) else {
             continue;
         };
-        let root = Path::new(&root);
+        let root = Path::new(&root).to_owned();
         let manifest = root.join("System/Library/dyld/OldNewiOSFrameworks.plist");
         if !manifest.is_file() {
             continue;
         }
+        let metadata = plist::Value::from_reader(File::open(&manifest)
+            .map_err(|error| format!("Original framework manifest: {error}"))?)
+            .map_err(|error| format!("Original framework manifest: {error}"))?;
+        let images = manifest_paths(&metadata, "Images", true)
+            .map_err(|error| format!("Original framework manifest: {error}"))?;
+        let mandatory = manifest_paths(&metadata, "RequiredOriginalImages", false)
+            .map_err(|error| format!("Original framework manifest: {error}"))?;
+        if !mandatory.is_subset(&images) {
+            return Err("Original framework manifest requires an image it does not provide".into());
+        }
+        required.extend(mandatory);
+        candidates.push((key, root, manifest, images));
+    }
+    // A per-app legacy pack must not silently override a shared system pack
+    // that requires the original framework. Select one complete cache image
+    // set; never combine rebased addresses from different cache versions.
+    let choice = manifest::choose(candidates.iter().map(|candidate| &candidate.3), &required);
+    if let Some(choice) = choice {
+        let (key, root, manifest, _) = candidates.into_iter().nth(choice).unwrap();
         log!("[CACHED-FRAMEWORK] selected manifest from {}", key);
-        return load_pack(root, &manifest, imports, mem).map_err(|error| {
+        return load_pack(&root, &manifest, imports, mem).map_err(|error| {
             log!("[CACHED-FRAMEWORK-FAILURE] {}", error);
             format!("Original framework pack: {error}")
         });
+    }
+    if !required.is_empty() {
+        return Err("No single original framework pack provides every required image".into());
     }
     Ok(ImageSet::default())
 }
@@ -109,23 +135,7 @@ fn load_pack(
 ) -> io::Result<ImageSet> {
     let metadata = plist::Value::from_reader(File::open(manifest)?)
         .map_err(|_| invalid("invalid framework manifest"))?;
-    let images = metadata
-        .as_dictionary()
-        .and_then(|record| record.get("Images"))
-        .and_then(plist::Value::as_array)
-        .ok_or_else(|| invalid("framework manifest has no Images array"))?;
-    if images.len() > 256 {
-        return Err(invalid("too many original framework images"));
-    }
-    let allowed: HashSet<String> = images
-        .iter()
-        .map(|image| {
-            image
-                .as_string()
-                .map(str::to_owned)
-                .ok_or_else(|| invalid("framework path must be a string"))
-        })
-        .collect::<Result<_, _>>()?;
+    let allowed = manifest_paths(&metadata, "Images", true)?;
     if !imports.iter().any(|import| allowed.contains(import)) {
         return Ok(ImageSet::default());
     }

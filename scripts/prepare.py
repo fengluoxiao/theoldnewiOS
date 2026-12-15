@@ -564,6 +564,8 @@ pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_
     # No alternate JIT packaging modes or JIT source tree in the prepared build.
     from patch_text_style_contracts import apply as patch_text_style_contracts
     patch_text_style_contracts(destination,replace_once)
+    from patch_original_providers import apply as patch_original_providers
+    patch_original_providers(destination,replace_once)
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
         path = destination / relative
         if path.exists():
