@@ -52,10 +52,11 @@ ARM32 矩阵转换；字体创建、复制、度量、字形查询和原生 Quar
 
 1. 原版 UIApplicationMain 的 FrontBoard / BackBoard / GraphicsServices 启动与
    事件服务入口；不能把这些入口统一返回零或伪造启动完成。
-2. 独立的 CoreText 字体桥。原版 UIFoundation 的 UIFont 字体工厂调用
-   CTFontCreateWithFontDescriptor，当前 CoreText 实现又调用 UIFont 工厂，
-   静态链形成循环。字体创建、描述符、度量、字形和底层对象必须直接
-   连接宿主文字服务；不能继续把原版 UIFont 当作 UIFontHostObject。
+2. CoreText 字体和文字排版的实际编译与行为验证。独立字体桥已拆开
+   UIFont 工厂循环；新批源码再将行、运行、排版器和文本框接到宿主
+   CoreText，仍不能把这些源代码当作整条文字链已工作。原版 UIFoundation
+   还引用 CTGlyphStorageInterface、CTRunCreateMutableRunsWithStorageAndOptions
+   等私有可变存储/回调入口，这些尚未接通。
 3. CAContext / CADisplay、Core Graphics、Foundation / NSISEngine 等
    底层入口及对象 ABI。当前仍使用已有 Core Animation 合成器；接入
    原版窗口并没有证明动画、合成和旧版外观已正确。
@@ -80,3 +81,31 @@ Windows 上的提供方隔离、资源集合选择与 ABI 比较测试共 9 项�
 
 45a35f1 的真机截图仍明显错位，真机报告记录了约 19 FPS 和图层祖先查询异常，
 不能把这个旧包称为原版 UIKit 验证成功。
+
+## 2026-12-16 文字排版批次
+
+新增 36 个 CoreText 导出并重路由 20 个既有入口，包含原生 CTLine/CTRun、
+typesetter 换行、framesetter 路径排版、截断/对齐、字形/位置/advance/字符索引、
+Get/Copy 的引用生命周期，以及 Quartz 行/运行/文本框绘制。文本按 UTF-16
+代码单元和完整属性段转换，不把一个 Unicode 字符当作一个字形，不用手写
+UIFont 排版，也没有新增任何应用页面或 UIKit 控件实现。
+
+字体、颜色、段落和制表位使用带类型的数据转换。原版 NSParagraphStyle/
+NSTextTab 的 getter 继续执行，宿主只消费这些属性；无法转换的属性明确
+报错，不悄悄丢弃。Get 指针在所属对象存活期间保持地址，行、运行和字体
+各自保持原生所有权，释放所属对象时回收客体数组与缓存。
+
+根据 iOS 9.3 SDK 公开 CTLine.h 核对，CTLineGetTypographicBounds 即使在
+ARM32 也返回 double，旧实现返回 CGFloat(float)；本批修正实际导出 ABI，
+输出度量指针仍为 float。CFRange 的有符号范围、宿主 64 位 CFIndex 和
+CGFloat 与客体 32 位布局分别转换。原版 CGPath 的全部路径动词与控制点
+交给宿主，而非只取边界框或伪造单行。
+
+准备生成与解释器限制检查通过。Windows 整树检查中，本批实际类型/访问
+错误已修正，仍剩 18 个 Windows 不具备的 Unix 网络/Apple framework 错误，
+因此整树检查仍然失败，不能写作完整编译通过。后续 Xcode 27 SDK 检查、
+原版 UIKit 启动、应用显示与真机性能均待验证；没有新 IPA。
+
+本批没有完成 CoreText 私有 glyph storage 回调、CTRunDelegate 客体回调、
+所有文字附件/复杂属性、Quartz 的完整裁剪状态、原版 UIKit 启动服务、
+CAContext/CADisplay 或 NSISEngine。它们继续保留为必要缺口。

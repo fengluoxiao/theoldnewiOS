@@ -8,8 +8,10 @@ use crate::frameworks::foundation::ns_property_list_serialization::deserialize_p
 use crate::objc::{release, NSZonePtr, ObjC};
 use plist::Value;
 use std::{cell::{Cell,RefCell},collections::HashMap,rc::Rc};
+use crate::mem::MutVoidPtr;
 mod codec;
 pub(crate) mod api;
+pub(crate) mod layout;
 
 pub(crate) const FONT: u32 = 1;
 pub(crate) const DESCRIPTOR: u32 = 2;
@@ -45,7 +47,10 @@ pub(crate) mod ffi {
     }
 }
 
-struct Native { handle:u64, kind:u32, zero:bool, registry:Registry, identity:Rc<Cell<id>> }
+struct Native {
+    handle:u64, kind:u32, zero:bool, registry:Registry, identity:Rc<Cell<id>>,
+    children:RefCell<HashMap<u32,id>>, buffers:RefCell<HashMap<u32,MutVoidPtr>>,
+}
 impl HostObject for Native {}
 impl Drop for Native {
     fn drop(&mut self) {
@@ -60,6 +65,10 @@ impl Drop for Native {
 pub(crate) fn object(env:&Environment, value:id) -> Option<(u64,u32)> {
     let native=env.objc.get_host_object(value)?.as_any().downcast_ref::<Native>()?;
     Some((native.handle,native.kind))
+}
+fn native(env:&Environment,value:id)->&Native {
+    env.objc.get_host_object(value).and_then(|object|object.as_any().downcast_ref::<Native>())
+        .expect("CoreText transport requires an owned native object")
 }
 fn require(env:&Environment, value:id, kind:u32) -> Option<u64> {
     object(env,value).filter(|(_,actual)| *actual==kind).map(|(handle,_)|handle)
@@ -79,10 +88,11 @@ fn wrap(env:&mut Environment, handle:u64, kind:u32, zero:bool) -> id {
         }
         registry.borrow_mut().remove(&key);
     }
-    let name=match kind { FONT=>FONT_CLASS, DESCRIPTOR=>DESCRIPTOR_CLASS, GRAPHICS=>GRAPHICS_CLASS, _=>unreachable!() };
+    let name=match kind { FONT=>FONT_CLASS, DESCRIPTOR=>DESCRIPTOR_CLASS, GRAPHICS=>GRAPHICS_CLASS,
+        _=>layout::class_name(kind).expect("Unknown CoreText native object kind") };
     let class=env.objc.get_known_class(name,&mut env.mem);
     let identity=Rc::new(Cell::new(nil));
-    let value=env.objc.alloc_object(class,Box::new(Native {handle,kind,zero,registry:registry.clone(),identity:identity.clone()}),&mut env.mem);
+    let value=env.objc.alloc_object(class,Box::new(Native {handle,kind,zero,registry:registry.clone(),identity:identity.clone(),children:RefCell::new(HashMap::new()),buffers:RefCell::new(HashMap::new())}),&mut env.mem);
     identity.set(value);registry.borrow_mut().insert(key,value);value
 }
 fn create(env:&mut Environment, op:u32, base:u64, secondary:u64, tree:Option<&Value>, size:f32,
@@ -91,9 +101,9 @@ fn create(env:&mut Environment, op:u32, base:u64, secondary:u64, tree:Option<&Va
 }
 fn create_with_zero(env:&mut Environment, op:u32, base:u64, secondary:u64, tree:Option<&Value>, size:f32,
     matrix:Option<[f32;6]>, argument:u32, mask:u32, kind:u32, inherit_zero:bool) -> id {
-    #[cfg(not(target_os="ios"))]
-    { let _=(env,op,base,secondary,tree,size,matrix,argument,mask,kind,inherit_zero); return nil; }
-    #[cfg(target_os="ios")]
+    // Keep the complete portable ABI/ownership body type-checked on Windows.
+    // Only an iOS host may execute the native service.
+    if !cfg!(target_os="ios"){return nil;}
     {
         if !size.is_finite() || size<0.0 || matrix.is_some_and(|m|m.iter().any(|v|!v.is_finite())) { return nil; }
         let mut bytes=Vec::new();
@@ -139,9 +149,7 @@ fn copy_raw_tree(handle:u64,kind:u32,op:u32,key:Option<&[u8]>,argument:u32)->Opt
     copy_raw_tree_with_options(handle,kind,op,key,argument,0)
 }
 fn copy_raw_tree_with_options(handle:u64,kind:u32,op:u32,key:Option<&[u8]>,argument:u32,options:u32)->Option<Value> {
-    #[cfg(not(target_os="ios"))]
-    {let _=(handle,kind,op,key,argument,options);None}
-    #[cfg(target_os="ios")]
+    if !cfg!(target_os="ios"){return None;}
     unsafe {
         let mut length=0;
         let pointer=ffi::oldnewios_ct_copy_value(handle,kind,op,key.map_or(std::ptr::null(),|k|k.as_ptr()),
@@ -164,19 +172,14 @@ fn copy_descriptor_value(env:&mut Environment,handle:u64,op:u32,key:Option<&[u8]
 pub(crate) fn metric(env:&Environment, value:id, index:u32) -> f64 {
     let Some((handle,kind))=object(env,value) else{return 0.0;};
     if kind==FONT && index<=7 && is_zero(env,value){return 0.0;}
-    #[cfg(target_os="ios")]
+    if !cfg!(target_os="ios"){return 0.0;}
     unsafe { ffi::oldnewios_ct_metric(handle,kind,index) }
-    #[cfg(not(target_os="ios"))]
-    {let _=(handle,kind,index);0.0}
 }
 fn geometry(env:&Environment, value:id, index:u32) -> [f32;6] {
     let mut result=[0.0;6];
     if index==1 && is_zero(env,value){return result;}
     if let Some((handle,kind))=object(env,value) {
-        #[cfg(target_os="ios")]
-        unsafe {ffi::oldnewios_ct_geometry(handle,kind,index,result.as_mut_ptr());}
-        #[cfg(not(target_os="ios"))]
-        let _=(handle,kind,index);
+        if cfg!(target_os="ios"){unsafe {ffi::oldnewios_ct_geometry(handle,kind,index,result.as_mut_ptr());}}
     }
     result
 }
@@ -197,6 +200,10 @@ pub(crate) fn is_zero(env:&Environment,value:id)->bool {
     env.objc.get_host_object(value).and_then(|host|host.as_any().downcast_ref::<Native>()).is_some_and(|value|value.zero)
 }
 pub(crate) fn type_id(env:&mut Environment,value:id)->Option<i32> {
+    if let Some((_,kind))=object(env,value) {
+        let name=match kind {FONT=>FONT_CLASS,DESCRIPTOR=>DESCRIPTOR_CLASS,GRAPHICS=>GRAPHICS_CLASS,_=>layout::class_name(kind)?};
+        return Some(env.objc.get_known_class(name,&mut env.mem).to_bits()as i32);
+    }
     if !crate::frameworks::original_ui::enabled(env) || value==nil{return None;}
     let class=ObjC::read_isa(value,&env.mem);
     for (family,provider)in[("UIFont",FONT_CLASS),("UIFontDescriptor",DESCRIPTOR_CLASS)] {
@@ -211,17 +218,18 @@ fn equal(env:&Environment, a:id, b:id) -> bool {
     if is_zero(env,a)!=is_zero(env,b){return false;}
     let (Some((a,ka)),Some((b,kb)))=(object(env,a),object(env,b))else{return false;};
     if ka!=kb{return false;}
-    #[cfg(target_os="ios")]
-    unsafe{ffi::oldnewios_ct_equal(a,b)!=0}
-    #[cfg(not(target_os="ios"))]
-    {let _=(a,b);false}
+    cfg!(target_os="ios") && unsafe{ffi::oldnewios_ct_equal(a,b)!=0}
 }
 fn hash(env:&Environment,value:id)->u32 {
     let Some((handle,_))=object(env,value)else{return 0;};
-    #[cfg(target_os="ios")]
-    unsafe{ffi::oldnewios_ct_hash(handle)as u32}
-    #[cfg(not(target_os="ios"))]
-    {let _=handle;0}
+    if cfg!(target_os="ios"){unsafe{ffi::oldnewios_ct_hash(handle)as u32}}else{0}
+}
+fn dealloc(env:&mut Environment,value:id) {
+    let children=std::mem::take(&mut *native(env,value).children.borrow_mut());
+    let buffers=std::mem::take(&mut *native(env,value).buffers.borrow_mut());
+    for child in children.into_values(){release(env,child);}
+    for buffer in buffers.into_values(){env.mem.free(buffer);}
+    env.objc.dealloc_object(value,&mut env.mem);
 }
 pub(super) const CLASSES:ClassExports=objc_classes! {
     (env,this,_cmd);
@@ -241,7 +249,7 @@ pub(super) const CLASSES:ClassExports=objc_classes! {
     - (id)copyWithZone:(NSZonePtr)_zone {retain(env,this)}
     - (bool)isEqual:(id)other {equal(env,this,other)}
     - (u32)hash {hash(env,this)}
-    - (())dealloc {env.objc.dealloc_object(this,&mut env.mem);}
+    - (())dealloc {dealloc(env,this);}
     @end
     @implementation _OldNewiOSCoreTextDescriptor: UIFontDescriptor
     + (id)allocWithZone:(NSZonePtr)zone {msg_class![env;UIFontDescriptor allocWithZone:zone]}
@@ -251,12 +259,12 @@ pub(super) const CLASSES:ClassExports=objc_classes! {
     - (id)copyWithZone:(NSZonePtr)_zone {retain(env,this)}
     - (bool)isEqual:(id)other {equal(env,this,other)}
     - (u32)hash {hash(env,this)}
-    - (())dealloc {env.objc.dealloc_object(this,&mut env.mem);}
+    - (())dealloc {dealloc(env,this);}
     @end
     @implementation _OldNewiOSGraphicsFont: NSObject
     - (id)copyWithZone:(NSZonePtr)_zone {retain(env,this)}
     - (bool)isEqual:(id)other {equal(env,this,other)}
     - (u32)hash {hash(env,this)}
-    - (())dealloc {env.objc.dealloc_object(this,&mut env.mem);}
+    - (())dealloc {dealloc(env,this);}
     @end
 };

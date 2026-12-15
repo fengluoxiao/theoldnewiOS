@@ -2,6 +2,7 @@
 //! Native font handles stay independent of UIFontHostObject and rusttype's
 //! glyph numbering. Preserve the actual Quartz text state and owned references.
 use super::*;
+use crate::frameworks::core_graphics::CGSize;
 use crate::frameworks::core_text::native_fonts::{self, FONT, GRAPHICS};
 use crate::mem::ConstVoidPtr;
 use crate::objc::nil;

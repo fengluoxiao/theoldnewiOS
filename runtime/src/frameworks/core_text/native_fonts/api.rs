@@ -122,10 +122,7 @@ pub(crate) fn CTFontGetGlyphsForCharacters(env:&mut Environment,font:id,chars:Co
     let count=count as u32;let Some(bytes)=count.checked_mul(2)else{return false;};
     if count>0 && (env.mem.get_bytes_fallible(chars.cast(),bytes).is_none() || env.mem.get_bytes_fallible(glyphs.cast_const().cast(),bytes).is_none()){return false;}
     let input:Vec<u16>=(0..count).map(|i|env.mem.read(chars+i)).collect();let mut output=vec![0u16;count as usize];
-    #[cfg(target_os="ios")]
-    let success=unsafe{ffi::oldnewios_ct_characters(handle,kind,input.as_ptr(),output.as_mut_ptr(),count)!=0};
-    #[cfg(not(target_os="ios"))]
-    let success={let _=(handle,kind,input);false};
+    let success=cfg!(target_os="ios") && unsafe{ffi::oldnewios_ct_characters(handle,kind,input.as_ptr(),output.as_mut_ptr(),count)!=0};
     for (i,value)in output.into_iter().enumerate(){env.mem.write(glyphs+i as u32,value);}success
 }
 fn glyph_metrics(env:&mut Environment,font:id,orientation:i32,glyphs:ConstPtr<u16>,count:i32,boxes:bool)->Option<(f64,Vec<f32>)> {
@@ -136,10 +133,7 @@ fn glyph_metrics(env:&mut Environment,font:id,orientation:i32,glyphs:ConstPtr<u1
     let input:Vec<u16>=(0..count).map(|i|env.mem.read(glyphs+i)).collect();
     let length=if boxes{count.checked_add(u32::from(kind==FONT))?.checked_mul(4)?}else{count.checked_mul(2)?};
     let mut output=vec![0.0;length as usize];
-    #[cfg(target_os="ios")]
-    let total=unsafe{ffi::oldnewios_ct_glyph_metrics(handle,kind,orientation,input.as_ptr(),count,u32::from(boxes),output.as_mut_ptr())};
-    #[cfg(not(target_os="ios"))]
-    let total={let _=(handle,kind,input);f64::NAN};
+    let total=if cfg!(target_os="ios"){unsafe{ffi::oldnewios_ct_glyph_metrics(handle,kind,orientation,input.as_ptr(),count,u32::from(boxes),output.as_mut_ptr())}}else{f64::NAN};
     if !total.is_finite(){return None;}
     if kind==FONT && is_zero(env,font){output.fill(0.0);return Some((0.0,output));}
     Some((total,output))
@@ -157,10 +151,7 @@ pub(crate) fn CTFontGetBoundingRectsForGlyphs(env:&mut Environment,font:id,orien
 pub(crate) fn CTFontGetGlyphWithName(env:&mut Environment,font:id,name:id)->u16 {
     let Some((handle,kind))=object(env,font)else{return 0;};if !matches!(kind,FONT|GRAPHICS)||name==nil{return 0;}
     let name=to_rust_string(env,name).into_owned();
-    #[cfg(target_os="ios")]
-    unsafe{ffi::oldnewios_ct_named_glyph(handle,kind,name.as_ptr(),name.len())}
-    #[cfg(not(target_os="ios"))]
-    {let _=(handle,kind,name);0}
+    if cfg!(target_os="ios"){unsafe{ffi::oldnewios_ct_named_glyph(handle,kind,name.as_ptr(),name.len())}}else{0}
 }
 pub(crate) fn CGFontCreateWithFontName(env:&mut Environment,name:id)->id {
     if name==nil{return nil;}let tree=codec::node("scalar",Value::String(to_rust_string(env,name).into_owned()));

@@ -12,6 +12,7 @@
 enum { ONCTFont=1, ONCTDescriptor=2, ONCGFont=3 };
 static id ONCTDecode(NSDictionary *, NSUInteger, NSString *);
 static NSDictionary *ONCTEncode(id, NSUInteger, NSString *);
+static BOOL ONCTLayoutDraw(uint64_t,uint32_t,uint32_t,int32_t,int32_t,CGContextRef,float *);
 static NSDictionary *ONCTNode(NSString *type, id value) {
     return value ? @{ @"type":type, @"value":value } : nil;
 }
@@ -30,6 +31,30 @@ static id ONCTDecode(NSDictionary *node, NSUInteger depth, NSString *key) {
             [value isKindOfClass:NSData.class] || [value isKindOfClass:NSDate.class] ? value : nil;
     }
     if ([type isEqual:@"url"] && [value isKindOfClass:NSString.class]) return [NSURL URLWithString:value];
+    if ([type isEqual:@"native-font"] && [value isKindOfClass:NSNumber.class])
+        return (__bridge id)(CTFontRef)(uintptr_t)[value unsignedLongLongValue];
+    if (([type isEqual:@"cgcolor"] || [type isEqual:@"uicolor"]) && [value isKindOfClass:NSArray.class] && [value count]==4) {
+        CGFloat components[4];for(NSUInteger i=0;i<4;i++)components[i]=[value[i] doubleValue];
+        CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();CGColorRef color=CGColorCreate(space,components);CGColorSpaceRelease(space);
+        if([type isEqual:@"uicolor"]){UIColor *result=[UIColor colorWithCGColor:color];CGColorRelease(color);return result;}
+        return CFBridgingRelease(color);
+    }
+    if ([type isEqual:@"paragraph"] && [value isKindOfClass:NSDictionary.class]) {
+        NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
+        for(NSString *name in value) {
+            if([name isEqual:@"tabStops"]) {
+                NSMutableArray *tabs=[NSMutableArray new];
+                for(NSDictionary *tab in value[name]) {
+                    id options=ONCTDecode(tab[@"options"],depth+1,nil);
+                    if(![options isKindOfClass:NSDictionary.class])return nil;
+                    [tabs addObject:[[NSTextTab alloc]initWithTextAlignment:[tab[@"alignment"] integerValue]
+                        location:[tab[@"location"] doubleValue] options:options]];
+                }
+                style.tabStops=tabs;
+            }else [style setValue:value[name] forKey:name];
+        }
+        return style;
+    }
     if ([type isEqual:@"charset"] && [value isKindOfClass:NSData.class])
         return [NSCharacterSet characterSetWithBitmapRepresentation:value];
     if ([type isEqual:@"array"] && [value isKindOfClass:NSArray.class]) {
@@ -69,6 +94,23 @@ static NSDictionary *ONCTEncode(id value, NSUInteger depth, NSString *key) {
     }
     if ([value isKindOfClass:NSURL.class]) return ONCTNode(@"url",[value absoluteString]);
     if ([value isKindOfClass:NSCharacterSet.class]) return ONCTNode(@"charset",[value bitmapRepresentation]);
+    if ([value isKindOfClass:UIColor.class]) {
+        // UIColor's public channel conversion also supports extended colors.
+        CGFloat r,g,b,a;if(![value getRed:&r green:&g blue:&b alpha:&a])return nil;
+        return ONCTNode(@"uicolor",@[@(r),@(g),@(b),@(a)]);
+    }
+    if ([value isKindOfClass:NSParagraphStyle.class]) {
+        NSMutableDictionary *fields=[NSMutableDictionary new];
+        for(NSString *name in @[@"alignment",@"firstLineHeadIndent",@"headIndent",@"tailIndent",@"defaultTabInterval",
+            @"lineBreakMode",@"lineHeightMultiple",@"maximumLineHeight",@"minimumLineHeight",@"lineSpacing",
+            @"paragraphSpacing",@"paragraphSpacingBefore",@"baseWritingDirection",@"hyphenationFactor"])fields[name]=[value valueForKey:name];
+        NSMutableArray *tabs=[NSMutableArray new];
+        for(NSTextTab *tab in [value tabStops]) {
+            id options=ONCTEncode(tab.options,depth+1,nil);if(!options)return nil;
+            [tabs addObject:@{@"alignment":@(tab.alignment),@"location":@(tab.location),@"options":options}];
+        }
+        fields[@"tabStops"]=tabs;return ONCTNode(@"paragraph",fields);
+    }
     if ([value isKindOfClass:NSArray.class]) {
         NSMutableArray *result=[NSMutableArray new];
         for (id entry in value) {
@@ -87,6 +129,22 @@ static NSDictionary *ONCTEncode(id value, NSUInteger depth, NSString *key) {
     if (CFGetTypeID((__bridge CFTypeRef)value)==CTFontDescriptorGetTypeID()) {
         id attrs=CFBridgingRelease(CTFontDescriptorCopyAttributes((__bridge CTFontDescriptorRef)value));
         return ONCTNode(@"descriptor",ONCTEncode(attrs,depth+1,nil));
+    }
+    CFTypeID type=CFGetTypeID((__bridge CFTypeRef)value);
+    if(type==CTFontGetTypeID()) {
+        CTFontRef font=(__bridge CTFontRef)value;CTFontDescriptorRef descriptor=CTFontCopyFontDescriptor(font);
+        CFDictionaryRef attrs=CTFontDescriptorCopyAttributes(descriptor);CFRelease(descriptor);
+        id encoded=ONCTEncode((__bridge id)attrs,depth+1,nil);CFRelease(attrs);if(!encoded)return nil;
+        CGAffineTransform m=CTFontGetMatrix(font);
+        return ONCTNode(@"font-description",@{@"attributes":encoded,@"size":@(CTFontGetSize(font)),
+            @"matrix":@[@(m.a),@(m.b),@(m.c),@(m.d),@(m.tx),@(m.ty)]});
+    }
+    if(type==CGColorGetTypeID()) {
+        CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+        CGColorRef converted=CGColorCreateCopyByMatchingToColorSpace(space,kCGRenderingIntentDefault,(__bridge CGColorRef)value,NULL);
+        CGColorSpaceRelease(space);if(!converted)return nil;
+        const CGFloat *v=CGColorGetComponents(converted);id result=ONCTNode(@"cgcolor",@[@(v[0]),@(v[1]),@(v[2]),@(v[3])]);
+        CGColorRelease(converted);return result;
     }
     NSLog(@"[CORETEXT] unsupported attribute object %@; no replacement value",[value class]);
     return nil;
@@ -309,7 +367,7 @@ uint64_t oldnewios_ct_hash(uint64_t object) {return object?CFHash((CFTypeRef)(ui
 int oldnewios_ct_draw(uint64_t object,uint32_t kind,uint8_t *pixels,uint32_t width,uint32_t height,
                      uint32_t row,uint32_t bits,uint32_t info,int32_t gray,const float *state,
                      int32_t mode,int32_t blend,int32_t shadow,int32_t intent,uint32_t operation,
-                     const uint16_t *glyphs,const float *locations,uint32_t count,float *position) {
+                     const uint16_t *glyphs,const float *locations,uint32_t count,int32_t rangeLocation,int32_t rangeLength,float *position) {
     if(!object || !pixels || !state || !position || (count&&!glyphs) || mode<0 || mode>7)return 0;
     if((operation==0 || count) && !locations)return 0;
     for(int i=0;i<31;i++)if(!isfinite(state[i]))return 0;
@@ -333,7 +391,9 @@ int oldnewios_ct_draw(uint64_t object,uint32_t kind,uint8_t *pixels,uint32_t wid
             CGColorRelease(color);CGColorSpaceRelease(colors);
         }
         BOOL ok=YES;
-        if(operation==3 && kind==ONCTFont) {
+        if(operation>=4) {
+            if(!ONCTLayoutDraw(object,kind,operation,rangeLocation,rangeLength,context,position+2))ok=NO;
+        } else if(operation==3 && kind==ONCTFont) {
             NSMutableData *data=[NSMutableData dataWithLength:(size_t)count*sizeof(CGPoint)];CGPoint *points=data.mutableBytes;
             for(uint32_t i=0;i<count;i++)points[i]=CGPointMake(locations[i*2],locations[i*2+1]);
             CTFontDrawGlyphs((CTFontRef)(uintptr_t)object,glyphs,points,count,context);
@@ -355,3 +415,5 @@ int oldnewios_ct_draw(uint64_t object,uint32_t kind,uint8_t *pixels,uint32_t wid
     }
 }
 #pragma clang diagnostic pop
+
+#include "core_text_layout.inc"

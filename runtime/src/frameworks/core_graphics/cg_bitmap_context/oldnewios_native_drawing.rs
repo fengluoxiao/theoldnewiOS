@@ -1,11 +1,18 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. */
 //! Native Quartz honors bitmap byte order, CTM, global alpha and blend operators.
 use super::*;
+use crate::frameworks::core_graphics::CGSize;
 pub(crate) fn text(env:&mut Environment,context:CGContextRef,font:u64,kind:u32,operation:u32,
     glyphs:&[u16],locations:&[f32])->bool {
-    #[cfg(not(target_os="ios"))]
-    {let _=(env,context,font,kind,operation,glyphs,locations);false}
-    #[cfg(target_os="ios")]
+    text_operation(env,context,font,kind,operation,glyphs,locations,crate::frameworks::core_foundation::CFRange::default()).is_some()
+}
+pub(crate) fn layout(env:&mut Environment,context:CGContextRef,object:u64,kind:u32,operation:u32,
+    range:crate::frameworks::core_foundation::CFRange)->Option<CGRect> {
+    text_operation(env,context,object,kind,operation,&[],&[],range)
+}
+fn text_operation(env:&mut Environment,context:CGContextRef,font:u64,kind:u32,operation:u32,
+    glyphs:&[u16],locations:&[f32],range:crate::frameworks::core_foundation::CFRange)->Option<CGRect> {
+    if !cfg!(target_os="ios"){return None;}
     {
         let h=env.objc.borrow::<CGContextHostObject>(context);
         let CGContextSubclass::CGBitmapContext(data)=h.subclass;
@@ -15,23 +22,23 @@ pub(crate) fn text(env:&mut Environment,context:CGContextRef,font:u64,kind:u32,o
             f.0,f.1,f.2,f.3,s.0,s.1,s.2,s.3,h.alpha,h.font_size,h.character_spacing,h.line_width,
             shadow.offset_x,shadow.offset_y,shadow.blur,shadow.color.0,shadow.color.1,shadow.color.2,shadow.color.3];
         let (mode,blend,intent)=(h.text_drawing_mode,h.blend_mode,h.rendering_intent);
-        let Some(length)=data.bytes_per_row.checked_mul(data.height)else{return true;};
+        let length=data.bytes_per_row.checked_mul(data.height)?;
         let output=env.mem.bytes_at_mut(data.data.cast(),length).as_mut_ptr();
-        let mut position=[m.tx,m.ty];
+        let mut position=[m.tx,m.ty,0.0,0.0,0.0,0.0];
         extern "C" {
             fn oldnewios_ct_draw(font:u64,kind:u32,pixels:*mut u8,width:u32,height:u32,row:u32,bits:u32,info:u32,
                 gray:i32,state:*const f32,mode:i32,blend:i32,shadow:i32,intent:i32,operation:u32,
-                glyphs:*const u16,locations:*const f32,count:u32,position:*mut f32)->i32;
+                glyphs:*const u16,locations:*const f32,count:u32,range_location:i32,range_length:i32,position:*mut f32)->i32;
         }
         let success=unsafe{oldnewios_ct_draw(font,kind,output,data.width,data.height,data.bytes_per_row,
             data.bits_per_component,data.bitmap_info,i32::from(data.color_space==kCGColorSpaceGenericGray),
             state.as_ptr(),mode,blend,i32::from(shadow.enabled),intent,operation,glyphs.as_ptr(),locations.as_ptr(),
-            glyphs.len()as u32,position.as_mut_ptr())!=0};
+            glyphs.len()as u32,range.location,range.length,position.as_mut_ptr())!=0};
         if success {
             let h=env.objc.borrow_mut::<CGContextHostObject>(context);
             let m=h.text_transform.get_or_insert(CGAffineTransformIdentity);m.tx=position[0];m.ty=position[1];
         }
-        success
+        success.then_some(CGRect{origin:CGPoint{x:position[2],y:position[3]},size:CGSize{width:position[4],height:position[5]}})
     }
 }
 pub(super) fn draw(

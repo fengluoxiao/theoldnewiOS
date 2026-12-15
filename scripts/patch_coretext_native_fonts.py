@@ -20,8 +20,8 @@ def apply(root,replace_once):
     path=root/'src/frameworks/core_text.rs'
     replace_once(path,'use crate::Environment;',
                  'use crate::Environment;\npub(crate) mod native_fonts;\npub(crate) use native_fonts::State;')
-    replace_once(path,'    class_exports: &[CLASSES],','    class_exports: &[CLASSES,native_fonts::CLASSES],')
-    replace_once(path,'    function_exports: &[FUNCTIONS],','    function_exports: &[FUNCTIONS,native_fonts::api::FUNCTIONS],')
+    replace_once(path,'    class_exports: &[CLASSES],','    class_exports: &[CLASSES,native_fonts::CLASSES,native_fonts::layout::CLASSES],')
+    replace_once(path,'    function_exports: &[FUNCTIONS],','    function_exports: &[FUNCTIONS,native_fonts::api::FUNCTIONS,native_fonts::layout::FUNCTIONS],')
     replace_once(root/'src/frameworks.rs','    uikit: uikit::State,',
                  '    core_text: core_text::State,\n    uikit: uikit::State,')
     enabled='crate::frameworks::original_ui::enabled(env)'
@@ -30,7 +30,45 @@ def apply(root,replace_once):
                  'CTFontGetSize','CTFontGetAscent','CTFontGetDescent','CTFontGetLeading',
                  'CTFontGetGlyphsForCharacters','CTFontCopyGraphicsFont']:
         route(path,name,'native_fonts::api::'+name,enabled)
+    # The original public declaration returns double even on ARM32. A CGFloat
+    # return corrupts the caller's r0/r1 value. The output pointers remain float.
+    source=path.read_text(encoding='utf-8')
+    start=source.index('fn CTLineGetTypographicBounds(');opening=source.index('{',start)
+    end=balanced_end(mask_noncode(source),opening)
+    body=source[start:end].replace(') -> CGFloat {',') -> f64 {')
+    assert body.endswith('    width\n}')
+    body=body[:-len('    width\n}')]+ '    width as f64\n}'
+    source=source[:start]+body+source[end:]
+    source=source.replace('typesetter: CTTypesetterRef, _range: NSRange)', 'typesetter: CTTypesetterRef, _range: CFRange)')
+    path.write_text(source,encoding='utf-8',newline='\n')
+    for name in ['CFAttributedStringCreate','CFAttributedStringCreateCopy','CFAttributedStringGetString',
+                 'CTLineCreateWithAttributedString','CTTypesetterCreateWithAttributedString','CTTypesetterCreateLine',
+                 'CTLineGetTypographicBounds','CTLineGetImageBounds','CTLineDraw','CTLineGetGlyphCount','CTLineGetGlyphRuns',
+                 'CTFramesetterCreateWithAttributedString','CTFramesetterSuggestFrameSizeWithConstraints','CTFramesetterCreateFrame',
+                 'CTFrameGetLines','CTFrameGetLineOrigins','CTFrameGetStringRange','CTFrameGetVisibleStringRange','CTFrameDraw']:
+        route(path,name,'native_fonts::layout::'+name,enabled)
+    path=root/'src/frameworks/core_graphics/cg_path.rs'
+    with path.open('a',encoding='utf-8',newline='\n')as output:
+        output.write('''
+/// Preserve path verbs and controls when a lower native text service consumes it.
+pub(crate) fn oldnewios_text_path(env:&Environment,path:CGPathRef)->Option<Vec<f64>> {
+    let host=env.objc.get_host_object(path)?.as_any().downcast_ref::<CGPathHostObject>()?;
+    let mut result=Vec::new();
+    for element in &host.elements {
+        match element {
+            PathElement::MoveTo(p)=>result.extend([0.0,p.x as f64,p.y as f64]),
+            PathElement::LineTo(p)=>result.extend([1.0,p.x as f64,p.y as f64]),
+            PathElement::QuadCurveTo{control,to}=>result.extend([2.0,control.x as f64,control.y as f64,to.x as f64,to.y as f64]),
+            PathElement::CurveTo{c1,c2,to}=>result.extend([3.0,c1.x as f64,c1.y as f64,c2.x as f64,c2.y as f64,to.x as f64,to.y as f64]),
+            PathElement::Close=>result.push(4.0),
+        }
+    }
+    Some(result)
+}
+''')
     path=root/'src/frameworks/core_graphics/cg_font.rs'
+    replace_once(path, '    bboxes: MutVoidPtr,',
+                 '    bboxes: crate::mem::MutPtr<crate::frameworks::core_graphics::CGRect>,')
     prefix='crate::frameworks::core_text::native_fonts::api::'
     for name in ['CGFontCreateWithFontName','CGFontCreateWithDataProvider','CGFontCreateCopyWithVariations',
                  'CGFontGetGlyphsForUnichars','CGFontGetGlyphWithGlyphName','CGFontCopyGlyphNameForGlyph',
@@ -52,6 +90,8 @@ def apply(root,replace_once):
 }
 fn oldnewios_legacy_font_bbox(''')
     replace_once(path,'export_c_func!(CGFontGetFontBBox(_, _))','export_c_func!(CGFontGetFontBBox(_))')
+    replace_once(root/'src/frameworks/core_graphics/cg_data_provider.rs',
+                 'pub(super) fn borrow_bytes(', 'pub(crate) fn borrow_bytes(')
     path=root/'src/frameworks/core_graphics/cg_context.rs'
     replace_once(path,'use crate::Environment;','use crate::Environment;\npub(crate) mod native_text;')
     replace_once(path,'    pub(super) font_size: CGFloat,',
@@ -120,7 +160,7 @@ fn CGContextGetTextMatrix(env:&mut Environment,context:CGContextRef)->CGAffineTr
     CGFontRelease(env, font);
     for font in saved_fonts{CGFontRelease(env,font);}''')
     path=root/'src/frameworks/core_graphics/cg_bitmap_context.rs'
-    replace_once(path,'mod oldnewios_native_drawing;','pub(super) mod oldnewios_native_drawing;')
+    replace_once(path,'mod oldnewios_native_drawing;','pub(crate) mod oldnewios_native_drawing;')
     replace_once(path,'        font_size: 17.0,',
                  '        font_size: 12.0,\n        character_spacing: 0.0,\n        text_drawing_mode: 0,')
     path=root/'src/frameworks/core_foundation/cf_type.rs'
@@ -140,4 +180,6 @@ fn CGContextGetTextMatrix(env:&mut Environment,context:CGContextRef)->CGAffineTr
     path.write_text(source,encoding='utf-8',newline='\n')
     replace_once(root/'build.rs','"layout_fitting", "legacy_controls"] {',
                  '"layout_fitting", "legacy_controls", "core_text_fonts"] {')
+    replace_once(root/'build.rs','        let mut objects = Vec::new();',
+                 '        println!("cargo:rerun-if-changed=native/core_text_layout.inc");\n        let mut objects = Vec::new();')
     replace_once(root/'build.rs','"CoreTelephony"] {','"CoreTelephony", "CoreText"] {')
