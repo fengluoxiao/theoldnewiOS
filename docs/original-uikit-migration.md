@@ -40,6 +40,16 @@
 
 ## 尚未完成的必要连接
 
+字体迁移的新一批源码已加入独立 CoreText / Quartz 桥：实际 CF 字体、
+描述符和 CGFont 的生命周期、类型与相等性；属性的 URL/字符集/级联描述符/
+ARM32 矩阵转换；字体创建、复制、度量、字形查询和原生 Quartz 字形绘制。
+具体 CF 字体的 ObjC 面继承原版 UIFont，原版工厂与布局继续运行，
+不再从 CoreText 调回 UIFont 工厂。零点字体和客体线程默认字号分别处理。
+同时修正 CGFontGetFontBBox 的结构体返回 ABI、文字状态与字体保存/释放。
+这批源码尚待实际设备 SDK 的完整编译；不能称字体链或原版界面已通过。
+公开工作流的 sdk_only 模式仅做 iOS27 设备 SDK / 整棵 Rust 检查，不运行
+应用、不生成 IPA，避免把已知缺少启动服务的迁移包交给用户重复测试。
+
 1. 原版 UIApplicationMain 的 FrontBoard / BackBoard / GraphicsServices 启动与
    事件服务入口；不能把这些入口统一返回零或伪造启动完成。
 2. 独立的 CoreText 字体桥。原版 UIFoundation 的 UIFont 字体工厂调用

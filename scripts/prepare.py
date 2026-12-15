@@ -568,6 +568,8 @@ pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_
     patch_original_providers(destination,replace_once)
     from patch_original_ui_transport import apply as patch_original_ui_transport
     patch_original_ui_transport(destination,replace_once)
+    from patch_coretext_native_fonts import apply as patch_coretext_native_fonts
+    patch_coretext_native_fonts(destination,replace_once)
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
         path = destination / relative
         if path.exists():

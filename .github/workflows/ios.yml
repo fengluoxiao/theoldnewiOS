@@ -2,6 +2,10 @@ name: Check real main-thread dispatch and original iOS27 rendering regressions
 on:
   workflow_dispatch:
     inputs:
+      sdk_only:
+        description: Compile device SDK and Rust contracts without packaging or running apps
+        type: boolean
+        default: false
       build_device:
         description: Build a new device IPA
         type: boolean
@@ -44,8 +48,43 @@ defaults:
   run:
     shell: bash
 jobs:
+  original-uikit-sdk:
+    if: ${{ inputs.sdk_only }}
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode and iOS27 device SDK
+        run: bash scripts/xcode-version.sh
+      - name: Check native services against the device SDK
+        run: |
+          set -euo pipefail
+          python3 scripts/check_native_services.py --sdk iphoneos 2>&1 | tee sdk-services.log
+      - name: Prepare pinned runtime and native dependencies
+        run: |
+          git submodule update --init --depth 1 engine
+          git -C engine submodule update --init --recursive --depth 1 -- vendor/stb vendor/openal-soft vendor/rust-sdl2 vendor/libxml2
+          brew list cmake >/dev/null 2>&1 || brew install cmake
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add aarch64-apple-ios
+          python3 scripts/prepare.py
+      - name: Check complete iOS27 Rust integration without producing an IPA
+        run: |
+          set -euo pipefail
+          sh build/runtime/platform/ios/scripts/build-sdl-shared.sh iphoneos 2>&1 | tee sdk-sdl.log
+          sh build/runtime/platform/ios/scripts/build-rust.sh aarch64-apple-ios Release check 2>&1 | tee sdk-rust.log
+      - name: Upload source compilation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: original-uikit-sdk-${{ github.run_number }}-${{ github.run_attempt }}
+          path: sdk-*.log
+          if-no-files-found: ignore
+          retention-days: 7
   public-native-apps:
-    if: ${{ inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -208,7 +247,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ inputs.build_device }}
+    if: ${{ !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:

@@ -1,10 +1,15 @@
 """Fast SDK compilation checks; no application/hardware success is implied."""
 from pathlib import Path
+import argparse
 import subprocess
 
 root=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--sdk',choices=['iphoneos','iphonesimulator'])
+args=parser.parse_args()
 for sdk,target in [('iphoneos','arm64-apple-ios27.0'),
                    ('iphonesimulator','arm64-apple-ios27.0-simulator')]:
+    if args.sdk and args.sdk!=sdk:continue
     version=subprocess.check_output(['xcrun','--sdk',sdk,'--show-sdk-version'],text=True).strip()
     if not version.startswith('27.'):
         raise RuntimeError(f'iOS 27 SDK required: {sdk} is {version}')

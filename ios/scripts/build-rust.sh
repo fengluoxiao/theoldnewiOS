@@ -4,6 +4,11 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 REPO=$(CDPATH= cd -- "$ROOT/../.." && pwd)
 TARGET=${1:-aarch64-apple-ios}
 CONFIGURATION=${2:-Release}
+RUST_OPERATION=${3:-build}
+case "$RUST_OPERATION" in
+    build|check) ;;
+    *) echo "Unsupported Rust operation: $RUST_OPERATION" >&2; exit 2 ;;
+esac
 case "$TARGET" in
     aarch64-apple-ios) SDK=iphoneos; RUSTFLAGS_VAR=CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS ;;
     aarch64-apple-ios-sim) SDK=iphonesimulator; RUSTFLAGS_VAR=CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUSTFLAGS ;;
@@ -31,7 +36,9 @@ FLAGS="-C link-arg=-L$SDL_LIB_DIR -C link-arg=-Wl,-rpath,@executable_path/Framew
 for framework in AVFoundation AudioToolbox CoreBluetooth CoreGraphics CoreHaptics CoreMotion Foundation GameController Metal OpenGLES QuartzCore UIKit; do
     FLAGS="$FLAGS -C link-arg=-framework -C link-arg=$framework"
 done
-set -- build --locked --manifest-path "$ROOT/rust-entry/Cargo.toml" --target "$TARGET"
+set -- "$RUST_OPERATION" --locked --manifest-path "$ROOT/rust-entry/Cargo.toml" --target "$TARGET"
 if [ "$CONFIGURATION" = Release ]; then set -- "$@" --release; fi
 env "$RUSTFLAGS_VAR=$FLAGS" cargo "$@"
-python3 "$ROOT/scripts/fix-linkedit-alignment.py" "$CARGO_TARGET_DIR/$TARGET/$PROFILE/liboldnewios_core.dylib"
+if [ "$RUST_OPERATION" = build ]; then
+    python3 "$ROOT/scripts/fix-linkedit-alignment.py" "$CARGO_TARGET_DIR/$TARGET/$PROFILE/liboldnewios_core.dylib"
+fi
