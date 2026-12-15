@@ -1,6 +1,6 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
-// Compile this host tool for iOS 27, never macOS. It reads runtime metadata;
-// it does not instantiate old UIKit, render an application, or call private APIs.
+// An iOS27 host fixture reads loaded framework metadata. Its native launch
+// scaffolding is independent of guest UIKit, resources and application UI.
 #import <Foundation/Foundation.h>
 #import <CoreText/CoreText.h>
 #import <QuartzCore/QuartzCore.h>
@@ -24,19 +24,35 @@ static NSArray *Methods(Class cls) {
         return [a[@"selector"] compare:b[@"selector"]];
     }];
 }
-int main(void) {
+static NSURL *ReportURL(NSString *name) {
+    NSURL *directory=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:NULL];
+    return [directory URLByAppendingPathComponent:name];
+}
+static void Stage(NSString *value) {
+    [value writeToURL:ReportURL(@"native-stage.log") atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+static int CollectMetadata(void) {
     @autoreleasepool {
+        Stage(@"reading native system version");
         NSString *version=UIDevice.currentDevice.systemVersion;
         if(!TARGET_OS_SIMULATOR || ![version hasPrefix:@"27."]) {
             fprintf(stderr,"An actual iOS 27 simulator runtime is required\n");return 2;
         }
         NSMutableArray *images=[NSMutableArray new];
         NSMutableArray *handles=[NSMutableArray new];
-        for(NSString *name in @[@"FrontBoardServices",@"BackBoardServices",@"GraphicsServices",@"BaseBoard"]) {
-            NSString *path=[NSString stringWithFormat:@"/System/Library/PrivateFrameworks/%@.framework/%@",name,name];
-            void *image=dlopen(path.UTF8String,RTLD_LAZY|RTLD_LOCAL);
+        for(NSString *path in @[@"/System/Library/Frameworks/CoreText.framework/CoreText",
+            @"/System/Library/Frameworks/Foundation.framework/Foundation",@"/System/Library/Frameworks/QuartzCore.framework/QuartzCore",
+            @"/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",
+            @"/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices",
+            @"/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices",
+            @"/System/Library/PrivateFrameworks/BaseBoard.framework/BaseBoard"]) {
+            Stage([@"querying loaded image " stringByAppendingString:path]);
+            // Do not run a private framework's initialization just to inspect
+            // it. Absence here means not loaded in this native app process.
+            void *image=dlopen(path.UTF8String,RTLD_LAZY|RTLD_LOCAL|RTLD_NOLOAD);
             if(image)[handles addObject:[NSValue valueWithPointer:image]];
-            [images addObject:@{@"image":path,@"available":@(image!=NULL)}];
+            [images addObject:@{@"image":path,@"already_loaded":@(image!=NULL)}];
             // Keep successful loads alive while inspecting their classes.
         }
         NSArray *names=@[@"_CTGlyphStorage",@"_CTMutableGlyphStorage",@"_CTNativeGlyphStorage",@"CTGlyphStorageInterface",
@@ -49,6 +65,7 @@ int main(void) {
             @"BSAction",@"BSAnimationSettings",@"BKSSystemService",@"BKSEventFocusManager",@"BKSProcessAssertion"];
         NSMutableArray *classes=[NSMutableArray new];
         for(NSString *name in names) {
+            Stage([@"reading class " stringByAppendingString:name]);
             Class cls=NSClassFromString(name);
             NSMutableDictionary *entry=[@{@"name":name,@"available":@(cls!=Nil)}mutableCopy];
             if(cls) {
@@ -71,6 +88,7 @@ int main(void) {
             @"_CFRuntimeRegisterClass",@"_CFRuntimeGetClassWithTypeID",@"_CFRuntimeCreateInstance",@"_CFRuntimeBridgeClasses"];
         NSMutableArray *symbols=[NSMutableArray new];
         for(NSString *name in functions) {
+            Stage([@"reading export " stringByAppendingString:name]);
             void *address=dlsym(RTLD_DEFAULT,name.UTF8String);Dl_info info={0};
             NSString *scope=@"RTLD_DEFAULT";
             if(!address)for(NSValue *handle in handles) {
@@ -88,6 +106,43 @@ int main(void) {
             @"cgfloat_bytes":@(sizeof(CGFloat)),@"coretext_type_id":@(CTFontGetTypeID()),@"images":images,@"classes":classes,@"symbols":symbols};
         NSError *error=nil;NSData *json=[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingSortedKeys error:&error];
         if(!json){fprintf(stderr,"Cannot encode native metadata: %s\n",error.description.UTF8String);return 3;}
+        if(![json writeToURL:ReportURL(@"native-backend-contracts.json") options:NSDataWritingAtomic error:&error]) {
+            fprintf(stderr,"Cannot write native metadata: %s\n",error.description.UTF8String);return 4;
+        }
         fwrite(json.bytes,1,json.length,stdout);fputc('\n',stdout);return 0;
     }
+}
+
+static void ScheduleCollection(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once,^{dispatch_async(dispatch_get_main_queue(),^{
+        int status=CollectMetadata();Stage(status==0?@"metadata complete":@"metadata failed");exit(status);
+    });});
+}
+
+@interface ONMetadataSceneDelegate:NSObject<UIWindowSceneDelegate>
+@property(nonatomic,strong)UIWindow *window;
+@end
+@implementation ONMetadataSceneDelegate
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    if(![scene isKindOfClass:UIWindowScene.class])return;
+    Stage(@"native scene connected");
+    self.window=[[UIWindow alloc]initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController=[UIViewController new];[self.window makeKeyAndVisible];
+    ScheduleCollection();
+}
+@end
+@interface ONMetadataAppDelegate:NSObject<UIApplicationDelegate>
+@end
+@implementation ONMetadataAppDelegate
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    Stage(@"native application launched");ScheduleCollection();return YES;
+}
+- (UISceneConfiguration *)application:(UIApplication *)application configurationForConnectingSceneSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    UISceneConfiguration *configuration=[[UISceneConfiguration alloc]initWithName:@"Metadata" sessionRole:session.role];
+    configuration.delegateClass=ONMetadataSceneDelegate.class;return configuration;
+}
+@end
+int main(int argc,char **argv) {
+    @autoreleasepool {return UIApplicationMain(argc,argv,nil,NSStringFromClass(ONMetadataAppDelegate.class));}
 }

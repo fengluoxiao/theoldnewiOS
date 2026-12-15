@@ -1,4 +1,4 @@
-"""Read one native iOS27 backend API inventory with a small standalone host tool.
+"""Read one native iOS27 backend API inventory with a small host application.
 
 No guest binaries/resources, Rust build, application replay, or IPA packaging.
 The temporary simulator belongs to this invocation and is removed in finally.
@@ -6,7 +6,10 @@ The temporary simulator belongs to this invocation and is removed in finally.
 from pathlib import Path
 import json
 import platform
+import plistlib
+import shutil
 import subprocess
+import time
 import uuid
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -48,12 +51,21 @@ def main():
     sdk_path=run('xcrun','--sdk','iphonesimulator','--show-sdk-path').stdout.strip()
     arch=platform.machine()
     if arch not in ('arm64','aarch64'):raise RuntimeError('An ARM64 Xcode27 host is required')
-    executable=OUTPUT/'backend-metadata'
+    app=OUTPUT/'BackendMetadata.app';app.mkdir(exist_ok=True)
+    executable=app/'BackendMetadata'
+    bundle='com.oldnewios.native-backend-contracts'
+    with (app/'Info.plist').open('wb')as destination:
+        plistlib.dump(dict(CFBundleIdentifier=bundle,CFBundleExecutable=executable.name,
+            CFBundleName='BackendMetadata',CFBundlePackageType='APPL',CFBundleVersion='1',
+            CFBundleShortVersionString='1.0',MinimumOSVersion='27.0',UIDeviceFamily=[1,2],LSRequiresIPhoneOS=True,
+            UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False,
+                UISceneConfigurations=dict(UIWindowSceneSessionRoleApplication=[dict(
+                    UISceneConfigurationName='Metadata',UISceneDelegateClassName='ONMetadataSceneDelegate')]))),destination)
     run('xcrun','--sdk','iphonesimulator','clang','-target','arm64-apple-ios27.0-simulator',
         '-isysroot',sdk_path,'-fobjc-arc','-fblocks','-Werror=implicit-function-declaration',
         ROOT/'scripts/native-probes/backend_metadata.m','-framework','Foundation','-framework','CoreText',
         '-framework','QuartzCore','-framework','UIKit','-o',executable,timeout=90)
-    run('codesign','--force','--sign','-',executable)
+    run('codesign','--force','--sign','-',app)
     device=run('xcrun','simctl','create','OldNewiOS API metadata',preferred['identifier'],runtime['identifier']).stdout.strip()
     uuid.UUID(device)
     try:
@@ -65,9 +77,23 @@ def main():
             run('open','-a',simulator,'--args','-CurrentDeviceUDID',device,timeout=30)
         # The GUI may have already booted this exact owned device.
         run('xcrun','simctl','boot',device,check=False)
-        run('xcrun','simctl','bootstatus',device,'-b',timeout=300)
-        result=run('xcrun','simctl','spawn',device,executable,timeout=90)
-        report=json.loads(result.stdout)
+        run('xcrun','simctl','bootstatus',device,'-b',timeout=180)
+        run('xcrun','simctl','install',device,app,timeout=60)
+        container=Path(run('xcrun','simctl','get_app_container',device,bundle,'data',timeout=30).stdout.strip())
+        path=container/'Documents/native-backend-contracts.json'
+        stage=container/'Documents/native-stage.log'
+        try:
+            try:run('xcrun','simctl','launch','--terminate-running-process',device,bundle,timeout=45)
+            except subprocess.TimeoutExpired:
+                # The report is written atomically inside the actual native
+                # scene. That evidence remains readable if simctl's ack stalls.
+                pass
+            deadline=time.monotonic()+60
+            while not path.is_file()and time.monotonic()<deadline:time.sleep(2)
+            if not path.is_file():raise RuntimeError('Native iOS27 scene did not write the metadata report')
+            report=json.loads(path.read_text(encoding='utf-8'))
+        finally:
+            if stage.is_file():shutil.copyfile(stage,OUTPUT/'native-stage.log')
         if not report.get('simulator')or not report.get('system_version','').startswith('27.'):
             raise RuntimeError('Native tool did not execute on iOS27')
         if len(report.get('classes',[]))<30:raise RuntimeError('Native class inventory is incomplete')
