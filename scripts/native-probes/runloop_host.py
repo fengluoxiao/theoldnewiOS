@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 import uuid
+import zipfile
 
 ROOT=Path(__file__).resolve().parents[2]
 OUTPUT=ROOT/'build/runloop-native'
@@ -32,13 +33,43 @@ def instrument():
     else:
         spec=importlib.util.spec_from_file_location('compile_runloop',Path(__file__).with_name('compile_runloop.py'))
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+    shutil.copyfile(Path(__file__).with_name('dispatch_service_probe.rs'),RUNTIME/'src/libc/dispatch/ci_services.rs')
+    append(RUNTIME/'src/libc/dispatch.rs','\nmod ci_services;\npub(crate) use ci_services::ci_dispatch_services;\n')
+    append(RUNTIME/'src/environment.rs',r'''
+impl Environment {
+    // A CI-only fixture uses the production multi-thread scheduler. The app
+    // picker's single-thread executor cannot validate dispatch workers.
+    pub(crate) fn ci_services(mut self) {
+        #[cfg(target_os="ios")]
+        crate::clear_host_exit_request();
+        self.is_app_picker=false;
+        self.options.popup_errors=false;
+        self.threads[0].host_context=Some(coroutine_with_big_stack(|yielder,mut env| {
+            let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                env.with_yielder(yielder,|env| {
+                    frameworks::core_foundation::cf_run_loop::oldnewios_driver::ci_runloop_lifecycle(env);
+                    libc::dispatch::ci_dispatch_services(env);
+                    #[cfg(target_os="ios")]
+                    crate::request_host_exit();
+                    env.yield_thread(ThreadBlock::NotBlocked);
+                    panic!("CI fixture resumed after requesting host exit");
+                })
+            }));
+            if let Err(error)=result {
+                env.panic_cell.clone().set(Some(env));
+                std::panic::resume_unwind(error);
+            }
+            env
+        }));
+        self.run();
+    }
+}
+''')
     append(RUNTIME/'src/lib.rs',r'''
 pub fn ci_runloop_native() -> Result<(), String> {
     let icon=image::Image::from_pixel_vec(vec![0,0,0,255],(1,1));
     let env=Environment::new_without_app(Default::default(),icon)?;
-    env.run_app_picker(|env| {
-        frameworks::core_foundation::cf_run_loop::oldnewios_driver::ci_runloop_lifecycle(env);
-    });
+    env.ci_services();
     Ok(())
 }
 ''')
@@ -88,6 +119,7 @@ pub extern "C" fn oldnewios_ci_runloop_native() -> i32 {
     OUTPUT.mkdir(parents=True,exist_ok=True)
     inputs=[inspect.getsource(instrument).encode(),Path(__file__).with_name('runloop_reference.inc').read_bytes(),
             Path(__file__).with_name('runloop_lifecycle_probe.rs').read_bytes(),
+            Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
             Path(__file__).with_name('compile_runloop.py').read_bytes()]
     digest=hashlib.sha256(b'\0'.join(inputs)).hexdigest()
     (OUTPUT/'compiled-probe-contract.json').write_text(json.dumps(dict(probe_contract_sha256=digest,
@@ -111,6 +143,34 @@ def runtime_attempts(module,runtimes,phone,sdk):
     result=compatible+newer
     if not result:raise RuntimeError('No native iOS27 runtime supports the selected device')
     return result[:2]
+
+
+def restore():
+    """Restore only this checkout's build, with no guest/system payload."""
+    manifest=json.loads((ROOT/'dist/build-manifest.json').read_text())
+    contract=json.loads((OUTPUT/'compiled-probe-contract.json').read_text())
+    source=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    if manifest['commit']!=source or contract['source']!=source:
+        raise RuntimeError('Refusing to reuse a host from another source revision')
+    if manifest['guest_jit'] or manifest['guest_aot'] or manifest['sdk']!='iphonesimulator':
+        raise RuntimeError('Expected the native simulator interpreter host')
+    archive=ROOT/'dist/OldNewiOS-simulator.zip'
+    destination=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator'
+    destination.mkdir(parents=True,exist_ok=True)
+    with zipfile.ZipFile(archive)as contents:
+        if contents.testzip()is not None:raise RuntimeError('Compiled host CRC mismatch')
+        for name in contents.namelist():
+            path=(destination/name).resolve()
+            if not path.is_relative_to(destination.resolve()):raise RuntimeError('Unsafe compiled host path')
+            if not (name.startswith('OldNewiOS.app/')or name.startswith('__MACOSX/')):
+                raise RuntimeError('Unexpected compiled host archive member')
+    # ditto preserves the executable modes and framework symlinks in the app.
+    subprocess.run(['ditto','-x','-k',str(archive),str(destination)],check=True,timeout=60)
+    inside=json.loads((destination/'OldNewiOS.app/oldnewios-build.json').read_text())
+    if inside!=manifest:raise RuntimeError('Restored application manifest mismatch')
+    (OUTPUT/'restored-host.json').write_text(json.dumps(dict(source=source,
+        zip_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
+        evidence='Exact compiled host restored on fresh runner; not an execution result'),indent=2)+'\n')
 
 
 def observe():
@@ -140,6 +200,10 @@ def observe():
             record=dict(runtime=runtime['identifier'],device=device,phase='boot')
             boot_attempts.append(record)
             try:
+                developer=Path(run('xcode-select','-p').stdout.strip())
+                simulator=developer/'Applications/Simulator.app'
+                if simulator.is_dir():
+                    run('open','-a',simulator,'--args','-CurrentDeviceUDID',device,timeout=30)
                 run('xcrun','simctl','boot',device,check=False)
                 run('xcrun','simctl','bootstatus',device,'-b',timeout=120)
                 record['phase']='install'
@@ -179,4 +243,4 @@ def observe():
                 except (OSError,subprocess.SubprocessError):pass
 
 
-if __name__=='__main__':{'instrument':instrument,'run':observe}[sys.argv[1]]()
+if __name__=='__main__':{'instrument':instrument,'restore':restore,'run':observe}[sys.argv[1]]()

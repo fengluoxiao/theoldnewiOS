@@ -180,3 +180,31 @@ GS 的初始化、模式栈、循环和模态停止接入同一线程循环；�
 原生 iOS27 的独立 CF 对照与解释器探针已准备，尚未有执行通过结果。
 UIKit 场景启动、NSIS、CAContext/CADisplay、私有文字存储等缺口仍保留，
 没有新 IPA 或原版 UIKit/Music 界面通过证据。
+
+## FrontBoard 队列与 dispatch 对象批次
+
+原版 FrontBoard 会直接向 dispatch queue 发 retain/release 消息；以前的
+整数句柄不是 Objective-C 对象。本批为队列、信号量和队列属性提供真实的
+客体对象，将公开地址与内部调度 key 分开。main queue 的 C 全局与 getter
+返回同一对象，同名队列保持不同身份；Create、延迟任务、待执行任务及
+target queue 分别持有自己的引用。
+
+dispatch_after 不再同步立即调用：一条复用计时 worker 根据实际单调/墙钟
+deadline 投递到目标队列。空闲时停在信号量，更早 deadline 可唤醒它。
+target 链保留 serial/main 执行域和 specific 查询，检测环及同步回调死锁。
+补 context、finalizer 和 specific destructor；清理回调异步执行，不能在
+持有 Rust 状态借用或已释放目标队列时进入客体。groups、sources、suspend
+及并发 barrier 语义仍有既有缺口，不能称 GCD 全部实现。
+
+FrontBoardServices 新增 FBSSerialQueue 的 17 个原版方法：指定队列或
+主 run-loop modes、FIFO copied block、延迟任务、队列断言、可重入 pop、
+enqueue semaphore 及队列/mode 的相等性。未伪造 FBSWorkspace、scene、
+launch 或完成回调。17 项实际 Rust 方法声明已与本机原始缓存的方法表
+核对 ARM32 ABI，无差异；报告在 D 盘 frontboard-serial-arm32-abi.json。
+
+原生回归夹具增加实际多线程调度、重复 label、target/specific、deadline、
+提前 release、清理回调与 FBS mode 交付检查。只在专用测试宿主中注入，
+不进入设备 IPA。编译和执行分成两个 xcode-27 job，执行机恢复同提交的
+完整编译包后校验清单，并采用已经成功采集元数据时的 Simulator 启动步骤。
+此前两次完整宿主编译成功但模拟器未开机，不是这些 API 或原版 UI 通过。
+此批仍待原生执行，没有新 IPA、原版 UIKit 启动或 Music 界面通过。

@@ -105,10 +105,6 @@ jobs:
             build/runtime/build/rust-ios-native
             build/runtime/build/sdl-shared-iphonesimulator
           key: ios27-runloop-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
-      - name: Execute native CF and actual ARM32 callback ABI checks on iOS27
-        env:
-          OLDNEWIOS_EPHEMERAL_SIM_RESET: ${{ runner.environment == 'github-hosted' }}
-        run: python3 -u scripts/native-probes/runloop_host.py run
       - name: Preserve exact source and native callback results
         if: always()
         uses: actions/upload-artifact@v4
@@ -116,6 +112,37 @@ jobs:
           name: native-runloop-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             runloop-build.log
+            dist/build-manifest.json
+            build/runloop-native/*.json
+            build/runloop-native/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+  original-runloop-execute:
+    if: ${{ inputs.runloop_only }}
+    needs: original-runloop-native
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Retrieve this run's compiled callback host
+        uses: actions/download-artifact@v4
+        with:
+          name: native-runloop-compiled-${{ github.run_number }}-${{ github.run_attempt }}
+          path: .
+      - name: Restore the exact compiled host without rebuilding
+        run: python3 scripts/native-probes/runloop_host.py restore
+      - name: Execute native callbacks on a fresh iOS27 host
+        env:
+          OLDNEWIOS_EPHEMERAL_SIM_RESET: ${{ runner.environment == 'github-hosted' }}
+        run: python3 -u scripts/native-probes/runloop_host.py run
+      - name: Preserve actual native callback results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-runloop-execution-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
             dist/build-manifest.json
             build/runloop-native/*.json
             build/runloop-native/*.log

@@ -291,6 +291,9 @@ fn CFRunLoopPerformBlock(env: &mut Environment, rl: id, mode: id, block: id) {
     let state = state_mut(env, rl); state.known.extend(modes.iter().cloned());
     state.blocks.push_back(PendingBlock { modes, block });
 }
+pub(crate) fn enqueue_block(env:&mut Environment,rl:id,modes:id,block:id){
+    CFRunLoopPerformBlock(env,rl,modes,block);
+}
 pub(crate) fn perform_blocks(env: &mut Environment, rl: id) {
     // Detach only matching entries. A callback's newly queued block is left
     // for a later drain; unmatched modes keep their original ordering.
