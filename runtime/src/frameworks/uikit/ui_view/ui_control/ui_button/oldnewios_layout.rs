@@ -83,6 +83,6 @@ pub(super) fn rectangles(env: &mut Environment, this: id, content: CGRect) -> (C
         [content.origin.x,content.origin.y,content.size.width,content.size.height],
         [image.width,image.height],[title.width,title.height],horizontal,vertical_align,
         edges(image_insets),edges(title_insets));
-    let rect=|[x,y,width,height]|CGRect{origin:CGPoint{x,y},size:CGSize{width,height}};
+    let rect=|[x,y,width,height]:[f32;4]|CGRect{origin:CGPoint{x,y},size:CGSize{width,height}};
     (rect(image),rect(title))
 }
