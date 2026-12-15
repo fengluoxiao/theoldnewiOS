@@ -72,6 +72,16 @@ static id ONCTDecode(NSDictionary *node, NSUInteger depth, NSString *key) {
         }
         return result;
     }
+    if ([type isEqual:@"pairs"] && [value isKindOfClass:NSArray.class]) {
+        NSMutableDictionary *result=[NSMutableDictionary new];
+        for(NSArray *pair in value) {
+            if(![pair isKindOfClass:NSArray.class] || pair.count!=2)return nil;
+            id key=ONCTDecode(pair[0],depth+1,nil);
+            id child=ONCTDecode(pair[1],depth+1,[key isKindOfClass:NSString.class]?key:nil);
+            if(!key || !child)return nil;result[key]=child;
+        }
+        return result;
+    }
     if ([type isEqual:@"descriptor"]) {
         id attrs=ONCTDecode(value,depth+1,nil);
         if (![attrs isKindOfClass:NSDictionary.class]) return nil;
@@ -119,6 +129,16 @@ static NSDictionary *ONCTEncode(id value, NSUInteger depth, NSString *key) {
         return ONCTNode(@"array",result);
     }
     if ([value isKindOfClass:NSDictionary.class]) {
+        BOOL strings=YES;for(id name in value)if(![name isKindOfClass:NSString.class]){strings=NO;break;}
+        if(!strings) {
+            NSMutableArray *pairs=[NSMutableArray new];
+            for(id name in value) {
+                id key=ONCTEncode(name,depth+1,nil);
+                id child=ONCTEncode(value[name],depth+1,[name isKindOfClass:NSString.class]?name:nil);
+                if(!key || !child)return nil;[pairs addObject:@[key,child]];
+            }
+            return ONCTNode(@"pairs",pairs);
+        }
         NSMutableDictionary *result=[NSMutableDictionary new];
         for (id name in value) {
             if (![name isKindOfClass:NSString.class]) return nil;
@@ -161,6 +181,7 @@ static void *ONCTCopyNode(id object, NSString *key, uint32_t *length) {
 static CGAffineTransform ONCTMatrix(const float *matrix) {
     return matrix ? CGAffineTransformMake(matrix[0],matrix[1],matrix[2],matrix[3],matrix[4],matrix[5]) : CGAffineTransformIdentity;
 }
+#include "core_text_extended.inc"
 uint64_t oldnewios_ct_retain(uint64_t object) { if(object)CFRetain((CFTypeRef)(uintptr_t)object);return object; }
 void oldnewios_ct_release(uint64_t object) { if(object)CFRelease((CFTypeRef)(uintptr_t)object); }
 void oldnewios_ct_free(void *bytes) { free(bytes); }
@@ -179,13 +200,13 @@ uint64_t oldnewios_ct_create(uint32_t op,uint64_t base,uint64_t secondary,const 
         if(!isfinite(size) || size<0)return 0;
         if(matrix)for(int i=0;i<6;i++)if(!isfinite(matrix[i]))return 0;
         float effective=size;
-        if(size==0 && (op==0 || op==1 || op==10)) {
-            CTFontDescriptorRef d=op==0?(CTFontDescriptorRef)(uintptr_t)base:(CTFontDescriptorRef)(uintptr_t)secondary;
+        if(size==0 && (op==0 || op==1 || op==10 || op==16 || op==17)) {
+            CTFontDescriptorRef d=(op==0 || op==17)?(CTFontDescriptorRef)(uintptr_t)base:(CTFontDescriptorRef)(uintptr_t)secondary;
             NSNumber *specified=d?CFBridgingRelease(CTFontDescriptorCopyAttribute(d,kCTFontSizeAttribute)):nil;
             effective=specified?[specified floatValue]:defaultSize;
         }
-        BOOL zero=(op==0 || op==1 || op==10)?effective==0:
-            ((op==3 || op==4) && size==0 && inheritZero);
+        BOOL zero=(op==0 || op==1 || op==10 || op==16 || op==17)?effective==0:
+            (((op==3 || op==4 || op==18) && size==0 && inheritZero) || (op==23 && inheritZero));
         if(!isfinite(effective) || effective<0)return 0;
         // Public CoreText treats size zero as its default. Represent the old
         // zero-point CF font with a one-point native face and an explicit
@@ -226,6 +247,21 @@ uint64_t oldnewios_ct_create(uint32_t op,uint64_t base,uint64_t secondary,const 
             CTFontDescriptorRef attrs=NULL;CGFontRef font=CTFontCopyGraphicsFont((CTFontRef)(uintptr_t)base,&attrs);
             if(font)CGFontRelease(font);result=attrs;
         }break;
+        case 16: if([input isKindOfClass:NSString.class])result=CTFontCreateWithNameAndOptions((__bridge CFStringRef)input,nativeSize,p,(CTFontOptions)argument);break;
+        case 17: if(base)result=CTFontCreateWithFontDescriptorAndOptions((CTFontDescriptorRef)(uintptr_t)base,nativeSize,p,(CTFontOptions)argument);break;
+        case 18: if(base && [input isKindOfClass:NSString.class])result=CTFontCreateCopyWithFamily((CTFontRef)(uintptr_t)base,nativeSize,p,(__bridge CFStringRef)input);break;
+        case 19: if(base && [input isKindOfClass:NSString.class])result=CTFontDescriptorCreateCopyWithFamily((CTFontDescriptorRef)(uintptr_t)base,(__bridge CFStringRef)input);break;
+        case 20: if(base)result=CTFontDescriptorCreateCopyWithSymbolicTraits((CTFontDescriptorRef)(uintptr_t)base,argument,mask);break;
+        case 21: if(base && [input isKindOfClass:NSDictionary.class] && [input[@"identifier"] isKindOfClass:NSNumber.class] && [input[@"value"] isKindOfClass:NSNumber.class])
+            result=CTFontDescriptorCreateCopyWithVariation((CTFontDescriptorRef)(uintptr_t)base,(__bridge CFNumberRef)input[@"identifier"],[input[@"value"] doubleValue]);break;
+        case 22: if(base && [input isKindOfClass:NSDictionary.class] && [input[@"feature"] isKindOfClass:NSNumber.class] && [input[@"selector"] isKindOfClass:NSNumber.class])
+            result=CTFontDescriptorCreateCopyWithFeature((CTFontDescriptorRef)(uintptr_t)base,(__bridge CFNumberRef)input[@"feature"],(__bridge CFNumberRef)input[@"selector"]);break;
+        case 23: if(base && [input isKindOfClass:NSDictionary.class]) {
+            NSString *text=ONCTStringFromUTF16(input[@"text"]);
+            NSInteger location=[input[@"location"] integerValue],length=[input[@"length"] integerValue];
+            if(text && location>=0 && length>=0 && (NSUInteger)location<=text.length && (NSUInteger)length<=text.length-(NSUInteger)location)
+                result=CTFontCreateForString((CTFontRef)(uintptr_t)base,(__bridge CFStringRef)text,CFRangeMake(location,length));
+        }break;
         }
         *zeroSize=zero?1:0;return (uint64_t)(uintptr_t)result;
     } @catch(NSException *exception) {NSLog(@"[CORETEXT] create operation %u: %@",op,exception.reason);return 0;} }
@@ -239,7 +275,7 @@ double oldnewios_ct_metric(uint64_t object,uint32_t kind,uint32_t metric) {
         case 3:return CTFontGetLeading(font);case 4:return CTFontGetCapHeight(font);case 5:return CTFontGetXHeight(font);
         case 6:return CTFontGetUnderlinePosition(font);case 7:return CTFontGetUnderlineThickness(font);
         case 8:return CTFontGetSlantAngle(font);case 9:return CTFontGetGlyphCount(font);
-        case 10:return CTFontGetUnitsPerEm(font);case 11:return CTFontGetSymbolicTraits(font);
+        case 10:return CTFontGetUnitsPerEm(font);case 11:return CTFontGetSymbolicTraits(font);case 13:return CTFontGetStringEncoding(font);
         }
     } else if(kind==ONCGFont) {
         CGFontRef font=(CGFontRef)(uintptr_t)object;
@@ -294,6 +330,25 @@ void *oldnewios_ct_copy_value(uint64_t object,uint32_t kind,uint32_t op,
             case 6:result=CFBridgingRelease(CTFontCopyTraits(font));break;
             case 7:result=CFBridgingRelease(CTFontCopyTable(font,argument,(CTFontTableOptions)options));break;
             case 8:if(key)result=CFBridgingRelease(CTFontCopyName(font,(__bridge CFStringRef)key));break;
+            case 9:result=CFBridgingRelease(CTFontCopyCharacterSet(font));break;
+            case 10:result=CFBridgingRelease(CTFontCopySupportedLanguages(font));break;
+            case 11:result=CFBridgingRelease(CTFontCopyVariationAxes(font));break;
+            case 12:result=CFBridgingRelease(CTFontCopyVariation(font));break;
+            case 13:result=CFBridgingRelease(CTFontCopyFeatures(font));break;
+            case 14:result=CFBridgingRelease(CTFontCopyFeatureSettings(font));break;
+            case 15:{
+                id languages=nil;
+                if(keyBytes)languages=ONCTDecode([NSPropertyListSerialization propertyListWithData:
+                    [NSData dataWithBytesNoCopy:(void *)keyBytes length:keyLength freeWhenDone:NO] options:NSPropertyListImmutable format:NULL error:NULL],0,nil);
+                if(keyBytes && ![languages isKindOfClass:NSArray.class])return NULL;
+                result=CFBridgingRelease(CTFontCopyDefaultCascadeListForLanguages(font,(__bridge CFArrayRef)languages));key=nil;
+            }break;
+            case 16:if(key) {
+                CFStringRef actualLanguage=NULL;CFStringRef name=CTFontCopyLocalizedName(font,(__bridge CFStringRef)key,&actualLanguage);
+                NSMutableDictionary *fields=[NSMutableDictionary new];
+                if(name)fields[@"name"]=CFBridgingRelease(name);
+                if(actualLanguage)fields[@"language"]=CFBridgingRelease(actualLanguage);result=fields;
+            }break;
             }
         } else if(kind==ONCGFont) {
             CGFontRef font=(CGFontRef)(uintptr_t)object;
@@ -317,7 +372,7 @@ int oldnewios_ct_characters(uint64_t object,uint32_t kind,const uint16_t *chars,
     if(kind!=ONCTFont)CFRelease(font);return result;
 }
 double oldnewios_ct_glyph_metrics(uint64_t object,uint32_t kind,int32_t orientation,
-                                 const uint16_t *glyphs,uint32_t count,uint32_t op,float *out) {
+                                 const uint16_t *glyphs,uint32_t count,uint32_t op,uint32_t options,float *out) {
     if(!object || (count&&!glyphs) || orientation<0 || orientation>2)return NAN;
     @autoreleasepool {
         if(kind==ONCGFont) {
@@ -341,7 +396,8 @@ double oldnewios_ct_glyph_metrics(uint64_t object,uint32_t kind,int32_t orientat
         }
         NSMutableData *buffer=[NSMutableData dataWithLength:(size_t)count*sizeof(CGRect)];
         CGRect *values=buffer.mutableBytes;
-        CGRect total=CTFontGetBoundingRectsForGlyphs(font,(CTFontOrientation)orientation,glyphs,values,count);
+        CGRect total=op==2?CTFontGetOpticalBoundsForGlyphs(font,glyphs,values,count,options):
+            CTFontGetBoundingRectsForGlyphs(font,(CTFontOrientation)orientation,glyphs,values,count);
         if(out) {
             out[0]=total.origin.x;out[1]=total.origin.y;out[2]=total.size.width;out[3]=total.size.height;
             for(uint32_t i=0;i<count;i++){out[(i+1)*4]=values[i].origin.x;out[(i+1)*4+1]=values[i].origin.y;out[(i+1)*4+2]=values[i].size.width;out[(i+1)*4+3]=values[i].size.height;}

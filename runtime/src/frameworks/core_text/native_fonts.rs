@@ -12,6 +12,7 @@ use crate::mem::MutVoidPtr;
 mod codec;
 pub(crate) mod api;
 pub(crate) mod layout;
+pub(crate) mod extended;
 
 pub(crate) const FONT: u32 = 1;
 pub(crate) const DESCRIPTOR: u32 = 2;
@@ -41,7 +42,7 @@ pub(crate) mod ffi {
             argument:u32, options:u32, out_length:*mut u32) -> *mut std::ffi::c_void;
         pub fn oldnewios_ct_characters(object:u64, kind:u32, chars:*const u16, glyphs:*mut u16, count:u32) -> i32;
         pub fn oldnewios_ct_glyph_metrics(object:u64, kind:u32, orientation:i32, glyphs:*const u16,
-            count:u32, op:u32, out:*mut f32) -> f64;
+            count:u32, op:u32, options:u32, out:*mut f32) -> f64;
         pub fn oldnewios_ct_named_glyph(object:u64, kind:u32, name:*const u8, length:usize) -> u16;
         pub fn oldnewios_ct_equal(a:u64,b:u64) -> i32;
         pub fn oldnewios_ct_hash(object:u64) -> u64;

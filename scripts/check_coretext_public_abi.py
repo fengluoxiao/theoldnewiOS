@@ -69,7 +69,7 @@ def abi_type(value, rust=False):
         return 'ptr'
     if value in ('i32', 'u32', 'CFIndex', 'CFTypeID', 'CFOptionFlags', 'CTRunStatus',
                  'CTLineBoundsOptions', 'CTLineTruncationType', 'CTParagraphStyleSpecifier', 'NSUInteger', 'size_t',
-                 'uint32_t', 'int', 'unsigned', 'CTFontSymbolicTraits', 'CTFontOrientation', 'CTFontUIFontType', 'CTFontTableTag', 'CTFontTableOptions'):
+                 'uint32_t', 'int', 'unsigned', 'CTFontSymbolicTraits', 'CTFontOrientation', 'CTFontUIFontType', 'CTFontTableTag', 'CTFontTableOptions', 'CTFontOptions', 'CFStringEncoding'):
         return 'word'
     raise ValueError('Unrecognized ARM32 ABI type: ' + value)
 
@@ -103,7 +103,7 @@ def expand_inventory_macros(source):
         start = source.index('fn $name(')
         header = source[start:source.index('{', start)]
         snippets.append(header.replace('$name', match[1]) + '{}')
-    for macro in ('metric_api', 'copy_api'):
+    for macro in ('metric_api', 'copy_api', 'font_copy'):
         definition = source.find('macro_rules! ' + macro)
         if definition < 0:
             continue
@@ -141,6 +141,7 @@ def check(runtime, headers, output):
     public = re.sub(r'/\*.*?\*/|//[^\n]*', '', public, flags=re.S)
     source_paths = [runtime/'src/frameworks/core_text.rs',
                     runtime/'src/frameworks/core_text/native_fonts/api.rs',
+                    runtime/'src/frameworks/core_text/native_fonts/extended.rs',
                     runtime/'src/frameworks/core_text/native_fonts/layout.rs']
     signatures = {}
     for path in source_paths:

@@ -84,6 +84,14 @@ fn encode_inner(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32,
             }
             release(env,keys);
             let result=(|| {
+                let mut strings=true;
+                for &(key,_)in &snapshot{if !is(env,key,"NSString"){strings=false;break;}}
+                if !strings {
+                    let mut pairs=Vec::new();
+                    for &(key,child)in &snapshot{pairs.push(Value::Array(vec![
+                        encode_inner(env,key,active,depth+1,leases)?,encode_inner(env,child,active,depth+1,leases)?]));}
+                    return Ok(node("pairs",Value::Array(pairs)));
+                }
                 let mut dictionary=plist::Dictionary::new();
                 for &(key,child) in &snapshot {
                     if !is(env,key,"NSString"){return Err("font attribute key is not a string".into());}
@@ -173,6 +181,20 @@ fn decode_inner(env:&mut Environment,tree:&Value,depth:u32)->Result<id,String> {
                 for (key,value)in values {
                     let child=decode_inner(env,value,depth+1)?;
                     let key=crate::frameworks::foundation::ns_string::from_rust_string(env,key.clone());
+                    ()=msg![env;result setObject:child forKey:key];release(env,child);release(env,key);
+                }
+                Ok(msg![env;result copy])
+            })();release(env,result);outcome
+        }
+        "pairs"=>{
+            let pairs=value.as_array().ok_or("native keyed pairs are not an array")?;
+            let result:id=msg_class![env;NSMutableDictionary new];
+            let outcome=(||{
+                for pair in pairs {
+                    let pair=pair.as_array().ok_or("native keyed pair is not an array")?;
+                    if pair.len()!=2{return Err("native keyed pair length".into());}
+                    let key=decode_inner(env,&pair[0],depth+1)?;
+                    let child=match decode_inner(env,&pair[1],depth+1){Ok(child)=>child,Err(error)=>{release(env,key);return Err(error);}};
                     ()=msg![env;result setObject:child forKey:key];release(env,child);release(env,key);
                 }
                 Ok(msg![env;result copy])

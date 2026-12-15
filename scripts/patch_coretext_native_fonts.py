@@ -21,7 +21,7 @@ def apply(root,replace_once):
     replace_once(path,'use crate::Environment;',
                  'use crate::Environment;\npub(crate) mod native_fonts;\npub(crate) use native_fonts::State;')
     replace_once(path,'    class_exports: &[CLASSES],','    class_exports: &[CLASSES,native_fonts::CLASSES,native_fonts::layout::CLASSES],')
-    replace_once(path,'    function_exports: &[FUNCTIONS],','    function_exports: &[FUNCTIONS,native_fonts::api::FUNCTIONS,native_fonts::layout::FUNCTIONS],')
+    replace_once(path,'    function_exports: &[FUNCTIONS],','    function_exports: &[FUNCTIONS,native_fonts::api::FUNCTIONS,native_fonts::layout::FUNCTIONS,native_fonts::extended::FUNCTIONS],')
     replace_once(root/'src/frameworks.rs','    uikit: uikit::State,',
                  '    core_text: core_text::State,\n    uikit: uikit::State,')
     enabled='crate::frameworks::original_ui::enabled(env)'
@@ -64,6 +64,28 @@ pub(crate) fn oldnewios_text_path(env:&Environment,path:CGPathRef)->Option<Vec<f
         }
     }
     Some(result)
+}
+pub(crate) fn oldnewios_text_path_create(env:&mut Environment,values:&[f64])->CGPathRef {
+    let mut cursor=0;let mut elements=Vec::new();
+    while cursor<values.len() {
+        let opcode=values[cursor];cursor+=1;
+        if !opcode.is_finite() || opcode.fract()!=0.0 || !(0.0..=4.0).contains(&opcode){return crate::objc::nil;}
+        let count=match opcode as u32{0|1=>1,2=>2,3=>3,_=>0};
+        let Some(end)=cursor.checked_add(count*2)else{return crate::objc::nil;};
+        if end>values.len(){return crate::objc::nil;}
+        let mut points=Vec::new();
+        for pair in values[cursor..end].chunks_exact(2) {
+            let point=CGPoint{x:pair[0]as f32,y:pair[1]as f32};
+            if !point.x.is_finite() || !point.y.is_finite(){return crate::objc::nil;}points.push(point);
+        }
+        elements.push(match opcode as u32 {
+            0=>PathElement::MoveTo(points[0]),1=>PathElement::LineTo(points[0]),
+            2=>PathElement::QuadCurveTo{control:points[0],to:points[1]},
+            3=>PathElement::CurveTo{c1:points[0],c2:points[1],to:points[2]},_=>PathElement::Close,
+        });cursor=end;
+    }
+    let class=env.objc.get_known_class("_touchHLE_CGPath",&mut env.mem);
+    env.objc.alloc_object(class,Box::new(CGPathHostObject{elements,mutable:false}),&mut env.mem)
 }
 ''')
     path=root/'src/frameworks/core_graphics/cg_font.rs'
@@ -181,5 +203,5 @@ fn CGContextGetTextMatrix(env:&mut Environment,context:CGContextRef)->CGAffineTr
     replace_once(root/'build.rs','"layout_fitting", "legacy_controls"] {',
                  '"layout_fitting", "legacy_controls", "core_text_fonts"] {')
     replace_once(root/'build.rs','        let mut objects = Vec::new();',
-                 '        println!("cargo:rerun-if-changed=native/core_text_layout.inc");\n        let mut objects = Vec::new();')
+                 '        println!("cargo:rerun-if-changed=native/core_text_layout.inc");\n        println!("cargo:rerun-if-changed=native/core_text_extended.inc");\n        let mut objects = Vec::new();')
     replace_once(root/'build.rs','"CoreTelephony"] {','"CoreTelephony", "CoreText"] {')

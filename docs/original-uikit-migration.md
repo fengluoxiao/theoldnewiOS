@@ -124,7 +124,33 @@ Rust 设备入口检查，提交 bbeaab4 编译通过。原版 UIKit 启动、�
 CAContext/CADisplay 或 NSISEngine。它们继续保留为必要缺口。
 
 为选择下一批宿主接口，新增独立的 `backend_metadata_only` 模式：只编译一个
-原生 Objective-C 工具，在临时 iOS 27 模拟器读取 35 个底层类的方法编码和
+原生 Objective-C 采集应用，在临时 iOS 27 模拟器读取 35 个底层类的方法编码和
 34 个相关 C 导出的可见性。它不携带客体程序或系统资源，不编译 Rust 主机，
 不生成 IPA；常规设备打包与缓存路径不受影响。可见性不证明 C 函数的参数
 ABI或行为兼容；方法编码仍需同旧 ABI 分别转换。
+
+实际采集尚未成功：438 在 bootstatus 超时；439 已报告 Booted，但独立
+进程 spawn 超时；改为正常 UIKit 应用生命周期的 440 也在 simctl install
+超时。均已保存原始日志，不能声称取得了 iOS27 私有接口的方法编码。
+停止重复这一类采集任务；设备 SDK 编译记录仍有效，应用行为没有通过。
+
+## 公开字体工厂与字形入口补充批次
+
+新增 20 项公开字体 API：带选项的工厂、字体/描述符的 family/traits/
+variation/features 复制、按 UTF-16 范围寻找字体、字符集/支持语言/字体特性/
+级联与本地化名称、字符串编码、连字光标、光学字形边界和原生字形轮廓。
+实际轮廓由宿主 CTFontCreatePathForGlyph 生成，保留全部路径动词后按
+ARM32 CGFloat 布局转换；没有写控件图案或应用布局。
+
+变体轴等 CF 字典允许 NSNumber 键，新类型转换保留键对象类型和矩阵宽度，
+不再将合法的数字键当作字符串或丢弃。复制零点字体且传入新描述符时继续
+保留原来的逻辑字号；按原版工厂的线程默认字号处理新 factory options。
+
+新增入口与现有入口共 122 项通过独立 iOS9.3 公开头文件 ABI 核对。
+Windows 整树检查仍因 18 项平台接口失败，本批其他类型/借用错误已清除。
+本批 Xcode27 SDK 检查尚待进行，没有实际字号/轮廓/字体回退或 UI 通过。
+
+私有接口另确认：CTGlyphStorageInterface 的默认方法虽为空操作，但对象
+实例为 28 字节，包含 glyphCount 和 glyphs/advances/props/stringIndexes/
+absorbedCounts 六个字段。原版 NSATSGlyphStorage 覆写全部 14 个方法。
+仅添加无状态的同名基类会丢掉这些数据 ABI，不能作为修复；本批未添加它。

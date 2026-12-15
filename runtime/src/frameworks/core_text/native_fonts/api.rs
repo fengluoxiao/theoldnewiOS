@@ -34,7 +34,7 @@ pub(crate) fn CTFontCreateCopyWithAttributes(env:&mut Environment,font:id,size:f
     let matrix=matrix(env,pointer);let zero=is_zero(env,font);
     if attributes==nil{return create_with_zero(env,3,base,0,None,size,matrix,0,0,FONT,zero);}
     retain(env,font);
-    let result=with_descriptor(env,attributes,|env,secondary|create(env,3,base,secondary,None,size,matrix,0,0,FONT));
+    let result=with_descriptor(env,attributes,|env,secondary|create_with_zero(env,3,base,secondary,None,size,matrix,0,0,FONT,zero));
     release(env,font);result
 }
 pub(crate) fn CTFontCreateCopyWithSymbolicTraits(env:&mut Environment,font:id,size:f32,pointer:ConstVoidPtr,traits:u32,mask:u32)->id {
@@ -125,25 +125,25 @@ pub(crate) fn CTFontGetGlyphsForCharacters(env:&mut Environment,font:id,chars:Co
     let success=cfg!(target_os="ios") && unsafe{ffi::oldnewios_ct_characters(handle,kind,input.as_ptr(),output.as_mut_ptr(),count)!=0};
     for (i,value)in output.into_iter().enumerate(){env.mem.write(glyphs+i as u32,value);}success
 }
-fn glyph_metrics(env:&mut Environment,font:id,orientation:i32,glyphs:ConstPtr<u16>,count:i32,boxes:bool)->Option<(f64,Vec<f32>)> {
+pub(super) fn glyph_metrics(env:&mut Environment,font:id,orientation:i32,glyphs:ConstPtr<u16>,count:i32,op:u32,options:u32)->Option<(f64,Vec<f32>)> {
     let (handle,kind)=object(env,font)?;
     if !matches!(kind,FONT|GRAPHICS) || count<0 || !(0..=2).contains(&orientation){return None;}
     let count=count as u32;let bytes=count.checked_mul(2)?;
     if count>0 && env.mem.get_bytes_fallible(glyphs.cast(),bytes).is_none(){return None;}
     let input:Vec<u16>=(0..count).map(|i|env.mem.read(glyphs+i)).collect();
-    let length=if boxes{count.checked_add(u32::from(kind==FONT))?.checked_mul(4)?}else{count.checked_mul(2)?};
+    let length=if op!=0{count.checked_add(u32::from(kind==FONT))?.checked_mul(4)?}else{count.checked_mul(2)?};
     let mut output=vec![0.0;length as usize];
-    let total=if cfg!(target_os="ios"){unsafe{ffi::oldnewios_ct_glyph_metrics(handle,kind,orientation,input.as_ptr(),count,u32::from(boxes),output.as_mut_ptr())}}else{f64::NAN};
+    let total=if cfg!(target_os="ios"){unsafe{ffi::oldnewios_ct_glyph_metrics(handle,kind,orientation,input.as_ptr(),count,op,options,output.as_mut_ptr())}}else{f64::NAN};
     if !total.is_finite(){return None;}
     if kind==FONT && is_zero(env,font){output.fill(0.0);return Some((0.0,output));}
     Some((total,output))
 }
 pub(crate) fn CTFontGetAdvancesForGlyphs(env:&mut Environment,font:id,orientation:i32,glyphs:ConstPtr<u16>,advances:MutPtr<CGSize>,count:i32)->f64 {
-    let Some((total,values))=glyph_metrics(env,font,orientation,glyphs,count,false)else{return 0.0;};
+    let Some((total,values))=glyph_metrics(env,font,orientation,glyphs,count,0,0)else{return 0.0;};
     if !advances.is_null(){for (i,v)in values.chunks_exact(2).enumerate(){env.mem.write(advances+i as u32,CGSize{width:v[0],height:v[1]});}}total
 }
 pub(crate) fn CTFontGetBoundingRectsForGlyphs(env:&mut Environment,font:id,orientation:i32,glyphs:ConstPtr<u16>,rects:MutPtr<CGRect>,count:i32)->CGRect {
-    let Some((_,values))=glyph_metrics(env,font,orientation,glyphs,count,true)else{return CGRect::default();};
+    let Some((_,values))=glyph_metrics(env,font,orientation,glyphs,count,1,0)else{return CGRect::default();};
     let mut values=values.chunks_exact(4);let Some(v)=values.next()else{return CGRect::default();};
     let total=CGRect{origin:CGPoint{x:v[0],y:v[1]},size:CGSize{width:v[2],height:v[3]}};
     if !rects.is_null(){for (i,v)in values.enumerate(){env.mem.write(rects+i as u32,CGRect{origin:CGPoint{x:v[0],y:v[1]},size:CGSize{width:v[2],height:v[3]}});}}total
@@ -167,11 +167,11 @@ pub(crate) fn CGFontCreateCopyWithVariations(env:&mut Environment,font:id,variat
     create(env,12,base,0,tree.as_ref(),0.0,None,0,0,GRAPHICS)
 }
 pub(crate) fn CGFontGetGlyphAdvances(env:&mut Environment,font:id,glyphs:ConstPtr<u16>,count:u32,advances:MutPtr<i32>)->bool {
-    let Ok(count)=count.try_into()else{return false;};let Some((_,values))=glyph_metrics(env,font,1,glyphs,count,false)else{return false;};
+    let Ok(count)=count.try_into()else{return false;};let Some((_,values))=glyph_metrics(env,font,1,glyphs,count,0,0)else{return false;};
     if !advances.is_null(){for (i,v)in values.chunks_exact(2).enumerate(){env.mem.write(advances+i as u32,v[0]as i32);}}true
 }
 pub(crate) fn CGFontGetGlyphBBoxes(env:&mut Environment,font:id,glyphs:ConstPtr<u16>,count:u32,rects:MutPtr<CGRect>)->bool {
-    let Ok(count)=count.try_into()else{return false;};let Some((_,values))=glyph_metrics(env,font,1,glyphs,count,true)else{return false;};
+    let Ok(count)=count.try_into()else{return false;};let Some((_,values))=glyph_metrics(env,font,1,glyphs,count,1,0)else{return false;};
     if !rects.is_null(){for (i,v)in values.chunks_exact(4).enumerate(){env.mem.write(rects+i as u32,CGRect{origin:CGPoint{x:v[0],y:v[1]},size:CGSize{width:v[2],height:v[3]}});}}true
 }
 metric_api!(CGFontGetNumberOfGlyphs,9,i32);metric_api!(CGFontGetUnitsPerEm,10,i32);

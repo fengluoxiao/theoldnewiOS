@@ -9,12 +9,7 @@ static NSDictionary *ONCTReadTree(const uint8_t *bytes,size_t length) {
 }
 static NSAttributedString *ONCTAttributed(NSDictionary *tree) {
     if(![tree[@"utf16"] isKindOfClass:NSData.class] || ![tree[@"runs"] isKindOfClass:NSArray.class])return nil;
-    NSData *data=tree[@"utf16"];if(data.length%2)return nil;
-    // Decode code units directly; UTF-8 conversion would change surrogate offsets.
-    NSMutableData *units=[NSMutableData dataWithLength:data.length];
-    const uint8_t *bytes=data.bytes;unichar *chars=units.mutableBytes;
-    for(NSUInteger i=0;i<data.length/2;i++)chars[i]=(unichar)(bytes[i*2]|bytes[i*2+1]<<8);
-    NSString *text=[[NSString alloc]initWithCharacters:chars length:data.length/2];
+    NSString *text=ONCTStringFromUTF16(tree[@"utf16"]);if(!text)return nil;
     NSMutableAttributedString *result=[[NSMutableAttributedString alloc]initWithString:text];
     NSUInteger cursor=0;
     for(NSDictionary *run in tree[@"runs"]) {
