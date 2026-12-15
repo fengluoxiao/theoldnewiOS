@@ -3,6 +3,15 @@
 use super::*;
 use std::collections::HashSet;
 
+pub(super) struct FontLease(u64);
+impl Drop for FontLease {
+    fn drop(&mut self){if cfg!(target_os="ios"){unsafe{ffi::oldnewios_ct_release(self.0);}}}
+}
+pub(super) struct Encoded {
+    pub(super) tree:Value,
+    pub(super) leases:Vec<FontLease>,
+}
+
 pub(super) fn node(kind:&str,value:Value)->Value {
     Value::Dictionary(plist::Dictionary::from_iter([
         ("type",Value::String(kind.into())),("value",value),
@@ -13,14 +22,26 @@ fn is(env:&mut Environment,value:id,name:&str)->bool {
     msg![env;value isKindOfClass:class]
 }
 pub(super) fn encode(env:&mut Environment,value:id)->Result<Value,String> {
-    encode_inner(env,value,&mut HashSet::new(),0)
+    let encoded=encode_owned(env,value)?;
+    if !encoded.leases.is_empty(){return Err("font handle attributes require an owned text transport".into());}
+    Ok(encoded.tree)
 }
-fn encode_inner(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32)->Result<Value,String> {
+pub(super) fn encode_owned(env:&mut Environment,value:id)->Result<Encoded,String> {
+    let mut leases=Vec::new();
+    let tree=encode_inner(env,value,&mut HashSet::new(),0,&mut leases)?;
+    Ok(Encoded{tree,leases})
+}
+fn encode_inner(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32,leases:&mut Vec<FontLease>)->Result<Value,String> {
     if value==nil || depth>64 || !active.insert(value){return Err("nil, cyclic or deeply nested attribute".into());}
     retain(env,value);
     let result=(|| {
         if let Some((handle,FONT))=object(env,value) {
             if is_zero(env,value){return Err("zero-point font cannot be shaped by native CoreText".into());}
+            if !cfg!(target_os="ios"){return Err("font handles require an iOS host".into());}
+            // Guest snapshots may be released before the native constructor
+            // consumes all runs. A native +1 spans that entire transaction.
+            let owned=unsafe{ffi::oldnewios_ct_retain(handle)};
+            leases.push(FontLease(owned));
             return Ok(node("native-font",Value::Integer(handle.into())));
         }
         if let Some(color)=env.objc.get_host_object(value).and_then(|object|object.as_any().downcast_ref::<
@@ -32,7 +53,7 @@ fn encode_inner(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32)
             let (r,g,b,a)=crate::frameworks::core_graphics::cg_color::to_rgba(&env.objc,color);
             return Ok(node("uicolor",Value::Array([r,g,b,a].map(|v|Value::Real(v as f64)).to_vec())));
         }
-        if is(env,value,"NSParagraphStyle"){return paragraph(env,value,active,depth);}
+        if is(env,value,"NSParagraphStyle"){return paragraph(env,value,active,depth,leases);}
         if require(env,value,DESCRIPTOR).is_some() {
             let attrs=copy_tree(env,value,0,None,0).ok_or("descriptor attributes unavailable")?;
             return Ok(node("descriptor",attrs));
@@ -50,7 +71,7 @@ fn encode_inner(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32)
         if is(env,value,"NSArray") {
             let count:u32=msg![env;value count];let mut snapshot=Vec::new();
             for index in 0..count {let child:id=msg![env;value objectAtIndex:index];retain(env,child);snapshot.push(child);}
-            let result=snapshot.iter().map(|&child|encode_inner(env,child,active,depth+1)).collect::<Result<Vec<_>,_>>();
+            let result=snapshot.iter().map(|&child|encode_inner(env,child,active,depth+1,leases)).collect::<Result<Vec<_>,_>>();
             for child in snapshot {release(env,child);}
             return result.map(|values|node("array",Value::Array(values)));
         }
@@ -67,7 +88,7 @@ fn encode_inner(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32)
                 for &(key,child) in &snapshot {
                     if !is(env,key,"NSString"){return Err("font attribute key is not a string".into());}
                     let name=to_rust_string(env,key).into_owned();
-                    dictionary.insert(name,encode_inner(env,child,active,depth+1)?);
+                    dictionary.insert(name,encode_inner(env,child,active,depth+1,leases)?);
                 }
                 Ok(node("dictionary",Value::Dictionary(dictionary)))
             })();
@@ -83,7 +104,7 @@ fn encode_inner(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32)
         let descriptor=env.objc.get_known_class("UIFontDescriptor",&mut env.mem);
         let is_descriptor:bool=msg![env;value isKindOfClass:descriptor];
         if is_descriptor {
-            let attrs:id=msg![env;value fontAttributes];return Ok(node("descriptor",encode_inner(env,attrs,active,depth+1)?));
+            let attrs:id=msg![env;value fontAttributes];return Ok(node("descriptor",encode_inner(env,attrs,active,depth+1,leases)?));
         }
         if is(env,value,"NSValue") {
             let encoding:ConstPtr<u8>=msg![env;value objCType];
@@ -161,7 +182,7 @@ fn decode_inner(env:&mut Environment,tree:&Value,depth:u32)->Result<id,String> {
     }
 }
 
-fn paragraph(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32)->Result<Value,String> {
+fn paragraph(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32,leases:&mut Vec<FontLease>)->Result<Value,String> {
     let mut fields=plist::Dictionary::new();
     macro_rules! float_field {($name:ident)=>{{let v:f32=msg![env;value $name];fields.insert(stringify!($name).into(),Value::Real(v as f64));}};}
     macro_rules! integer_field {($name:ident)=>{{let v:i32=msg![env;value $name];fields.insert(stringify!($name).into(),Value::Integer(v.into()));}};}
@@ -175,7 +196,7 @@ fn paragraph(env:&mut Environment,value:id,active:&mut HashSet<id>,depth:u32)->R
         for index in 0..count {
             let tab:id=msg![env;stops objectAtIndex:index];retain(env,tab);
             let alignment:i32=msg![env;tab alignment];let location:f32=msg![env;tab location];
-            let options:id=msg![env;tab options];let options=encode_inner(env,options,active,depth+1);
+            let options:id=msg![env;tab options];let options=encode_inner(env,options,active,depth+1,leases);
             release(env,tab);
             tabs.push(Value::Dictionary(plist::Dictionary::from_iter([("alignment",Value::Integer(alignment.into())),
                 ("location",Value::Real(location as f64)),("options",options?)])));

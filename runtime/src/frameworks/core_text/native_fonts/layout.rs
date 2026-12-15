@@ -4,7 +4,6 @@
 //! never share storage with their ARM32 counterparts.
 use super::*;
 use crate::frameworks::core_foundation::cf_allocator::CFAllocatorRef;
-use crate::mem::MutVoidPtr;
 
 pub(super) const LINE:u32=4;
 const RUN:u32=5;
@@ -45,12 +44,13 @@ fn query(env:&Environment,value:id,kind:u32,op:u32,range:CFRange,a:f64,b:f64,fla
     (!result.is_nan()).then_some((result,out))
 }
 fn number(value:u32)->Value {Value::Integer(value.into())}
-fn attributed(env:&mut Environment,value:id)->Option<Value> {
+fn attributed(env:&mut Environment,value:id)->Option<codec::Encoded> {
     if value==nil{return None;}
     // An immutable copy protects all public primitive calls from mutation and
     // guest subclass reentrancy. No assumptions about NSAttributedString storage.
     let snapshot:id=msg![env;value copy];
     let result=(|| {
+        let mut leases=Vec::new();
         let string:id=msg![env;snapshot string];let length:u32=msg![env;string length];
         let bytes=length.checked_mul(2)?;
         let buffer=env.mem.alloc(bytes);let range=NSRange{location:0,length};
@@ -65,15 +65,15 @@ fn attributed(env:&mut Environment,value:id)->Option<Value> {
                 let span=env.mem.read(out);let end=span.location.checked_add(span.length)?;
                 if span.location>cursor || end<=cursor || end>length{return None;}
                 let attrs=if attrs==nil{codec::node("dictionary",Value::Dictionary(plist::Dictionary::new()))}
-                    else{match codec::encode(env,attrs){Ok(tree)=>tree,Err(error)=>{log!("[CORETEXT] unsupported text attribute: {}",error);return None;}}};
+                    else{match codec::encode_owned(env,attrs){Ok(encoded)=>{leases.extend(encoded.leases);encoded.tree},Err(error)=>{log!("[CORETEXT] unsupported text attribute: {}",error);return None;}}};
                 runs.push(Value::Dictionary(plist::Dictionary::from_iter([
                     ("location",number(cursor)),("length",number(end-cursor)),("attributes",attrs)])));
                 cursor=end;
             }
             Some(runs)
         })();env.mem.free(out.cast());
-        Some(Value::Dictionary(plist::Dictionary::from_iter([
-            ("utf16",Value::Data(text)),("runs",Value::Array(runs?))])))
+        Some(codec::Encoded{tree:Value::Dictionary(plist::Dictionary::from_iter([
+            ("utf16",Value::Data(text)),("runs",Value::Array(runs?))])),leases})
     })();release(env,snapshot);result
 }
 pub(crate) fn CFAttributedStringCreate(env:&mut Environment,_allocator:CFAllocatorRef,string:id,attrs:id)->id {
@@ -84,12 +84,13 @@ pub(crate) fn CFAttributedStringCreateCopy(env:&mut Environment,_allocator:CFAll
 pub(crate) fn CFAttributedStringGetString(env:&mut Environment,string:id)->id {msg![env;string string]}
 
 fn from_string(env:&mut Environment,value:id,op:u32,kind:u32,options:id)->id {
-    let Some(tree)=attributed(env,value)else{return nil;};
+    let Some(codec::Encoded{tree,leases})=attributed(env,value)else{return nil;};
     let tree=if options==nil{tree}else{
         let Some(options)=attributes(env,options)else{return nil;};
         Value::Dictionary(plist::Dictionary::from_iter([("attributed",tree),("options",options)]))
     };
-    create_layout(env,op,0,0,Some(tree),CFRange::default(),0.0,0.0,0,kind)
+    let result=create_layout(env,op,0,0,Some(tree),CFRange::default(),0.0,0.0,0,kind);
+    drop(leases);result
 }
 pub(crate) fn CTLineCreateWithAttributedString(env:&mut Environment,value:id)->id {from_string(env,value,1,LINE,nil)}
 pub(crate) fn CTTypesetterCreateWithAttributedString(env:&mut Environment,value:id)->id {from_string(env,value,2,TYPESETTER,nil)}

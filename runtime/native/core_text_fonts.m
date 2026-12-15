@@ -161,6 +161,7 @@ static void *ONCTCopyNode(id object, NSString *key, uint32_t *length) {
 static CGAffineTransform ONCTMatrix(const float *matrix) {
     return matrix ? CGAffineTransformMake(matrix[0],matrix[1],matrix[2],matrix[3],matrix[4],matrix[5]) : CGAffineTransformIdentity;
 }
+uint64_t oldnewios_ct_retain(uint64_t object) { if(object)CFRetain((CFTypeRef)(uintptr_t)object);return object; }
 void oldnewios_ct_release(uint64_t object) { if(object)CFRelease((CFTypeRef)(uintptr_t)object); }
 void oldnewios_ct_free(void *bytes) { free(bytes); }
 uint64_t oldnewios_ct_create(uint32_t op,uint64_t base,uint64_t secondary,const uint8_t *bytes,size_t length,

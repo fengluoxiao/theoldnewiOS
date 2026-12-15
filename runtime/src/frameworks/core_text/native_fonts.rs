@@ -29,6 +29,7 @@ type Registry=Rc<RefCell<HashMap<(u64,u32,bool),id>>>;
 
 pub(crate) mod ffi {
     extern "C" {
+        pub fn oldnewios_ct_retain(object: u64) -> u64;
         pub fn oldnewios_ct_release(object: u64);
         pub fn oldnewios_ct_free(bytes: *mut std::ffi::c_void);
         pub fn oldnewios_ct_create(op:u32, base:u64, secondary:u64, bytes:*const u8, length:usize,

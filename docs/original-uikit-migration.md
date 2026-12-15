@@ -75,7 +75,8 @@ Windows 上的提供方隔离、资源集合选择与 ABI 比较测试共 9 项�
 尝试整棵运行时的 Windows cargo check 被本机缺少 dlltool 阻断，不能记为
 完整编译通过。Xcode 27 的实际 SDK 编译尚未进行。
 这些检查不证明 iOS 27 上原版 UIKit 能启动、渲染、输入或流畅播放动画。
-本迁移尚未启动新的 Actions，也没有产生可交付的新 IPA。
+迁移提交 bbeaab4 已通过公开 Xcode 27 SDK 检查（任务 436），
+但没有产生可交付的新 IPA，也没有原版 UIKit 应用运行通过。
 旧 v6 资源包不足以满足迁移版的 UIKit 要求；完整 v7 仍是开发资源包，
 并不意味着应用已能启动。既有歌曲、客体存档和 v6 资源保持不动。
 
@@ -103,8 +104,18 @@ CGFloat 与客体 32 位布局分别转换。原版 CGPath 的全部路径动词
 
 准备生成与解释器限制检查通过。Windows 整树检查中，本批实际类型/访问
 错误已修正，仍剩 18 个 Windows 不具备的 Unix 网络/Apple framework 错误，
-因此整树检查仍然失败，不能写作完整编译通过。后续 Xcode 27 SDK 检查、
-原版 UIKit 启动、应用显示与真机性能均待验证；没有新 IPA。
+因此 Windows 整树检查仍然失败。随后公开任务 436 在 Xcode 27.1 /
+iPhoneOS 27.1 SDK 上完成原生 Objective-C/Swift、SDL 和完整 ARM64
+Rust 设备入口检查，提交 bbeaab4 编译通过。原版 UIKit 启动、应用显示与
+真机性能仍待验证；没有新 IPA。原始日志和提交校验记录保存在
+`D:/OldNewiOS/outputs/original-uikit-sdk-bbeaab4`。
+
+复核后另补原生字体引用的事务生命周期：即使客体属性快照提前释放，
+字体也会一直保留到原生构造器消费完全部文字运行；各个失败返回也会释放。
+这一小修已完成 Windows 局部类型检查，尚待同提交 Xcode 27 检查。
+新增 `scripts/check_coretext_public_abi.py` 对照独立 iOS 9.3 公开头文件，
+102 个已有/新增 CoreText/CGFont/CFAttributedString 声明 ABI 无差异；
+没有提供公开头文件的私有入口单列为未核对，不能把声明相符称作行为通过。
 
 本批没有完成 CoreText 私有 glyph storage 回调、CTRunDelegate 客体回调、
 所有文字附件/复杂属性、Quartz 的完整裁剪状态、原版 UIKit 启动服务、
