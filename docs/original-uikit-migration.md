@@ -148,7 +148,10 @@ ARM32 CGFloat 布局转换；没有写控件图案或应用布局。
 
 新增入口与现有入口共 122 项通过独立 iOS9.3 公开头文件 ABI 核对。
 Windows 整树检查仍因 18 项平台接口失败，本批其他类型/借用错误已清除。
-本批 Xcode27 SDK 检查尚待进行，没有实际字号/轮廓/字体回退或 UI 通过。
+随后 bf5afd1 / 公开任务 441 在 Xcode27.1 / iPhoneOS27.1 SDK 完成
+原生 Objective-C/Swift、SDL 和整棵 Rust 设备入口检查。原始日志及提交/
+摘要校验保存在 `D:/OldNewiOS/outputs/original-uikit-sdk-bf5afd1`。
+只有编译通过，没有实际字号/轮廓/字体回退或原版 UI 通过，没有 IPA。
 
 私有接口另确认：CTGlyphStorageInterface 的默认方法虽为空操作，但对象
 实例为 28 字节，包含 glyphCount 和 glyphs/advances/props/stringIndexes/
