@@ -161,8 +161,10 @@ UIImage *ONImportedArtwork(uint64_t identifier, CGSize size) {
     }
     if (!image || !(size.width > 0 && size.height > 0)) return image;
     CGFloat ratio = MIN(1, MIN(size.width / image.size.width, size.height / image.size.height));
+    if (ratio >= 1) return image;
     CGSize output=CGSizeMake(image.size.width * ratio, image.size.height * ratio);
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:output];
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat defaultFormat];format.scale=1;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:output format:format];
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) { [image drawInRect:(CGRect){CGPointZero,output}]; }];
 }
 NSDictionary *ONImportedLibrarySnapshot(void) {

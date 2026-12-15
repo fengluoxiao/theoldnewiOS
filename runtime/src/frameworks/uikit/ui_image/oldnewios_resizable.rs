@@ -8,6 +8,7 @@ pub(super) struct State {
     caps: Option<UIEdgeInsets>,
     mode: i32,
     flips_rtl: bool,
+    artwork_catalog: MutPtr<id>,
     // One output per immutable image, replaced on resize.
     raster: Option<(CGSize, f32, bool, CGImageRef)>,
 }
@@ -21,6 +22,7 @@ pub(super) fn copy_style(env: &mut Environment, source: id, destination: id) {
     state.caps = caps;
     state.mode = mode;
     state.flips_rtl = flips_rtl;
+    let catalog=artwork_catalog(env,source);set_artwork_catalog(env,destination,catalog);
 }
 pub(super) fn create(env: &mut Environment, this: id, caps: UIEdgeInsets, mode: i32) -> id {
     assert!(matches!(mode, 0 | 1), "Invalid UIImageResizingMode");
@@ -41,6 +43,7 @@ pub(super) fn create(env: &mut Environment, this: id, caps: UIEdgeInsets, mode: 
         h.resizable.caps = Some(caps);
         h.resizable.mode = mode;
         h.resizable.flips_rtl = flips_rtl;
+        let catalog=artwork_catalog(env,this);set_artwork_catalog(env,image,catalog);
     }
     autorelease(env, image)
 }
@@ -74,6 +77,16 @@ pub(super) fn mode(env: &Environment, this: id) -> i32 {
     env.objc.borrow::<UIImageHostObject>(this).resizable.mode
 }
 pub(super) fn flips_rtl(env:&Environment,this:id)->bool{env.objc.borrow::<UIImageHostObject>(this).resizable.flips_rtl}
+pub(super) fn artwork_catalog(env:&mut Environment,this:id)->id{
+    let slot=env.objc.borrow::<UIImageHostObject>(this).resizable.artwork_catalog;
+    if slot.is_null(){return nil;}
+    let catalog=crate::objc::weak::objc_loadWeakRetained(env,slot);autorelease(env,catalog)
+}
+pub(super) fn set_artwork_catalog(env:&mut Environment,this:id,catalog:id){
+    let mut slot=env.objc.borrow::<UIImageHostObject>(this).resizable.artwork_catalog;
+    if slot.is_null(){slot=env.mem.alloc_and_write(nil);crate::objc::weak::objc_initWeak(env,slot,catalog);env.objc.borrow_mut::<UIImageHostObject>(this).resizable.artwork_catalog=slot;}
+    else{crate::objc::weak::objc_storeWeak(env,slot,catalog);}
+}
 pub(super) fn rtl_image(env:&mut Environment,this:id)->id {
     let h=env.objc.borrow::<UIImageHostObject>(this);let(cg,scale,orientation)=(h.cg_image,h.scale,h.orientation);
     let image:id=msg_class![env;UIImage imageWithCGImage:cg scale:scale orientation:orientation];
@@ -225,6 +238,8 @@ pub(super) fn draw(env: &mut Environment, this: id, rect: CGRect, blend: Option<
     context::CGContextRestoreGState(env, target);
 }
 pub(super) fn dispose(env: &mut Environment, this: id) {
+    let slot=std::mem::take(&mut env.objc.borrow_mut::<UIImageHostObject>(this).resizable.artwork_catalog);
+    if !slot.is_null(){crate::objc::weak::objc_destroyWeak(env,slot);env.mem.free(slot.cast());}
     if let Some((_, _, _, image)) = env
         .objc
         .borrow_mut::<UIImageHostObject>(this)

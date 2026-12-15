@@ -150,6 +150,7 @@ struct Player {
 impl HostObject for Player {}
 pub(super) mod av_controller;
 pub(super) mod artwork_catalog;
+pub(super) mod artwork_color;
 pub(crate) mod volume;
 pub(super) mod playback_time;
 pub(super) mod queue_feeder;

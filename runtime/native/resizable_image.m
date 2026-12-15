@@ -5,6 +5,53 @@
 #include <string.h>
 #include <math.h>
 
+static CIContext *image_effect_context(void) {
+    static CIContext *context;static dispatch_once_t once;
+    dispatch_once(&once,^{context=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];});
+    return context;
+}
+int oldnewios_image_gradient(uint32_t w,uint32_t h,const float *colors,uint32_t count,
+                            const float *locations,const float *points,uint8_t *output,size_t length) {
+    if(!w||!h||!count||!colors||!points||!output||w>SIZE_MAX/4||h>SIZE_MAX/((size_t)w*4)||length<(size_t)w*h*4)return 0;
+    for(uint32_t i=0;i<count;i++)if(locations&&(!isfinite(locations[i])||locations[i]<0||locations[i]>1||(i&&locations[i]<locations[i-1])))return 0;
+    for(int i=0;i<4;i++)if(!isfinite(points[i]))return 0;
+    @autoreleasepool {
+        NSMutableData *values=[NSMutableData dataWithLength:(size_t)count*4*sizeof(CGFloat)];
+        NSMutableData *stops=locations?[NSMutableData dataWithLength:(size_t)count*sizeof(CGFloat)]:nil;
+        CGFloat *components=values.mutableBytes,*offsets=stops.mutableBytes;
+        for(uint32_t i=0;i<count;i++){
+            for(int c=0;c<4;c++){if(!isfinite(colors[(size_t)i*4+c]))return 0;components[(size_t)i*4+c]=colors[(size_t)i*4+c];}
+            if(offsets)offsets[i]=locations[i];
+        }
+        CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+        CGContextRef bitmap=CGBitmapContextCreate(output,w,h,8,(size_t)w*4,space,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);
+        CGGradientRef gradient=count>1?CGGradientCreateWithColorComponents(space,components,offsets,count):NULL;
+        BOOL ok=bitmap&&(gradient||count==1);
+        if(ok){
+            memset(output,0,(size_t)w*h*4);CGContextTranslateCTM(bitmap,0,h);CGContextScaleCTM(bitmap,1,-1);
+            if(count==1){CGContextSetRGBFillColor(bitmap,components[0],components[1],components[2],components[3]);CGContextFillRect(bitmap,CGRectMake(0,0,w,h));}
+            else CGContextDrawLinearGradient(bitmap,gradient,CGPointMake(points[0]*w,points[1]*h),CGPointMake(points[2]*w,points[3]*h),kCGGradientDrawsBeforeStartLocation|kCGGradientDrawsAfterEndLocation);
+        }
+        if(gradient)CGGradientRelease(gradient);if(bitmap)CGContextRelease(bitmap);CGColorSpaceRelease(space);return ok?1:0;
+    }
+}
+int oldnewios_image_average(const uint8_t *input,uint32_t w,uint32_t h,size_t length,float *rgb) {
+    if(!input||!rgb||!w||!h||w>SIZE_MAX/4||h>SIZE_MAX/((size_t)w*4)||length<(size_t)w*h*4)return 0;
+    @autoreleasepool {
+        CGColorSpaceRef colors=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        @try {
+            NSData *data=[NSData dataWithBytesNoCopy:(void *)input length:(size_t)w*h*4 freeWhenDone:NO];
+            CIImage *image=[CIImage imageWithBitmapData:data bytesPerRow:(size_t)w*4 size:CGSizeMake(w,h) format:kCIFormatRGBA8 colorSpace:colors];
+            CIImage *average=[image imageByApplyingFilter:@"CIAreaAverage" withInputParameters:@{kCIInputExtentKey:[CIVector vectorWithCGRect:CGRectMake(0,0,w,h)]}];
+            float rgba[4]={0};
+            [image_effect_context() render:average toBitmap:rgba rowBytes:sizeof(rgba) bounds:CGRectMake(0,0,1,1) format:kCIFormatRGBAf colorSpace:colors];
+            BOOL valid=isfinite(rgba[3])&&rgba[3]>0;
+            for(int i=0;i<3;i++){rgb[i]=valid?rgba[i]/rgba[3]:0;valid=valid&&isfinite(rgb[i]);}
+            CGColorSpaceRelease(colors);return valid?1:0;
+        } @catch(NSException *exception) {CGColorSpaceRelease(colors);return 0;}
+    }
+}
+
 // Effects operate on normalized, premultiplied RGBA. Clamp before blurring
 // and crop afterwards so transparent edges do not darken album backgrounds.
 int oldnewios_image_effect(const uint8_t *input,uint32_t w,uint32_t h,float scale,
@@ -12,8 +59,7 @@ int oldnewios_image_effect(const uint8_t *input,uint32_t w,uint32_t h,float scal
     if(!input||!output||!p||!w||!h||w>SIZE_MAX/4||h>SIZE_MAX/((size_t)w*4)||
        length<(size_t)w*h*4||!isfinite(scale)||scale<=0)return 0;
     @autoreleasepool {
-        static CIContext *context;static dispatch_once_t once;
-        dispatch_once(&once,^{context=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];});
+        CIContext *context=image_effect_context();
         CGColorSpaceRef colors=CGColorSpaceCreateDeviceRGB();
         NSData *data=[NSData dataWithBytesNoCopy:(void *)input length:(size_t)w*h*4 freeWhenDone:NO];
         CIImage *image=[CIImage imageWithBitmapData:data bytesPerRow:(size_t)w*4 size:CGSizeMake(w,h) format:kCIFormatRGBA8 colorSpace:colors];

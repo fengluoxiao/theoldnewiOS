@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
 //! Static local artwork catalogs. Only real decoded images become catalogs;
-//! remote data-source loading and color-analysis results are not fabricated.
+//! Remote data-source loading is not fabricated. Local color analysis uses
+//! the same native measurements and result cache as the analyzer API.
 use super::*;
 
 struct Catalog {
@@ -11,9 +12,10 @@ struct Catalog {
     scale: f32,
     cache_identifier: id,
     context: id,
+    analyses: HashMap<i32,id>,
 }
 impl Default for Catalog {
-    fn default() -> Self { Self {image:nil,destination:MutPtr::null(),configuration:ConstVoidPtr::null(),fitting:CGSize::default(),scale:1.0,cache_identifier:nil,context:nil} }
+    fn default() -> Self { Self {image:nil,destination:MutPtr::null(),configuration:ConstVoidPtr::null(),fitting:CGSize::default(),scale:1.0,cache_identifier:nil,context:nil,analyses:HashMap::new()} }
 }
 impl HostObject for Catalog {}
 
@@ -55,13 +57,25 @@ fn equal(env:&mut Environment,this:id,other:id)->bool {
     let valid:bool=msg![env;other isKindOfClass:class];
     valid && env.objc.borrow::<Catalog>(this).image==env.objc.borrow::<Catalog>(other).image
 }
+fn color_analysis(env:&mut Environment,this:id,algorithm:i32)->id{
+    let h=env.objc.borrow::<Catalog>(this);let image=h.image;
+    // Nonzero algorithms share the reference fallback; cap cache cardinality
+    // without changing the requested algorithm passed to native analysis.
+    let key=if algorithm==0{0}else{1};
+    if let Some(&result)=h.analyses.get(&key){return result;}
+    let result=super::artwork_color::analyze_image(env,image,algorithm);
+    env.objc.borrow_mut::<Catalog>(this).analyses.insert(key,result);result
+}
 pub(crate) const CLASSES:ClassExports=objc_classes! {
 (env,this,_cmd);
 @implementation MPArtworkCatalog:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<Catalog>::default(),&mut env.mem)}
 + (id)staticArtworkCatalogWithImage:(id)image {
-    if image==nil{return nil;}let catalog:id=msg![env;this new];retain(env,image);
-    env.objc.borrow_mut::<Catalog>(catalog).image=image;autorelease(env,catalog)
+    if image==nil{return nil;}
+    let existing:id=msg![env;image artworkCatalog];if existing!=nil{return existing;}
+    let catalog:id=msg![env;this new];retain(env,image);
+    env.objc.borrow_mut::<Catalog>(catalog).image=image;
+    ()=msg![env;image setArtworkCatalog:catalog];autorelease(env,catalog)
 }
 - (id)token{env.objc.borrow::<Catalog>(this).image}
 - (id)bestImageFromDisk{env.objc.borrow::<Catalog>(this).image}
@@ -86,6 +100,15 @@ pub(crate) const CLASSES:ClassExports=objc_classes! {
         let invoke:u32=env.mem.read(block.cast::<u32>()+3);let _:()=GuestFunction::from_addr_with_thumb_bit(invoke).call_from_host(env,(block,image));
         release(env,image);crate::libc::blocks::release_block(env,block);}
 }
+- (id)existingColorAnalysisWithAlgorithm:(i32)algorithm{let key=if algorithm==0{0}else{1};env.objc.borrow::<Catalog>(this).analyses.get(&key).copied().unwrap_or(nil)}
+- (())requestColorAnalysisWithAlgorithm:(i32)algorithm completionHandler:(ConstVoidPtr)block{
+    if block.is_null(){return;}
+    let block=crate::libc::blocks::copy(env,block);retain(env,this);let result=color_analysis(env,this,algorithm);retain(env,result);
+    let invoke:u32=env.mem.read(block.cast::<u32>()+3);
+    // Unlike MPArtworkColorAnalyzer this callback receives analysis only.
+    let _:()=GuestFunction::from_addr_with_thumb_bit(invoke).call_from_host(env,(block,result));
+    release(env,result);crate::libc::blocks::release_block(env,block);release(env,this);
+}
 - (id)cacheIdentifier{env.objc.borrow::<Catalog>(this).cache_identifier}
 - (id)requestingContext{env.objc.borrow::<Catalog>(this).context}
 - (())setCacheIdentifier:(id)value{retain(env,value);let old=std::mem::replace(&mut env.objc.borrow_mut::<Catalog>(this).cache_identifier,value);release(env,old);}
@@ -93,6 +116,7 @@ pub(crate) const CLASSES:ClassExports=objc_classes! {
 - (())setCacheIdentifier:(id)value forRequestingContext:(id)context{()=msg![env;this setCacheIdentifier:value];()=msg![env;this setRequestingContext:context];}
 - (())dealloc {
     let h=env.objc.borrow::<Catalog>(this);let(image,slot,block,cache,context)=(h.image,h.destination,h.configuration,h.cache_identifier,h.context);
+    let analyses=h.analyses.values().copied().collect::<Vec<_>>();for result in analyses{release(env,result);}
     if !slot.is_null(){crate::objc::weak::objc_destroyWeak(env,slot);env.mem.free(slot.cast());}
     if !block.is_null(){crate::libc::blocks::release_block(env,block);}release(env,image);release(env,cache);release(env,context);
     env.objc.dealloc_object(this,&mut env.mem);

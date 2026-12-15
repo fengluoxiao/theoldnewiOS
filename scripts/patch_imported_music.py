@@ -4,7 +4,7 @@
 def apply(root, replace_once):
     replace_once(root / 'src/frameworks/uikit.rs', 'ui_view::oldnewios_backdrop::CLASSES,', 'ui_view::oldnewios_backdrop::CLASSES,\n        ui_view::oldnewios_backdrop::settings::CLASSES,')
     replace_once(root / 'src/frameworks/media_player.rs', '        native_media::CLASSES,',
-                 '        native_media::CLASSES,\n        native_media::av_controller::CLASSES,\n        native_media::artwork_catalog::CLASSES,\n        native_media::volume::CLASSES,\n        native_media::playback_time::CLASSES,\n        native_media::queue_feeder::CLASSES,\n        native_media::playback_metadata::CLASSES,')
+                 '        native_media::CLASSES,\n        native_media::av_controller::CLASSES,\n        native_media::artwork_catalog::CLASSES,\n        native_media::artwork_color::CLASSES,\n        native_media::volume::CLASSES,\n        native_media::playback_time::CLASSES,\n        native_media::queue_feeder::CLASSES,\n        native_media::playback_metadata::CLASSES,')
     replace_once(root/'src/frameworks/avfoundation/av_player.rs', 'struct AVPlayerItemHostObject {','pub(crate) struct AVPlayerItemHostObject {')
     control=root/'src/frameworks/uikit/ui_view/ui_control.rs'
     replace_once(control,'- (bool)tracking {','''- (UIControlEvents)allControlEvents{env.objc.borrow::<UIControlHostObject>(this).action_targets.iter().fold(0,|mask,entry|mask|entry.2)}

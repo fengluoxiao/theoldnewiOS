@@ -44,7 +44,7 @@ pub(crate) const CLASSES:ClassExports=objc_classes! {
 - (UIEdgeInsets)hitRectInsets{env.objc.borrow::<VolumeSlider>(this).insets}
 - (())setHitRectInsets:(UIEdgeInsets)value{env.objc.borrow_mut::<VolumeSlider>(this).insets=value;}
 - (CGRect)hitRect{let b:CGRect=msg![env;this bounds];let i=env.objc.borrow::<VolumeSlider>(this).insets;CGRect{origin:CGPoint{x:b.origin.x+i.left,y:b.origin.y+i.top},size:CGSize{width:b.size.width-i.left-i.right,height:b.size.height-i.top-i.bottom}}}
-- (())setValue:(f32)value animated:(bool)animated{if value.is_finite(){let _=crate::frameworks::celestial::set_output_volume(env,value.clamp(0.0,1.0));()=msg_super![env;this setValue:value animated:animated];}}
+- (())setValue:(f32)value animated:(bool)animated{if value.is_finite(){let tracking:bool=msg![env;this isTracking];if !tracking{let _=crate::frameworks::celestial::set_output_volume(env,value.clamp(0.0,1.0));}()=msg_super![env;this setValue:value animated:animated];}}
 - (())_onNativeVolumeValueChanged:(id)_sender{let value:f32=msg![env;this value];let _=crate::frameworks::celestial::set_output_volume(env,value);}
 - (())_onNativeSystemVolume:(f32)value{()=msg_super![env;this setValue:value];}
 - (())dealloc{let h=env.objc.borrow::<VolumeSlider>(this);let(player,category,delegate)=(h.player,h.category,h.delegate);release(env,player);release(env,category);if !delegate.is_null(){crate::objc::weak::objc_destroyWeak(env,delegate);env.mem.free(delegate.cast());}()=msg_super![env;this dealloc];}

@@ -14,7 +14,7 @@ fn enabled(env:&mut Environment,settings:id,name:&str)->bool {
     if !env.objc.object_has_method_named(&env.mem,settings,name){return false;}
     let sel=env.objc.register_host_selector(name.to_owned(),&mut env.mem);msg_send(env,(settings,sel))
 }
-pub(super) fn apply(env:&mut Environment,this:id,settings:id,tints:bool,blur:bool,_resize:bool)->id {
+pub(super) fn apply(env:&mut Environment,this:id,settings:id,tints:bool,blur:bool,resize:bool)->id {
     if settings==nil{let image=retain(env,this);return autorelease(env,image);}
     let mut p=[0.0f32;18];
     p[0]=if blur{number(env,settings,"blurRadius",0.0).max(0.0)}else{0.0};
@@ -33,7 +33,12 @@ pub(super) fn apply(env:&mut Environment,this:id,settings:id,tints:bool,blur:boo
         }
         if enabled(env,settings,"usesColorBurnTintView") {p[12]=number(env,settings,"colorBurnTintLevel",0.0);p[13]=number(env,settings,"colorBurnTintAlpha",0.0);}
     }
+    if p[0]==0.0 && p[1]==1.0 && [p[3],p[7],p[11],p[13]].iter().all(|&a|a<=0.0){let image=retain(env,this);return autorelease(env,image);}
     let size:CGSize=msg![env;this size];let scale:f32=msg![env;this scale];
+    // Resizing is explicitly allowed by this API. Preserve point geometry
+    // while bounding the effect's pixel canvas, and scale the blur radius
+    // through the same factor. Sharp artwork presentation remains independent.
+    let scale=if resize{scale.min(1024.0/size.width.max(size.height))}else{scale};
     let cg=super::oldnewios_resizable::raster(env,this,size,scale);
     if cg==nil{return nil;}
     let source=cg_image::borrow_image(&env.objc,cg);
@@ -49,6 +54,7 @@ pub(super) fn apply(env:&mut Environment,this:id,settings:id,tints:bool,blur:boo
     let result=cg_image::from_image(env,Image::from_pixel_vec(pixels,(w,h)));
     let image:id=msg_class![env;UIImage imageWithCGImage:result scale:scale orientation:0i32];
     CGImageRelease(env,result);
-    log!("[IMAGE-EFFECT] {}x{} radius={} saturation={} tints={}",w,h,p[0],p[1],tints);
+    if image!=nil{let catalog=super::oldnewios_resizable::artwork_catalog(env,this);super::oldnewios_resizable::set_artwork_catalog(env,image,catalog);}
+    log!("[IMAGE-EFFECT] {}x{} radius={} saturation={} tints={} resized={}",w,h,p[0],p[1],tints,resize);
     image
 }

@@ -17,6 +17,8 @@ def apply(root,replace_once):
 - (i32)resizingMode {oldnewios_resizable::mode(env,this)}
 - (id)imageFlippedForRightToLeftLayoutDirection {oldnewios_resizable::rtl_image(env,this)}
 - (bool)flipsForRightToLeftLayoutDirection {oldnewios_resizable::flips_rtl(env,this)}
+- (id)artworkCatalog {oldnewios_resizable::artwork_catalog(env,this)}
+- (())setArtworkCatalog:(id)catalog {oldnewios_resizable::set_artwork_catalog(env,this,catalog);}
 - (id)_applyBackdropViewSettings:(id)settings {oldnewios_effects::apply(env,this,settings,true,true,true)}
 - (id)_applyBackdropViewSettings:(id)settings allowImageResizing:(bool)resize {oldnewios_effects::apply(env,this,settings,true,true,resize)}
 - (id)_applyBackdropViewSettings:(id)settings includeTints:(bool)tints includeBlur:(bool)blur {oldnewios_effects::apply(env,this,settings,tints,blur,true)}

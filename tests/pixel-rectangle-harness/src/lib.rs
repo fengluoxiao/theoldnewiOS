@@ -8,6 +8,8 @@ pub mod matrix;
 mod replication;
 #[path="../../../runtime/src/frameworks/uikit/ui_view/ui_control/ui_button/oldnewios_layout/geometry.rs"]
 mod button;
+#[path="../../../runtime/src/frameworks/media_player/native_media/artwork_color/palette.rs"]
+mod artwork_palette;
 
 #[test]
 fn button_symmetric_image_edges_limit_content_without_erasing_the_icon() {
