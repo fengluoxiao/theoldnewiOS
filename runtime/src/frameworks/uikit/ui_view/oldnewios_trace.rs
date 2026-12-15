@@ -85,7 +85,7 @@ pub(crate) fn after_display(env: &mut Environment) {
     let mut rows = Vec::new();
     let mut visited = 0;
     while let Some((layer, ancestor_hidden, ancestor_alpha)) = stack.pop() {
-        if visited >= 512 || rows.len() >= 64 { break; }
+        if visited >= 512 { break; }
         if layer == nil { continue; }
         visited += 1;
         let (delegate, parent, children) = crate::frameworks::core_animation::ca_layer::oldnewios_diagnostics::links(env, layer);
@@ -102,14 +102,23 @@ pub(crate) fn after_display(env: &mut Environment) {
         if !hidden && alpha > 0.001 {
             stack.extend(children.iter().map(|&child| (child, hidden, alpha)));
         }
-        if hidden || alpha <= 0.001 || geometry.mask != nil || geometry.background.is_some_and(|color| color[3] > 0.001) || geometry.bitmap || geometry.image ||
+        if !children.is_empty() || hidden || alpha <= 0.001 || geometry.mask != nil || geometry.background.is_some_and(|color| color[3] > 0.001) || geometry.bitmap || geometry.image ||
             ["Label", "AttributedStringView", "UnavailableView", "Button", "TableView", "CollectionView", "ImageView"]
                 .iter().any(|suffix| name.ends_with(suffix))
         {
-            rows.push(format!("layer={layer:?} parent={parent:?} delegate={delegate:?} class={name} children={} hidden={hidden} alpha={alpha:.3} geometry={geometry:?}",
-                              children.len()));
+            let priority=if !children.is_empty()||geometry.mask!=nil{0}
+                else if name.ends_with("Label")||name.ends_with("AttributedStringView")||geometry.bitmap{1}else{2};
+            let rect=|r:CGRect|[r.origin.x,r.origin.y,r.size.width,r.size.height];
+            rows.push((priority,visited,format!(
+                "layer={layer:?} parent={parent:?} delegate={delegate:?} class={name} children={} hidden={hidden} alpha={alpha:.3} frame={:?} bounds={:?} bitmap={} image={} dirty={} mask={:?}",
+                children.len(),rect(geometry.frame),rect(geometry.bounds),geometry.bitmap,geometry.image,geometry.dirty,geometry.mask)));
         }
     }
+    // Preserve containers and text before repeated decorative image children.
+    // The old 64-row traversal could omit the whole title/container hierarchy.
+    rows.sort_by_key(|row|(row.0,row.1));
+    rows.truncate(96);
+    let rows=rows.into_iter().map(|row|row.2).collect::<Vec<_>>();
     let signature = rows.join("\n");
     let state = &mut env.framework_state.uikit.ui_view.summary;
     if signature == state.geometry_previous { return; }

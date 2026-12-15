@@ -2,6 +2,43 @@
 mod geometry;
 #[path="../../../runtime/src/frameworks/core_animation/ca_layer/oldnewios_raster_size.rs"]
 mod raster;
+#[path="../../../engine/src/matrix.rs"]
+pub mod matrix;
+#[path="../../../runtime/src/frameworks/core_animation/ca_layer/oldnewios_replicator/instances.rs"]
+mod replication;
+#[path="../../../runtime/src/frameworks/uikit/ui_view/ui_control/ui_button/oldnewios_layout/geometry.rs"]
+mod button;
+
+#[test]
+fn button_symmetric_image_edges_limit_content_without_erasing_the_icon() {
+    let (image,_)=button::rectangles([0.0,0.0,69.0,27.0],[29.0,27.0],[0.0;2],
+        0,0,[0.0,20.0,0.0,20.0],[0.0;4]);
+    assert_eq!(image,[20.0,0.0,29.0,27.0]);
+    let (image,_)=button::rectangles([0.0,0.0,80.0,40.0],[20.0,20.0],[0.0;2],
+        0,0,[10.0,30.0,10.0,30.0],[0.0;4]);
+    assert_eq!(image,[30.0,10.0,20.0,20.0]);
+}
+#[test]
+fn button_signed_image_edges_shift_only_the_image() {
+    let base=button::rectangles([0.0,0.0,100.0,40.0],[20.0,20.0],[40.0,16.0],
+        0,0,[0.0;4],[0.0;4]);
+    let moved=button::rectangles([0.0,0.0,100.0,40.0],[20.0,20.0],[40.0,16.0],
+        0,0,[0.0,10.0,0.0,-10.0],[0.0;4]);
+    assert_eq!(base.0,[20.0,10.0,20.0,20.0]);
+    assert_eq!(moved.0,[30.0,10.0,20.0,20.0]);
+    assert_eq!(base.1,moved.1);
+}
+#[test]
+fn replica_placements_include_the_first_instance_and_accumulate_local_transforms() {
+    use matrix::Matrix;
+    let mut step=Matrix::<4>::identity().columns().to_owned();
+    step[3][0]=30.0;step[3][1]=7.0;
+    let locations=replication::placements(3,Matrix::translate_3d(100.0,200.0,0.0),
+        Matrix::from_columns(step)).map(|p|p.transform([2.0,3.0,0.0,1.0])).collect::<Vec<_>>();
+    assert_eq!(locations,[[102.0,203.0,0.0,1.0],[132.0,210.0,0.0,1.0],[162.0,217.0,0.0,1.0]]);
+    assert_eq!(replication::placements(0,Matrix::identity(),Matrix::identity()).count(),0);
+    assert_eq!(replication::placements(-1,Matrix::identity(),Matrix::identity()).count(),0);
+}
 
 #[test]
 fn backing_preserves_rounding_and_handles_empty_bounds() {

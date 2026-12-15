@@ -278,6 +278,8 @@ def prepare():
     patch_layer_scale(destination, replace_once)
     from patch_layer_bitmap_bounds import apply as patch_layer_bitmap_bounds
     patch_layer_bitmap_bounds(destination, replace_once)
+    from patch_replicator_layer import apply as patch_replicator_layer
+    patch_replicator_layer(destination, replace_once)
     from patch_operations import apply as patch_operations
     patch_operations(destination, replace_once)
     from patch_dispatch_main import apply as patch_dispatch_main

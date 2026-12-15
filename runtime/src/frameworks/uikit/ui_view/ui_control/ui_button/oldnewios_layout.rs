@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 use super::*;
+mod geometry;
 fn sizes(env: &mut Environment, this: id) -> (CGSize, CGSize) {
     let image: id = msg![env;this currentImage];
     // An indirect struct result from messaging nil is not initialized by
@@ -77,44 +78,11 @@ pub(super) fn rectangles(env: &mut Environment, this: id, content: CGRect) -> (C
         host.image_edge_insets,
         host.title_edge_insets,
     );
-    let available = content.size.width.max(0.0);
-    let image_width = image.width.min(available).max(0.0);
-    let title_width = if horizontal == UIControlContentHorizontalAlignmentFill {
-        available - image_width
-    } else {
-        title.width.min(available - image_width).max(0.0)
-    };
-    let width = image_width + title_width;
-    let x = content.origin.x
-        + match horizontal {
-            UIControlContentHorizontalAlignmentLeft | UIControlContentHorizontalAlignmentFill => {
-                0.0
-            }
-            UIControlContentHorizontalAlignmentRight => available - width,
-            _ => (available - width) / 2.0,
-        };
-    let image = CGRect {
-        origin: CGPoint {
-            x,
-            y: content.origin.y,
-        },
-        size: CGSize {
-            width: image_width,
-            height: image.height,
-        },
-    };
-    let title = CGRect {
-        origin: CGPoint {
-            x: x + image_width,
-            y: content.origin.y,
-        },
-        size: CGSize {
-            width: title_width,
-            height: title.height,
-        },
-    };
-    (
-        inset(vertical(image, content, vertical_align), image_insets),
-        inset(vertical(title, content, vertical_align), title_insets),
-    )
+    let edges=|value:UIEdgeInsets|[value.top,value.left,value.bottom,value.right];
+    let (image,title)=geometry::rectangles(
+        [content.origin.x,content.origin.y,content.size.width,content.size.height],
+        [image.width,image.height],[title.width,title.height],horizontal,vertical_align,
+        edges(image_insets),edges(title_insets));
+    let rect=|[x,y,width,height]|CGRect{origin:CGPoint{x,y},size:CGSize{width,height}};
+    (rect(image),rect(title))
 }
