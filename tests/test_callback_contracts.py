@@ -2,6 +2,8 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('callbacks', Path(__file__).parents[1] / 'scripts/check_callback_contracts.py')
 scan = importlib.util.module_from_spec(spec)
@@ -23,7 +25,7 @@ class CallbackContracts(unittest.TestCase):
         self.assertEqual(method['status'], 'argument_used_execution_unverified')
 
     def test_comments_strings_and_diagnostic_calls_are_not_consumption(self):
-        method = self.method('/* _updates /* nested */ */\nlog!("{} _updates {", _completion);\nlet label = r###"_updates } \""###;')
+        method = self.method('/* _updates /* nested */ */\nlog!("{} _updates {", _completion);\nprintln!("{}", _updates);\nlet label = r###"_updates } \""###;')
         self.assertEqual(method['discarded_callbacks'], ['_updates', '_completion'])
 
     def test_balanced_bodies_do_not_consume_the_next_method(self):
@@ -40,6 +42,15 @@ class CallbackContracts(unittest.TestCase):
         self.assertEqual(method['selector'], 'run:completion:')
         self.assertEqual(method['callback_arguments'], ['block', 'handler'])
         self.assertFalse(method['discarded_callbacks'])
+
+    def test_critical_property_setter_cannot_only_log_its_value(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'src').mkdir()
+            (root / 'src/fixture.rs').write_text('@implementation A:NSObject\n- (())setField:(id)value {println!("{:?}",value);}\n@end', encoding='utf-8')
+            with patch.object(scan, 'CRITICAL', {('A', '-', 'setField:')}):
+                report = scan.audit(root)
+            self.assertEqual(report['critical_failures'][0]['status'], 'empty_implementation')
 
 
 if __name__ == '__main__':

@@ -12,6 +12,11 @@ def cls(parent,instance=(),class_methods=(),constant=()):
     return {'superclass':parent,'-':set(instance),'+':set(class_methods),'constant_body':set(constant)}
 
 class InheritedContracts(unittest.TestCase):
+    def test_soft_linked_class_strings_use_objc_exports_instead_of_c_symbol_prefixes(self):
+        result=scan.dynamic_class_contracts({'SSVMutablePlayActivityEvent','existing','ordinary UI text'},
+            {'_OBJC_CLASS_$_SSVMutablePlayActivityEvent','_OBJC_CLASS_$_existing','_ordinary UI text'}, {'existing'})
+        self.assertEqual([item['name'] for item in result],['SSVMutablePlayActivityEvent'])
+
     def test_same_selector_on_unrelated_class_does_not_supply_receiver(self):
         host={'UIView':cls(None,('layoutSubviews',),constant=('-layoutSubviews',)),
               'OtherView':cls(None,('floating',))}

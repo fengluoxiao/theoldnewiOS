@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Find discarded Objective-C callbacks before packaging a prepared runtime.
+"""Find discarded callbacks and required empty APIs before packaging a runtime.
 
 This checks argument consumption, not execution, callback order or UI success.
 Passing a callback to a helper remains an unverified delegation.
@@ -19,6 +19,20 @@ CRITICAL = {
     ('UIView', '+', 'animateWithDuration:delay:options:animations:completion:'),
     ('UIViewController', '-', 'presentViewController:animated:completion:'),
 }
+PLAY_EVENT_FIELDS = [
+    'StoreAccountID', 'StoreFrontID', 'EndReasonType', 'FeatureName', 'ItemDuration',
+    'ItemEndTime', 'ItemStartTime', 'Offline', 'PersistentID', 'PersonalizedContainerID',
+    'SBEnabled', 'TimedMetadata', 'TrackInfo', 'EventTimeZone', 'SourceType', 'EventDate',
+    'ExternalID', 'DeviceName', 'StoreID', 'ItemType', 'MediaType', 'ContainerID',
+    'ContainerType', 'RecommendationData',
+]
+CRITICAL.update(('SSVMutablePlayActivityEvent', '-', 'set' + name + ':') for name in PLAY_EVENT_FIELDS)
+CRITICAL.update({
+    ('SSVPlayActivityEvent', '-', 'initWithDataRepresentation:'),
+    ('SSVPlayActivityEvent', '-', 'dataRepresentation'),
+    ('SSVPlayActivityEvent', '-', 'mutableCopyWithZone:'),
+    ('SSVMutablePlayActivityEvent', '-', 'copyWithZone:'),
+})
 
 
 def mask_noncode(text):
@@ -87,7 +101,7 @@ def balanced_end(code, start):
 
 def without_diagnostics(code):
     result = list(code)
-    for match in re.finditer(r'\b(?:log|log_dbg|log_once|log_no_panic|echo|echo_no_panic)!\s*([({\[])', code):
+    for match in re.finditer(r'\b(?:log|log_dbg|log_once|log_no_panic|echo|echo_no_panic|println|eprintln|print|eprint)!\s*([({\[])', code):
         end = balanced_end(code, match.end() - 1)
         result[match.start():end] = ' ' * (end - match.start())
     return ''.join(result)
@@ -115,7 +129,7 @@ def methods(source, path='fixture.rs'):
                        source=path, line=source.count('\n', 0, cls.start(3) + match.start()) + 1,
                        callback_arguments=callbacks, discarded_callbacks=ignored,
                        status='discarded_callback' if ignored else 'argument_used_execution_unverified',
-                       empty_setter=selector.startswith('set') and bool(re.fullmatch(r'\{\s*\}', meaningful)),
+                       empty_setter=selector.startswith('set') and bool(re.fullmatch(r'\{[\s;]*\}', meaningful)),
                        null_initializer=selector.startswith('init') and bool(re.fullmatch(r'\{\s*(?:return\s+)?(?:nil|0)\s*;?\s*\}', meaningful)))
 
 
@@ -126,9 +140,10 @@ def audit(root):
     critical = []
     for key in sorted(CRITICAL):
         definition = by_key.get(key)
-        if definition is None or definition['discarded_callbacks']:
+        if definition is None or definition['discarded_callbacks'] or definition['empty_setter'] or definition['null_initializer']:
             critical.append(dict(receiver=key[0], kind=key[1], selector=key[2],
-                                 status='missing_method' if definition is None else 'discarded_callback'))
+                                 status='missing_method' if definition is None else
+                                        'empty_implementation' if definition['empty_setter'] or definition['null_initializer'] else 'discarded_callback'))
     candidates = [m for m in definitions if m['discarded_callbacks'] or m['empty_setter'] or m['null_initializer']]
     return dict(evidence='static argument consumption only; no application, ABI, ordering or drawing pass',
                 methods_scanned=len(definitions), callback_methods=sum(bool(m['callback_arguments']) for m in definitions),
@@ -151,7 +166,7 @@ def main():
     print(json.dumps({key: report[key] for key in ['methods_scanned', 'callback_methods', 'critical_failures']}))
     print(f'Static candidates: {len(report["candidates"])}; report: {args.output}')
     if args.check_critical and report['critical_failures']:
-        raise SystemExit('Required UIKit callback arguments are missing or discarded')
+        raise SystemExit('Required API methods are missing, empty or discard their callbacks')
 
 
 if __name__ == '__main__':

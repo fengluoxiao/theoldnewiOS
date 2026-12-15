@@ -438,8 +438,10 @@ def prepare():
         'touchHLE_dynarmic_wrapper = { path = "src/cpu/dynarmic_wrapper" }',
         '# CPU backend: pure ARM32 interpreter (runtime/src/cpu.rs).',
     )
+    from patch_render_diagnostics import apply as patch_render_diagnostics
+    patch_render_diagnostics(destination, replace_once)
     replace_once(destination / "Cargo.toml", 'regex = "1.10.0"',
-                 'regex = "1.10.0"\nglob = "=0.3.4"\nlibloading = "=0.8.9"')
+                 'regex = "1.10.0"\nglob = "=0.3.4"\nlibloading = "=0.8.9"\nprost = "=0.13.5"')
     replace_once(destination / "src/frameworks.rs", '    foundation: foundation::State,',
                  '    foundation: foundation::State,\n    libicucore: libicucore::State,')
     replace_once(

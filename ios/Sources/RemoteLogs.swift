@@ -60,17 +60,17 @@ enum DiagnosticReport {
     private static func markers(_ url: URL) -> String {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return "" }
         defer { try? handle.close() }
-        let tags = ["[STORE-BAG]", "[UPDATABLE-ASSETS]", "[UI-SUMMARY]", "[TABLE-UPDATE]", "[COLLECTION-UPDATE]",
-                    "[CALLBACK-ERROR]", "Guest execution stopped at ", "entering emulator:"]
+        let tags = ["[STORE-BAG]", "[UPDATABLE-ASSETS]", "[UI-SUMMARY]", "[UI-GEOMETRY]", "[TABLE-UPDATE]", "[COLLECTION-UPDATE]",
+                    "[JAVASCRIPT-EXCEPTION]", "[JAVASCRIPT-BRIDGE]", "[CALLBACK-ERROR]", "[UNRECOGNIZED-CALL]",
+                    "ITML <Error>:", "Guest abort_report_np:", "Guest execution stopped at ", "entering emulator:"]
         var lines = [Substring]()
         var bytes = 0
         func collect(_ data: Data) {
             for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
                 guard line.utf8.count <= 1024, tags.contains(where: { line.contains($0) }),
-                      !lines.contains(line) else { continue }
-                if bytes + line.utf8.count > 16384 { break }
+                      (line.contains("[UI-GEOMETRY]") || !lines.contains(line)) else { continue }
                 lines.append(line)
-                bytes += line.utf8.count
+                bytes += line.utf8.count + 1
             }
         }
         do {
@@ -83,7 +83,20 @@ enum DiagnosticReport {
                 collect(try handle.read(upToCount: chunk) ?? Data())
             }
         } catch { return "" }
-        return lines.joined(separator: "\n")
+        if bytes <= 32768 { return lines.joined(separator: "\n") }
+        var first = [Substring]()
+        var last = [Substring]()
+        var firstBytes = 0
+        var lastBytes = 0
+        for line in lines {
+            guard firstBytes + line.utf8.count + 1 <= 8192 else { break }
+            first.append(line); firstBytes += line.utf8.count + 1
+        }
+        for line in lines.reversed() {
+            guard lastBytes + line.utf8.count + 1 <= 32704 - firstBytes else { break }
+            last.append(line); lastBytes += line.utf8.count + 1
+        }
+        return first.joined(separator: "\n") + "\n(middle markers omitted)\n" + last.reversed().joined(separator: "\n")
     }
 
     private static func head(_ url: URL) -> String {

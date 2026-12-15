@@ -215,6 +215,13 @@ def host_c_exports(root):
     return exports
 
 
+def dynamic_class_contracts(literals, dependency_exports, available):
+    prefix = '_OBJC_CLASS_$_'
+    names = {name[len(prefix):] for name in dependency_exports if name.startswith(prefix)}
+    return [dict(name=name, symbol=prefix + name, status='dynamic_class_not_inventoried')
+            for name in sorted(set(literals) & names - set(available))]
+
+
 def receiver_contract(classes, receiver, kind, selector):
     seen = set()
     while receiver and receiver not in seen:
@@ -454,7 +461,9 @@ def scan(cache, names, runtime, traces=()):
         item['class_count'] = len(item['defined_classes'])
         item['selector_reference_count'] = len(item['selectors'])
         item['c_stub_imports_without_inventoried_exports'] = sorted(item['c_stub_imports'] - available_symbols)
-        literals = {name if name.startswith('_') else '_'+name for name in item.pop('symbol_literals')}
+        raw_literals = item.pop('symbol_literals')
+        item['dynamic_class_literals_without_inventoried_implementation'] = dynamic_class_contracts(raw_literals, dependency_exports, available)
+        literals = {name if name.startswith('_') else '_'+name for name in raw_literals}
         item['dependency_export_symbol_literals'] = sorted(literals & dependency_exports)
         item['dynamic_literal_symbols_without_inventoried_exports'] = sorted((literals & dependency_exports) - available_symbols)
     guest_selectors={selector for item in loaded.values() for kind in ['+','-'] for selector in item[kind]}
@@ -472,6 +481,7 @@ def scan(cache, names, runtime, traces=()):
                        'Host source inventory includes parsed class declarations; dynamic registration and macro-generated methods require separate review.',
                        'C stub imports are compared with explicit host export declarations and selected guest export tries; generated/dynamic providers require review.',
                        'Dynamic symbol literals are matched against direct dependency export names; constructed names and transitive-only dependencies may remain unseen.',
+                       'Dynamic class literals are matched against Objective-C class exports; availability and optional lookup sites still require review.',
                        'Asset catalogs, callback order, ABI correctness and nonzero layout still require dedicated checks.'],
             'host_class_count': len(host), 'loaded_guest_class_count': len(loaded), 'images': images}
 
@@ -512,6 +522,7 @@ def main():
                           'constant_body_candidates': len(image['host_constant_body_candidates']),
                           'unresolved_selector_candidates': len(image['selectors_without_any_inventoried_implementation']),
                           'unresolved_c_stub_candidates': len(image['c_stub_imports_without_inventoried_exports']),
+                          'unresolved_dynamic_class_candidates': len(image['dynamic_class_literals_without_inventoried_implementation']),
                           'unresolved_dynamic_literal_candidates': len(image['dynamic_literal_symbols_without_inventoried_exports'])}))
     if args.trace:
         print('Historical receiver/symbol misses:', len(report['historical']['observed_misses']))

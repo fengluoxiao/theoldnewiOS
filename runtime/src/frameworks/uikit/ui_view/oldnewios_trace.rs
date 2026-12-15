@@ -19,6 +19,9 @@ pub(super) struct Summary {
     last: Option<Instant>,
     remaining: Option<u8>,
     previous: String,
+    geometry_last: Option<Instant>,
+    geometry_remaining: Option<u8>,
+    geometry_previous: String,
 }
 
 fn summarize(env: &mut Environment) {
@@ -65,6 +68,56 @@ fn summarize(env: &mut Environment) {
         state.previous = entry;
         *state.remaining.get_or_insert(32) -= 1;
     }
+}
+
+pub(crate) fn after_display(env: &mut Environment) {
+    let state = &mut env.framework_state.uikit.ui_view.summary;
+    if !*state.enabled.get_or_insert_with(|| std::env::var_os("OLDNEWIOS_TRACE_UI_SUMMARY").is_some())
+        || state.geometry_remaining == Some(0)
+        || state.geometry_last.is_some_and(|time| time.elapsed() < Duration::from_secs(3))
+    {
+        return;
+    }
+    state.geometry_last = Some(Instant::now());
+    let mut stack = env.framework_state.uikit.ui_view.ui_window.windows.iter()
+        .map(|&window| (env.objc.borrow::<UIViewHostObject>(window).layer, false, 1.0f32))
+        .collect::<Vec<_>>();
+    let mut rows = Vec::new();
+    let mut visited = 0;
+    while let Some((layer, ancestor_hidden, ancestor_alpha)) = stack.pop() {
+        if visited >= 512 || rows.len() >= 64 { break; }
+        if layer == nil { continue; }
+        visited += 1;
+        let (delegate, parent, children) = crate::frameworks::core_animation::ca_layer::oldnewios_diagnostics::links(env, layer);
+        let name = if delegate == nil {
+            env.objc.try_get_class_name(ObjC::read_isa(layer, &env.mem)).unwrap_or("?")
+        } else {
+            env.objc.try_get_class_name(ObjC::read_isa(delegate, &env.mem)).unwrap_or("?")
+        };
+        let geometry = crate::frameworks::core_animation::ca_layer::oldnewios_diagnostics::snapshot(env, layer);
+        let hidden = ancestor_hidden || geometry.hidden;
+        let alpha = ancestor_alpha * geometry.alpha;
+        // Visit frontmost descendants first. Hidden subtrees do not paint;
+        // keeping their root is enough to show why that content is absent.
+        if !hidden && alpha > 0.001 {
+            stack.extend(children.iter().map(|&child| (child, hidden, alpha)));
+        }
+        if hidden || alpha <= 0.001 || geometry.background.is_some_and(|color| color[3] > 0.001) || geometry.bitmap || geometry.image ||
+            ["Label", "AttributedStringView", "UnavailableView", "Button", "TableView", "CollectionView", "ImageView"]
+                .iter().any(|suffix| name.ends_with(suffix))
+        {
+            rows.push(format!("layer={layer:?} parent={parent:?} delegate={delegate:?} class={name} children={} hidden={hidden} alpha={alpha:.3} geometry={geometry:?}",
+                              children.len()));
+        }
+    }
+    let signature = rows.join("\n");
+    let state = &mut env.framework_state.uikit.ui_view.summary;
+    if signature == state.geometry_previous { return; }
+    state.geometry_previous = signature;
+    let remaining = state.geometry_remaining.get_or_insert(16);
+    *remaining -= 1;
+    log!("[UI-GEOMETRY] snapshot={} rows={} visited={}", 16 - *remaining, rows.len(), visited);
+    for row in rows { log!("[UI-GEOMETRY] {}", row); }
 }
 
 pub(super) fn after_layout(env: &mut Environment) {

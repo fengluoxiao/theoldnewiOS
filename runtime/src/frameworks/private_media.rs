@@ -4,6 +4,7 @@
 use crate::dyld::{ConstantExports, HostConstant, HostDylib};
 mod application_options;
 mod store_services;
+mod play_activity;
 mod cookie_storage;
 mod itunes_store;
 mod url_bag;
@@ -46,7 +47,7 @@ const STORE_SERVICES_NOTIFICATIONS: ConstantExports = notifications![
 pub const STORE_SERVICES: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/StoreServices.framework/StoreServices",
     aliases: &[],
-    class_exports: &[store_services::CLASSES, cookie_storage::CLASSES, updatable_assets::CLASSES],
+    class_exports: &[store_services::CLASSES, play_activity::CLASSES, cookie_storage::CLASSES, updatable_assets::CLASSES],
     constant_exports: &[STORE_SERVICES_NOTIFICATIONS, STORE_SERVICES_VALUES],
     function_exports: &[store_services::FUNCTIONS],
 };

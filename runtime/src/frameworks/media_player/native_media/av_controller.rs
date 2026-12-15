@@ -127,8 +127,18 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (id)title{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m title]}
 - (id)artist{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m artist]}
 - (id)albumTitle{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m albumTitle]}
+- (id)mainTitle {msg![env;this title]}
+- (id)album {msg![env;this albumTitle]}
 - (id)assetURL{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m assetURL]}
 - (f64)duration{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m playbackDuration]}
+- (f64)durationIfAvailable {msg![env;this duration]}
+- (u32)type {
+    let m=env.objc.borrow::<PlaybackItem>(this).media;
+    let media_type:u32=msg![env;m mediaType];let cloud:bool=msg![env;m isCloudItem];
+    let content=MPMediaPlaybackItemContentTypeFromMPMediaInformation(env,media_type,cloud) as u32;
+    MPMediaPlaybackItemContentTypeToMPAVItemType(env,content) as u32
+}
+- (bool)isAd {false}
 - (u64)persistentID{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m persistentID]}
 - (bool)isRadioItem{false}
 - (bool)isExplicit{false}
