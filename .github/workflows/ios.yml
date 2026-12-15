@@ -84,9 +84,27 @@ jobs:
             ios27-runloop-${{ hashFiles('runtime/Cargo.lock') }}-
             ios27-simulator-${{ hashFiles('runtime/Cargo.lock') }}-
       - name: Compile the dedicated native callback host
+        id: runloop-build
         run: |
           set -euo pipefail
           bash scripts/build-ios.sh iphonesimulator 2>&1 | tee runloop-build.log
+      - name: Retain the compiled callback host before simulator operations
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-runloop-compiled-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            dist/OldNewiOS-simulator.zip
+            dist/build-manifest.json
+            build/runloop-native/compiled-probe-contract.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Save callback-host compilation cache before simulator operations
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/runtime/build/rust-ios-native
+            build/runtime/build/sdl-shared-iphonesimulator
+          key: ios27-runloop-${{ hashFiles('runtime/Cargo.lock') }}-${{ github.sha }}
       - name: Execute native CF and actual ARM32 callback ABI checks on iOS27
         env:
           OLDNEWIOS_EPHEMERAL_SIM_RESET: ${{ runner.environment == 'github-hosted' }}

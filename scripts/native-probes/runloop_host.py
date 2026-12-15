@@ -5,6 +5,8 @@ downloaded, imported or uploaded. Instrumentation is confined to CI output.
 """
 from pathlib import Path
 import importlib.util
+import hashlib
+import inspect
 import json
 import os
 import shutil
@@ -83,7 +85,32 @@ pub extern "C" fn oldnewios_ci_runloop_native() -> i32 {
     return 0;''')
     source.write_text(text,encoding='utf-8',newline='\n')
     shutil.copyfile(Path(__file__).with_name('runloop_reference.inc'),source.parent/'runloop_reference.inc')
+    OUTPUT.mkdir(parents=True,exist_ok=True)
+    inputs=[inspect.getsource(instrument).encode(),Path(__file__).with_name('runloop_reference.inc').read_bytes(),
+            Path(__file__).with_name('runloop_lifecycle_probe.rs').read_bytes(),
+            Path(__file__).with_name('compile_runloop.py').read_bytes()]
+    digest=hashlib.sha256(b'\0'.join(inputs)).hexdigest()
+    (OUTPUT/'compiled-probe-contract.json').write_text(json.dumps(dict(probe_contract_sha256=digest,
+        source=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()),indent=2)+'\n')
     print('Instrumented one CI-only interpreter host; no original UIKit/application pass claimed.')
+
+
+def runtime_attempts(module,runtimes,phone,sdk):
+    # Prefer a device-compatible runtime at/below this SDK. Some installed
+    # runtimes are model-specific, while a newer generic runtime can have its
+    # own boot problems. Both selected attempts must still be native iOS27.
+    candidates=[]
+    for runtime in runtimes:
+        try:selected=module.compatible_runtime([runtime],phone)
+        except RuntimeError:continue
+        candidates.append(selected)
+    sdk_version=tuple(map(int,sdk.split('.')))
+    candidates.sort(key=lambda r:tuple(map(int,r['version'].split('.'))),reverse=True)
+    compatible=[r for r in candidates if tuple(map(int,r['version'].split('.')))<=sdk_version]
+    newer=[r for r in candidates if r not in compatible]
+    result=compatible+newer
+    if not result:raise RuntimeError('No native iOS27 runtime supports the selected device')
+    return result[:2]
 
 
 def observe():
@@ -96,22 +123,36 @@ def observe():
     types=json.loads(run('xcrun','simctl','list','devicetypes','--json').stdout)['devicetypes']
     phone=next(t for t in types if t['name']=='iPhone 17')
     runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json').stdout)['runtimes']
-    runtime=module.compatible_runtime(runtimes,phone['identifier'])
+    attempts=runtime_attempts(module,runtimes,phone['identifier'],sdk)
     module.recover_ephemeral_service()
-    device=run('xcrun','simctl','create','OldNewiOS CF callback probe',phone['identifier'],runtime['identifier']).stdout.strip()
-    uuid.UUID(device)
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     manifest=json.loads((ROOT/'dist/build-manifest.json').read_text())
     if manifest['commit']!=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip():
         raise RuntimeError('Native host source does not match this checkout')
     if manifest['guest_jit']or manifest['guest_aot']:raise RuntimeError('Interpreter-only test required')
     bundle='io.github.fengluoxiao.theoldnewios';token=uuid.uuid4().hex
-    container=None
+    container=None;devices=[];boot_attempts=[]
     try:
         run('codesign','--force','--deep','--sign','-',app,timeout=90)
-        run('xcrun','simctl','boot',device,check=False)
-        run('xcrun','simctl','bootstatus',device,'-b',timeout=180)
-        run('xcrun','simctl','install',device,app,timeout=90)
+        for index,runtime in enumerate(attempts):
+            device=run('xcrun','simctl','create','OldNewiOS CF callback probe',phone['identifier'],runtime['identifier']).stdout.strip()
+            uuid.UUID(device);devices.append(device)
+            record=dict(runtime=runtime['identifier'],device=device,phase='boot')
+            boot_attempts.append(record)
+            try:
+                run('xcrun','simctl','boot',device,check=False)
+                run('xcrun','simctl','bootstatus',device,'-b',timeout=120)
+                record['phase']='install'
+                run('xcrun','simctl','install',device,app,timeout=90)
+                record['phase']='ready';break
+            except (subprocess.TimeoutExpired,subprocess.CalledProcessError)as error:
+                record['error']=str(error)
+                if index+1==len(attempts):raise
+                # Retry only pre-launch infrastructure. An actual callback
+                # failure below is retained as a failed test, never retried.
+                module.recover_ephemeral_service()
+            finally:
+                (OUTPUT/'boot-attempts.json').write_text(json.dumps(boot_attempts,indent=2)+'\n')
         container=Path(run('xcrun','simctl','get_app_container',device,bundle,'data').stdout.strip())
         env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_RUNLOOP_TOKEN=token)
         process=subprocess.run(['xcrun','simctl','launch','--terminate-running-process',device,bundle],
@@ -132,9 +173,10 @@ def observe():
             for name in ['touchhle-host.log','touchHLE_log.txt','runloop-stage.log','runloop-result.json']:
                 path=container/'Documents'/name
                 if path.is_file():shutil.copyfile(path,OUTPUT/name)
-        for operation in ['shutdown','delete']:
-            try:run('xcrun','simctl',operation,device,timeout=30,check=False)
-            except (OSError,subprocess.SubprocessError):pass
+        for device in devices:
+            for operation in ['shutdown','delete']:
+                try:run('xcrun','simctl',operation,device,timeout=30,check=False)
+                except (OSError,subprocess.SubprocessError):pass
 
 
 if __name__=='__main__':{'instrument':instrument,'run':observe}[sys.argv[1]]()
