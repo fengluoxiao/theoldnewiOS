@@ -157,3 +157,26 @@ Windows 整树检查仍因 18 项平台接口失败，本批其他类型/借用�
 实例为 28 字节，包含 glyphCount 和 glyphs/advances/props/stringIndexes/
 absorbedCounts 六个字段。原版 NSATSGlyphStorage 覆写全部 14 个方法。
 仅添加无状态的同名基类会丢掉这些数据 ABI，不能作为修复；本批未添加它。
+
+## 原版框架的事件循环接入批次
+
+替换空的 CFRunLoopObserver 实现，按活动阶段、顺序、执行模式和 common
+modes 调用原始回调；处理一次性观察者、嵌套循环防重入、回调中的失效和
+上下文 retain/release。补 CFRunLoopPerformBlock、CopyCurrentMode 的真实
+嵌套状态以及内层 Stop/WakeUp，源和定时器分别按注册模式处理。
+
+CFRunLoopTimerCreate 改用实际 NSTimer 调度，修正主入口原来颠倒的
+callout/context 参数，保留首次触发日期、间隔、顺序和 Create 所有权，
+失效时释放上下文。定时器与观察者上下文各为 20 字节 ARM32 结构。
+新对象只允许经过核验的类型访问，错误接收者不会生成 Default 假对象。
+GS 的初始化、模式栈、循环和模态停止接入同一线程循环；事件回调注册
+保存真实函数指针。本批没有伪造 launch 或 scene 完成回调，尚未接通
+完整 GS 事件记录/HID 回调和 FrontBoard 场景启动。
+
+51 项公开接口与独立的 Apple CF-1153.18/CFRunLoop.h 声明 ABI 核对无差异；
+8 项额外 Retain/Release 兼容入口不在该公开头文件中，另列未核对。
+生成与解释器约束检查通过。包含新回调探针的 Windows 整树检查仍因
+18 项 Unix/Apple 平台接口失败，0 项本批新增的非平台错误；不是编译通过。
+原生 iOS27 的独立 CF 对照与解释器探针已准备，尚未有执行通过结果。
+UIKit 场景启动、NSIS、CAContext/CADisplay、私有文字存储等缺口仍保留，
+没有新 IPA 或原版 UIKit/Music 界面通过证据。

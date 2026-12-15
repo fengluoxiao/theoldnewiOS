@@ -4,11 +4,12 @@
 use crate::{dyld::{export_c_func, HostDylib, FunctionExports},
     frameworks::core_graphics::{CGSize, cg_affine_transform::CGAffineTransform}, mem::MutPtr, window::DeviceOrientation, Environment};
 use std::f32::consts::{PI, FRAC_PI_2};
+mod event_loop;
 
 #[derive(Clone, Copy)]
 struct Display { pixels: CGSize, scale: f32, rotation: f32 }
 #[derive(Default)]
-pub(super) struct State { display: Option<Display> }
+pub(super) struct State { display: Option<Display>, events: event_loop::State }
 
 fn display(env: &mut Environment) -> Display {
     if let Some(display) = env.framework_state.graphics_services.display { return display; }
@@ -92,7 +93,7 @@ const BACKBOARD_FUNCTIONS: FunctionExports = &[
 ];
 pub const DYLIB: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/GraphicsServices.framework/GraphicsServices", aliases: &[],
-    class_exports: &[], constant_exports: &[], function_exports: &[FUNCTIONS],
+    class_exports: &[], constant_exports: &[], function_exports: &[FUNCTIONS, event_loop::FUNCTIONS],
 };
 pub const BACKBOARD: HostDylib = HostDylib {
     path: "/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", aliases: &[],

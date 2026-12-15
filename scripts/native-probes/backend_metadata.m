@@ -10,6 +10,7 @@
 #include <dlfcn.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include "runloop_reference.inc"
 
 static NSArray *Methods(Class cls) {
     unsigned int count=0;Method *methods=class_copyMethodList(cls,&count);
@@ -23,6 +24,16 @@ static NSArray *Methods(Class cls) {
     return [result sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
         return [a[@"selector"] compare:b[@"selector"]];
     }];
+}
+static NSArray *Ivars(Class cls) {
+    unsigned int count=0;Ivar *ivars=class_copyIvarList(cls,&count);
+    NSMutableArray *result=[NSMutableArray new];
+    for(unsigned int i=0;i<count;i++) {
+        const char *name=ivar_getName(ivars[i]),*encoding=ivar_getTypeEncoding(ivars[i]);
+        [result addObject:@{@"name":name?@(name):@"",@"encoding":encoding?@(encoding):@"",
+            @"offset":@(ivar_getOffset(ivars[i]))}];
+    }
+    free(ivars);return result;
 }
 static NSURL *ReportURL(NSString *name) {
     NSURL *directory=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
@@ -73,6 +84,7 @@ static int CollectMetadata(void) {
                 entry[@"superclass"]=parent?@(class_getName(parent)):(id)NSNull.null;
                 entry[@"image"]=image?@(image):(id)NSNull.null;
                 entry[@"instance_methods"]=Methods(cls);entry[@"class_methods"]=Methods(object_getClass(cls));
+                entry[@"instance_bytes"]=@(class_getInstanceSize(cls));entry[@"ivars"]=Ivars(cls);
             }
             [classes addObject:entry];
         }
@@ -101,9 +113,12 @@ static int CollectMetadata(void) {
             // No address or guessed C signature is exported as a contract.
             [symbols addObject:entry];
         }
-        NSDictionary *report=@{@"evidence":@"Native iOS27 class/method/export availability only; no old application or compatibility pass.",
+        Stage(@"running native public CF callback reference");
+        NSDictionary *reference=ONRunLoopReference();
+        NSDictionary *report=@{@"evidence":@"Native iOS27 class/method/export availability and CF callbacks only; no old application or compatibility pass.",
             @"system_version":version,@"simulator":@(TARGET_OS_SIMULATOR),@"pointer_bytes":@(sizeof(void *)),
-            @"cgfloat_bytes":@(sizeof(CGFloat)),@"coretext_type_id":@(CTFontGetTypeID()),@"images":images,@"classes":classes,@"symbols":symbols};
+            @"cgfloat_bytes":@(sizeof(CGFloat)),@"coretext_type_id":@(CTFontGetTypeID()),@"images":images,@"classes":classes,@"symbols":symbols,
+            @"runloop_reference":reference};
         NSError *error=nil;NSData *json=[NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingSortedKeys error:&error];
         if(!json){fprintf(stderr,"Cannot encode native metadata: %s\n",error.description.UTF8String);return 3;}
         if(![json writeToURL:ReportURL(@"native-backend-contracts.json") options:NSDataWritingAtomic error:&error]) {

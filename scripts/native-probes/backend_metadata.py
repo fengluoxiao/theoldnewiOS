@@ -5,6 +5,7 @@ The temporary simulator belongs to this invocation and is removed in finally.
 """
 from pathlib import Path
 import json
+import os
 import platform
 import plistlib
 import shutil
@@ -33,6 +34,22 @@ def run(*args,timeout=60,check=True):
         log.write(result.stdout+'\n'+result.stderr+'\n')
     if check:result.check_returncode()
     return result
+
+
+def recover_ephemeral_service():
+    """One recovery on an attested, disposable GitHub-hosted runner only."""
+    allowed=(os.environ.get('GITHUB_ACTIONS')=='true'
+             and os.environ.get('GITHUB_REPOSITORY')=='fengluoxiao/theoldnewiOS'
+             and os.environ.get('OLDNEWIOS_EPHEMERAL_SIM_RESET')=='true'
+             and os.environ.get('RUNNER_ENVIRONMENT')=='github-hosted')
+    if not allowed:
+        raise RuntimeError('CoreSimulator reset requires a disposable GitHub-hosted runner')
+    for command in [('xcrun','simctl','shutdown','all'),
+                    ('killall','-9','com.apple.CoreSimulator.CoreSimulatorService')]:
+        try:run(*command,timeout=30,check=False)
+        except subprocess.TimeoutExpired:pass
+    inventory=run('xcrun','simctl','list','devices','available','--json',timeout=45).stdout
+    (OUTPUT/'recovered-devices.json').write_text(inventory,encoding='utf-8')
 
 
 def main():
@@ -66,6 +83,10 @@ def main():
         ROOT/'scripts/native-probes/backend_metadata.m','-framework','Foundation','-framework','CoreText',
         '-framework','QuartzCore','-framework','UIKit','-o',executable,timeout=90)
     run('codesign','--force','--sign','-',app)
+    # Prior attempts reached a false "Booted" state with both spawn/install
+    # blocked. Reset that service once before creating this invocation's owned
+    # device, but never disturb a local Mac or a persistent self-hosted runner.
+    recover_ephemeral_service()
     device=run('xcrun','simctl','create','OldNewiOS API metadata',preferred['identifier'],runtime['identifier']).stdout.strip()
     uuid.UUID(device)
     try:
@@ -99,6 +120,9 @@ def main():
         if len(report.get('classes',[]))<30:raise RuntimeError('Native class inventory is incomplete')
         if not any(c['name']=='CALayer'and c['available']for c in report['classes']):
             raise RuntimeError('The native QuartzCore baseline is missing')
+        if not report.get('runloop_reference',{}).get('passed'):
+            (OUTPUT/'native-backend-contracts.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
+            raise RuntimeError('Native public CF callback reference did not match the required contract')
         report.update(sdk=sdk,runtime=runtime['identifier'])
         (OUTPUT/'native-backend-contracts.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         print(json.dumps({'system':report['system_version'],'classes':len(report['classes']),

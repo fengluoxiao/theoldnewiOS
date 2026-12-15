@@ -53,7 +53,7 @@ defaults:
     shell: bash
 jobs:
   native-backend-metadata:
-    if: ${{ inputs.backend_metadata_only }}
+    if: ${{ inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only) }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -61,6 +61,8 @@ jobs:
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Read native iOS27 backend method and export metadata
+        env:
+          OLDNEWIOS_EPHEMERAL_SIM_RESET: ${{ runner.environment == 'github-hosted' }}
         run: python3 scripts/native-probes/backend_metadata.py
       - name: Preserve native method declarations and tool diagnostics
         if: always()
@@ -97,6 +99,7 @@ jobs:
       - name: Check complete iOS27 Rust integration without producing an IPA
         run: |
           set -euo pipefail
+          python3 scripts/native-probes/compile_runloop.py
           sh build/runtime/platform/ios/scripts/build-sdl-shared.sh iphoneos 2>&1 | tee sdk-sdl.log
           sh build/runtime/platform/ios/scripts/build-rust.sh aarch64-apple-ios Release check 2>&1 | tee sdk-rust.log
       - name: Upload source compilation diagnostics

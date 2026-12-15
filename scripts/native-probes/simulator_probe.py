@@ -1001,6 +1001,13 @@ pub(super) fn ci_color_storage(env:&mut Environment,view:id)->((i32,[i32;4],i32)
         before='                        crate::oldnewios_ci_main_dispatch::run(env);'
         assert source.count(before)==1
         path.write_text(source.replace(before,before+'\n                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'))
+        driver=RUNTIME/'src/frameworks/core_foundation/cf_run_loop/oldnewios_driver.rs'
+        if driver.exists():
+            driver.write_text(driver.read_text()+'\n'+(ROOT/'runloop_lifecycle_probe.rs').read_text())
+            path=RUNTIME/'src/environment.rs';source=path.read_text()
+            before='                        crate::frameworks::core_foundation::cf_run_loop::ci_runloop_sources(env);'
+            assert source.count(before)==1
+            path.write_text(source.replace(before,before+'\n                        crate::frameworks::core_foundation::cf_run_loop::oldnewios_driver::ci_runloop_lifecycle(env);'))
     if (RUNTIME/'src/frameworks/javascript_core.rs').exists():
         shutil.copy2(ROOT/'http_cookie_probe.rs',RUNTIME/'src/oldnewios_ci_http_cookies.rs')
         path=RUNTIME/'src/lib.rs';path.write_text(path.read_text()+'\nmod oldnewios_ci_http_cookies;\n')

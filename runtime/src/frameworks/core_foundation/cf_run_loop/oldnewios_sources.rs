@@ -10,10 +10,11 @@ pub(super) fn contains(env: &mut Environment, rl: CFRunLoopRef, source: CFRunLoo
         .any(|&(loop_, registered)| loop_ == rl && mode_equal(env, registered, mode))
 }
 fn mode_equal(env: &mut Environment, a: CFRunLoopMode, b: CFRunLoopMode) -> bool {
-    a == b || (a != nil && b != nil && ns_string::to_rust_string(env, a) == ns_string::to_rust_string(env, b))
+    a == b || (a != nil && b != nil && oldnewios_driver::mode_name(env, a) == oldnewios_driver::mode_name(env, b))
 }
 pub(super) fn add(env: &mut Environment, rl: CFRunLoopRef, source: CFRunLoopSourceRef, mode: CFRunLoopMode) {
     if rl == nil || source == nil || mode == nil || !CFRunLoopSourceIsValid(env, source) || contains(env, rl, source, mode) { return; }
+    oldnewios_driver::register_mode(env, rl, mode);
     // Each mode registration owns one source and mode reference. The loop's
     // unique source list is only an index; it must not deliver twice per tick.
     CFRetain(env, source);
@@ -63,8 +64,10 @@ pub(crate) fn service(env: &mut Environment, rl: CFRunLoopRef) {
     sources.sort_by_key(|&source| env.objc.borrow::<CFRunLoopSourceHostObject>(source).order);
     for &source in &sources { CFRetain(env, source); }
     for source in sources {
+        let registrations = env.objc.borrow::<CFRunLoopSourceHostObject>(source).registrations.clone();
+        let active = registrations.into_iter().any(|(loop_, mode)| loop_ == rl && oldnewios_driver::matches(env, rl, mode));
         let host = env.objc.borrow_mut::<CFRunLoopSourceHostObject>(source);
-        let callback = if host.valid && host.signaled && host.registrations.iter().any(|&(loop_, _)| loop_ == rl) {
+        let callback = if host.valid && host.signaled && active {
             // Consume before calling. Re-signalling during the call requests
             // another iteration; it cannot recurse or lose the next signal.
             host.signaled = false;
@@ -72,6 +75,7 @@ pub(crate) fn service(env: &mut Environment, rl: CFRunLoopRef) {
         } else { None };
         if let Some((perform, info)) = callback {
             if perform != GuestFunction::null_ptr() {
+                oldnewios_driver::handled_source(env, rl);
                 let _: () = perform.call_from_host(env, (info,));
             }
         }
