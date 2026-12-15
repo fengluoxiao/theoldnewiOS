@@ -8,7 +8,7 @@ def apply(root,replace_once):
     CGRect{origin:bounds.origin,size:crate::frameworks::core_graphics::CGSize{width:bounds.size.width,height:if hidden{0.0}else{20.0}}}
 }'''+s[b:];p.write_text(s,encoding='utf-8',newline='\n')
     p=root/'src/frameworks/uikit.rs'
-    replace_once(p,'mod ui_layout_placeholders;','pub(crate) mod ui_layout_placeholders;')
+    replace_once(p,'pub mod ui_layout_placeholders;','pub(crate) mod ui_layout_placeholders;')
     p=root/'src/frameworks/uikit/ui_view.rs'
     replace_once(p,'pub(crate) struct UIViewHostObject {','pub(crate) struct UIViewHostObject {\n    fitting: oldnewios_fitting::State,\n    semantic_content_attribute:i32,')
     replace_once(p,'        UIViewHostObject {\n','        UIViewHostObject {\n            fitting: Default::default(),\n            semantic_content_attribute:0,')
