@@ -102,7 +102,7 @@ pub(crate) fn after_display(env: &mut Environment) {
         if !hidden && alpha > 0.001 {
             stack.extend(children.iter().map(|&child| (child, hidden, alpha)));
         }
-        if hidden || alpha <= 0.001 || geometry.background.is_some_and(|color| color[3] > 0.001) || geometry.bitmap || geometry.image ||
+        if hidden || alpha <= 0.001 || geometry.mask != nil || geometry.background.is_some_and(|color| color[3] > 0.001) || geometry.bitmap || geometry.image ||
             ["Label", "AttributedStringView", "UnavailableView", "Button", "TableView", "CollectionView", "ImageView"]
                 .iter().any(|suffix| name.ends_with(suffix))
         {

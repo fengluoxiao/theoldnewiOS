@@ -14,6 +14,7 @@ pub(crate) struct Geometry {
     pub background: Option<[CGFloat; 4]>,
     pub z: CGFloat,
     pub opaque: bool,
+    pub mask: id,
 }
 
 pub(crate) fn snapshot(env: &Environment, layer: id) -> Geometry {
@@ -29,10 +30,13 @@ pub(crate) fn snapshot(env: &Environment, layer: id) -> Geometry {
         background: h.background_color.map(|color| [color.r, color.g, color.b, color.a]),
         z: h.z_position,
         opaque: h.opaque,
+        mask: h.mask,
     }
 }
 
 pub(crate) fn links(env: &Environment, layer: id) -> (id, id, Vec<id>) {
     let h = env.objc.borrow::<CALayerHostObject>(layer);
-    (h.delegate, h.superlayer, h.sublayers.clone())
+    let mut children=h.sublayers.clone();
+    if h.mask!=nil {children.push(h.mask);}
+    (h.delegate, h.superlayer, children)
 }

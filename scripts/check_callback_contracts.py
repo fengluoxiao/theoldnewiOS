@@ -41,6 +41,7 @@ CRITICAL.update({
     ('MPQueueFeeder', '-', 'indexOfItemWithIdentifier:'),
     ('MPMediaLibraryPlaybackItemMetadata', '-', 'initWithMediaItem:'),
     ('MPMediaLibraryPlaybackItemMetadata', '-', 'setMediaItem:'),
+    ('UIView', '-', 'setMaskView:'),
 })
 
 
