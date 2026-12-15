@@ -370,6 +370,10 @@ def prepare():
     patch_layer_masks(destination, replace_once)
     from patch_slider_images import apply as patch_slider_images
     patch_slider_images(destination, replace_once)
+    from patch_layout_fitting import apply as patch_layout_fitting
+    patch_layout_fitting(destination, replace_once)
+    from patch_playback_ui_batch import apply as patch_playback_ui_batch
+    patch_playback_ui_batch(destination, replace_once)
     replace_once(destination / "src/frameworks/opengles/gles_guest.rs",
         'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {',
         'unsafe fn clamp_fog_state_values(gles: &mut dyn GLES) -> Option<(f32, f32)> {\n'

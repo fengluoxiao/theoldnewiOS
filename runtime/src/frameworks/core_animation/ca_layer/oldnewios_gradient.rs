@@ -7,6 +7,7 @@ use crate::objc::msg_super;
 #[derive(Clone)]
 pub(super) struct Properties{colors:id,locations:id,kind:id,start:CGPoint,end:CGPoint}
 impl Default for Properties{fn default()->Self{Self{colors:nil,locations:nil,kind:nil,start:CGPoint{x:0.5,y:0.0},end:CGPoint{x:0.5,y:1.0}}}}
+pub(super) fn retain_properties(env:&mut Environment,p:&Properties){retain(env,p.colors);retain(env,p.locations);retain(env,p.kind);}
 fn properties(env:&Environment,this:id)->Properties{env.objc.borrow::<CALayerHostObject>(this).gradient.as_deref().cloned().unwrap_or_default()}
 fn properties_mut(env:&mut Environment,this:id)->&mut Properties{env.objc.borrow_mut::<CALayerHostObject>(this).gradient.get_or_insert_with(Default::default)}
 fn set_object(env:&mut Environment,this:id,key:usize,value:id){
@@ -46,6 +47,7 @@ fn display(env:&mut Environment,this:id){
 pub(crate) const CLASSES:ClassExports=objc_classes!{
 (env,this,_cmd);
 @implementation CAGradientLayer:CALayer
+- (id)initWithLayer:(id)source{super::oldnewios_effects::clone_model(env,this,source)}
 - (id)colors{properties(env,this).colors}
 - (())setColors:(id)value{set_object(env,this,0,value);}
 - (id)locations{properties(env,this).locations}

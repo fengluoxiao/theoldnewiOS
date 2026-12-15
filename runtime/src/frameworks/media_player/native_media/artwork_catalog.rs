@@ -1,8 +1,8 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
-//! Static local artwork catalogs. Only real decoded images become catalogs;
-//! Remote data-source loading is not fabricated. Local color analysis uses
-//! the same native measurements and result cache as the analyzer API.
+//! Artwork catalogs preserve weak data sources and deliver real asynchronous
+//! representations. Image, color and focus requests share this loading path.
 use super::*;
+pub(crate) mod requests;
 
 struct Catalog {
     image: id,
@@ -13,9 +13,13 @@ struct Catalog {
     cache_identifier: id,
     context: id,
     analyses: HashMap<i32,id>,
+    token:id,
+    data_source:MutPtr<id>,
+    loading:u32,
+    generation:u64,
 }
 impl Default for Catalog {
-    fn default() -> Self { Self {image:nil,destination:MutPtr::null(),configuration:ConstVoidPtr::null(),fitting:CGSize::default(),scale:1.0,cache_identifier:nil,context:nil,analyses:HashMap::new()} }
+    fn default() -> Self { Self {image:nil,destination:MutPtr::null(),configuration:ConstVoidPtr::null(),fitting:CGSize::default(),scale:1.0,cache_identifier:nil,context:nil,analyses:HashMap::new(),token:nil,data_source:MutPtr::null(),loading:0,generation:0} }
 }
 impl HostObject for Catalog {}
 
@@ -55,7 +59,9 @@ fn equal(env:&mut Environment,this:id,other:id)->bool {
     if this==other{return true;}
     let class=env.objc.get_known_class("MPArtworkCatalog",&mut env.mem);
     let valid:bool=msg![env;other isKindOfClass:class];
-    valid && env.objc.borrow::<Catalog>(this).image==env.objc.borrow::<Catalog>(other).image
+    if !valid{return false;}
+    let a:id=msg![env;this token];let b:id=msg![env;other token];
+    a==b||(a!=nil&&msg![env;a isEqual:b])
 }
 fn color_analysis(env:&mut Environment,this:id,algorithm:i32)->id{
     let h=env.objc.borrow::<Catalog>(this);let image=h.image;
@@ -77,37 +83,37 @@ pub(crate) const CLASSES:ClassExports=objc_classes! {
     env.objc.borrow_mut::<Catalog>(catalog).image=image;
     ()=msg![env;image setArtworkCatalog:catalog];autorelease(env,catalog)
 }
-- (id)token{env.objc.borrow::<Catalog>(this).image}
+- (id)initWithToken:(id)token dataSource:(id)source{
+    retain(env,token);let slot=env.mem.alloc_and_write(nil);crate::objc::weak::objc_initWeak(env,slot,source);
+    let h=env.objc.borrow_mut::<Catalog>(this);let old=h.token;let previous=h.data_source;h.token=token;h.data_source=slot;
+    release(env,old);if !previous.is_null(){crate::objc::weak::objc_destroyWeak(env,previous);env.mem.free(previous.cast());}this
+}
+- (id)token{let h=env.objc.borrow::<Catalog>(this);if h.token!=nil{h.token}else{h.image}}
+- (id)dataSource{let slot=env.objc.borrow::<Catalog>(this).data_source;if slot.is_null(){nil}else{let source=crate::objc::weak::objc_loadWeakRetained(env,slot);autorelease(env,source)}}
 - (id)bestImageFromDisk{env.objc.borrow::<Catalog>(this).image}
 - (bool)hasImageOnDisk{env.objc.borrow::<Catalog>(this).image!=nil}
-- (bool)isLoadingRepresentation{false}
-- (id)visualIdenticalityIdentifier{env.objc.borrow::<Catalog>(this).image}
+- (bool)isLoadingRepresentation{env.objc.borrow::<Catalog>(this).loading!=0}
+- (id)visualIdenticalityIdentifier{msg![env;this token]}
 - (bool)isArtworkVisuallyIdenticalToCatalog:(id)other{equal(env,this,other)}
 - (bool)isEqual:(id)other{equal(env,this,other)}
-- (u32)hash{let image=env.objc.borrow::<Catalog>(this).image;msg![env;image hash]}
+- (u32)hash{let token:id=msg![env;this token];msg![env;token hash]}
 - (CGSize)fittingSize{env.objc.borrow::<Catalog>(this).fitting}
-- (())setFittingSize:(CGSize)size{env.objc.borrow_mut::<Catalog>(this).fitting=size;}
+- (())setFittingSize:(CGSize)size{let h=env.objc.borrow_mut::<Catalog>(this);if h.fitting==size{return;}h.fitting=size;h.generation=h.generation.wrapping_add(1);requests::refresh(env,this);}
 - (f32)destinationScale{env.objc.borrow::<Catalog>(this).scale}
-- (())setDestinationScale:(f32)scale{if scale.is_finite()&&scale>0.0{env.objc.borrow_mut::<Catalog>(this).scale=scale;}}
+- (())setDestinationScale:(f32)scale{if scale.is_finite()&&scale>0.0{let h=env.objc.borrow_mut::<Catalog>(this);if h.scale==scale{return;}h.scale=scale;h.generation=h.generation.wrapping_add(1);requests::refresh(env,this);}}
 - (CGSize)scaledFittingSize{let h=env.objc.borrow::<Catalog>(this);CGSize{width:h.fitting.width*h.scale,height:h.fitting.height*h.scale}}
 - (id)destination{let slot=env.objc.borrow::<Catalog>(this).destination;if slot.is_null(){nil}else{let value=crate::objc::weak::objc_loadWeakRetained(env,slot);autorelease(env,value)}}
-- (())setDestination:(id)value{set_destination(env,this,value);configure(env,this);}
+- (())setDestination:(id)value{set_destination(env,this,value);requests::request(env,this,ConstVoidPtr::null(),-1,0);}
 - (ConstVoidPtr)configurationBlock{env.objc.borrow::<Catalog>(this).configuration}
-- (())setConfigurationBlock:(ConstVoidPtr)block{set_configuration(env,this,block);}
-- (())setDestination:(id)value configurationBlock:(ConstVoidPtr)block{set_configuration(env,this,block);set_destination(env,this,value);configure(env,this);}
+- (())setConfigurationBlock:(ConstVoidPtr)block{set_configuration(env,this,block);requests::refresh(env,this);}
+- (())setDestination:(id)value configurationBlock:(ConstVoidPtr)block{set_configuration(env,this,block);set_destination(env,this,value);requests::request(env,this,ConstVoidPtr::null(),-1,0);}
 - (())requestImageWithCompletionHandler:(ConstVoidPtr)block {
-    if !block.is_null(){let block=crate::libc::blocks::copy(env,block);let image=env.objc.borrow::<Catalog>(this).image;retain(env,image);
-        let invoke:u32=env.mem.read(block.cast::<u32>()+3);let _:()=GuestFunction::from_addr_with_thumb_bit(invoke).call_from_host(env,(block,image));
-        release(env,image);crate::libc::blocks::release_block(env,block);}
+    requests::request(env,this,block,0,0);
 }
+- (())requestFocusRegionsWithCompletionHandler:(ConstVoidPtr)block{requests::request(env,this,block,2,0);}
 - (id)existingColorAnalysisWithAlgorithm:(i32)algorithm{let key=if algorithm==0{0}else{1};env.objc.borrow::<Catalog>(this).analyses.get(&key).copied().unwrap_or(nil)}
 - (())requestColorAnalysisWithAlgorithm:(i32)algorithm completionHandler:(ConstVoidPtr)block{
-    if block.is_null(){return;}
-    let block=crate::libc::blocks::copy(env,block);retain(env,this);let result=color_analysis(env,this,algorithm);retain(env,result);
-    let invoke:u32=env.mem.read(block.cast::<u32>()+3);
-    // Unlike MPArtworkColorAnalyzer this callback receives analysis only.
-    let _:()=GuestFunction::from_addr_with_thumb_bit(invoke).call_from_host(env,(block,result));
-    release(env,result);crate::libc::blocks::release_block(env,block);release(env,this);
+    requests::request(env,this,block,1,algorithm);
 }
 - (id)cacheIdentifier{env.objc.borrow::<Catalog>(this).cache_identifier}
 - (id)requestingContext{env.objc.borrow::<Catalog>(this).context}
@@ -117,6 +123,8 @@ pub(crate) const CLASSES:ClassExports=objc_classes! {
 - (())dealloc {
     let h=env.objc.borrow::<Catalog>(this);let(image,slot,block,cache,context)=(h.image,h.destination,h.configuration,h.cache_identifier,h.context);
     let analyses=h.analyses.values().copied().collect::<Vec<_>>();for result in analyses{release(env,result);}
+    let h=env.objc.borrow::<Catalog>(this);let(token,source)=(h.token,h.data_source);release(env,token);
+    if !source.is_null(){crate::objc::weak::objc_destroyWeak(env,source);env.mem.free(source.cast());}
     if !slot.is_null(){crate::objc::weak::objc_destroyWeak(env,slot);env.mem.free(slot.cast());}
     if !block.is_null(){crate::libc::blocks::release_block(env,block);}release(env,image);release(env,cache);release(env,context);
     env.objc.dealloc_object(this,&mut env.mem);

@@ -2,7 +2,7 @@
 def apply(root,replace_once):
     replace_once(root/'build.rs','"date_parser", "text_measurement"] {','"date_parser", "text_measurement", "resizable_image"] {')
     p=root/'src/frameworks/uikit/ui_image.rs'
-    replace_once(p,'mod oldnewios_images;','mod oldnewios_images;\npub(crate) mod oldnewios_resizable;\nmod oldnewios_effects;')
+    replace_once(p,'mod oldnewios_images;','mod oldnewios_images;\npub(crate) mod oldnewios_resizable;\npub(crate) mod oldnewios_effects;')
     replace_once(root/'build.rs','"UIKit", "JavaScriptCore"','"UIKit", "CoreImage", "JavaScriptCore"')
     replace_once(p,'    left_cap_width: NSInteger,','    left_cap_width: NSInteger,\n    resizable: oldnewios_resizable::State,')
     replace_once(p,'        left_cap_width: 0,','        left_cap_width: 0,\n        resizable: Default::default(),')

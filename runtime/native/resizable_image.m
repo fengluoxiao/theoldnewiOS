@@ -10,6 +10,52 @@ static CIContext *image_effect_context(void) {
     dispatch_once(&once,^{context=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];});
     return context;
 }
+int oldnewios_image_focus(const uint8_t *input,uint32_t w,uint32_t h,size_t length,float *rectangles,size_t capacity){
+    if(!input||!rectangles||!w||!h||w>SIZE_MAX/4||h>SIZE_MAX/((size_t)w*4)||length<(size_t)w*h*4)return -1;
+    @autoreleasepool{@try{
+        CGColorSpaceRef colors=CGColorSpaceCreateDeviceRGB();
+        NSData *data=[NSData dataWithBytesNoCopy:(void *)input length:(size_t)w*h*4 freeWhenDone:NO];
+        CIImage *image=[CIImage imageWithBitmapData:data bytesPerRow:(size_t)w*4 size:CGSizeMake(w,h) format:kCIFormatRGBA8 colorSpace:colors];
+        CGColorSpaceRelease(colors);
+        CIDetector *detector=[CIDetector detectorOfType:CIDetectorTypeFace context:image_effect_context() options:@{CIDetectorAccuracy:CIDetectorAccuracyHigh}];
+        if(!detector)return -1;
+        NSArray<CIFeature *> *features=[detector featuresInImage:image];size_t count=0;
+        // The original focus array contains NSValue(normalized CGRect), with
+        // y measured from the top of the artwork, not FaceCore's bottom.
+        for(CIFeature *feature in features){if(count==capacity)break;CGRect r=feature.bounds;
+            rectangles[count*4]=r.origin.x/w;rectangles[count*4+1]=(h-CGRectGetMaxY(r))/h;
+            rectangles[count*4+2]=r.size.width/w;rectangles[count*4+3]=r.size.height/h;count++;}
+        return (int)count;
+    }@catch(NSException *exception){return -1;}}
+}
+int oldnewios_image_dissolve(const uint8_t *a,uint32_t aw,uint32_t ah,const uint8_t *b,uint32_t bw,uint32_t bh,float t,uint8_t *output,size_t length){
+    if(!a||!b||!output||!aw||!ah||!bw||!bh||!isfinite(t)||bw>SIZE_MAX/4||bh>SIZE_MAX/((size_t)bw*4)||length<(size_t)bw*bh*4)return 0;
+    @autoreleasepool{@try{
+        CGColorSpaceRef colors=CGColorSpaceCreateDeviceRGB();
+        NSData *ad=[NSData dataWithBytesNoCopy:(void *)a length:(size_t)aw*ah*4 freeWhenDone:NO],*bd=[NSData dataWithBytesNoCopy:(void *)b length:(size_t)bw*bh*4 freeWhenDone:NO];
+        CIImage *first=[CIImage imageWithBitmapData:ad bytesPerRow:(size_t)aw*4 size:CGSizeMake(aw,ah) format:kCIFormatRGBA8 colorSpace:colors];
+        first=[first imageByApplyingTransform:CGAffineTransformMakeScale((double)bw/aw,(double)bh/ah)];
+        CIImage *second=[CIImage imageWithBitmapData:bd bytesPerRow:(size_t)bw*4 size:CGSizeMake(bw,bh) format:kCIFormatRGBA8 colorSpace:colors];
+        CIImage *result=[first imageByApplyingFilter:@"CIDissolveTransition" withInputParameters:@{kCIInputTargetImageKey:second,kCIInputTimeKey:@(fmaxf(0,fminf(1,t)))}];
+        [image_effect_context()render:result toBitmap:output rowBytes:(size_t)bw*4 bounds:CGRectMake(0,0,bw,bh) format:kCIFormatRGBA8 colorSpace:colors];CGColorSpaceRelease(colors);return 1;
+    }@catch(NSException *exception){return 0;}}
+}
+int oldnewios_layer_blend(const uint8_t *source,const uint8_t *destination,uint32_t w,uint32_t h,const char *name,float opacity,uint8_t *output,size_t length){
+    if(!source||!destination||!output||!name||!w||!h||!isfinite(opacity)||w>SIZE_MAX/4||h>SIZE_MAX/((size_t)w*4)||length<(size_t)w*h*4)return 0;
+    @autoreleasepool{
+        NSString *key=[NSString stringWithUTF8String:name];
+        static NSDictionary<NSString *,NSNumber *> *modes;static dispatch_once_t once;
+        dispatch_once(&once,^{modes=@{@"":@(kCGBlendModeNormal),@"normalBlendMode":@(kCGBlendModeNormal),@"sourceOver":@(kCGBlendModeNormal),@"multiplyBlendMode":@(kCGBlendModeMultiply),@"screenBlendMode":@(kCGBlendModeScreen),@"overlayBlendMode":@(kCGBlendModeOverlay),@"darkenBlendMode":@(kCGBlendModeDarken),@"lightenBlendMode":@(kCGBlendModeLighten),@"colorDodgeBlendMode":@(kCGBlendModeColorDodge),@"colorBurnBlendMode":@(kCGBlendModeColorBurn),@"softLightBlendMode":@(kCGBlendModeSoftLight),@"hardLightBlendMode":@(kCGBlendModeHardLight),@"differenceBlendMode":@(kCGBlendModeDifference),@"exclusionBlendMode":@(kCGBlendModeExclusion),@"hueBlendMode":@(kCGBlendModeHue),@"saturationBlendMode":@(kCGBlendModeSaturation),@"colorBlendMode":@(kCGBlendModeColor),@"luminosityBlendMode":@(kCGBlendModeLuminosity),@"plusD":@(kCGBlendModePlusDarker),@"plusL":@(kCGBlendModePlusLighter),@"plusDarker":@(kCGBlendModePlusDarker),@"plusLighter":@(kCGBlendModePlusLighter),@"sourceIn":@(kCGBlendModeSourceIn),@"sourceOut":@(kCGBlendModeSourceOut),@"sourceAtop":@(kCGBlendModeSourceAtop),@"destinationOver":@(kCGBlendModeDestinationOver),@"destinationIn":@(kCGBlendModeDestinationIn),@"destinationOut":@(kCGBlendModeDestinationOut),@"destinationAtop":@(kCGBlendModeDestinationAtop),@"xor":@(kCGBlendModeXOR),@"copy":@(kCGBlendModeCopy)};});
+        NSNumber *mode=modes[key];if(!mode)return 0;
+        size_t bytes=(size_t)w*h*4;memcpy(output,destination,bytes);
+        CGColorSpaceRef colors=CGColorSpaceCreateDeviceRGB();
+        CGContextRef from=CGBitmapContextCreate((void *)source,w,h,8,(size_t)w*4,colors,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);
+        CGImageRef image=from?CGBitmapContextCreateImage(from):NULL;
+        CGContextRef target=CGBitmapContextCreate(output,w,h,8,(size_t)w*4,colors,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast);
+        if(image&&target){CGContextSetBlendMode(target,(CGBlendMode)mode.intValue);CGContextSetAlpha(target,fmaxf(0,fminf(1,opacity)));CGContextDrawImage(target,CGRectMake(0,0,w,h),image);}
+        BOOL ok=image&&target;if(target)CGContextRelease(target);if(image)CGImageRelease(image);if(from)CGContextRelease(from);CGColorSpaceRelease(colors);return ok?1:0;
+    }
+}
 int oldnewios_image_gradient(uint32_t w,uint32_t h,const float *colors,uint32_t count,
                             const float *locations,const float *points,uint8_t *output,size_t length) {
     if(!w||!h||!count||!colors||!points||!output||w>SIZE_MAX/4||h>SIZE_MAX/((size_t)w*4)||length<(size_t)w*h*4)return 0;

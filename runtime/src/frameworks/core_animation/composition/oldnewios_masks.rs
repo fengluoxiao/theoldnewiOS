@@ -3,9 +3,9 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-struct Target { texture: GLuint, framebuffer: GLuint }
+pub(super) struct Target { pub texture: GLuint, pub framebuffer: GLuint }
 #[derive(Clone, Copy)]
-struct Pair { content: Target, mask: Target, width: i32, height: i32 }
+pub(super) struct Pair { pub content: Target, pub mask: Target, width: i32, height: i32 }
 #[derive(Default)]
 pub(super) struct State { targets: Vec<Pair>, active: Vec<id> }
 
@@ -32,7 +32,7 @@ unsafe fn create(gles: &mut dyn GLES, width: i32, height: i32) -> Option<Target>
     }
     Some(target)
 }
-unsafe fn acquire(state: &mut State, gles: &mut dyn GLES, depth: usize, width: i32, height: i32) -> Option<Pair> {
+pub(super) unsafe fn acquire(state: &mut State, gles: &mut dyn GLES, depth: usize, width: i32, height: i32) -> Option<Pair> {
     if let Some(pair) = state.targets.get(depth) {
         if pair.width == width && pair.height == height { return Some(*pair); }
     }
@@ -46,7 +46,7 @@ unsafe fn acquire(state: &mut State, gles: &mut dyn GLES, depth: usize, width: i
     log!("[LAYER-MASK] GPU targets depth={} size={}x{}",depth,width,height);
     Some(pair)
 }
-unsafe fn clear(gles: &mut dyn GLES, target: Target, viewport: &[i32;4], scissor: bool) {
+pub(super) unsafe fn clear(gles: &mut dyn GLES, target: Target, viewport: &[i32;4], scissor: bool) {
     gles.BindFramebufferOES(gles11::FRAMEBUFFER_OES,target.framebuffer);
     gles.Viewport(0,0,viewport[2],viewport[3]);
     gles.Disable(gles11::SCISSOR_TEST);
@@ -56,11 +56,14 @@ unsafe fn clear(gles: &mut dyn GLES, target: Target, viewport: &[i32;4], scissor
 }
 // Targets preserve the normal GL bottom-left texture orientation. The two
 // full-screen passes use the same UVs, independent of UIKit bitmap row order.
-unsafe fn quad(gles: &mut dyn GLES, texture: GLuint, square: GLuint, indices: GLuint) {
+pub(super) unsafe fn quad(gles: &mut dyn GLES, texture: GLuint, square: GLuint, indices: GLuint) {
+    quad_with_opacity(gles,texture,square,indices,1.0);
+}
+pub(super) unsafe fn quad_with_opacity(gles: &mut dyn GLES, texture: GLuint, square: GLuint, indices: GLuint,opacity:f32) {
     gles.MatrixMode(gles11::PROJECTION);gles.PushMatrix();gles.LoadIdentity();
     gles.MatrixMode(gles11::MODELVIEW);gles.PushMatrix();gles.LoadIdentity();
     gles.Translatef(-1.0,-1.0,0.0);gles.Scalef(2.0,2.0,1.0);
-    gles.Color4f(1.0,1.0,1.0,1.0);
+    gles.Color4f(opacity,opacity,opacity,opacity);
     gles.Enable(gles11::TEXTURE_2D);gles.BindTexture(gles11::TEXTURE_2D,texture);
     gles.TexEnvi(gles11::TEXTURE_ENV,gles11::TEXTURE_ENV_MODE,gles11::MODULATE as _);
     gles.EnableClientState(gles11::VERTEX_ARRAY);

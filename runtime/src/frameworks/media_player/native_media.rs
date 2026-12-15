@@ -66,6 +66,7 @@ pub(crate) struct State {
     volume_sliders: Vec<MutPtr<id>>,
     time_observers: Vec<id>,
     pumping_time: bool,
+    pumping: bool,
     queue_revision: u64,
     query_receipts: HashMap<(i32, i32, bool), (usize, usize)>,
 }
@@ -703,6 +704,10 @@ fn command(env: &mut Environment, this: id, command: i32, value: f64, ids: &[u64
                 command,
                 status
             );
+        } else if env.current_thread==0 {
+            // Drain notifications produced by this successful host command
+            // before the action returns; preserve the native notification data.
+            pump(env);
         }
     }
     #[cfg(not(target_os = "ios"))]
@@ -725,9 +730,10 @@ fn generate(env: &mut Environment, this: id, enabled: bool, library: bool) {
     let _ = (kind, enabled);
 }
 pub(crate) fn pump(env: &mut Environment) {
-    if !env.framework_state.media_player.native_media.owned {
+    if !env.framework_state.media_player.native_media.owned || env.framework_state.media_player.native_media.pumping {
         return;
     }
+    env.framework_state.media_player.native_media.pumping=true;
     playback_time::pump(env);
     let pending = std::mem::take(&mut env.framework_state.media_player.native_media.pending);
     for permission in pending {
@@ -798,7 +804,7 @@ pub(crate) fn pump(env: &mut Environment) {
                     for slot in slots {
                         let player = crate::objc::weak::objc_loadWeakRetained(env, slot);
                         if player != nil {
-                            av_controller::notify(env, player, private_name);
+                            if env.objc.borrow::<Player>(player).kind==kind as i32{av_controller::notify(env, player, private_name);}
                             release(env, player);
                         }
                     }
@@ -806,6 +812,7 @@ pub(crate) fn pump(env: &mut Environment) {
             }
         }
     }
+    env.framework_state.media_player.native_media.pumping=false;
 }
 pub(crate) const CLASSES: ClassExports = objc_classes! {
     (env,this,_cmd);

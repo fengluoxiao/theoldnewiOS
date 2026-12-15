@@ -18,6 +18,11 @@ REQUIRED = {
     'MPMediaItem': ['-artwork', '-artworkCatalog'],
     'MPAVItem': ['-artworkCatalogForPlaybackTime:'],
     'CAGradientLayer': ['+layer', '-colors', '-setColors:', '-locations', '-setLocations:', '-startPoint', '-setStartPoint:', '-endPoint', '-setEndPoint:', '-type', '-setType:', '-display'],
+    'UIView': ['-systemLayoutSizeFittingSize:', '-systemLayoutSizeFittingSize:withHorizontalFittingPriority:verticalFittingPriority:', '-addConstraint:', '-removeConstraint:', '-addLayoutGuide:', '-_isInAWindow', '-effectiveUserInterfaceLayoutDirection'],
+    'MPAVController': ['-state', '-togglePlaybackWithOptions:'],
+    'UIViewController': ['-presentationController', '-transitionCoordinator'],
+    'UIPresentationController': ['-initWithPresentedViewController:presentingViewController:', '-containerView', '-frameOfPresentedViewInContainerView'],
+    'MPArtworkRepresentation': ['+representationWithSize:image:', '-image', '-representationSize'],
 }
 ADJACENT = {
     'UIImageView': ['-_setAnimatesContents:'],
@@ -43,9 +48,9 @@ def main():
                   missing_required=missing, adjacent_review=inspect(host, ADJACENT),
                   callback_abis={'analyzer': '(block, analyzer, analysis)', 'catalog_color_analysis': '(block, analysis)',
                                  'catalog_image': '(block, image)', 'catalog_configuration': '(block, destination, image)'},
-                  remaining_behavior_gaps=['Vibrancy compositing/animated contents and live backdrop sampling are not certified.',
+                  remaining_behavior_gaps=['New layout, blend, backdrop, content-animation and transition behavior still requires device confirmation.',
                                            'Native color measurement/contrast selection does not reproduce Apple private palette algorithms.',
-                                           'Only static local artwork catalogs and axial gradient rendering are implemented.'])
+                                           'Interactive transition drivers, other private backdrop presets and non-axial gradients are outside this implementation.'])
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
     print(json.dumps(dict(required=len(required), missing_required=len(missing), output=str(args.output))))

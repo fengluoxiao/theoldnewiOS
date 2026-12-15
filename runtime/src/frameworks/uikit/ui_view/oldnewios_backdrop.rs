@@ -1,6 +1,5 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
-//! Legacy backdrop content ownership. Blur sampling is not implemented here;
-//! original guest labels/controls remain in their real content view hierarchy.
+//! Original content ownership with live backdrop sampling in the compositor.
 use super::UIViewHostObject;
 pub(crate) mod settings;
 use crate::{
@@ -18,6 +17,7 @@ struct Backdrop {
     style: i32,
     input_settings: id,
     autosizes: bool,
+    group:id,
 }
 impl_HostObject_with_superclass!(Backdrop);
 fn content(env: &mut Environment, this: id) -> id {
@@ -69,11 +69,14 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     - (id)initWithFrame:(CGRect)frame privateStyle:(i32)style{
         let this:id=msg![env;this initWithFrame:frame autosizesToFitSuperview:false settings:nil];
         if this==nil {return nil;}
-        env.objc.borrow_mut::<Backdrop>(this).style=style;this
+        let settings:id=msg_class![env;_UIBackdropViewSettings settingsForStyle:style];
+        ()=msg![env;this setInputSettings:settings];env.objc.borrow_mut::<Backdrop>(this).style=style;this
     }
     - (id)contentView{content(env,this)}
     - (i32)style{env.objc.borrow::<Backdrop>(this).style}
-    - (())setStyle:(i32)style {env.objc.borrow_mut::<Backdrop>(this).style=style;}
+    - (())setStyle:(i32)style {let settings:id=msg_class![env;_UIBackdropViewSettings settingsForStyle:style];()=msg![env;this setInputSettings:settings];env.objc.borrow_mut::<Backdrop>(this).style=style;}
+    - (id)groupName{env.objc.borrow::<Backdrop>(this).group}
+    - (())setGroupName:(id)value{let copied:id=msg![env;value copy];let old=std::mem::replace(&mut env.objc.borrow_mut::<Backdrop>(this).group,copied);release(env,old);let layer:id=msg![env;this layer];let group=if value==nil{None}else{Some(crate::frameworks::foundation::ns_string::to_rust_string(env,value).into_owned())};env.objc.borrow_mut::<crate::frameworks::core_animation::ca_layer::CALayerHostObject>(layer).effects.group=group;}
     - (id)inputSettings {env.objc.borrow::<Backdrop>(this).input_settings}
     - (())setInputSettings:(id)settings {
         retain(env,settings);
@@ -83,6 +86,8 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
             let style:i32=msg![env;settings style];
             env.objc.borrow_mut::<Backdrop>(this).style=style;
         }
+        let parameters=if settings==nil{None}else{Some(crate::frameworks::uikit::ui_image::oldnewios_effects::parameters(env,settings,true,true))};
+        let layer:id=msg![env;this layer];crate::frameworks::core_animation::ca_layer::oldnewios_effects::set_backdrop(env,layer,parameters);
         ()=msg![env;this setNeedsLayout];
     }
     - (())applySettings:(id)settings {()=msg![env;this setInputSettings:settings];}
@@ -95,8 +100,8 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
         ()=msg![env;content setFrame:bounds];
     }
     - (())dealloc {
-        let settings=env.objc.borrow::<Backdrop>(this).input_settings;
-        release(env,settings);
+        let h=env.objc.borrow::<Backdrop>(this);let(settings,group)=(h.input_settings,h.group);
+        release(env,settings);release(env,group);
         ()=msg_super![env;this dealloc];
     }
     @end

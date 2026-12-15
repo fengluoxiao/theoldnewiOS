@@ -9,6 +9,7 @@ use crate::{
     Environment,
 };
 mod abi;
+pub(crate) mod host;
 pub use abi::{copy, invoke, release_block};
 fn stack_class(env: &mut Environment) -> ConstVoidPtr {
     env.objc

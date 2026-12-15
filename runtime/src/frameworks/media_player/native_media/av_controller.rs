@@ -219,6 +219,15 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())skipToNextItem{command(env,this,3,0.0,&[]);}
 - (())skipToPreviousItem{command(env,this,4,0.0,&[]);}
 - (i32)playbackState{player_number(env,this,"state") as i32}
+- (i32)state{
+    // Original MPAVController _rateDidChange: sets 2 for a positive rate,
+    // 1 when pausing. _seeklessStateForState: independently confirms 1/2.
+    // beginSeek: uses 4 | (signedDirection >> 31), i.e. forward=4,
+    // backward=5; its third state (3) is scrubbing. Public player states
+    // 3/4 mean forward/backward respectively, not the private state values.
+    match player_number(env,this,"state") as i32{1=>2,2=>1,3=>4,4=>5,_=>0}
+}
+- (bool)shouldDisplayAsPlaying{msg![env;this isPlaying]}
 - (f32)_playerRate{let state:i32=msg![env;this playbackState];if state==1{1.0}else{0.0}}
 - (i32)repeatMode{player_number(env,this,"repeat") as i32}
 - (i32)shuffleMode{player_number(env,this,"shuffle") as i32}
@@ -262,6 +271,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())beginPlayback{()=msg![env;this play];}
 - (())beginPlaybackWithCoordinator:(id)_coordinator{()=msg![env;this play];notify(env,this,"MPAVControllerPlaybackStateChangedNotification");}
 - (())beginOrTogglePlayback{let playing:bool=msg![env;this isPlaying];if playing{()=msg![env;this pause];}else{()=msg![env;this play];}}
+- (())togglePlaybackWithOptions:(u32)options{let playing:bool=msg![env;this isPlaying];if playing{()=msg![env;this pause];}else{()=msg![env;this playWithOptions:options];}}
 - (())endPlayback{()=msg![env;this stop];}
 - (())pauseWithFadeOut:(bool)_fade{()=msg![env;this pause];}
 - (())playWithOptions:(u32)_options{()=msg![env;this play];}

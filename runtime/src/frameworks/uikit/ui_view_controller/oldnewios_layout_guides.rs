@@ -27,8 +27,16 @@ pub(crate) fn update(env:&mut Environment,controller:id) {
     let bounds:CGRect=msg![env;view bounds];
     let nav:id=msg![env;controller navigationController];
     let mut top_length=0.0f32;let mut bottom_length=0.0f32;
+    let app:id=msg_class![env;UIApplication sharedApplication];
+    let status:CGRect=msg![env;app statusBarFrame];
+    let window:id=msg![env;view window];
+    if window!=nil&&status.size.height>0.0{
+        let edge=CGPoint{x:status.origin.x,y:status.origin.y+status.size.height};
+        let edge:CGPoint=msg![env;window convertPoint:edge toView:view];
+        top_length=(edge.y-bounds.origin.y).clamp(0.0,bounds.size.height.max(0.0));
+    }
     if nav!=nil {
-        let bar:id=msg![env;nav navigationBar];top_length=bar_length(env,view,bar,true);
+        let bar:id=msg![env;nav navigationBar];top_length=top_length.max(bar_length(env,view,bar,true));
         let hidden:bool=msg![env;nav isToolbarHidden];
         if !hidden{let bar:id=msg![env;nav toolbar];bottom_length=bar_length(env,view,bar,false);}
     }
