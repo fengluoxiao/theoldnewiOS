@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. */
 //! Immutable cap metadata; modern UIKit supplies cap/orientation rasterization.
 use super::*;
+use crate::mem::MutPtr;
 use crate::frameworks::{core_graphics::cg_context as context, uikit::ui_geometry::UIEdgeInsets};
 
 #[derive(Default)]
