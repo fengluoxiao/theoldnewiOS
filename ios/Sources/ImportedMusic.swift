@@ -13,6 +13,14 @@ struct ImportedTrack: Codable, Identifiable, Sendable {
     var file: String
     var digest: String
     var artworkFile: String?
+    var metadataVersion: Int? = nil
+    var albumArtist: String? = nil
+    var composer: String? = nil
+    var genre: String? = nil
+    var albumTrackNumber: Int? = nil
+    var albumTrackCount: Int? = nil
+    var discNumber: Int? = nil
+    var discCount: Int? = nil
     var id: UInt64 { persistentID }
 }
 
@@ -23,6 +31,7 @@ struct ImportedMusicCatalog: Codable, Sendable {
 }
 
 enum ImportedMusicFiles {
+    private static let metadataVersion = 2
     static var root: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ImportedMusic", isDirectory: true)
@@ -38,6 +47,79 @@ enum ImportedMusicFiles {
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         try encoder.encode(catalog).write(to: root.appendingPathComponent("catalog.plist"), options: .atomic)
+    }
+    private static func readMetadata(_ asset: AVURLAsset, into original: ImportedTrack) async throws -> ImportedTrack {
+        // Common metadata is a projection. Also read each format so ID3 and
+        // iTunes fields that have no common projection retain their identity.
+        var metadata = try await asset.load(.commonMetadata)
+        for format in try await asset.load(.availableMetadataFormats) {
+            metadata += (try? await asset.loadMetadata(for: format)) ?? []
+        }
+        func label(_ identifiers: [AVMetadataIdentifier]) async -> String? {
+            for identifier in identifiers {
+                for item in AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier) {
+                    if let raw = try? await item.load(.stringValue) {
+                        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\0\u{feff}")))
+                        if !value.isEmpty { return value }
+                    }
+                }
+            }
+            return nil
+        }
+        func position(_ identifier: AVMetadataIdentifier, binary: Bool) async -> (Int?, Int?) {
+            for item in AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier) {
+                if binary, let bytes = try? await item.load(.dataValue), bytes.count >= 6 {
+                    let data = [UInt8](bytes)
+                    let number = Int(data[2]) << 8 | Int(data[3])
+                    let count = Int(data[4]) << 8 | Int(data[5])
+                    return (number > 0 ? number : nil, count > 0 ? count : nil)
+                }
+                if let text = try? await item.load(.stringValue) {
+                    let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+                    let number = parts.first.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                    let count = parts.count > 1 ? Int(parts[1].trimmingCharacters(in: .whitespaces)) : nil
+                    if number != nil { return (number, count) }
+                }
+            }
+            return (nil, nil)
+        }
+        var result = original
+        result.title = await label([.commonIdentifierTitle, .iTunesMetadataSongName, .id3MetadataTitleDescription]) ?? original.title
+        result.artist = await label([.commonIdentifierArtist, .iTunesMetadataArtist, .id3MetadataLeadPerformer, .commonIdentifierCreator]) ?? original.artist
+        result.albumTitle = await label([.commonIdentifierAlbumName, .iTunesMetadataAlbum, .id3MetadataAlbumTitle]) ?? original.albumTitle
+        result.albumArtist = await label([.iTunesMetadataAlbumArtist, .id3MetadataBand]) ?? original.albumArtist
+        result.composer = await label([.iTunesMetadataComposer, .id3MetadataComposer]) ?? original.composer
+        result.genre = await label([.iTunesMetadataUserGenre, .id3MetadataContentType]) ?? original.genre
+        let id3Track = await position(.id3MetadataTrackNumber, binary: false)
+        let itunesTrack = await position(.iTunesMetadataTrackNumber, binary: true)
+        result.albumTrackNumber = id3Track.0 ?? itunesTrack.0 ?? original.albumTrackNumber
+        result.albumTrackCount = id3Track.1 ?? itunesTrack.1 ?? original.albumTrackCount
+        let id3Disc = await position(.id3MetadataPartOfASet, binary: false)
+        let itunesDisc = await position(.iTunesMetadataDiscNumber, binary: true)
+        result.discNumber = id3Disc.0 ?? itunesDisc.0 ?? original.discNumber
+        result.discCount = id3Disc.1 ?? itunesDisc.1 ?? original.discCount
+        if let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0 { result.playbackDuration = duration }
+        result.metadataVersion = metadataVersion
+        return result
+    }
+    static func refreshMetadataIfNeeded() async {
+        let before = read()
+        var refreshed: [String: ImportedTrack] = [:]
+        let folder = root.appendingPathComponent("Tracks", isDirectory: true).resolvingSymlinksInPath()
+        for track in before.tracks where (track.metadataVersion ?? 0) < metadataVersion {
+            guard track.file == (track.file as NSString).lastPathComponent else { continue }
+            let file = folder.appendingPathComponent(track.file).resolvingSymlinksInPath()
+            guard file.path.hasPrefix(folder.path + "/"), FileManager.default.fileExists(atPath: file.path) else { continue }
+            if let value = try? await readMetadata(AVURLAsset(url: file), into: track) { refreshed[track.digest] = value }
+        }
+        guard !refreshed.isEmpty else { return }
+        // Preserve imports/removals made while AVFoundation was reading tags.
+        var latest = read()
+        for index in latest.tracks.indices {
+            if let value = refreshed[latest.tracks[index].digest], value.file == latest.tracks[index].file { latest.tracks[index] = value }
+        }
+        latest.modified = Date()
+        do { try save(latest) } catch { print("[IMPORTED-MUSIC] metadata refresh failed: \(error.localizedDescription)") }
     }
     static func importTrack(_ source: URL) async throws -> ImportedTrack {
         let fm = FileManager.default
@@ -89,11 +171,13 @@ enum ImportedMusicFiles {
         let title = await label(.commonIdentifierTitle)
         let artist = await label(.commonIdentifierArtist)
         let album = await label(.commonIdentifierAlbumName)
+        let track = ImportedTrack(persistentID: identifier,
+                                  title: title.isEmpty ? source.deletingPathExtension().lastPathComponent : title,
+                                  artist: artist, albumTitle: album, playbackDuration: duration,
+                                  file: name, digest: hex, artworkFile: artwork)
+        let tagged = try await readMetadata(asset, into: track)
         if !fm.fileExists(atPath: destination.path) { try fm.moveItem(at: temporary, to: destination) }
-        return ImportedTrack(persistentID: identifier,
-                             title: title.isEmpty ? source.deletingPathExtension().lastPathComponent : title,
-                             artist: artist, albumTitle: album, playbackDuration: duration,
-                             file: name, digest: hex, artworkFile: artwork)
+        return tagged
     }
 }
 

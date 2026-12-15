@@ -282,13 +282,20 @@ private final class GameLibrary: ObservableObject {
         networkAccess: Bool,
         analogTilt: Bool
     ) {
-        start(
-            game,
-            scaleHack: scaleHack,
-            orientation: orientation,
-            networkAccess: networkAccess,
-            analogTilt: analogTilt
-        )
+        guard !isLaunching else { return }
+        isLaunching = true
+        Task { [weak self] in
+            if UserDefaults.standard.bool(forKey: "useImportedMusic") {
+                await ImportedMusicFiles.refreshMetadataIfNeeded()
+            }
+            self?.start(
+                game,
+                scaleHack: scaleHack,
+                orientation: orientation,
+                networkAccess: networkAccess,
+                analogTilt: analogTilt
+            )
+        }
     }
 
     private func start(
@@ -310,6 +317,7 @@ private final class GameLibrary: ObservableObject {
             )
         } catch {
             launchError = error.localizedDescription
+            isLaunching = false
             return
         }
 

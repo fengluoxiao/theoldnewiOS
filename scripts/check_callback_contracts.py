@@ -32,6 +32,15 @@ CRITICAL.update({
     ('SSVPlayActivityEvent', '-', 'dataRepresentation'),
     ('SSVPlayActivityEvent', '-', 'mutableCopyWithZone:'),
     ('SSVMutablePlayActivityEvent', '-', 'copyWithZone:'),
+    ('MPAVController', '-', 'feeder'),
+    ('MPAVItem', '-', 'setFeeder:'),
+    ('MPAVItem', '-', 'setQueueIdentifier:'),
+    ('MPMediaQueryQueueFeeder', '-', 'setQuery:'),
+    ('MPQueueFeeder', '-', 'itemForIndex:'),
+    ('MPQueueFeeder', '-', 'itemForIdentifier:'),
+    ('MPQueueFeeder', '-', 'indexOfItemWithIdentifier:'),
+    ('MPMediaLibraryPlaybackItemMetadata', '-', 'initWithMediaItem:'),
+    ('MPMediaLibraryPlaybackItemMetadata', '-', 'setMediaItem:'),
 })
 
 

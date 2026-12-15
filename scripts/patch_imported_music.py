@@ -3,7 +3,7 @@
 
 def apply(root, replace_once):
     replace_once(root / 'src/frameworks/media_player.rs', '        native_media::CLASSES,',
-                 '        native_media::CLASSES,\n        native_media::av_controller::CLASSES,')
+                 '        native_media::CLASSES,\n        native_media::av_controller::CLASSES,\n        native_media::queue_feeder::CLASSES,\n        native_media::playback_metadata::CLASSES,')
     replace_once(root / 'build.rs', '"media_library", "http_session"',
                  '"media_library", "local_media", "http_session"')
     replace_once(root / 'src/fs.rs', '        log_dbg!("Initial filesystem layout: {:#?}", root);',

@@ -67,16 +67,18 @@ static NSDictionary *record(NSDictionary *track) {
     item[@"isCompilation"] = @NO;
     item[@"playCount"] = @0;
     item[@"rating"] = @0;
-    item[@"albumTrackNumber"] = @0;
-    item[@"discNumber"] = @0;
-    item[@"genre"] = @"";
-    item[@"composer"] = @"";
-    item[@"albumArtist"] = track[@"artist"] ?: @"";
+    item[@"albumTrackNumber"] = track[@"albumTrackNumber"] ?: @0;
+    item[@"albumTrackCount"] = track[@"albumTrackCount"] ?: @0;
+    item[@"discNumber"] = track[@"discNumber"] ?: @0;
+    item[@"discCount"] = track[@"discCount"] ?: @0;
+    item[@"genre"] = track[@"genre"] ?: @"";
+    item[@"composer"] = track[@"composer"] ?: @"";
+    item[@"albumArtist"] = track[@"albumArtist"] ?: track[@"artist"] ?: @"";
     item[@"artistPID"] = item[@"artistPersistentID"] = groupID(@"artist:", item[@"artist"]);
-    item[@"albumArtistPID"] = item[@"albumArtistPersistentID"] = groupID(@"artist:", item[@"artist"]);
-    item[@"albumPID"] = item[@"albumPersistentID"] = groupID(@"album:", [NSString stringWithFormat:@"%@:%@", item[@"artist"] ?: @"", item[@"albumTitle"] ?: @""]);
-    item[@"genrePID"] = item[@"genrePersistentID"] = groupID(@"genre:", @"");
-    item[@"composerPID"] = item[@"composerPersistentID"] = groupID(@"composer:", @"");
+    item[@"albumArtistPID"] = item[@"albumArtistPersistentID"] = groupID(@"artist:", item[@"albumArtist"]);
+    item[@"albumPID"] = item[@"albumPersistentID"] = groupID(@"album:", [NSString stringWithFormat:@"%@:%@", item[@"albumArtist"] ?: @"", item[@"albumTitle"] ?: @""]);
+    item[@"genrePID"] = item[@"genrePersistentID"] = groupID(@"genre:", item[@"genre"]);
+    item[@"composerPID"] = item[@"composerPersistentID"] = groupID(@"composer:", item[@"composer"]);
     item[@"assetURL"] = [[NSURL fileURLWithPath:[@"/var/mobile/Media/Imported" stringByAppendingPathComponent:track[@"file"]]] absoluteString];
     return item;
 }

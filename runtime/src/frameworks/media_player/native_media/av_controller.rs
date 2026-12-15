@@ -1,6 +1,7 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
 //! Legacy private playback controllers share the public native audio queue.
 use super::*;
+use crate::frameworks::core_media::CMTime;
 
 struct PlaybackContext {
     query: id,
@@ -21,6 +22,10 @@ impl HostObject for PlaybackContext {}
 #[derive(Default)]
 struct PlaybackItem {
     media: id,
+    metadata: id,
+    feeder: id,
+    identifier: id,
+    index: u32,
 }
 impl HostObject for PlaybackItem {}
 pub(super) fn notify(env: &mut Environment, player: id, name: &str) {
@@ -39,9 +44,19 @@ fn item(env: &mut Environment, player: id) -> id {
     if state.av_pid == pid && state.av_item != nil {
         return state.av_item;
     }
-    let wrapper: id = msg_class![env;MPAVItem new];
-    retain(env, public);
-    env.objc.borrow_mut::<PlaybackItem>(wrapper).media = public;
+    let feeder = env.objc.borrow::<Player>(player).feeder;
+    let index: u32 = msg![env;feeder indexOfMediaItem:public];
+    let candidate: id = msg![env;feeder itemForIndex:index];
+    let wrapper = if candidate != nil {
+        retain(env, candidate)
+    } else {
+        let metadata: id = msg_class![env;MPMediaLibraryPlaybackItemMetadata alloc];
+        let metadata: id = msg![env;metadata initWithMediaItem:public];
+        let wrapper: id = msg_class![env;MPAVItem alloc];
+        let wrapper: id = msg![env;wrapper initWithPlaybackItemMetadata:metadata options:0u32];
+        release(env, metadata);
+        wrapper
+    };
     let state = env.objc.borrow_mut::<Player>(player);
     let old = state.av_item;
     state.av_item = wrapper;
@@ -64,6 +79,15 @@ fn reload(env: &mut Environment, player: id, context: id, block: ConstVoidPtr) {
         "MPAVControllerWillReloadWithPlaybackContextNotification",
     );
     let query: id = msg![env;context query];
+    let class: id = msg![env;context queueFeederClass];
+    let feeder: id = msg![env;class new];
+    () = msg![env;feeder setQuery:query];
+    let state = env.objc.borrow_mut::<Player>(player);
+    let old_feeder = std::mem::replace(&mut state.feeder, feeder);
+    let old_item = std::mem::replace(&mut state.av_item, nil);
+    state.av_pid = 0;
+    release(env, old_item);
+    release(env, old_feeder);
     let items: id = msg![env;query items];
     let collection: id = msg_class![env;MPMediaItemCollection collectionWithItems:items];
     () = msg![env;player setQueueWithItemCollection:collection];
@@ -105,6 +129,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 (env,this,_cmd);
 @implementation MPPlaybackContext:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<PlaybackContext>::default(),&mut env.mem)}
+- (id)queueFeederClass{env.objc.get_known_class("MPQueueFeeder",&mut env.mem)}
 - (bool)shouldStartPlayback{env.objc.borrow::<PlaybackContext>(this).start}
 - (())setShouldStartPlayback:(bool)value{env.objc.borrow_mut::<PlaybackContext>(this).start=value;}
 - (bool)shouldRestartPlayback{env.objc.borrow::<PlaybackContext>(this).restart}
@@ -119,19 +144,38 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())dealloc{let query=env.objc.borrow::<PlaybackContext>(this).query;release(env,query);env.objc.dealloc_object(this,&mut env.mem);}
 @end
 @implementation MPQueryPlaybackContext:MPPlaybackContext
+- (id)queueFeederClass{env.objc.get_known_class("MPMediaQueryQueueFeeder",&mut env.mem)}
 - (id)initWithQuery:(id)query{retain(env,query);let old=std::mem::replace(&mut env.objc.borrow_mut::<PlaybackContext>(this).query,query);release(env,old);this}
 @end
 @implementation MPAVItem:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone{env.objc.alloc_object(this,Box::<PlaybackItem>::default(),&mut env.mem)}
+- (id)initWithPlaybackItemMetadata:(id)metadata options:(u32)_options {
+    let media:id=msg![env;metadata mediaItem];retain(env,media);retain(env,metadata);
+    let h=env.objc.borrow_mut::<PlaybackItem>(this);let(m,d)=(h.media,h.metadata);
+    h.media=media;h.metadata=metadata;release(env,m);release(env,d);this
+}
+- (id)playbackItemMetadata{env.objc.borrow::<PlaybackItem>(this).metadata}
+- (id)feeder{env.objc.borrow::<PlaybackItem>(this).feeder}
+- (())setFeeder:(id)feeder{retain(env,feeder);let old=std::mem::replace(&mut env.objc.borrow_mut::<PlaybackItem>(this).feeder,feeder);release(env,old);}
+- (id)queueIdentifier{env.objc.borrow::<PlaybackItem>(this).identifier}
+- (())setQueueIdentifier:(id)identifier{retain(env,identifier);let old=std::mem::replace(&mut env.objc.borrow_mut::<PlaybackItem>(this).identifier,identifier);release(env,old);}
+- (u32)indexInQueueFeeder{env.objc.borrow::<PlaybackItem>(this).index}
+- (())setIndexInQueueFeeder:(u32)index{env.objc.borrow_mut::<PlaybackItem>(this).index=index;}
 - (id)mediaItem{env.objc.borrow::<PlaybackItem>(this).media}
 - (id)title{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m title]}
 - (id)artist{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m artist]}
 - (id)albumTitle{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m albumTitle]}
+- (id)albumArtist{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m albumArtist]}
 - (id)mainTitle {msg![env;this title]}
 - (id)album {msg![env;this albumTitle]}
 - (id)assetURL{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m assetURL]}
-- (f64)duration{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m playbackDuration]}
-- (f64)durationIfAvailable {msg![env;this duration]}
+- (CMTime)duration {
+    #[cfg(target_vendor="apple")]
+    {let seconds:f64=msg![env;this durationIfAvailable];crate::frameworks::core_media::from_seconds(seconds,60000)}
+    #[cfg(not(target_vendor="apple"))]
+    {CMTime{value:0,timescale:0,flags:0,epoch:0}}
+}
+- (f64)durationIfAvailable {let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m playbackDuration]}
 - (u32)type {
     let m=env.objc.borrow::<PlaybackItem>(this).media;
     let media_type:u32=msg![env;m mediaType];let cloud:bool=msg![env;m isCloudItem];
@@ -144,7 +188,11 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (bool)isExplicit{false}
 - (bool)isLocal{let m=env.objc.borrow::<PlaybackItem>(this).media;let cloud:bool=msg![env;m isCloudItem];!cloud}
 - (id)valueForProperty:(id)key{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m valueForProperty:key]}
-- (())dealloc{let m=env.objc.borrow::<PlaybackItem>(this).media;release(env,m);env.objc.dealloc_object(this,&mut env.mem);}
+- (())dealloc{let h=env.objc.borrow::<PlaybackItem>(this);let(m,d,f,i)=(h.media,h.metadata,h.feeder,h.identifier);release(env,m);release(env,d);release(env,f);release(env,i);env.objc.dealloc_object(this,&mut env.mem);}
+@end
+@implementation MPStoreAVItem:MPAVItem
+@end
+@implementation MPMediaQueryNowPlayingItem:MPStoreAVItem
 @end
 @implementation MPAVController:NSObject
 + (id)allocWithZone:(NSZonePtr)_zone {
@@ -186,6 +234,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     command(env,this,10,0.0,&ids);
 }
 - (id)currentItem{item(env,this)}
+- (id)feeder{env.objc.borrow::<Player>(this).feeder}
 - (id)playbackContext{env.objc.borrow::<Player>(this).context}
 - (id)currentMediaQuery{let c=env.objc.borrow::<Player>(this).context;msg![env;c query]}
 - (bool)isPlaying{let state:i32=msg![env;this playbackState];state==1}
@@ -194,8 +243,8 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (f64)currentTime{msg![env;this currentPlaybackTime]}
 - (())setCurrentTime:(f64)value{()=msg![env;this setCurrentPlaybackTime:value];}
 - (())setCurrentTime:(f64)value options:(id)_options{()=msg![env;this setCurrentPlaybackTime:value];}
-- (f64)durationOfCurrentItemIfAvailable{let i=item(env,this);msg![env;i duration]}
-- (f64)playableDurationOfCurrentItemIfAvailable{let i=item(env,this);msg![env;i duration]}
+- (f64)durationOfCurrentItemIfAvailable{let i=item(env,this);msg![env;i durationIfAvailable]}
+- (f64)playableDurationOfCurrentItemIfAvailable{let i=item(env,this);msg![env;i durationIfAvailable]}
 - (())beginPlayback{()=msg![env;this play];}
 - (())beginPlaybackWithCoordinator:(id)_coordinator{()=msg![env;this play];notify(env,this,"MPAVControllerPlaybackStateChangedNotification");}
 - (())beginOrTogglePlayback{let playing:bool=msg![env;this isPlaying];if playing{()=msg![env;this pause];}else{()=msg![env;this play];}}
@@ -209,6 +258,6 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (())setShuffleType:(i32)value{()=msg![env;this setShuffleMode:value];}
 - (())setRepeatType:(i32)value{()=msg![env;this setRepeatMode:value];}
 - (u32)currentPlaylistIndex{msg![env;this indexOfNowPlayingItem]}
-- (())dealloc{let h=env.objc.borrow::<Player>(this);let(c,i)=(h.context,h.av_item);release(env,c);release(env,i);env.objc.dealloc_object(this,&mut env.mem);}
+- (())dealloc{let h=env.objc.borrow::<Player>(this);let(c,i,f)=(h.context,h.av_item,h.feeder);release(env,c);release(env,i);release(env,f);env.objc.dealloc_object(this,&mut env.mem);}
 @end
 };

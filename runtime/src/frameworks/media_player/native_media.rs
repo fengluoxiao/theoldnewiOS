@@ -63,6 +63,7 @@ pub(crate) struct State {
     artwork: HashMap<(u64, u32, u32), id>,
     artwork_order: VecDeque<(u64, u32, u32)>,
     av_players: Vec<MutPtr<id>>,
+    queue_revision: u64,
     query_receipts: HashMap<(i32, i32, bool), (usize, usize)>,
 }
 struct Permission {
@@ -141,9 +142,12 @@ struct Player {
     context: id,
     av_item: id,
     av_pid: u64,
+    feeder: id,
 }
 impl HostObject for Player {}
 pub(super) mod av_controller;
+pub(super) mod queue_feeder;
+pub(super) mod playback_metadata;
 // Exact iOS9 ARM32 helper: media-type flags and an 8-bit store-content flag.
 pub(crate) fn MPMediaPlaybackItemContentTypeFromMPMediaInformation(_env: &mut Environment, media_type: u32, store: bool) -> i32 {
     if store { return if media_type & 0xff00 == 0 { 5 } else { 6 }; }

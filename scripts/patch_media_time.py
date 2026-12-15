@@ -7,8 +7,10 @@ def apply(destination, replace_once):
     source = source.replace('kCMTimeFlags_Indefinite (=0x3)', 'kCMTimeFlags_Indefinite (=0x11 with Valid)')
     start = source.index('/// `CMTimeMake(int64_t value, int32_t timescale)')
     source = source[:start]
+    source += 'mod oldnewios_time_layout;\npub(crate) use oldnewios_time_layout::CMTime;\n'
     source += '#[cfg(target_vendor = "apple")]\nmod oldnewios_time;\n'
     source += '#[cfg(target_vendor = "apple")]\nuse oldnewios_time::*;\n'
+    source += '#[cfg(target_vendor = "apple")]\npub(crate) use oldnewios_time::from_seconds;\n'
     names = [('CMTimeMake',2),('CMTimeMakeWithEpoch',3),('CMTimeMakeWithSeconds',2),
              ('CMTimeGetSeconds',1),('CMTimeCompare',2),('CMTimeAdd',2),('CMTimeSubtract',2),
              ('CMTimeMultiply',2),('CMTimeMultiplyByFloat64',2),('CMTimeConvertScale',3),
