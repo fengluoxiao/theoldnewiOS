@@ -52,19 +52,39 @@ def recover_ephemeral_service():
     (OUTPUT/'recovered-devices.json').write_text(inventory,encoding='utf-8')
 
 
+def compatible_runtime(runtimes,device_type):
+    candidates=[]
+    for runtime in runtimes:
+        if not runtime.get('isAvailable') or not runtime.get('version','').startswith('27.'):
+            continue
+        identifier=runtime['identifier']
+        if '.iOS-'not in identifier:continue
+        supported=runtime.get('supportedDeviceTypes')
+        if supported is not None:
+            if device_type not in {item['identifier']for item in supported}:continue
+        else:
+            # Older simctl versions omit the supported-device list. Do not
+            # mistake a model-specific runtime for its generic counterpart.
+            generic='com.apple.CoreSimulator.SimRuntime.iOS-'+runtime['version'].replace('.','-')
+            if identifier!=generic:continue
+        candidates.append(runtime)
+    if not candidates:raise RuntimeError('No available iOS27 runtime supports the selected iPhone device type')
+    return max(candidates,key=lambda r:tuple(map(int,r['version'].split('.'))))
+
+
 def main():
     OUTPUT.mkdir(parents=True,exist_ok=True)
     sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-version').stdout.strip()
     if not sdk.startswith('27.'):raise RuntimeError('An iOS27 simulator SDK is required')
     runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json').stdout)['runtimes']
-    candidates=[runtime for runtime in runtimes if runtime.get('isAvailable')
-                and runtime.get('version','').startswith('27.') and '.iOS-'in runtime['identifier']]
-    if not candidates:raise RuntimeError('No native iOS27 simulator runtime is available')
-    runtime=max(candidates,key=lambda r:tuple(map(int,r['version'].split('.'))))
     types=json.loads(run('xcrun','simctl','list','devicetypes','--json').stdout)['devicetypes']
     phones=[t for t in types if t['name'].startswith('iPhone')]
     preferred=next((t for t in phones if t['name']=='iPhone 17'),None)
     if preferred is None:raise RuntimeError('Expected iPhone17 simulator device type is absent')
+    runtime=compatible_runtime(runtimes,preferred['identifier'])
+    (OUTPUT/'runtime-selection.json').write_text(json.dumps(dict(device_type=preferred['identifier'],
+        runtime=runtime['identifier'],version=runtime['version'],
+        verified_supported_devices='supportedDeviceTypes'in runtime),indent=2)+'\n')
     sdk_path=run('xcrun','--sdk','iphonesimulator','--show-sdk-path').stdout.strip()
     arch=platform.machine()
     if arch not in ('arm64','aarch64'):raise RuntimeError('An ARM64 Xcode27 host is required')
