@@ -4,7 +4,7 @@ use super::*;
 #[derive(Default)]
 struct Metadata { media: id }
 impl HostObject for Metadata {}
-fn property(env: &mut Environment, this: id, key: &str) -> id {
+fn property(env: &mut Environment, this: id, key: &'static str) -> id {
     let media=env.objc.borrow::<Metadata>(this).media;
     if media==nil{return nil;}
     let key=ns_string::get_static_str(env,key);
