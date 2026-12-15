@@ -20,6 +20,26 @@ extern "C" {
     fn oldnewios_audio_system_copy(length: *mut u32) -> *mut std::ffi::c_void;
     fn oldnewios_audio_system_free(bytes: *mut std::ffi::c_void);
     fn oldnewios_audio_system_events() -> u32;
+    fn oldnewios_audio_system_set_volume(value:f32)->i32;
+    fn oldnewios_audio_system_prepare_volume();
+}
+pub(crate) fn prepare_volume(env:&mut Environment) {
+    let _:id=msg_class![env;AVSystemController sharedAVSystemController];
+    #[cfg(target_os="ios")]
+    {
+        if env.window.is_some(){env.on_parent_stack_in_coroutine(|_,_|unsafe{oldnewios_audio_system_prepare_volume()});}
+        else{unsafe{oldnewios_audio_system_prepare_volume()};}
+    }
+}
+pub(crate) fn set_output_volume(env:&mut Environment,value:f32)->bool {
+    if !value.is_finite() || !(0.0..=1.0).contains(&value){return false;}
+    #[cfg(target_os="ios")]
+    {
+        if env.window.is_some(){return env.on_parent_stack_in_coroutine(move|_,_|unsafe{oldnewios_audio_system_set_volume(value)!=0});}
+        unsafe{oldnewios_audio_system_set_volume(value)!=0}
+    }
+    #[cfg(not(target_os="ios"))]
+    {let _=env;false}
 }
 pub(crate) fn snapshot() -> Option<Value> {
     #[cfg(target_os = "ios")]
@@ -137,7 +157,7 @@ pub const CLASSES: ClassExports = objc_classes! {
         unsupported(env, error)
     }
     - (bool)setVolumeTo:(f32)_value forCategory:(id)_category { false }
-    - (bool)setActiveCategoryVolumeTo:(f32)_value { false }
+    - (bool)setActiveCategoryVolumeTo:(f32)value { set_output_volume(env,value) }
     - (bool)changeActiveCategoryVolumeBy:(f32)_delta { false }
     - (bool)changeVolumeBy:(f32)_delta forCategory:(id)_category { false }
     - (bool)toggleActiveCategoryMuted { false }
@@ -184,6 +204,9 @@ pub fn pump(env: &mut Environment) {
     let events = 0u32;
     if events == 0 {
         return;
+    }
+    if events & 1 != 0 {
+        if let Some(value)=output_volume(){super::media_player::native_media::volume::system_changed(env,value);}
     }
     let center: id = msg_class![env; NSNotificationCenter defaultCenter];
     // AVSystemController notifications are process-wide (object:nil).

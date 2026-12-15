@@ -82,6 +82,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 + (id)allocWithZone:(NSZonePtr)_zone {env.objc.alloc_object(this,Box::<Feeder>::default(),&mut env.mem)}
 + (id)playbackItemMetadataClass {env.objc.get_known_class("MPMediaLibraryPlaybackItemMetadata",&mut env.mem)}
 - (u32)itemCount {let items=env.objc.borrow::<Feeder>(this).items;msg![env;items count]}
+- (super::super::remote_commands::SkipLimit)skipLimit {Default::default()}
 - (bool)hasItemForIndex:(u32)index {media_at(env,this,index)!=nil}
 - (bool)hasValidItemAtIndex:(u32)index {media_at(env,this,index)!=nil}
 - (id)mediaItemAtIndex:(u32)index {media_at(env,this,index)}

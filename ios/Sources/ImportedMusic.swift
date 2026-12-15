@@ -31,7 +31,7 @@ struct ImportedMusicCatalog: Codable, Sendable {
 }
 
 enum ImportedMusicFiles {
-    private static let metadataVersion = 2
+    private static let metadataVersion = 3
     static var root: URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("ImportedMusic", isDirectory: true)
@@ -98,6 +98,22 @@ enum ImportedMusicFiles {
         let itunesDisc = await position(.iTunesMetadataDiscNumber, binary: true)
         result.discNumber = id3Disc.0 ?? itunesDisc.0 ?? original.discNumber
         result.discCount = id3Disc.1 ?? itunesDisc.1 ?? original.discCount
+        // Artwork is not guaranteed to have a common-metadata projection.
+        // Reuse the same path for new imports and migration of existing tracks.
+        let artworkIDs: [AVMetadataIdentifier] = [.commonIdentifierArtwork, .iTunesMetadataCoverArt, .id3MetadataAttachedPicture]
+        artworkSearch: for identifier in artworkIDs {
+            for item in AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: identifier) {
+                guard let data = try? await item.load(.dataValue), data.count <= 32 * 1024 * 1024,
+                      UIImage(data: data) != nil else { continue }
+                guard original.digest.count == 64, original.digest.allSatisfy({ $0.isHexDigit }) else { break artworkSearch }
+                let name = "\(original.digest).artwork"
+                let folder = root.appendingPathComponent("Tracks", isDirectory: true)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try data.write(to: folder.appendingPathComponent(name), options: .atomic)
+                result.artworkFile = name
+                break artworkSearch
+            }
+        }
         if let duration = try? await asset.load(.duration).seconds, duration.isFinite, duration > 0 { result.playbackDuration = duration }
         result.metadataVersion = metadataVersion
         return result
@@ -119,7 +135,10 @@ enum ImportedMusicFiles {
             if let value = refreshed[latest.tracks[index].digest], value.file == latest.tracks[index].file { latest.tracks[index] = value }
         }
         latest.modified = Date()
-        do { try save(latest) } catch { print("[IMPORTED-MUSIC] metadata refresh failed: \(error.localizedDescription)") }
+        do {
+            try save(latest)
+            print("[IMPORTED-MUSIC] refreshed=\(refreshed.count) artwork=\(latest.tracks.filter { $0.artworkFile != nil }.count)/\(latest.tracks.count)")
+        } catch { print("[IMPORTED-MUSIC] metadata refresh failed: \(error.localizedDescription)") }
     }
     static func importTrack(_ source: URL) async throws -> ImportedTrack {
         let fm = FileManager.default
@@ -162,19 +181,13 @@ enum ImportedMusicFiles {
         let hex = digest.map { String(format: "%02x", $0) }.joined()
         let name = "\(hex).\(suffix)"
         let destination = folder.appendingPathComponent(name)
-        var artwork: String?
-        if let item = AVMetadataItem.metadataItems(from: metadata, filteredByIdentifier: .commonIdentifierArtwork).first,
-           let data = try? await item.load(.dataValue), UIImage(data: data) != nil {
-            artwork = "\(hex).artwork"
-            try data.write(to: folder.appendingPathComponent(artwork!), options: .atomic)
-        }
         let title = await label(.commonIdentifierTitle)
         let artist = await label(.commonIdentifierArtist)
         let album = await label(.commonIdentifierAlbumName)
         let track = ImportedTrack(persistentID: identifier,
                                   title: title.isEmpty ? source.deletingPathExtension().lastPathComponent : title,
                                   artist: artist, albumTitle: album, playbackDuration: duration,
-                                  file: name, digest: hex, artworkFile: artwork)
+                                  file: name, digest: hex, artworkFile: nil)
         let tagged = try await readMetadata(asset, into: track)
         if !fm.fileExists(atPath: destination.path) { try fm.moveItem(at: temporary, to: destination) }
         return tagged

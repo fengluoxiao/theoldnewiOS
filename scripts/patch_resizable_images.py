@@ -2,7 +2,8 @@
 def apply(root,replace_once):
     replace_once(root/'build.rs','"date_parser", "text_measurement"] {','"date_parser", "text_measurement", "resizable_image"] {')
     p=root/'src/frameworks/uikit/ui_image.rs'
-    replace_once(p,'mod oldnewios_images;','mod oldnewios_images;\npub(crate) mod oldnewios_resizable;')
+    replace_once(p,'mod oldnewios_images;','mod oldnewios_images;\npub(crate) mod oldnewios_resizable;\nmod oldnewios_effects;')
+    replace_once(root/'build.rs','"UIKit", "JavaScriptCore"','"UIKit", "CoreImage", "JavaScriptCore"')
     replace_once(p,'    left_cap_width: NSInteger,','    left_cap_width: NSInteger,\n    resizable: oldnewios_resizable::State,')
     replace_once(p,'        left_cap_width: 0,','        left_cap_width: 0,\n        resizable: Default::default(),')
     s=p.read_text(encoding='utf-8')
@@ -14,6 +15,12 @@ def apply(root,replace_once):
 - (id)resizableImageWithCapInsets:(crate::frameworks::uikit::ui_geometry::UIEdgeInsets)caps resizingMode:(i32)mode {oldnewios_resizable::create(env,this,caps,mode)}
 - (crate::frameworks::uikit::ui_geometry::UIEdgeInsets)capInsets {oldnewios_resizable::caps(env,this)}
 - (i32)resizingMode {oldnewios_resizable::mode(env,this)}
+- (id)imageFlippedForRightToLeftLayoutDirection {oldnewios_resizable::rtl_image(env,this)}
+- (bool)flipsForRightToLeftLayoutDirection {oldnewios_resizable::flips_rtl(env,this)}
+- (id)_applyBackdropViewSettings:(id)settings {oldnewios_effects::apply(env,this,settings,true,true,true)}
+- (id)_applyBackdropViewSettings:(id)settings allowImageResizing:(bool)resize {oldnewios_effects::apply(env,this,settings,true,true,resize)}
+- (id)_applyBackdropViewSettings:(id)settings includeTints:(bool)tints includeBlur:(bool)blur {oldnewios_effects::apply(env,this,settings,tints,blur,true)}
+- (id)_applyBackdropViewSettings:(id)settings includeTints:(bool)tints includeBlur:(bool)blur allowImageResizing:(bool)resize {oldnewios_effects::apply(env,this,settings,tints,blur,resize)}
 ''' + s[b:]
     for marker,body in [
         ('- (())drawInRect:(CGRect)rect {','    oldnewios_resizable::draw(env,this,rect,None);'),

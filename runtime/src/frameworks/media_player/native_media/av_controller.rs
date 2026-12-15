@@ -26,6 +26,8 @@ struct PlaybackItem {
     feeder: id,
     identifier: id,
     index: u32,
+    kind: i32,
+    player_item: id,
 }
 impl HostObject for PlaybackItem {}
 pub(super) fn notify(env: &mut Environment, player: id, name: &str) {
@@ -61,6 +63,8 @@ fn item(env: &mut Environment, player: id) -> id {
     let old = state.av_item;
     state.av_item = wrapper;
     state.av_pid = pid;
+    let kind=state.kind;
+    env.objc.borrow_mut::<PlaybackItem>(wrapper).kind=kind;
     release(env, old);
     wrapper
 }
@@ -169,6 +173,12 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (id)mainTitle {msg![env;this title]}
 - (id)album {msg![env;this albumTitle]}
 - (id)assetURL{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m assetURL]}
+- (id)artworkCatalogForPlaybackTime:(f64)_time{let media=env.objc.borrow::<PlaybackItem>(this).media;super::artwork_catalog::for_media(env,media)}
+- (bool)supportsSettingCurrentTime{let duration:f64=msg![env;this durationIfAvailable];let url:id=msg![env;this assetURL];duration.is_finite()&&duration>0.0&&url!=nil}
+- (bool)isAssetLoaded{let h=env.objc.borrow::<PlaybackItem>(this);let(media,kind)=(h.media,h.kind);let value=super::playback_time::snapshot(env,media,kind);super::playback_time::boolean(value.as_ref(),"ready")}
+- (f64)currentTimeDisplayOverride{0.0}
+- (f64)currentTime{let h=env.objc.borrow::<PlaybackItem>(this);let(media,kind)=(h.media,h.kind);let value=super::playback_time::snapshot(env,media,kind);super::playback_time::seconds(value.as_ref())}
+- (id)playerItem{let h=env.objc.borrow::<PlaybackItem>(this);let(media,kind,existing)=(h.media,h.kind,h.player_item);if existing!=nil{return existing;}let item=super::playback_time::native_item(env,media,kind);env.objc.borrow_mut::<PlaybackItem>(this).player_item=item;item}
 - (CMTime)duration {
     #[cfg(target_vendor="apple")]
     {let seconds:f64=msg![env;this durationIfAvailable];crate::frameworks::core_media::from_seconds(seconds,60000)}
@@ -188,7 +198,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (bool)isExplicit{false}
 - (bool)isLocal{let m=env.objc.borrow::<PlaybackItem>(this).media;let cloud:bool=msg![env;m isCloudItem];!cloud}
 - (id)valueForProperty:(id)key{let m=env.objc.borrow::<PlaybackItem>(this).media;msg![env;m valueForProperty:key]}
-- (())dealloc{let h=env.objc.borrow::<PlaybackItem>(this);let(m,d,f,i)=(h.media,h.metadata,h.feeder,h.identifier);release(env,m);release(env,d);release(env,f);release(env,i);env.objc.dealloc_object(this,&mut env.mem);}
+- (())dealloc{let h=env.objc.borrow::<PlaybackItem>(this);let(m,d,f,i,p)=(h.media,h.metadata,h.feeder,h.identifier,h.player_item);release(env,m);release(env,d);release(env,f);release(env,i);release(env,p);env.objc.dealloc_object(this,&mut env.mem);}
 @end
 @implementation MPStoreAVItem:MPAVItem
 @end
@@ -240,6 +250,10 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
 - (bool)isPlaying{let state:i32=msg![env;this playbackState];state==1}
 - (bool)isPaused{let state:i32=msg![env;this playbackState];state==2}
 - (bool)isCurrentItemReady{item(env,this)!=nil}
+- (bool)canSeekForwards{let value=player_snapshot(env,this);super::playback_time::boolean(value.as_ref(),"seekable")}
+- (bool)canSeekBackwards{msg![env;this canSeekForwards]}
+- (id)addPeriodicTimeObserverForInterval:(f64)interval usingBlock:(ConstVoidPtr)block{super::playback_time::add(env,this,interval,block)}
+- (())removeTimeObserver:(id)observer{super::playback_time::remove(env,this,observer);}
 - (f64)currentTime{msg![env;this currentPlaybackTime]}
 - (())setCurrentTime:(f64)value{()=msg![env;this setCurrentPlaybackTime:value];}
 - (())setCurrentTime:(f64)value options:(id)_options{()=msg![env;this setCurrentPlaybackTime:value];}

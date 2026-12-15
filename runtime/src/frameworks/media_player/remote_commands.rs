@@ -19,7 +19,7 @@ impl HostObject for Center {}
 enum Target { Selector(MutPtr<id>,SEL), Block(ConstVoidPtr,id) }
 #[repr(C,packed(4))]
 #[derive(Clone,Copy,Default,Debug)]
-struct SkipLimit { available:i32, frequency:i32, interval:f64 }
+pub(crate) struct SkipLimit { available:i32, frequency:i32, interval:f64 }
 unsafe impl crate::mem::SafeRead for SkipLimit {}
 crate::abi::impl_GuestRet_for_large_struct!(SkipLimit);
 impl GuestArg for SkipLimit {

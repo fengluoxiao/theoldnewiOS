@@ -7,18 +7,20 @@ use crate::frameworks::{core_graphics::cg_context as context, uikit::ui_geometry
 pub(super) struct State {
     caps: Option<UIEdgeInsets>,
     mode: i32,
+    flips_rtl: bool,
     // One output per immutable image, replaced on resize.
-    raster: Option<(CGSize, f32, CGImageRef)>,
+    raster: Option<(CGSize, f32, bool, CGImageRef)>,
 }
 pub(super) fn copy_style(env: &mut Environment, source: id, destination: id) {
     let state = &env.objc.borrow::<UIImageHostObject>(source).resizable;
-    let (caps, mode) = (state.caps, state.mode);
+    let (caps, mode, flips_rtl) = (state.caps, state.mode, state.flips_rtl);
     let state = &mut env
         .objc
         .borrow_mut::<UIImageHostObject>(destination)
         .resizable;
     state.caps = caps;
     state.mode = mode;
+    state.flips_rtl = flips_rtl;
 }
 pub(super) fn create(env: &mut Environment, this: id, caps: UIEdgeInsets, mode: i32) -> id {
     assert!(matches!(mode, 0 | 1), "Invalid UIImageResizingMode");
@@ -29,7 +31,7 @@ pub(super) fn create(env: &mut Environment, this: id, caps: UIEdgeInsets, mode: 
         "Invalid UIImage cap insets"
     );
     let h = env.objc.borrow::<UIImageHostObject>(this);
-    let (cg, scale, orientation) = (h.cg_image, h.scale, h.orientation);
+    let (cg, scale, orientation, flips_rtl) = (h.cg_image, h.scale, h.orientation, h.resizable.flips_rtl);
     let image: id = msg_class![env; UIImage alloc];
     let image: id = msg![env; image initWithCGImage:cg scale:scale orientation:orientation];
     if image != nil {
@@ -38,6 +40,7 @@ pub(super) fn create(env: &mut Environment, this: id, caps: UIEdgeInsets, mode: 
         h.top_cap_height = caps.top as i32;
         h.resizable.caps = Some(caps);
         h.resizable.mode = mode;
+        h.resizable.flips_rtl = flips_rtl;
     }
     autorelease(env, image)
 }
@@ -70,19 +73,31 @@ pub(super) fn caps(env: &Environment, this: id) -> UIEdgeInsets {
 pub(super) fn mode(env: &Environment, this: id) -> i32 {
     env.objc.borrow::<UIImageHostObject>(this).resizable.mode
 }
+pub(super) fn flips_rtl(env:&Environment,this:id)->bool{env.objc.borrow::<UIImageHostObject>(this).resizable.flips_rtl}
+pub(super) fn rtl_image(env:&mut Environment,this:id)->id {
+    let h=env.objc.borrow::<UIImageHostObject>(this);let(cg,scale,orientation)=(h.cg_image,h.scale,h.orientation);
+    let image:id=msg_class![env;UIImage imageWithCGImage:cg scale:scale orientation:orientation];
+    if image==nil{return nil;}
+    copy_style(env,this,image);env.objc.borrow_mut::<UIImageHostObject>(image).resizable.flips_rtl=true;image
+}
 pub(crate) fn needs_raster(env: &Environment, this: id) -> bool {
     this != nil
         && env
             .objc
             .get_host_object(this)
             .and_then(|o| o.as_any().downcast_ref::<UIImageHostObject>())
-            .is_some_and(|h| h.resizable.caps.is_some() || h.orientation != 0)
+            .is_some_and(|h| h.resizable.caps.is_some() || h.orientation != 0 || h.resizable.flips_rtl)
 }
 /// Borrowed CGImage, owned by UIImage until its next size/scale or dealloc.
 pub(crate) fn raster(env: &mut Environment, this: id, size: CGSize, scale: f32) -> CGImageRef {
+    #[cfg(target_os="ios")]
+    let rtl=unsafe{extern "C"{fn oldnewios_image_layout_direction()->i32;}oldnewios_image_layout_direction()!=0};
+    #[cfg(not(target_os="ios"))]
+    let rtl=false;
     let h = env.objc.borrow::<UIImageHostObject>(this);
-    if let Some((previous, factor, image)) = h.resizable.raster {
-        if previous == size && factor == scale {
+    let mirror=rtl&&h.resizable.flips_rtl;
+    if let Some((previous, factor, previous_mirror, image)) = h.resizable.raster {
+        if previous == size && factor == scale && previous_mirror==mirror {
             return image;
         }
     }
@@ -119,6 +134,7 @@ pub(crate) fn raster(env: &mut Environment, this: id, size: CGSize, scale: f32) 
                 orientation: i32,
                 caps: *const f32,
                 mode: i32,
+                mirror: i32,
                 width: f32,
                 height: f32,
                 scale: f32,
@@ -135,6 +151,7 @@ pub(crate) fn raster(env: &mut Environment, this: id, size: CGSize, scale: f32) 
             orientation,
             values.as_ref().map_or(std::ptr::null(), |v| v.as_ptr()),
             mode,
+            mirror as i32,
             size.width,
             size.height,
             scale,
@@ -156,8 +173,8 @@ pub(crate) fn raster(env: &mut Environment, this: id, size: CGSize, scale: f32) 
         .borrow_mut::<UIImageHostObject>(this)
         .resizable
         .raster
-        .replace((size, scale, image));
-    if let Some((_, _, old)) = old {
+        .replace((size, scale, mirror, image));
+    if let Some((_, _, _, old)) = old {
         CGImageRelease(env, old);
     }
     image
@@ -208,7 +225,7 @@ pub(super) fn draw(env: &mut Environment, this: id, rect: CGRect, blend: Option<
     context::CGContextRestoreGState(env, target);
 }
 pub(super) fn dispose(env: &mut Environment, this: id) {
-    if let Some((_, _, image)) = env
+    if let Some((_, _, _, image)) = env
         .objc
         .borrow_mut::<UIImageHostObject>(this)
         .resizable

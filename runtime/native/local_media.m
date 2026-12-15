@@ -147,7 +147,18 @@ NSDictionary *ONImportedQuery(int32_t kind, int32_t grouping, NSData *predicateD
 }
 UIImage *ONImportedArtwork(uint64_t identifier, CGSize size) {
     NSURL *file = ownedFile(trackWithID(identifier)[@"artworkFile"]);
-    UIImage *image = file ? [UIImage imageWithContentsOfFile:file.path] : nil;
+    if (!file) return nil;
+    static NSCache<NSString *, UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.totalCostLimit = 32 * 1024 * 1024; cache.countLimit = 32; });
+    NSDate *modified = nil;
+    [file getResourceValue:&modified forKey:NSURLContentModificationDateKey error:NULL];
+    NSString *key = [NSString stringWithFormat:@"%@:%@", file.path, modified];
+    UIImage *image = [cache objectForKey:key];
+    if (!image) {
+        image = [UIImage imageWithContentsOfFile:file.path];
+        if (image) [cache setObject:image forKey:key cost:CGImageGetBytesPerRow(image.CGImage) * CGImageGetHeight(image.CGImage)];
+    }
     if (!image || !(size.width > 0 && size.height > 0)) return image;
     CGFloat ratio = MIN(1, MIN(size.width / image.size.width, size.height / image.size.height));
     CGSize output=CGSizeMake(image.size.width * ratio, image.size.height * ratio);
@@ -280,6 +291,14 @@ NSDictionary *ONImportedPlayerSnapshot(int32_t kind) {
     @synchronized(p) {
         double time = CMTimeGetSeconds(p.player.currentTime);
         NSMutableDictionary *result = [@{@"state":@(p.state),@"repeat":@(p.repeatMode),@"shuffle":@(p.shuffleMode),@"time":@(isfinite(time)?time:0),@"volume":@(p.volume),@"index":@(p.index)} mutableCopy];
+        AVPlayerItem *item=p.player.currentItem;
+        BOOL ready=item && item.status==AVPlayerItemStatusReadyToPlay;
+        BOOL seekable=NO;
+        for(NSValue *value in item.seekableTimeRanges){
+            double duration=CMTimeGetSeconds(value.CMTimeRangeValue.duration);
+            if(isfinite(duration)&&duration>0){seekable=YES;break;}
+        }
+        result[@"ready"]=@(ready);result[@"seekable"]=@(ready&&seekable);
         if (p.current) result[@"item"] = record(p.current);
         if (p.player.currentItem.error) result[@"error"] = p.player.currentItem.error.localizedDescription;
         return result;

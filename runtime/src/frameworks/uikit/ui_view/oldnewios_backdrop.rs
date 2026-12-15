@@ -2,6 +2,7 @@
 //! Legacy backdrop content ownership. Blur sampling is not implemented here;
 //! original guest labels/controls remain in their real content view hierarchy.
 use super::UIViewHostObject;
+pub(crate) mod settings;
 use crate::{
     frameworks::core_graphics::CGRect,
     objc::{

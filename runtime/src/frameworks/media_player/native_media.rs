@@ -63,6 +63,9 @@ pub(crate) struct State {
     artwork: HashMap<(u64, u32, u32), id>,
     artwork_order: VecDeque<(u64, u32, u32)>,
     av_players: Vec<MutPtr<id>>,
+    volume_sliders: Vec<MutPtr<id>>,
+    time_observers: Vec<id>,
+    pumping_time: bool,
     queue_revision: u64,
     query_receipts: HashMap<(i32, i32, bool), (usize, usize)>,
 }
@@ -146,6 +149,9 @@ struct Player {
 }
 impl HostObject for Player {}
 pub(super) mod av_controller;
+pub(super) mod artwork_catalog;
+pub(crate) mod volume;
+pub(super) mod playback_time;
 pub(super) mod queue_feeder;
 pub(super) mod playback_metadata;
 // Exact iOS9 ARM32 helper: media-type flags and an 8-bit store-content flag.
@@ -721,6 +727,7 @@ pub(crate) fn pump(env: &mut Environment) {
     if !env.framework_state.media_player.native_media.owned {
         return;
     }
+    playback_time::pump(env);
     let pending = std::mem::take(&mut env.framework_state.media_player.native_media.pending);
     for permission in pending {
         #[cfg(target_os = "ios")]
@@ -823,6 +830,7 @@ pub(crate) const CLASSES: ClassExports = objc_classes! {
     - (id)genre{value(env,this,"genre")}
     - (id)composer{value(env,this,"composer")}
     - (id)artwork{artwork(env,this)}
+    - (id)artworkCatalog{artwork_catalog::for_media(env,this)}
     - (u32)mediaType{integer(env,this,"mediaType") as u32}
     - (f64)playbackDuration{let n=value(env,this,"playbackDuration");msg![env;n doubleValue]}
     - (id)assetURL{let text=value(env,this,"assetURL");if text==nil{nil}else{msg_class![env;NSURL URLWithString:text]}}

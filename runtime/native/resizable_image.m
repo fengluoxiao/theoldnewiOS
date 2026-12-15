@@ -1,12 +1,47 @@
 /* This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0. */
 #import <UIKit/UIKit.h>
+#import <CoreImage/CoreImage.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
 
+// Effects operate on normalized, premultiplied RGBA. Clamp before blurring
+// and crop afterwards so transparent edges do not darken album backgrounds.
+int oldnewios_image_effect(const uint8_t *input,uint32_t w,uint32_t h,float scale,
+                          const float *p,uint8_t *output,size_t length) {
+    if(!input||!output||!p||!w||!h||w>SIZE_MAX/4||h>SIZE_MAX/((size_t)w*4)||
+       length<(size_t)w*h*4||!isfinite(scale)||scale<=0)return 0;
+    @autoreleasepool {
+        static CIContext *context;static dispatch_once_t once;
+        dispatch_once(&once,^{context=[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}];});
+        CGColorSpaceRef colors=CGColorSpaceCreateDeviceRGB();
+        NSData *data=[NSData dataWithBytesNoCopy:(void *)input length:(size_t)w*h*4 freeWhenDone:NO];
+        CIImage *image=[CIImage imageWithBitmapData:data bytesPerRow:(size_t)w*4 size:CGSizeMake(w,h) format:kCIFormatRGBA8 colorSpace:colors];
+        CGRect extent=CGRectMake(0,0,w,h);
+        if(p[0]>0)image=[[[image imageByClampingToExtent] imageByApplyingFilter:@"CIGaussianBlur" withInputParameters:@{kCIInputRadiusKey:@(p[0]*scale)}] imageByCroppingToRect:extent];
+        if(p[1]!=1)image=[image imageByApplyingFilter:@"CIColorControls" withInputParameters:@{kCIInputSaturationKey:@(p[1])}];
+        CGImageRef processed=[context createCGImage:image fromRect:extent format:kCIFormatRGBA8 colorSpace:colors];
+        CGContextRef bitmap=processed?CGBitmapContextCreate(output,w,h,8,(size_t)w*4,colors,kCGBitmapByteOrder32Big|kCGImageAlphaPremultipliedLast):NULL;
+        if(bitmap){
+            CGContextDrawImage(bitmap,extent,processed);
+            if(p[3]>0){CGContextSetGrayFillColor(bitmap,p[2],p[3]);CGContextFillRect(bitmap,extent);}
+            if(p[7]>0){CGContextSetRGBFillColor(bitmap,p[4],p[5],p[6],p[7]);CGContextFillRect(bitmap,extent);}
+            if(p[11]>0){CGContextSetBlendMode(bitmap,kCGBlendModeMultiply);CGContextSetFillColorWithColor(bitmap,[UIColor colorWithHue:p[8] saturation:p[9] brightness:p[10] alpha:p[11]].CGColor);CGContextFillRect(bitmap,extent);}
+            if(p[13]>0){CGContextSetBlendMode(bitmap,kCGBlendModeColorBurn);CGContextSetGrayFillColor(bitmap,p[12],p[13]);CGContextFillRect(bitmap,extent);}
+        }
+        if(processed)CGImageRelease(processed);
+        if(bitmap)CGContextRelease(bitmap);
+        CGColorSpaceRelease(colors);
+        return bitmap!=NULL;
+    }
+}
+
 // Only pixel data crosses this boundary, never guest executable code or objects.
+int oldnewios_image_layout_direction(void) {
+    return [UIView userInterfaceLayoutDirectionForSemanticContentAttribute:UISemanticContentAttributeUnspecified]==UIUserInterfaceLayoutDirectionRightToLeft;
+}
 int oldnewios_image_raster(const uint8_t *input, uint32_t w, uint32_t h,
-                          float imageScale, int orientation, const float *caps, int mode,
+                          float imageScale, int orientation, const float *caps, int mode, int mirror,
                           float width, float height, float scale, uint8_t *output, size_t length) {
     @autoreleasepool {
         if (!input || !output || !w || !h || !isfinite(imageScale) || imageScale<=0 ||
@@ -27,6 +62,7 @@ int oldnewios_image_raster(const uint8_t *input, uint32_t w, uint32_t h,
         if (bitmap) {
             memset(output,0,ow*oh*4);
             CGContextTranslateCTM(bitmap,0,oh);CGContextScaleCTM(bitmap,scale,-scale);
+            if(mirror){CGContextTranslateCTM(bitmap,width,0);CGContextScaleCTM(bitmap,-1,1);}
             CGContextSetInterpolationQuality(bitmap,kCGInterpolationNone);
             UIGraphicsPushContext(bitmap);
             [image drawInRect:CGRectMake(0,0,width,height)];
