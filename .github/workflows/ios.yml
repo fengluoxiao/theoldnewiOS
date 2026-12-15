@@ -2,6 +2,10 @@ name: Check real main-thread dispatch and original iOS27 rendering regressions
 on:
   workflow_dispatch:
     inputs:
+      backend_metadata_only:
+        description: Read native iOS27 lower-framework class and method ABI without guest apps or packaging
+        type: boolean
+        default: false
       sdk_only:
         description: Compile device SDK and Rust contracts without packaging or running apps
         type: boolean
@@ -48,8 +52,28 @@ defaults:
   run:
     shell: bash
 jobs:
+  native-backend-metadata:
+    if: ${{ inputs.backend_metadata_only }}
+    runs-on: xcode-27
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Read native iOS27 backend method and export metadata
+        run: python3 scripts/native-probes/backend_metadata.py
+      - name: Preserve native method declarations and tool diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-backend-contracts-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            build/backend-metadata/*.json
+            build/backend-metadata/*.log
+          if-no-files-found: ignore
+          retention-days: 7
   original-uikit-sdk:
-    if: ${{ inputs.sdk_only }}
+    if: ${{ !inputs.backend_metadata_only && inputs.sdk_only }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -84,7 +108,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   public-native-apps:
-    if: ${{ !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -247,7 +271,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ !inputs.sdk_only && inputs.build_device }}
+    if: ${{ !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:

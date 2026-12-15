@@ -112,7 +112,9 @@ Rust 设备入口检查，提交 bbeaab4 编译通过。原版 UIKit 启动、�
 
 复核后另补原生字体引用的事务生命周期：即使客体属性快照提前释放，
 字体也会一直保留到原生构造器消费完全部文字运行；各个失败返回也会释放。
-这一小修已完成 Windows 局部类型检查，尚待同提交 Xcode 27 检查。
+这一小修在 3aa8fb7 / 公开任务 437 再次完成 Xcode 27.1 设备 SDK、SDL、
+完整 Rust 设备入口检查，日志已核验并下载到
+`D:/OldNewiOS/outputs/original-uikit-sdk-3aa8fb7`，没有运行旧应用或生成 IPA。
 新增 `scripts/check_coretext_public_abi.py` 对照独立 iOS 9.3 公开头文件，
 102 个已有/新增 CoreText/CGFont/CFAttributedString 声明 ABI 无差异；
 没有提供公开头文件的私有入口单列为未核对，不能把声明相符称作行为通过。
@@ -120,3 +122,9 @@ Rust 设备入口检查，提交 bbeaab4 编译通过。原版 UIKit 启动、�
 本批没有完成 CoreText 私有 glyph storage 回调、CTRunDelegate 客体回调、
 所有文字附件/复杂属性、Quartz 的完整裁剪状态、原版 UIKit 启动服务、
 CAContext/CADisplay 或 NSISEngine。它们继续保留为必要缺口。
+
+为选择下一批宿主接口，新增独立的 `backend_metadata_only` 模式：只编译一个
+原生 Objective-C 工具，在临时 iOS 27 模拟器读取 35 个底层类的方法编码和
+34 个相关 C 导出的可见性。它不携带客体程序或系统资源，不编译 Rust 主机，
+不生成 IPA；常规设备打包与缓存路径不受影响。可见性不证明 C 函数的参数
+ABI或行为兼容；方法编码仍需同旧 ABI 分别转换。
