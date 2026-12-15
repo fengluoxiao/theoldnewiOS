@@ -101,7 +101,7 @@ pub(super) unsafe fn composite(
     };
     super::composite_layer_unmasked(env,animation_state,layer,transform,opacity);
     let host=animation_state.create_presentation_layer(env,layer);
-    let mask_transform=Matrix::<4>::from(host.superlayer_to_layer_transform()).multiply(&transform);
+    let mask_transform=<Matrix<4> as From<_>>::from(host.superlayer_to_layer_transform()).multiply(&transform);
     {
         let window=env.window.as_mut().unwrap();let mut gles=window.make_internal_gl_ctx_current();
         clear(gles.as_mut(),pair.mask,&viewport,scissor);
