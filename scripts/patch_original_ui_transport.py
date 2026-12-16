@@ -172,3 +172,23 @@ def apply(root, replace_once):
                 ONCaptureLegacyTouch(touch,self,1,locationInView);''')
     replace_once(native,'        SDL_PushEvent(&cancelled);',
                  '        if (SDL_PushEvent(&cancelled) > 0)\n            ONCaptureLegacyTouch(touch,self,4,[self touchLocation:touch shouldNormalize:YES]);')
+
+    # Borrow only for the synchronous main-stack call which creates a weak
+    # scene session. No native address is stored in guest ARM32 memory.
+    native=root/'vendor/rust-sdl2/sdl2-sys/SDL/src/video/uikit/SDL_uikitwindow.m'
+    replace_once(native,'#endif /* SDL_VIDEO_DRIVER_UIKIT */','''
+__attribute__((visibility("default")))
+Uint64 SDL_iOSLegacyNativeWindow(SDL_Window *window) {
+    if(![NSThread isMainThread]||!window||!window->driverdata)return 0;
+    SDL_WindowData *data=(__bridge SDL_WindowData *)window->driverdata;
+    return (Uint64)(uintptr_t)(__bridge void *)data.uiwindow;
+}
+#endif /* SDL_VIDEO_DRIVER_UIKIT */
+''')
+    replace_once(root/'src/window.rs','    pub(crate) fn native_touch_samples(&self) -> native_touch::Samples {',
+                 '''    #[cfg(target_os="ios")]
+    pub(crate) fn native_uiwindow(&self)->u64 {
+        extern "C" {fn SDL_iOSLegacyNativeWindow(window:*mut sdl2::sys::SDL_Window)->u64;}
+        unsafe{SDL_iOSLegacyNativeWindow(self.window.raw())}
+    }
+    pub(crate) fn native_touch_samples(&self) -> native_touch::Samples {''')

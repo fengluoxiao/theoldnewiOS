@@ -1,5 +1,36 @@
 # 原版 iOS 9 UIKit 迁移状态
 
+## 当前窗口的 FrontBoard 应用服务（源码批次）
+
+旧 FBSUIApplicationSystemService 直接继承 NSObject，不能替换为现代
+FBSSystemService。新增真实宿主窗口的会话传输：SDL 在主线程交出自己的
+UIWindow，原生服务弱引用该窗口，只查询其 UIWindowScene；不选取任意
+key window 或 connectedScenes 的第一个场景，不申请第二个 FBSWorkspace。
+原生通知观察者记录当前应用、该场景与该屏幕的状态变更，销毁时移除；
+原生回调不保存 Environment，也不进入客体或伪造 guest launch 完成。
+
+新增旧服务的 init/initWithQueue:、delegate/setDelegate:、方向、后台剩余
+时间、背光读写及 dealloc。公开宿主 UIApplication/UIScene/UIScreen 提供
+真实状态，CGFloat/整数按 ARM32 转换。保留12字节实例与两个原版字段，
+队列持有、delegate 直接赋值；宿主会话未能建立时 initializer 失败，
+无效背光请求不改用户设置。会话不会持有宿主窗口，worker 销毁也不使用
+会死锁的 dispatch_sync。
+
+26项现有/新增FrontBoard方法声明及上述字段/继承/大小与原版缓存独立核对
+无差异。专用夹具增加实际宿主状态对照、原版字段、队列持有与 delegate
+非持有检查；只注入CI检查树，不进入设备IPA，尚未执行。
+实际重新生成并注入全部夹具的Windows整树检查仍为18项既有Apple/Unix
+平台错误、0项本批新增错误；不是完整编译通过。7409项方法的回调源码
+检查critical为0，不能替代回调执行和原生语义验证。
+七项 badge/wake/suspend 服务入口仍明确缺失，workspace/client/scene
+启动派发、NSIS、CAContext/CADisplay、完整IME/clip也未齐。此批不是
+原版UIKit/Music启动或UI通过结果，没有可交付的新IPA。
+
+上批793c6fc已通过公开453/run49724732250：Xcode27.1/iPhoneOS27.1的
+原生服务、Swift、SDL和完整Rust设备入口及注入夹具编译成功。日志位于
+D:/OldNewiOS/outputs/original-uikit-sdk-793c6fc；没有执行夹具或链接/运行
+原版应用。该结果不验证本节后续新增的FrontBoard代码。
+
 ## 可变 run / typesetter 构造与原版回调（源码批次）
 
 新增 CTRunCreateMutableRunsWithStorageAndOptions、

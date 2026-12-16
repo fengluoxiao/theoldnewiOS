@@ -1,3 +1,7 @@
+- 最新FrontBoard源码批次新增真实SDL窗口/UIWindowScene会话及旧FBSUIApplicationSystemService的9项原版方法，保留NSObject直接继承/12字节/2字段、owned queue及assign delegate。26项FrontBoard方法ABI和实例布局已独立核对；新原生状态/所有权夹具待执行。仅服务查询/背光连接，不是workspace/client/scene启动或原版UI通过；badge/wake/suspend七项仍缺，不能称FrontBoard完成。旧原生FBSUIApplicationWorkspace也已删除，不能创建第二个现代FBSWorkspace或伪造启动回调。
+
+- 793c6fc文字构造批次已通过公开SDK453/run49724732250，Xcode27.1/iPhoneOS27.1原生服务/Swift/SDL/完整Rust设备入口及注入夹具编译成功；日志D:/OldNewiOS/outputs/original-uikit-sdk-793c6fc。仅编译，无私有C行为/原版UI/IPA通过；新FrontBoard代码不能套用该结果。
+
 - 最新文字构造源码批次补 CTRunCreateMutableRunsWithStorageAndOptions、CTTypesetterCreateWithRunArray 及三类原版函数回调；修正原版 _CTMutableGlyphStorage 借用接口的所有权（独立原始构造器检查确认直接存储且不 retain，现用零化弱槽与回调临时保留）。整棵实际生成/注入的 Windows 检查为18项既有平台错误、0新错误；不是应用验证。此批尚无新 iOS27 私有 C ABI/行为或原版 UI 通过、无 IPA；不得拿旧450编译结果冒充。SDK-only 改为编译完整回调夹具，不执行或打包。451/452 连独立原生 UIKit 小程序也 install60s 超时，452官方 fallback 挂载修复已完成仍失败；不要重复相同安装重试。原版 FrontBoard 启动、NSIS、CAContext/CADisplay、IME/clip 仍未完成。
 
 - 2026-12-16 最新生产代码bf5afd1已通过公开SDK441/run49631913902，Xcode27.1/iPhoneOS27.1原生Objective-C/Swift、SDL和完整Rust设备入口检查通过。日志/来源摘要D:/OldNewiOS/outputs/original-uikit-sdk-bf5afd1。仅编译，原版UIKit启动/显示/输入/稳定性仍未验证，没有IPA；主账号公开SDK检查，不是私有回归。

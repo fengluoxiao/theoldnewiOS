@@ -38,6 +38,12 @@ def instrument():
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     shutil.copyfile(Path(__file__).with_name('dispatch_service_probe.rs'),RUNTIME/'src/libc/dispatch/ci_services.rs')
     append(RUNTIME/'src/libc/dispatch.rs','\nmod ci_services;\npub(crate) use ci_services::ci_dispatch_services;\n')
+    append(RUNTIME/'src/frameworks/front_board_services/application_service.rs',
+           Path(__file__).with_name('front_board_probe.rs').read_text(encoding='utf-8'))
+    append(RUNTIME/'src/frameworks/front_board_services.rs',
+           'pub(crate) use application_service::ci_application_service;')
+    shutil.copyfile(Path(__file__).with_name('front_board_probe.inc'),RUNTIME/'native/front_board_probe.inc')
+    append(RUNTIME/'native/front_board.m','#include "front_board_probe.inc"')
     append(RUNTIME/'src/frameworks/core_text/native_fonts/glyph_storage/transport.rs',
            Path(__file__).with_name('glyph_storage_probe.rs').read_text(encoding='utf-8'))
     append(RUNTIME/'src/frameworks/core_text/native_fonts/glyph_storage.rs',
@@ -142,6 +148,8 @@ pub extern "C" fn oldnewios_ci_runloop_native(case:u32) -> i32 {
     inputs=[inspect.getsource(instrument).encode(),Path(__file__).with_name('runloop_reference.inc').read_bytes(),
             Path(__file__).with_name('runloop_lifecycle_probe.rs').read_bytes(),
             Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
+            Path(__file__).with_name('front_board_probe.rs').read_bytes(),
+            Path(__file__).with_name('front_board_probe.inc').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
             Path(__file__).with_name('private_text_probe.rs').read_bytes(),

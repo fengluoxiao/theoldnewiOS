@@ -18,7 +18,7 @@ def rust_methods(path):
     code=mask_noncode(path.read_text(encoding='utf-8'))
     for cls in re.finditer(r'@implementation\s+(\w+)(?:\s*:\s*\w+)?(.*?)@end',code,re.S):
         name,body=cls.groups()
-        if name!='FBSSerialQueue':continue
+        if name not in {'FBSSerialQueue','FBSUIApplicationSystemService'}:continue
         for match in HEADER.finditer(body):
             kind,first,signature=match.groups()
             header=body[match.start():match.end()]
@@ -37,6 +37,7 @@ def rust_type(value):
     if value=='bool':return 'byte'
     if value in {'u32','i32'}:return 'word'
     if value=='f64':return 'double'
+    if value=='f32':return 'float'
     raise ValueError('Unrecognized Rust FrontBoard ABI type: '+value)
 
 
@@ -56,10 +57,32 @@ def objc_types(value):
         elif token in {'c','B'}:result.append('byte')
         elif token in {'I','i','L','l'}:result.append('word')
         elif token=='d':result.append('double')
+        elif token=='f':result.append('float')
         elif token=='v':result.append('void')
         else:raise ValueError('Unrecognized Objective-C FrontBoard ABI type: '+value)
     if result[1:3]!=['ptr','ptr']:raise ValueError('Missing self/selector')
     return [result[0],*result[3:]]
+
+
+def application_layout(cache,address,path):
+    source=path.read_text(encoding='utf-8')
+    ro=cache.word(address+16)&~3
+    expected_size=cache.word(ro+8)
+    actual_size=int(re.search(r'GuestLayout\s*\{\s*size:\s*(\d+)',source)[1])
+    ivars=cache.word(ro+28);stride=cache.word(ivars);count=cache.word(ivars+4)
+    expected={}
+    for index in range(count):
+        entry=ivars+8+index*stride
+        expected[cache.string(cache.word(entry+4))]=dict(
+            encoding=cache.string(cache.word(entry+8)),offset=cache.word(cache.word(entry)),
+            alignment=cache.word(entry+12),size=cache.word(entry+16))
+    pattern=r'GuestIvar\s*\{\s*name:("(?:[^"\\]|\\.)*"),encoding:("(?:[^"\\]|\\.)*"),offset:(\d+),size:(\d+),alignment:(\d+)\s*\}'
+    actual={json.loads(name):dict(encoding=json.loads(encoding),offset=int(offset),size=int(size),alignment=int(alignment))
+            for name,encoding,offset,size,alignment in re.findall(pattern,source)}
+    parent=cache.class_name(cache.word(address+4))
+    if parent!='NSObject' or expected!=actual or expected_size!=actual_size:
+        raise ValueError('FBSUIApplicationSystemService original superclass/field/size mismatch')
+    return dict(receiver='FBSUIApplicationSystemService',superclass=parent,instance_bytes=actual_size,ivars=actual)
 
 
 def main():
@@ -68,11 +91,12 @@ def main():
     parser.add_argument('--output',required=True,type=Path)
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
-    declarations=root/'runtime/src/frameworks/front_board_services.rs'
+    declarations=[root/'runtime/src/frameworks/front_board_services.rs',
+                  root/'runtime/src/frameworks/front_board_services/application_service.rs']
     cache=Cache(args.cache)
     image='/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices'
     classes=class_table(cache,[image]);records=[];local_only=[]
-    for name,meta,selector,result,parameters in rust_methods(declarations):
+    for name,meta,selector,result,parameters in (item for path in declarations for item in rust_methods(path)):
         # allocWithZone is a standard NSObject allocation hook rather than a
         # method implemented by the original FBS class itself.
         if selector=='allocWithZone:':local_only.append(selector);continue
@@ -83,15 +107,25 @@ def main():
         expected=objc_types(encoding)if encoding else None
         records.append(dict(receiver=name,meta=meta,selector=selector,encoding=encoding,
                             rust=actual,original=expected,match=actual==expected))
+    layout=application_layout(cache,classes['FBSUIApplicationSystemService'],declarations[1])
+    implemented={r['selector']for r in records if r['receiver']=='FBSUIApplicationSystemService'}
+    missing=[]
+    ro=cache.word(classes['FBSUIApplicationSystemService']+16)&~3
+    methods=cache.word(ro+20)
+    for index in range(cache.word(methods+4)):
+        entry=methods+8+index*(cache.word(methods)&~3)
+        selector=cache.string(cache.word(entry))
+        if selector not in implemented:missing.append(selector)
     report=dict(evidence='Static original ARM32 ABI only; not native execution or launch success',
         cache_sha256=hashlib.sha256(cache.data).hexdigest(),
-        declarations_sha256=hashlib.sha256(declarations.read_bytes()).hexdigest(),
-        records=records,local_only=local_only)
+        declarations_sha256={path.relative_to(root).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()for path in declarations},
+        records=records,local_only=local_only,layouts=[layout],
+        application_service_unimplemented=sorted(missing))
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
     failures=[r['selector']for r in records if not r['match']]
     print(json.dumps(dict(checked=len(records),differences=failures,local_only=local_only)))
-    if len(records)<14 or failures:raise SystemExit(1)
+    if len(records)!=26 or failures:raise SystemExit(1)
 
 
 if __name__=='__main__':main()

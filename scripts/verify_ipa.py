@@ -43,7 +43,8 @@ with zipfile.ZipFile(ipa) as archive:
     assert receipt['guest_jit'] is False and receipt['guest_aot'] is False
     assert receipt['ui_backend'] == 'original-uikit' and receipt['original_uikit_required'] is True
     sdl = exported_symbols(archive.read(base + 'Frameworks/libSDL2-2.0.0.dylib'))
-    assert {'_SDL_iOSLegacyTouchCaptureEnable', '_SDL_iOSLegacyTouchSampleTake'} <= sdl, 'SDL native input adapter is stale'
+    assert {'_SDL_iOSLegacyTouchCaptureEnable', '_SDL_iOSLegacyTouchSampleTake',
+            '_SDL_iOSLegacyNativeWindow'} <= sdl, 'SDL native input/scene adapter is stale'
     assert receipt['xcode'].startswith('Xcode 27.')
     forbidden = ['.mobileprovision', '.mobiledevicepairing', '.p12', '.ipa']
     for name in archive.namelist():

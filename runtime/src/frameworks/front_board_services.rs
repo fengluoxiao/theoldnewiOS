@@ -10,6 +10,8 @@ use crate::{
     Environment,
 };
 use std::collections::VecDeque;
+pub(crate) mod native_scene;
+mod application_service;
 
 struct Serial {
     queue:MutVoidPtr,modes:id,items:VecDeque<ConstVoidPtr>,semaphores:Vec<MutVoidPtr>,
@@ -184,5 +186,5 @@ pub const CLASSES:ClassExports=objc_classes!{
 };
 pub const DYLIB:HostDylib=HostDylib{
     path:"/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",aliases:&[],
-    class_exports:&[CLASSES],constant_exports:&[],function_exports:&[],
+    class_exports:&[CLASSES,application_service::CLASSES],constant_exports:&[],function_exports:&[],
 };
