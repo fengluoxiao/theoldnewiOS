@@ -15,6 +15,8 @@ import sys
 import time
 import uuid
 import zipfile
+import urllib.request
+import io
 
 ROOT=Path(__file__).resolve().parents[2]
 OUTPUT=ROOT/'build/runloop-native'
@@ -136,22 +138,82 @@ def runtime_attempts(module,runtimes,phone,sdk):
         try:selected=module.compatible_runtime([runtime],phone)
         except RuntimeError:continue
         candidates.append(selected)
-    sdk_version=tuple(map(int,sdk.split('.')))
     candidates.sort(key=lambda r:tuple(map(int,r['version'].split('.'))),reverse=True)
-    compatible=[r for r in candidates if tuple(map(int,r['version'].split('.')))<=sdk_version]
-    newer=[r for r in candidates if r not in compatible]
-    result=compatible+newer
+    # The successful native metadata fixture used generic 27.2 first. Trying
+    # the older runtime first may leave the service wedged before fallback.
+    # This is a bounded infrastructure hypothesis, not an established cause.
+    result=candidates
     if not result:raise RuntimeError('No native iOS27 runtime supports the selected device')
     return result[:2]
+
+
+def check_compiled_source(manifest,contract):
+    source=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    compiled=manifest['commit']
+    if contract['source']!=compiled:raise RuntimeError('Compiled manifests disagree')
+    inputs=[inspect.getsource(instrument).encode(),Path(__file__).with_name('runloop_reference.inc').read_bytes(),
+            Path(__file__).with_name('runloop_lifecycle_probe.rs').read_bytes(),
+            Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
+            Path(__file__).with_name('compile_runloop.py').read_bytes()]
+    if contract['probe_contract_sha256']!=hashlib.sha256(b'\0'.join(inputs)).hexdigest():
+        raise RuntimeError('Compiled probe does not match the current callback fixture')
+    if source!=compiled:
+        # Only read-only execution tooling may change. Keep the actual runtime,
+        # native bridges, generator/build scripts and engine pinned exactly.
+        available=subprocess.run(['git','cat-file','-e',compiled+'^{commit}'],cwd=ROOT,
+                                 stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode==0
+        if not available:
+            subprocess.run(['git','fetch','--no-tags','--depth=1','origin',compiled],cwd=ROOT,check=True,timeout=90)
+        paths=['runtime','ios','engine','scripts/prepare.py','scripts/build-ios.sh','scripts/xcode-version.sh',
+               'scripts/patch*.py']
+        subprocess.run(['git','diff','--exit-code',compiled,source,'--',*paths],cwd=ROOT,
+                       check=True,stdout=subprocess.DEVNULL,timeout=30)
+    return source,compiled
+
+
+def replay():
+    run_id=os.environ['OLDNEWIOS_REPLAY_RUN']
+    if not run_id.isdecimal():raise ValueError('Expected a numeric source run')
+    base='https://api.github.com/repos/fengluoxiao/theoldnewiOS'
+    token=os.environ['GITHUB_TOKEN']
+    def fetch(path):
+        request=urllib.request.Request(base+path,headers={
+            'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','User-Agent':'OldNewiOS-host-replay'})
+        # GitHub redirects artifact downloads to a short-lived signed URL.
+        # Strip Authorization on the cross-origin request.
+        class Redirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,req,fp,code,msg,headers,url):
+                redirected=super().redirect_request(req,fp,code,msg,headers,url)
+                if redirected:redirected.remove_header('Authorization')
+                return redirected
+        with urllib.request.build_opener(Redirect()).open(request,timeout=60)as response:return response.read()
+    run=json.loads(fetch('/actions/runs/'+run_id))
+    artifacts=json.loads(fetch('/actions/runs/'+run_id+'/artifacts'))['artifacts']
+    name=f"native-runloop-compiled-{run['run_number']}-{run['run_attempt']}"
+    matches=[a for a in artifacts if a['name']==name and not a['expired']]
+    if len(matches)!=1:raise RuntimeError('Expected one unexpired compiled callback host artifact')
+    artifact=matches[0];data=fetch('/actions/artifacts/'+str(artifact['id'])+'/zip')
+    digest='sha256:'+hashlib.sha256(data).hexdigest()
+    if artifact.get('digest')!=digest:raise RuntimeError('Compiled artifact digest mismatch')
+    allowed={'dist/OldNewiOS-simulator.zip','dist/build-manifest.json','build/runloop-native/compiled-probe-contract.json'}
+    with zipfile.ZipFile(io.BytesIO(data))as archive:
+        files={n for n in archive.namelist()if not n.endswith('/')}
+        if files!=allowed:raise RuntimeError('Unexpected callback host artifact members')
+        manifest=json.loads(archive.read('dist/build-manifest.json'))
+        contract=json.loads(archive.read('build/runloop-native/compiled-probe-contract.json'))
+        if manifest['commit']!=run['head_sha']:raise RuntimeError('Compiled host does not belong to source run')
+        check_compiled_source(manifest,contract)
+        for name in allowed:
+            target=ROOT/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(archive.read(name))
+    (OUTPUT/'replay-artifact.json').write_text(json.dumps(dict(run=int(run_id),
+        artifact=artifact['id'],digest=digest,source=run['head_sha']),indent=2)+'\n')
 
 
 def restore():
     """Restore only this checkout's build, with no guest/system payload."""
     manifest=json.loads((ROOT/'dist/build-manifest.json').read_text())
     contract=json.loads((OUTPUT/'compiled-probe-contract.json').read_text())
-    source=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
-    if manifest['commit']!=source or contract['source']!=source:
-        raise RuntimeError('Refusing to reuse a host from another source revision')
+    source,compiled=check_compiled_source(manifest,contract)
     if manifest['guest_jit'] or manifest['guest_aot'] or manifest['sdk']!='iphonesimulator':
         raise RuntimeError('Expected the native simulator interpreter host')
     archive=ROOT/'dist/OldNewiOS-simulator.zip'
@@ -168,7 +230,7 @@ def restore():
     subprocess.run(['ditto','-x','-k',str(archive),str(destination)],check=True,timeout=60)
     inside=json.loads((destination/'OldNewiOS.app/oldnewios-build.json').read_text())
     if inside!=manifest:raise RuntimeError('Restored application manifest mismatch')
-    (OUTPUT/'restored-host.json').write_text(json.dumps(dict(source=source,
+    (OUTPUT/'restored-host.json').write_text(json.dumps(dict(source=source,compiled_source=compiled,
         zip_sha256=hashlib.sha256(archive.read_bytes()).hexdigest(),
         evidence='Exact compiled host restored on fresh runner; not an execution result'),indent=2)+'\n')
 
@@ -187,8 +249,8 @@ def observe():
     module.recover_ephemeral_service()
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     manifest=json.loads((ROOT/'dist/build-manifest.json').read_text())
-    if manifest['commit']!=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip():
-        raise RuntimeError('Native host source does not match this checkout')
+    contract=json.loads((OUTPUT/'compiled-probe-contract.json').read_text())
+    source,compiled=check_compiled_source(manifest,contract)
     if manifest['guest_jit']or manifest['guest_aot']:raise RuntimeError('Interpreter-only test required')
     bundle='io.github.fengluoxiao.theoldnewios';token=uuid.uuid4().hex
     container=None;devices=[];boot_attempts=[]
@@ -211,6 +273,17 @@ def observe():
                 record['phase']='ready';break
             except (subprocess.TimeoutExpired,subprocess.CalledProcessError)as error:
                 record['error']=str(error)
+                # Preserve the reason the native runtime did not boot. This
+                # reads only OS/service state on this disposable CI host.
+                for label,command in [
+                    ('services',('ps','-axo','pid,ppid,stat,comm')),
+                    ('simulator-system',('log','show','--style','compact','--last','3m','--predicate',
+                        'process == "CoreSimulatorService" OR process == "launchd_sim"')),
+                ]:
+                    try:
+                        result=subprocess.run(command,capture_output=True,text=True,timeout=20)
+                        (OUTPUT/(str(index)+'-'+label+'.log')).write_text((result.stdout+'\n'+result.stderr)[-250000:])
+                    except (OSError,subprocess.SubprocessError):pass
                 if index+1==len(attempts):raise
                 # Retry only pre-launch infrastructure. An actual callback
                 # failure below is retained as a failed test, never retried.
@@ -226,7 +299,7 @@ def observe():
         result=container/'Documents/runloop-result.json';deadline=time.monotonic()+90
         while not result.exists()and time.monotonic()<deadline:time.sleep(2)
         if not result.exists():raise RuntimeError('Native process did not complete the interpreter callback probe')
-        report=json.loads(result.read_text());report.update(source=manifest['commit'],runtime=runtime['identifier'],manifest=manifest)
+        report=json.loads(result.read_text());report.update(source=compiled,execution_source=source,runtime=runtime['identifier'],manifest=manifest)
         (OUTPUT/'result.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
         if report['token']!=token or not report['system_version'].startswith('27.'):
             raise RuntimeError('Result did not come from this iOS27 native launch')
@@ -243,4 +316,4 @@ def observe():
                 except (OSError,subprocess.SubprocessError):pass
 
 
-if __name__=='__main__':{'instrument':instrument,'restore':restore,'run':observe}[sys.argv[1]]()
+if __name__=='__main__':{'instrument':instrument,'replay':replay,'restore':restore,'run':observe}[sys.argv[1]]()

@@ -2,6 +2,10 @@ name: Check real main-thread dispatch and original iOS27 rendering regressions
 on:
   workflow_dispatch:
     inputs:
+      runloop_source_run:
+        description: Reuse a compiled callback host only when production and probe sources match
+        type: string
+        required: false
       runloop_only:
         description: Run native iOS27 public CF and interpreter callback contracts without original app fixtures
         type: boolean
@@ -57,7 +61,7 @@ defaults:
     shell: bash
 jobs:
   original-runloop-native:
-    if: ${{ inputs.runloop_only }}
+    if: ${{ inputs.runloop_only && !inputs.runloop_source_run }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -118,19 +122,29 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   original-runloop-execute:
-    if: ${{ inputs.runloop_only }}
+    if: ${{ always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
     needs: original-runloop-native
     runs-on: xcode-27
     timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Retrieve this run's compiled callback host
+        if: ${{ !inputs.runloop_source_run }}
         uses: actions/download-artifact@v4
         with:
           name: native-runloop-compiled-${{ github.run_number }}-${{ github.run_attempt }}
           path: .
+      - name: Retrieve a source-compatible compiled host without rebuilding
+        if: ${{ inputs.runloop_source_run }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OLDNEWIOS_REPLAY_RUN: ${{ inputs.runloop_source_run }}
+        run: python3 scripts/native-probes/runloop_host.py replay
       - name: Restore the exact compiled host without rebuilding
         run: python3 scripts/native-probes/runloop_host.py restore
       - name: Execute native callbacks on a fresh iOS27 host
