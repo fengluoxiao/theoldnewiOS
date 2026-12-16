@@ -8,8 +8,8 @@
 @property(nonatomic) uint64_t written;
 @property(nonatomic) uint64_t base;
 @property(nonatomic) uint64_t total;
-@property(nonatomic) BOOL (^canceled)(void);
-@property(nonatomic) void (^progress)(uint64_t, uint64_t);
+@property(nonatomic, copy) BOOL (^canceled)(void);
+@property(nonatomic, copy) void (^progress)(uint64_t, uint64_t);
 @end
 @implementation IPSWExtractSink @end
 static size_t IPSWWrite(void *opaque, mz_uint64 offset, const void *bytes, size_t size) {
@@ -57,13 +57,16 @@ static BOOL ExtractIPSW(NSURL *archive, NSURL *destination, BOOL (^canceled)(voi
         *error = Failure(@"剩余空间不足，无法解压 IPSW"); ok = NO;
     }
     if (ok) ok = [NSFileManager.defaultManager createDirectoryAtURL:destination withIntermediateDirectories:NO attributes:nil error:error];
+    // Keep errors strongly owned across the per-entry autorelease pools.
+    // The caller's autoreleasing NSError** is written only outside those pools.
+    NSError *entryError = nil;
     for (mz_uint index = 0; ok && index < count; index++) {
         @autoreleasepool {
             mz_zip_archive_file_stat entry;
             if (canceled() || !mz_zip_reader_file_stat(&zip, index, &entry)) { ok = NO; break; }
             NSURL *output = [destination URLByAppendingPathComponent:names[index]];
             NSURL *directory = entry.m_is_directory ? output : output.URLByDeletingLastPathComponent;
-            if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:error]) { ok = NO; break; }
+            if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&entryError]) { ok = NO; break; }
             if (entry.m_is_directory) continue;
             int fd = open(output.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
             FILE *file = fd < 0 ? NULL : fdopen(fd, "wb");
@@ -96,7 +99,7 @@ static BOOL ExtractIPSW(NSURL *archive, NSURL *destination, BOOL (^canceled)(voi
     if (!ok) {
         // destination is a new private UUID directory, never an existing user folder.
         [NSFileManager.defaultManager removeItemAtURL:destination error:nil];
-        if (!*error) *error = Failure(canceled() ? @"已取消解压，下载的 IPSW 已保留" : @"IPSW 解压或 CRC 校验失败");
+        if (!*error) *error = entryError ?: Failure(canceled() ? @"已取消解压，下载的 IPSW 已保留" : @"IPSW 解压或 CRC 校验失败");
     }
     return ok;
 }

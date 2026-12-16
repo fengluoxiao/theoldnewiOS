@@ -20,10 +20,12 @@ int main(int argc, char **argv) {
         for (NSURL *zip in [NSFileManager.defaultManager contentsOfDirectoryAtURL:fixtures includingPropertiesForKeys:nil options:0 error:nil]) {
             NSURL *destination = [output URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
             NSError *error = nil;
+            fprintf(stderr, "[ZIP-CONTRACT] %s\n", zip.lastPathComponent.UTF8String); fflush(stderr);
             BOOL expected = [zip.lastPathComponent hasPrefix:@"valid-"];
             BOOL result = ExtractIPSW(zip, destination, ^BOOL { return NO; }, ^(uint64_t done, uint64_t total) { assert(done <= total); }, &error);
             if (result != expected) { fprintf(stderr, "ZIP contract failed: %s: %s\n", zip.lastPathComponent.UTF8String, error.description.UTF8String); return 1; }
             assert(result || ![NSFileManager.defaultManager fileExistsAtPath:destination.path]);
+            if (!result) assert(error.localizedDescription.length > 0);
             if (result) {
                 assert([NSFileManager.defaultManager fileExistsAtPath:[destination URLByAppendingPathComponent:@"Firmware/test.bin"].path]);
                 [NSFileManager.defaultManager removeItemAtURL:destination error:nil];

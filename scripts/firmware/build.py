@@ -103,7 +103,8 @@ def main():
         native_env.pop(key, None)
     fixtures = WORK/'zip-fixtures'
     run([sys.executable, ROOT/'tests/firmware-zip-fixtures.py', fixtures], env=native_env)
-    run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', *zip_flags,
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', '-g', '-O1',
+         '-fsanitize=address', '-fno-omit-frame-pointer', *zip_flags,
          ROOT/'tests/firmware-zip.m', miniz/'miniz.c', miniz/'miniz_tinfl.c', miniz/'miniz_zip.c',
          '-framework', 'Foundation', '-o', WORK/'zip-check'], env=native_env)
     run([WORK/'zip-check', fixtures, WORK/'zip-contract-output'], env=native_env)
