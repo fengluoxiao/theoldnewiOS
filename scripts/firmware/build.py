@@ -20,7 +20,8 @@ LOCK = json.loads((ROOT / 'firmware/sources.json').read_text())
 
 
 def run(args, cwd=ROOT, env=None, capture=False):
-    print('+', shlex.join(map(str, args)), flush=True)
+    display = list(map(str, args))
+    print('+', shlex.join(display[:12]) + (' ... (%d arguments)' % len(display) if len(display) > 12 else ''), flush=True)
     return subprocess.run(list(map(str, args)), cwd=cwd, env=env, check=True,
                           text=True, stdout=subprocess.PIPE if capture else None).stdout
 
@@ -82,7 +83,7 @@ def main():
     run([cc, *flags, '-fobjc-arc', '-fmodules', '-Werror=implicit-function-declaration',
          '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
          '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
-    for name in ['libffi', 'pcre2', 'pixman', 'glib']:
+    for name in ['libffi', 'pcre2', 'pixman', 'glib', 'openssl']:
         spec = deps[name]
         dep_source = fetch(name, spec)
         stamp = PREFIX / ('.' + name + '-' + spec['sha256'])
@@ -90,7 +91,12 @@ def main():
             continue
         build = WORK / ('dep-' + name)
         build.mkdir(exist_ok=True)
-        if name in ('libffi', 'pcre2'):
+        if name == 'openssl':
+            run(['perl', dep_source/'Configure', 'ios64-xcrun', 'no-shared', 'no-tests',
+                 'no-dso', 'no-module', '--prefix=' + str(PREFIX), '--libdir=lib'], cwd=build, env=env)
+            run(['make', '-j', str(os.cpu_count() or 2), 'build_libs'], cwd=build, env=env)
+            run(['make', 'install_dev'], cwd=build, env=env)
+        elif name in ('libffi', 'pcre2'):
             options = ['--host=aarch64-apple-darwin', '--prefix=' + str(PREFIX),
                        '--libdir=' + str(PREFIX / 'lib'), '--enable-static', '--disable-shared']
             options += (['--disable-exec-static-tramp'] if name == 'libffi' else
@@ -135,8 +141,8 @@ def main():
     build.mkdir(exist_ok=True)
     run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
          '--host-cc=xcrun --sdk macosx clang', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
-         '--extra-cflags=' + shlex.join(flags), '--extra-objcflags=' + shlex.join(flags),
-         '--extra-ldflags=' + shlex.join(flags[:4]), '--enable-tcg', '--enable-tcg-interpreter',
+         '--extra-cflags=' + shlex.join(flags + ['-I', str(PREFIX/'include')]), '--extra-objcflags=' + shlex.join(flags),
+         '--extra-ldflags=' + shlex.join(flags[:4] + ['-L', str(PREFIX/'lib'), '-lcrypto']), '--enable-tcg', '--enable-tcg-interpreter',
          '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
          '--without-default-features', '--disable-docs', '--disable-tools', '--disable-guest-agent',
          '--disable-plugins', '--disable-hvf', '--disable-cocoa', '--disable-slirp',
@@ -224,4 +230,8 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        print('Build command failed (exit %d): %s' % (error.returncode, shlex.join(map(str, error.cmd[:4]))), file=sys.stderr)
+        raise SystemExit(error.returncode)
