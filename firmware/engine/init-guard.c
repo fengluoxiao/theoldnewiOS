@@ -13,7 +13,11 @@ static _Thread_local bool initializing;
 static _Thread_local sigjmp_buf checkpoint;
 static _Thread_local int exit_status;
 
-void onios_init_complete(void) { initializing = false; }
+void onios_init_complete(void)
+{
+    initializing = false;
+    fprintf(stderr, "[FIRMWARE-STAGE] initialization-complete\n");
+}
 
 _Noreturn void onios_engine_exit(int status)
 {

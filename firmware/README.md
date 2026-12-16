@@ -53,6 +53,24 @@ NAND 的 cs0–cs3 目录或 cs0.pages–cs3.pages 稀疏镜像必须来自同�
 aesUID/ecid 从同次准备的 device.lock.json 获取，不盲用另一台设备的参数。
 日志在导入实例的 `runtime.log`，通过现有共享文件路径读取。
 
+后续 d214285 真机确认共享设备检查 missing=0，iBoot 已识别 NAND/FTL 并加载内核缓存，
+但用户一直看到苹果 Logo，尚无系统完整启动证据。当前加入每五秒的宿主独立心跳、
+QEMU 主循环和 vCPU 安全工作点采样，以及定时器触发/确认/启动计数；不修改客体寄存器、
+指令或时钟速率，不把某次 PC 重复等同于卡死。静止画面不再为每次刷新分配像素缓冲。
+
+“运行日志”在系统运行时也可打开，自动刷新日志末尾；“导出”提供当前完整日志、
+上次日志与运行标记的文件副本，通过系统分享面板保存或分享。原文件继续留在 Documents。
+运行标记在引擎返回时删除，在运行期间存在是正常的，不能单凭它判定闪退。
+
+主页采用与 OldNewiOS 库相近的蓝靛渐变、材质卡片和设备列表。新增苹果 CDN HTTPS
+IPSW 下载、进度/取消、本地 IPSW 导入、SHA256 校验与 ZIP/ZIP64 流式解压。
+内置八项 iPhoneOS3 至 iOS9 目录，元数据来自 ipsw.me，实际固件只从 Apple CDN 下载；
+目录提供的 SHA256/大小须匹配，用户自定义链接只记录计算结果，没有预置可信摘要。
+解压检查路径、重复名称、符号链接、文件大小上限和 CRC；取消或失败会清除新建的
+解压暂存目录，并保留已下载 IPSW。合成 ZIP 的 Xcode 宿主文件测试只是局部逻辑证据。
+原始恢复 IPSW **不等于可启动设备**：仍缺匹配的 NAND、引导和保护数据准备。
+解压资源保存在 `Documents/FirmwareDownloads`，UI 标为“待设备准备”，不会冒充可启动。
+
 构建：主账号公开仓库 `ios.yml` 的 `firmware_only=true`，所有 job 为 `xcode-27`。
 `scripts/firmware/build.py` 校验源码摘要、Xcode/SDK27、CONFIG_TCG_INTERPRETER，
 从 Ninja 真实链接闭包生成嵌入库。编译证据与客体启动结果分开记录。

@@ -62,6 +62,12 @@ def main():
                PKG_CONFIG_LIBDIR=str(PREFIX / 'lib/pkgconfig'), PKG_CONFIG_PATH='',
                MACOSX_DEPLOYMENT_TARGET='', IPHONEOS_DEPLOYMENT_TARGET='27.0')
     deps = json.loads((ROOT / 'firmware/dependencies.json').read_text())['sources']
+    miniz = fetch('miniz', deps['miniz'])
+    miniz_headers = WORK/'miniz-include'
+    miniz_headers.mkdir(exist_ok=True)
+    (miniz_headers/'miniz_export.h').write_text('#define MINIZ_EXPORT\n')
+    zip_flags = ['-DMINIZ_NO_ZLIB_APIS', '-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES',
+                 '-DMINIZ_NO_DEFLATE_APIS', '-I', miniz_headers, '-I', miniz]
     cross = WORK / 'ios.ini'
     cross.write_text('\n'.join([
         '[binaries]', 'c = ' + repr([cc] + flags), 'cpp = ' + repr([cxx] + flags),
@@ -82,8 +88,25 @@ def main():
     # time compiling the engine. Linking later reuses this exact object.
     host_object = WORK / 'host.o'
     run([cc, *flags, '-fobjc-arc', '-fmodules', '-Werror=implicit-function-declaration',
+         *zip_flags,
          '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
          '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
+    zip_objects = []
+    for filename in ('miniz.c', 'miniz_tinfl.c', 'miniz_zip.c'):
+        obj = WORK/(filename + '.o')
+        run([cc, *flags, *zip_flags, '-c', miniz/filename, '-o', obj], env=env)
+        zip_objects.append(obj)
+    # Real streaming ZIP implementation against synthetic archives, on the
+    # Xcode host only. This is a file contract, not an iOS/guest boot test.
+    native_env = dict(os.environ)
+    for key in ('IPHONEOS_DEPLOYMENT_TARGET', 'MACOSX_DEPLOYMENT_TARGET', 'SDKROOT'):
+        native_env.pop(key, None)
+    fixtures = WORK/'zip-fixtures'
+    run([sys.executable, ROOT/'tests/firmware-zip-fixtures.py', fixtures], env=native_env)
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', *zip_flags,
+         ROOT/'tests/firmware-zip.m', miniz/'miniz.c', miniz/'miniz_tinfl.c', miniz/'miniz_zip.c',
+         '-framework', 'Foundation', '-o', WORK/'zip-check'], env=native_env)
+    run([WORK/'zip-check', fixtures, WORK/'zip-contract-output'], env=native_env)
     for name in ['libffi', 'pcre2', 'pixman', 'glib', 'openssl', 'ffmpeg']:
         spec = deps[name]
         dep_source = fetch(name, spec)
@@ -207,7 +230,7 @@ def main():
     objects = []
     for path in [source/'contrib/ios-app/qemu-ios-entry.c', source/'contrib/ios-app/qemu-ios-ui.c',
                  source/'contrib/macos-app/qemu-macos-extras.c', ROOT/'firmware/engine/bridge.c',
-                 ROOT/'firmware/engine/init-guard.c']:
+                 ROOT/'firmware/engine/init-guard.c', ROOT/'firmware/engine/progress.c']:
         obj = build / (path.stem + '.o')
         run([cc, *flags, '-std=gnu11', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
              *sum((['-I', str(p)] for p in includes), []), *cflags, '-c', path, '-o', obj], cwd=build, env=env)
@@ -230,7 +253,8 @@ def main():
     exports = build / 'exports.txt'
     api = ['qemu_ios_main', 'onios_run', 'onios_codec_mask', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
            'qemu_ios_ui_button', 'qemu_ios_ui_ready', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
-           'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_interpreter']
+           'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_frame_changed',
+           'onios_interpreter', 'onios_report_progress']
     exports.write_text(''.join('_' + a + '\n' for a in api))
     run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/libOldFirmware.dylib',
          '-Wl,-exported_symbols_list,' + str(exports)], cwd=build, env=env)
@@ -238,7 +262,7 @@ def main():
     app = out / 'Payload/OldNewFirmware.app'
     (app / 'Frameworks').mkdir(parents=True, exist_ok=True)
     shutil.copy2(library, app / 'Frameworks/libOldFirmware.dylib')
-    run([cc, *flags, host_object, '-L', build, '-lOldFirmware',
+    run([cc, *flags, host_object, *zip_objects, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
          '-framework', 'UniformTypeIdentifiers', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
          '-o', app/'OldNewFirmware'], env=env)
@@ -264,10 +288,16 @@ def main():
                                 'Prepared n72 firmware only; IPSW preparation not integrated'])
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
-                     ROOT/'scripts/firmware/patch_engine.py', ROOT/'firmware/engine/devices.json']}
+                     ROOT/'scripts/firmware/patch_engine.py', ROOT/'firmware/engine/devices.json',
+                     ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
+                     ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
+                     ROOT/'firmware/ios/IPSWArchive.inc',
+                     ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
+                     ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')
+    shutil.copy2(ROOT/'firmware/ios/FirmwareCatalog.json', app/'FirmwareCatalog.json')
     shutil.copy2(source/'COPYING', app/'QEMU-COPYING.txt')
     licenses = app/'Licenses'
     licenses.mkdir(exist_ok=True)

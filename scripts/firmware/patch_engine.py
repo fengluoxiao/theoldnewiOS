@@ -80,6 +80,11 @@ def patch_initialization(source, root):
     text = path.read_text(encoding='utf-8')
     text = replace(text, '    qemu_init(argc, argv);', '    qemu_init(argc, argv);\n    onios_init_complete();')
     text = replace(text, 'int qemu_ios_main(int argc, char **argv);', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv);')
+    text = replace(text, 'void onios_init_complete(void);', '''void onios_init_complete(void);
+void onios_progress_start(void);
+void onios_progress_stop(void);''')
+    text = replace(text, '    qemu_ios_ui_vm_started();', '    qemu_ios_ui_vm_started();\n    onios_progress_start();')
+    text = replace(text, '    qemu_ios_ui_vm_stopped();', '    onios_progress_stop();\n    qemu_ios_ui_vm_stopped();')
     path.write_text(text, encoding='utf-8')
     # qemu_init_subsystems performs QOM registration under the engine lock.
     # Check the shared device classes only after that existing call; do not
@@ -108,4 +113,13 @@ def patch_initialization(source, root):
     path = Path(source)/'system/vl.c'
     text = path.read_text(encoding='utf-8')
     text = replace(text, '    qemu_init_subsystems();', '    qemu_init_subsystems();\n' + check)
+    path.write_text(text, encoding='utf-8')
+    path = Path(source)/'hw/arm/ipod_touch_timer.c'
+    text = path.read_text(encoding='utf-8')
+    text = replace(text, '#include "qemu/main-loop.h"', '#include "qemu/main-loop.h"\nvoid onios_timer_event(unsigned event);')
+    text = replace(text, '        qemu_irq_raise(s->irq);', '        onios_timer_event(1);\n        qemu_irq_raise(s->irq);')
+    text = replace(text, '    if (addr == s->irqlatch) {\n        qemu_irq_lower(s->irq);',
+                   '    if (addr == s->irqlatch) {\n        onios_timer_event(2);\n        qemu_irq_lower(s->irq);')
+    text = replace(text, '            if (value & TIMER_STATE_START) {',
+                   '            if (value & TIMER_STATE_START) {\n                onios_timer_event(3);')
     path.write_text(text, encoding='utf-8')

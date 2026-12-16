@@ -1,5 +1,14 @@
 /* GPL-2.0-or-later. Included at the end of the pinned qemu-ios-ui.c.
  * The frame ring's own lock protects the entire copy against wraparound. */
+bool onios_frame_changed(uint64_t serial)
+{
+    ios_init_frame_lock();
+    qemu_mutex_lock(&ios.frame_lock);
+    bool changed = ios.published >= 0 && ios.serial != serial;
+    qemu_mutex_unlock(&ios.frame_lock);
+    return changed;
+}
+
 bool onios_copy_frame(void *destination, size_t capacity, int *width,
                       int *height, uint64_t *serial)
 {

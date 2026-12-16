@@ -8,6 +8,7 @@
 #import <unistd.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
+#import <stdatomic.h>
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
 
@@ -15,6 +16,9 @@ extern int onios_interpreter(void);
 extern unsigned onios_codec_mask(void);
 extern int onios_run(int, char **);
 extern bool onios_copy_frame(void *, size_t, int *, int *, uint64_t *);
+extern bool onios_frame_changed(uint64_t);
+extern void onios_report_progress(uint64_t);
+static atomic_uint_fast64_t PresentedSerial;
 
 static NSString * const VMError = @"OldNewFirmware";
 
@@ -104,14 +108,27 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
 
 #import "ArchiveImport.inc"
 #import "Diagnostics.inc"
+#import "RuntimeLog.inc"
+#import "IPSWDownloads.inc"
+#import "FirmwareHome.inc"
 
 static void *RunVM(void *opaque) {
     @autoreleasepool {
         NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);
+        dispatch_source_t heartbeat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+            dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+        onios_report_progress(0);
+        dispatch_source_set_timer(heartbeat, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC),
+                                  5 * NSEC_PER_SEC, 200 * NSEC_PER_MSEC);
+        dispatch_source_set_event_handler(heartbeat, ^{
+            onios_report_progress(atomic_load_explicit(&PresentedSerial, memory_order_relaxed));
+        });
+        dispatch_resume(heartbeat);
         fprintf(stderr, "[FIRMWARE-STAGE] engine-enter\n"); fflush(stderr);
         int status = onios_run((int)arguments.count, argv);
+        dispatch_source_cancel(heartbeat);
         NSLog(@"Firmware engine stopped: %d", status);
         for (NSUInteger i = 0; i < arguments.count; i++) free(argv[i]);
         free(argv);
@@ -180,6 +197,7 @@ static void *RunVM(void *opaque) {
 
 @interface FirmwareController : UIViewController <UIDocumentPickerDelegate>
 @property(nonatomic) UIStackView *list;
+@property(nonatomic) UIScrollView *homeScroll;
 @property(nonatomic) UILabel *status;
 @property(nonatomic) GuestView *guest;
 @property(nonatomic) CADisplayLink *displayLink;
@@ -187,25 +205,40 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) BOOL paused;
 @property(nonatomic) uint64_t serial;
 @property(nonatomic, strong) UIBarButtonItem *pauseButton;
+@property(nonatomic, strong) UIBarButtonItem *logButton;
+@property(nonatomic, strong) UIBarButtonItem *importButton;
 @end
 
 @implementation FirmwareController
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"OldNew 固件";
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"导入文件夹"
+    self.view = [[FirmwareBackground alloc] initWithFrame:self.view.bounds];
+    self.navigationController.navigationBar.prefersLargeTitles = YES;
+    self.importButton = [[UIBarButtonItem alloc] initWithTitle:@"导入文件夹"
         style:UIBarButtonItemStylePlain target:self action:@selector(importFolder)];
+    self.logButton = [[UIBarButtonItem alloc] initWithTitle:@"运行日志"
+        style:UIBarButtonItemStylePlain target:self action:@selector(showLogs)];
+    self.navigationItem.rightBarButtonItems = @[self.importButton, self.logButton];
     self.list = [[UIStackView alloc] init];
     self.list.axis = UILayoutConstraintAxisVertical;
     self.list.spacing = 16;
     self.list.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.list];
+    self.homeScroll = [UIScrollView new]; self.homeScroll.alwaysBounceVertical = YES;
+    self.homeScroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.homeScroll]; [self.homeScroll addSubview:self.list];
     [NSLayoutConstraint activateConstraints:@[
-        [self.list.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
-        [self.list.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
-        [self.list.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16]]];
+        [self.homeScroll.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+        [self.homeScroll.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
+        [self.homeScroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.homeScroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [self.list.leadingAnchor constraintEqualToAnchor:self.homeScroll.contentLayoutGuide.leadingAnchor constant:16],
+        [self.list.trailingAnchor constraintEqualToAnchor:self.homeScroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [self.list.topAnchor constraintEqualToAnchor:self.homeScroll.contentLayoutGuide.topAnchor constant:16],
+        [self.list.bottomAnchor constraintEqualToAnchor:self.homeScroll.contentLayoutGuide.bottomAnchor constant:-24],
+        [self.list.widthAnchor constraintEqualToAnchor:self.homeScroll.frameLayoutGuide.widthAnchor constant:-32]]];
     self.status = [UILabel new]; self.status.numberOfLines = 0;
+    self.status.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; self.status.textColor = UIColor.secondaryLabelColor;
     [self.list addArrangedSubview:self.status];
     [self refresh];
     if (PreviousLaunchInterrupted) self.status.text = @"上次固件启动未正常结束，日志已保存在 Documents/Firmware-host-previous.log。";
@@ -213,6 +246,8 @@ static void *RunVM(void *opaque) {
         name:@"FirmwareEngineStopped" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(memoryWarning:)
         name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sourcesChanged:)
+        name:@"FirmwareSourcesChanged" object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(background)
         name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(foreground)
@@ -224,11 +259,18 @@ static void *RunVM(void *opaque) {
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
+- (void)showLogs {
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:[FirmwareLogController new]];
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+- (void)showDownloads { [self.navigationController pushViewController:[IPSWDownloadsController new] animated:YES]; }
+- (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
 - (void)engineStopped:(NSNotification *)notification {
     [self.displayLink invalidate]; self.displayLink = nil;
-    self.guest.hidden = YES; self.list.hidden = NO;
+    self.guest.hidden = YES; self.homeScroll.hidden = NO;
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
     self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。", notification.object];
-    self.navigationItem.rightBarButtonItems = @[];
+    self.navigationItem.rightBarButtonItems = @[self.logButton];
     self.navigationItem.leftBarButtonItem = nil;
     UIApplication.sharedApplication.idleTimerDisabled = NO;
     fprintf(stderr, "[HOST-VM-STOPPED] status=%s\n", [notification.object description].UTF8String);
@@ -238,21 +280,32 @@ static void *RunVM(void *opaque) {
     fflush(stderr);
 }
 - (void)refresh {
+    if (self.started) return;
     for (UIView *view in self.list.arrangedSubviews.copy) if (view != self.status) [view removeFromSuperview];
-    self.status.text = @"导入已准备的 iPod touch 2G 固件文件夹。普通 IPSW 尚不能直接启动。";
+    self.status.text = @"让旧时光，在新设备上继续。";
+    __weak typeof(self) weakSelf = self;
+    [self.list addArrangedSubview:FirmwareCard(@"iPhoneOS · iOS", @"固件库 · 下载、导入与运行", @"iphone.gen1", UIColor.systemIndigoColor,
+        ^{ [weakSelf showDownloads]; })];
+    [self.list addArrangedSubview:FirmwareHeading(@"我的设备")];
     NSArray<NSURL *> *items = [[NSFileManager defaultManager] contentsOfDirectoryAtURL:Library()
         includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+    NSUInteger devices = 0;
     for (NSURL *folder in items) {
         NSError *error = nil;
         NSDictionary *manifest = Validate(folder, &error);
         if (!manifest) continue;
-        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-        [button setTitle:[NSString stringWithFormat:@"启动 %@", manifest[@"name"] ?: folder.lastPathComponent]
-                forState:UIControlStateNormal];
-        [button addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) { [self start:folder]; }]
-         forControlEvents:UIControlEventTouchUpInside];
-        [self.list addArrangedSubview:button];
+        devices++;
+        [self.list addArrangedSubview:FirmwareCard(manifest[@"name"] ?: folder.lastPathComponent,
+            @"已准备 · 轻点启动", @"play.rectangle.fill", UIColor.systemBlueColor, ^{ [weakSelf start:folder]; })];
     }
+    if (!devices) [self.list addArrangedSubview:FirmwareCard(@"添加第一个设备", @"导入已准备的固件文件夹", @"plus", UIColor.systemBlueColor,
+        ^{ [weakSelf importFolder]; })];
+    [self.list addArrangedSubview:FirmwareHeading(@"资源与工具")];
+    NSUInteger resources = IPSWRecords().count;
+    [self.list addArrangedSubview:FirmwareCard(@"下载固件", [NSString stringWithFormat:@"苹果官方下载 · %lu 项资源", (unsigned long)resources],
+        @"arrow.down.circle.fill", UIColor.systemTealColor, ^{ [weakSelf showDownloads]; })];
+    [self.list addArrangedSubview:FirmwareCard(@"运行日志", @"实时查看 · 导出完整日志", @"doc.text.magnifyingglass", UIColor.systemPurpleColor,
+        ^{ [weakSelf showLogs]; })];
 }
 - (void)importFolder {
     if (self.started) return;
@@ -265,7 +318,7 @@ static void *RunVM(void *opaque) {
     NSURL *source = urls.firstObject;
     if (!source || self.started) return;
     self.status.text = @"正在复制固件，请保持应用打开…";
-    self.navigationItem.rightBarButtonItem.enabled = NO;
+    self.importButton.enabled = NO;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         BOOL access = [source startAccessingSecurityScopedResource];
         __block NSError *error = nil;
@@ -297,7 +350,7 @@ static void *RunVM(void *opaque) {
         [[NSFileManager defaultManager] removeItemAtURL:staging error:nil];
         if (access) [source stopAccessingSecurityScopedResource];
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.navigationItem.rightBarButtonItem.enabled = YES;
+            self.importButton.enabled = YES;
             [self refresh];
             if (error) [self error:error];
         });
@@ -340,10 +393,11 @@ static void *RunVM(void *opaque) {
     if (result) { CFBridgingRelease(context); [self error:Failure(@"无法创建解释执行线程")]; return; }
     self.started = YES;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
-    self.list.hidden = YES;
+    self.homeScroll.hidden = YES;
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     self.pauseButton = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
         style:UIBarButtonItemStylePlain target:self action:@selector(togglePause)];
-    self.navigationItem.rightBarButtonItem = self.pauseButton;
+    self.navigationItem.rightBarButtonItems = @[self.pauseButton, self.logButton];
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Home"
         style:UIBarButtonItemStylePlain target:self action:@selector(home)];
     self.guest = [GuestView new]; self.guest.translatesAutoresizingMaskIntoConstraints = NO;
@@ -357,7 +411,7 @@ static void *RunVM(void *opaque) {
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)frame {
-    if (!qemu_ios_ui_ready() || self.paused) return;
+    if (!qemu_ios_ui_ready() || self.paused || !onios_frame_changed(self.serial)) return;
     int width = 0, height = 0;
     uint64_t serial = self.serial;
     // This phase only admits n72's 320x480 panel. Never retain upstream pixels.
@@ -370,6 +424,7 @@ static void *RunVM(void *opaque) {
     CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
         kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, provider, NULL, NO, kCGRenderingIntentDefault);
     self.guest.layer.contents = (__bridge id)image;
+    atomic_store_explicit(&PresentedSerial, serial, memory_order_relaxed);
     CGImageRelease(image); CGColorSpaceRelease(colors); CGDataProviderRelease(provider);
     CGSize bounds = self.guest.bounds.size;
     CGFloat scale = fmin(bounds.width / width, bounds.height / height);
