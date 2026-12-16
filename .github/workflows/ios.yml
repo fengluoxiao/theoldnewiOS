@@ -73,6 +73,7 @@ jobs:
       - name: Verify Xcode27
         run: bash scripts/xcode-version.sh
       - name: Inspect native runtime, processes and resources without resetting services
+        timeout-minutes: 6
         run: python3 -u scripts/native-probes/service_diagnostics.py
       - name: Preserve bounded text diagnostics
         if: always()

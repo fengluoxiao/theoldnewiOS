@@ -49,7 +49,12 @@ def select(runtimes,types,devices):
             try:compatible_runtime([runtime],device['deviceTypeIdentifier'])
             except RuntimeError:continue
             version=tuple(map(int,runtime['version'].split('.')))
-            score=(device.get('state')=='Booted',version,device.get('dataPathSize',0))
+            # The previous measured failure picked a model-specific Duo
+            # runtime. The independent successful native metadata run used
+            # a standard iPhone17/generic27.2. Compare that target without
+            # changing services, mounts or installing an application.
+            standard=device['deviceTypeIdentifier']=='com.apple.CoreSimulator.SimDeviceType.iPhone-17'
+            score=(device.get('state')=='Booted',standard,version,device.get('dataPathSize',0))
             candidates.append((score,runtime,device))
     if candidates:
         _,runtime,device=max(candidates,key=lambda item:item[0]);return runtime,device,False
@@ -68,6 +73,7 @@ def resources(prefix):
     for label,args in [
         ('cpu',['sysctl','hw.ncpu','hw.memsize','vm.swapusage']),
         ('vm',['vm_stat']),('disk',['df','-h']),
+        ('pressure',['memory_pressure','-Q']),
         ('processes',['ps','-axo','pid,ppid,stat,%cpu,%mem,rss,vsz,time,comm'])]:
         command(prefix+'-'+label,args,7)
 
@@ -112,6 +118,7 @@ def main():
         runtime,target,created=select(runtimes,types,devices)
         identifier=target['udid'];uuid.UUID(identifier)
         report.update(runtime=runtime['identifier'],target=target,created=created)
+        report['target_policy']='Keep an already Booted native iOS27 target; otherwise prefer the standard iPhone17 from the successful native metadata run over model-specific Duo runtimes.'
         if target.get('state')!='Booted':
             booted_here=True
             command('boot',['xcrun','simctl','boot',identifier],30)
