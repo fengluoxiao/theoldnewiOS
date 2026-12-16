@@ -1,0 +1,60 @@
+"""Auditable iOS API adjustments to the pinned upstream renderer; no guest patches."""
+from pathlib import Path
+
+
+def replace(text, old, new, count=1):
+    if text.count(old) != count:
+        raise RuntimeError('Pinned renderer patch no longer matches: ' + old[:100])
+    return text.replace(old, new)
+
+
+def patch_renderer(source, root):
+    path = Path(source) / 'hw/arm/gles-host.c'
+    text = path.read_text()
+    text = replace(text, '#include <OpenGLES/ES1/glext.h>', '''#include <OpenGLES/ES1/glext.h>
+/* Shared wire validation also names ES2/3 tokens. Declarations are not a
+ * claim that an ES1 context supports the corresponding capabilities. */
+#include <OpenGLES/ES3/gl.h>
+#ifndef GL_UNSIGNED_INT_8_8_8_8
+#define GL_UNSIGNED_INT_8_8_8_8 0x8035
+#define GL_UNSIGNED_INT_8_8_8_8_REV 0x8367
+#endif''')
+    text = replace(text, '#include "powervr/pvrtc.h"', '#include "powervr/pvrtc.h"\n#include "onios-unpack.h"')
+    # ES1 has no core unpack row-length control. Upload bounded packed rows
+    # instead; desktop and ANGLE retain their native pixel-store path.
+    text = replace(text, '    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);', '''#if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE)
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+#endif''', count=4)
+    text = replace(text, '    glPixelStorei(GL_UNPACK_ROW_LENGTH, u->row_length);', '''#if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE)
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, u->row_length);
+#endif''')
+    marker = 'static size_t gles_image_bytes(uint32_t w, uint32_t h, size_t bpp,\n                               size_t align)\n{'
+    helper = '''static bool onios_unpack_pixels(GLESUnpack *u, uint32_t w, uint32_t h,
+    size_t bpp, const uint8_t **pixels, void **owned)
+{
+#if defined(GLES_HOST_EAGL) && !defined(GLES_HOST_ANGLE)
+    if (u->row_length && *pixels && w && h) {
+        size_t row = (size_t)w * bpp;
+        if (row > GLES_MAX_TEX_BYTES || h > GLES_MAX_TEX_BYTES / row) return false;
+        size_t bytes = row * h;
+        *owned = g_malloc(bytes);
+        if (!onios_tighten_rows(*pixels, u->bytes, *owned, bytes, w, h, bpp,
+                               (size_t)u->row_length * bpp)) return false;
+        *pixels = *owned;
+        u->bytes = bytes;
+        u->row_length = 0;
+        u->alignment = 1;
+    }
+#endif
+    return true;
+}
+
+'''
+    text = replace(text, marker, helper + marker)
+    text = replace(text, '        gles_unpack_apply(&unpack);', '''        g_autofree void *host_pixels = NULL;
+        if (!onios_unpack_pixels(&unpack, w, h, bpp, &px, &host_pixels))
+            return gles_reject(GL_INVALID_VALUE);
+        n = unpack.bytes;
+        gles_unpack_apply(&unpack);''', count=2)
+    path.write_text(text)
+    (Path(source)/'hw/arm/onios-unpack.h').write_text((Path(root)/'firmware/engine/unpack.h').read_text())

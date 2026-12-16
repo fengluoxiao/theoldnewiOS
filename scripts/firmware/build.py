@@ -130,6 +130,10 @@ def main():
     # compiler into an iOS compiler (its sanity executable cannot run on macOS).
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
+    from patch_engine import patch_renderer
+    patch_renderer(source, ROOT)
+    run(['xcrun', '--sdk', 'macosx', 'clang', ROOT/'tests/firmware-unpack.c', '-o', WORK/'unpack-check'], env=env)
+    run([WORK/'unpack-check'], env=env)
     # Only host frame ownership changes. Guest instructions/devices stay pinned.
     ui = source / 'contrib/ios-app/qemu-ios-ui.c'
     upstream_ui = run(['git', '-C', source, 'show', 'HEAD:contrib/ios-app/qemu-ios-ui.c'], capture=True)
@@ -141,7 +145,7 @@ def main():
     build.mkdir(exist_ok=True)
     run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
          '--host-cc=xcrun --sdk macosx clang', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
-         '--extra-cflags=' + shlex.join(flags + ['-I' + str(PREFIX/'include')]), '--extra-objcflags=' + shlex.join(flags),
+         '--extra-cflags=' + shlex.join(flags + ['-I' + str(PREFIX/'include'), '-ferror-limit=0']), '--extra-objcflags=' + shlex.join(flags),
          '--extra-ldflags=' + shlex.join(flags[:4] + ['-L' + str(PREFIX/'lib'), '-lcrypto']), '--enable-tcg', '--enable-tcg-interpreter',
          '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
          '--without-default-features', '--disable-docs', '--disable-tools', '--disable-guest-agent',
@@ -156,7 +160,7 @@ def main():
     main_object = next(a for a in link if a.endswith('system_main.c.o'))
     # Build every link input, without linking/running a CLI executable.
     targets = [a for a in link if (a.endswith('.a') or a.endswith('.o')) and not Path(a).is_absolute()]
-    run(['ninja', *targets], cwd=build, env=env)
+    run(['ninja', '-k0', *targets], cwd=build, env=env)
     cflags = shlex.split(run(['pkg-config', '--cflags', 'glib-2.0', 'pixman-1'], env=env, capture=True))
     includes = [build, build/'qapi', build/'trace', build/'ui', source,
                 source/'include', source/'contrib/ios-app', source/'contrib/macos-app',
@@ -213,12 +217,28 @@ def main():
     receipt = dict(source_commit=run(['git', 'rev-parse', 'HEAD'], capture=True).strip(),
                    engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
-                   limitations=['No audio/network/sensors yet', 'Two touch contacts in initial engine API',
+                   limitations=['No audio/network/sensors yet', 'Initial EAGL renderer uses OpenGL ES1',
+                                'Two touch contacts in initial engine API',
                                 'Prepared n72 firmware only; IPSW preparation not integrated'])
+    receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
+        for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h',
+                     ROOT/'scripts/firmware/patch_engine.py']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')
     shutil.copy2(source/'COPYING', app/'QEMU-COPYING.txt')
+    licenses = app/'Licenses'
+    licenses.mkdir(exist_ok=True)
+    shutil.copy2(ROOT/'firmware/dependencies.json', licenses/'sources.json')
+    for name, spec in deps.items():
+        dep_path = WORK/'sources'/(name + '-' + spec['version'])
+        for filename in ('COPYING', 'COPYING.LIB', 'LICENSE', 'LICENSE.txt', 'LICENCE', 'AUTHORS'):
+            if (dep_path/filename).is_file():
+                shutil.copy2(dep_path/filename, licenses/(name + '-' + filename))
+    for filename in ('COPYING', 'LICENSE', 'README.md'):
+        path = WORK/'sources'/('glib-' + deps['glib']['version'])/'subprojects/proxy-libintl'/filename
+        if path.is_file():
+            shutil.copy2(path, licenses/('proxy-libintl-' + filename))
     # Ad-hoc signing requests no JIT, platform, debugger or memory entitlements.
     run(['codesign', '--force', '--sign', '-', app/'Frameworks/libOldFirmware.dylib'])
     run(['codesign', '--force', '--sign', '-', app])
