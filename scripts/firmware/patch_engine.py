@@ -78,6 +78,13 @@ def patch_initialization(source, root):
     path.write_text(text, encoding='utf-8')
     path = Path(source)/'contrib/ios-app/qemu-ios-entry.c'
     text = path.read_text(encoding='utf-8')
+    # Match the upstream embedded iPod boot contract (BootRecipe.iPod),
+    # independent of firmware version. Its TV-out shutdown handshakes are
+    # incomplete without this existing device-model compatibility option.
+    # This is not a complete TV-out implementation; leave that limitation clear.
+    text = replace(text, '    qemu_init(argc, argv);', '''    g_setenv("IT_TVOUT_READY", "1", TRUE);
+    fprintf(stderr, "[FIRMWARE-BOOT-CONTRACT] tvout-ready=1 model=upstream-compat\\n");
+    qemu_init(argc, argv);''')
     text = replace(text, '    qemu_init(argc, argv);', '    qemu_init(argc, argv);\n    onios_init_complete();')
     text = replace(text, 'int qemu_ios_main(int argc, char **argv);', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv);')
     text = replace(text, 'void onios_init_complete(void);', '''void onios_init_complete(void);

@@ -284,7 +284,9 @@ def main():
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    shared_device_dependencies=DEVICES,
+                   upstream_boot_environment={'IT_TVOUT_READY': '1'},
                    limitations=['No audio/network/sensors yet', 'Initial EAGL renderer uses OpenGL ES1',
+                                'TV-out ready gates use upstream compatibility behavior, not a complete hardware model',
                                 'Two touch contacts in initial engine API',
                                 'Prepared n72 firmware only; IPSW preparation not integrated'])
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
