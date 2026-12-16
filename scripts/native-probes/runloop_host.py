@@ -349,6 +349,12 @@ def observe():
     types=json.loads(run('xcrun','simctl','list','devicetypes','--json').stdout)['devicetypes']
     runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json').stdout)['runtimes']
     module.recover_ephemeral_service()
+    repair_spec=importlib.util.spec_from_file_location('runtime_mount_repair',Path(__file__).with_name('runtime_mount_repair.py'))
+    repair_module=importlib.util.module_from_spec(repair_spec);repair_spec.loader.exec_module(repair_module)
+    repair_module.repair(module,OUTPUT)
+    # A remount can change availability. Select from the actual fresh native
+    # iOS27 inventory, keeping the compiled host and its source checks intact.
+    runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json').stdout)['runtimes']
     readiness=dict(phase='compile',passed=False)
     try:
         baseline_app,baseline_bundle=build_service_readiness(module)
