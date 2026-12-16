@@ -119,6 +119,11 @@ def main():
                  '--wrap-mode=nodownload', *options], env=env)
             run(['ninja', '-C', build, 'install'], env=env)
         stamp.touch()
+    # Build-time generators execute on the Xcode Mac, while every engine object
+    # targets iOS27. The deployment environment must not turn the native tool
+    # compiler into an iOS compiler (its sanity executable cannot run on macOS).
+    env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
+    env.pop('MACOSX_DEPLOYMENT_TARGET', None)
     # Only host frame ownership changes. Guest instructions/devices stay pinned.
     ui = source / 'contrib/ios-app/qemu-ios-ui.c'
     upstream_ui = run(['git', '-C', source, 'show', 'HEAD:contrib/ios-app/qemu-ios-ui.c'], capture=True)
@@ -129,7 +134,7 @@ def main():
     build = WORK / 'qemu-build'
     build.mkdir(exist_ok=True)
     run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
-         '--host-cc=cc', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
+         '--host-cc=xcrun --sdk macosx clang', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
          '--extra-cflags=' + shlex.join(flags), '--extra-objcflags=' + shlex.join(flags),
          '--extra-ldflags=' + shlex.join(flags[:4]), '--enable-tcg', '--enable-tcg-interpreter',
          '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
