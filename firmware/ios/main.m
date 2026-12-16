@@ -235,11 +235,11 @@ static void *RunVM(void *opaque) {
     text.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
     text.text = FirmwareDiagnosticReport(); page.view = text;
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:page];
-    page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"完成"
+    page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"完成" image:nil
         primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
             [navigation dismissViewControllerAnimated:YES completion:nil];
-        }]];
-    page.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"接收端 IP"
+        }] menu:nil];
+    page.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"接收端 IP" image:nil
         primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"电脑的 Tailscale IP"
                 message:@"使用原来的实时日志接收端，连接后自动回传保留的启动日志。" preferredStyle:UIAlertControllerStyleAlert];
@@ -256,7 +256,7 @@ static void *RunVM(void *opaque) {
                 text.text = [text.text stringByAppendingString:FirmwareDiagnosticReport()];
             }]];
             [page presentViewController:alert animated:YES completion:nil];
-        }]];
+        }] menu:nil];
     [self presentViewController:navigation animated:YES completion:nil];
 }
 - (void)engineStopped:(NSNotification *)notification {
