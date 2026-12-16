@@ -61,6 +61,8 @@ def verify(path, expected_commit=None):
         layout = receipt.get('tci_layout', {})
         if layout.get('metadata') != 'adjacent' or layout.get('relative_offset_bits') != 20 or not layout.get('offline_actual_allocator_encoder_contract'):
             raise ValueError('Missing TCI layout range contract')
+        if not receipt.get('prepared_boot_profile', {}).get('offline_contract'):
+            raise ValueError('Missing prepared boot profile contract')
         dependencies = json.loads((Path(__file__).resolve().parents[2]/'firmware/engine/devices.json').read_text(encoding='utf-8'))
         if receipt.get('shared_device_dependencies') != dependencies:
             raise ValueError('Missing or mismatched shared device dependency audit')

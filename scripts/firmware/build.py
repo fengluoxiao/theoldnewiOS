@@ -103,6 +103,15 @@ def main():
     native_env = dict(os.environ)
     for key in ('IPHONEOS_DEPLOYMENT_TARGET', 'MACOSX_DEPLOYMENT_TARGET', 'SDKROOT'):
         native_env.pop(key, None)
+    from tci_contract import definition
+    paths_contract = WORK/'firmware-component-contract.inc'
+    paths_contract.write_text(definition((ROOT/'firmware/ios/main.m').read_text(),
+                                        'static NSURL *Component('))
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fsanitize=address,undefined',
+         '-DFIRMWARE_COMPONENT_CONTRACT="' + str(paths_contract) + '"',
+         ROOT/'tests/firmware-boot-profile.m', '-framework', 'Foundation',
+         '-o', WORK/'boot-profile-check'], env=native_env)
+    run([WORK/'boot-profile-check'], env=native_env)
     fixtures = WORK/'zip-fixtures'
     run([sys.executable, ROOT/'tests/firmware-zip-fixtures.py', fixtures], env=native_env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', '-g', '-O1',
@@ -300,6 +309,11 @@ def main():
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    shared_device_dependencies=DEVICES,
                    upstream_boot_environment={'IT_TVOUT_READY': '1'},
+                   prepared_boot_profile={'helper_arguments': 'from declared guest-package hooks/jobs',
+                                          'console': 'serial=3 debug=0x8',
+                                          'identity': 'prepared wifi-mac and bt-mac',
+                                          'nor': 'persistent separate live copy; base and NAND preserved',
+                                          'offline_contract': True},
                    tci_layout={'metadata': 'adjacent', 'relative_offset_bits': 20,
                                'native_split_disabled': True,
                                'offline_actual_allocator_encoder_contract': True},
@@ -319,6 +333,7 @@ def main():
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',
+                     ROOT/'firmware/ios/BootProfile.inc', ROOT/'tests/firmware-boot-profile.m',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')

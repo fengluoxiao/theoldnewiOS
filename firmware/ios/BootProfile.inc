@@ -1,0 +1,133 @@
+// GPL-2.0-or-later. Typed preparation metadata -> guest boot configuration.
+// These are guest kernel parameters; no host permissions or guest instructions
+// are changed here. Existing imported instances are resolved without rewriting.
+static BOOL ValidBootArguments(id value) {
+    if (![value isKindOfClass:NSString.class]) return NO;
+    NSData *bytes = [value dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:NO];
+    if (!bytes) return NO;
+    const unsigned char *p = bytes.bytes;
+    NSUInteger length = 0;
+    for (NSUInteger i = 0; i < bytes.length; i++) {
+        if (p[i] < 32 || p[i] > 126) return NO;
+        // The upstream iBoot formatter doubles '%' before its 256-byte buffer.
+        length += p[i] == '%' ? 2 : 1;
+        if (length >= 256) return NO;
+    }
+    return YES;
+}
+
+static BOOL ValidMachineMAC(id value) {
+    if (![value isKindOfClass:NSString.class] || [value length] != 17) return NO;
+    for (NSUInteger i = 0; i < 17; i++) {
+        unichar c = [value characterAtIndex:i];
+        if (i % 3 == 2 ? c != ':' : !((c >= '0' && c <= '9') ||
+            (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return NO;
+    }
+    return YES;
+}
+
+static NSString *MachineEscape(NSString *value) {
+    return [value stringByReplacingOccurrencesOfString:@"," withString:@",,"];
+}
+
+static NSURL *FirmwareWritableNOR(NSURL *folder, NSDictionary *manifest, NSError **error) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *base = Component(folder, manifest[@"files"][@"nor"], NO, error);
+    if (!base) return nil;
+    NSString *directory = @".firmware-runtime";
+    NSURL *state = [folder URLByAppendingPathComponent:directory isDirectory:YES];
+    if (![fm fileExistsAtPath:state.path] &&
+        ![fm createDirectoryAtURL:state withIntermediateDirectories:NO attributes:nil error:error]) return nil;
+    state = Component(folder, directory, YES, error);
+    if (!state) return nil;
+    NSString *relative = [directory stringByAppendingPathComponent:@"nor.bin"];
+    NSURL *live = [folder URLByAppendingPathComponent:relative];
+    if ([base.path isEqual:live.path]) { *error = Failure(@"NOR 原件和运行副本不能相同"); return nil; }
+    if (![fm fileExistsAtPath:live.path]) {
+        NSURL *temporary = [state URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".tmp"]];
+        if (![fm copyItemAtURL:base toURL:temporary error:error]) return nil;
+        if (![fm setAttributes:@{NSFilePosixPermissions: @0600} ofItemAtPath:temporary.path error:error] ||
+            ![fm moveItemAtURL:temporary toURL:live error:error]) {
+            [fm removeItemAtURL:temporary error:nil]; return nil;
+        }
+    }
+    live = Component(folder, relative, NO, error);
+    if (!live) return nil;
+    NSDictionary *attributes = [fm attributesOfItemAtPath:live.path error:error];
+    if (!attributes) return nil;
+    if ([attributes[NSFileSize] unsignedLongLongValue] != 1048576) {
+        *error = Failure(@"NOR 运行副本必须为 1 MiB"); return nil;
+    }
+    return live;
+}
+
+static NSDictionary *FirmwareBootProfile(NSURL *folder, NSDictionary *manifest, NSError **error) {
+    NSDictionary *lock = @{};
+    if ([NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"device.lock.json"].path]) {
+        NSURL *url = Component(folder, @"device.lock.json", NO, error);
+        if (!url) return nil;
+        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:error];
+        if (!attributes) return nil;
+        if ([attributes[NSFileSize] unsignedLongLongValue] > 2 * 1024 * 1024) {
+            *error = Failure(@"设备准备清单过大"); return nil;
+        }
+        NSData *data = [NSData dataWithContentsOfURL:url options:0 error:error];
+        if (!data) return nil;
+        id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
+        if (![object isKindOfClass:NSDictionary.class]) {
+            if (object) *error = Failure(@"设备准备清单必须为对象"); return nil;
+        }
+        lock = object;
+    }
+    id machine = lock[@"machine"] ?: @{};
+    if (![machine isKindOfClass:NSDictionary.class]) {
+        *error = Failure(@"设备准备参数类型无效"); return nil;
+    }
+    id package = lock[@"guest_package"];
+    BOOL helpers = [package isKindOfClass:NSDictionary.class] &&
+        (([package[@"hooks"] isKindOfClass:NSArray.class] && [package[@"hooks"] count]) ||
+         ([package[@"jobs"] isKindOfClass:NSArray.class] && [package[@"jobs"] count]));
+    NSString *source = @"console";
+    id arguments = manifest[@"bootArguments"];
+    if (arguments) source = @"manifest";
+    else if (machine[@"boot-args"]) { arguments = machine[@"boot-args"]; source = @"preparation"; }
+    else if (helpers) {
+        // Required by the upstream prepared guest's ad-hoc compatibility
+        // libraries and launch helpers (docs/capabilities.md, Kernel console).
+        arguments = @"amfi_allow_any_signature=1 cs_enforcement_disable=1 serial=3 debug=0x8";
+        source = @"prepared-helpers";
+    } else arguments = @"serial=3 debug=0x8";
+    if (!ValidBootArguments(arguments)) {
+        *error = Failure(@"启动参数必须为可打印 ASCII，展开后不超过 255 字节"); return nil;
+    }
+    NSMutableDictionary *options = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"wifi-mac", @"bt-mac"]) {
+        if (machine[key]) {
+            if (!ValidMachineMAC(machine[key])) { *error = Failure(@"准备清单中的设备地址无效"); return nil; }
+            options[key] = machine[key];
+        }
+    }
+    NSURL *writable = FirmwareWritableNOR(folder, manifest, error);
+    if (!writable) return nil;
+    return @{@"arguments": arguments, @"source": source, @"options": options, @"writableNOR": writable.path};
+}
+
+static NSString *FirmwareMachine(NSURL *folder, NSDictionary *manifest, NSDictionary *profile) {
+    NSDictionary *files = manifest[@"files"];
+    NSString *nor = [folder URLByAppendingPathComponent:files[@"nor"]].path;
+    NSMutableString *machine = [[NSString stringWithFormat:@"iPod-Touch,bootrom=%@,nor=%@,nand=%@,nor-rw=%@,boot-args=%@",
+        MachineEscape([folder URLByAppendingPathComponent:files[@"bootrom"]].path), MachineEscape(nor),
+        MachineEscape([folder URLByAppendingPathComponent:files[@"nand"]].path), MachineEscape(profile[@"writableNOR"]),
+        MachineEscape(profile[@"arguments"])] mutableCopy];
+    // Persist emulated NOR writes in its separate live copy. Preserve the base
+    // NOR and the existing NAND; never reset state on a later launch.
+    for (NSString *key in @[@"iboot", @"gidBlobs"]) {
+        if (files[key]) [machine appendFormat:@",%@=%@", [key isEqual:@"iboot"] ? @"direct-iboot" : @"gid-blobs",
+                        MachineEscape([folder URLByAppendingPathComponent:files[key]].path)];
+    }
+    if (manifest[@"aesUID"]) [machine appendFormat:@",aes-uid=%@", manifest[@"aesUID"]];
+    if (manifest[@"ecid"]) [machine appendFormat:@",ecid=%@", manifest[@"ecid"]];
+    for (NSString *key in [[profile[@"options"] allKeys] sortedArrayUsingSelector:@selector(compare:)])
+        [machine appendFormat:@",%@=%@", key, MachineEscape(profile[@"options"][key])];
+    return machine;
+}

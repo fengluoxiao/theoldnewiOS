@@ -61,6 +61,8 @@ static NSURL *Component(NSURL *root, id relative, BOOL directory, NSError **erro
     return current;
 }
 
+#import "BootProfile.inc"
+
 static NSDictionary *Validate(NSURL *root, NSError **error) {
     NSURL *manifestURL = Component(root, @"firmware.json", NO, error);
     if (!manifestURL) return nil;
@@ -365,17 +367,11 @@ static void *RunVM(void *opaque) {
     unsigned codecs = onios_codec_mask();
     fprintf(stderr, "[FIRMWARE-PREFLIGHT] interpreter=1 codecs=%u required-codecs=31 tb-size-mib=64\n", codecs);
     if (codecs != 31) { [self error:Failure(@"媒体解码组件不完整，无法启动此固件")]; return; }
-    NSDictionary *files = manifest[@"files"];
-    NSMutableString *machine = [[NSString stringWithFormat:@"iPod-Touch,bootrom=%@,nor=%@,nand=%@",
-        [folder URLByAppendingPathComponent:files[@"bootrom"]].path,
-        [folder URLByAppendingPathComponent:files[@"nor"]].path,
-        [folder URLByAppendingPathComponent:files[@"nand"]].path] mutableCopy];
-    for (NSString *key in @[@"iboot", @"gidBlobs"]) {
-        if (files[key]) [machine appendFormat:@",%@=%@", [key isEqual:@"iboot"] ? @"direct-iboot" : @"gid-blobs",
-                        [folder URLByAppendingPathComponent:files[key]].path];
-    }
-    if (manifest[@"aesUID"]) [machine appendFormat:@",aes-uid=%@", manifest[@"aesUID"]];
-    if (manifest[@"ecid"]) [machine appendFormat:@",ecid=%@", manifest[@"ecid"]];
+    NSDictionary *profile = FirmwareBootProfile(folder, manifest, &error);
+    if (!profile) { [self error:error]; return; }
+    NSString *machine = FirmwareMachine(folder, manifest, profile);
+    fprintf(stderr, "[FIRMWARE-BOOT-PROFILE] source=%s arguments=%s nor=persistent-instance\n",
+            [profile[@"source"] UTF8String], [profile[@"arguments"] UTF8String]);
     // One engine invocation; no external executable, shell, JIT or host jailbreak.
     NSArray *arguments = @[@"OldNewFirmware", @"-M", machine, @"-accel", @"tcg,thread=single,tb-size=64",
                           @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",

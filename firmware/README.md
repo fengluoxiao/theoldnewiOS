@@ -3,6 +3,19 @@
 宿主仅 iOS27，CPU 使用 QEMU TCI 解释执行，无 JIT、客体 AOT 或额外签名权限。
 系统界面由客体固件提供。独立 bundle ID，保留原 OldNewiOS 的资源和存档。
 
+1bd8b01真机新日志已经确认TCI断言消失、约10秒进入用户态；运行到200秒仍无GL上下文、
+无gles-hello且agent absent，呈现序号停在4。因此尚无客体UI/原生GLES自检执行通过。
+该次iBoot明确打印`gBootArgs.commandLine = [ ]`：宿主遗漏了BootRecipe的boot-args属性，
+准备好的客体库/启动助手需要的参数与串口日志配置没有传给内核。
+现在从保留的device.lock.json的guest_package hooks/jobs声明选择上游准备参数，
+显式firmware.json.bootArguments或准备清单machine.boot-args优先；不会按固件版本或地址跳执行。
+默认串口参数serial=3 debug=0x8，声明兼容助手的准备包另带其必需的AMFI/代码签名参数，
+仅作用于客体内核，不改变宿主权限。字符串遵守上游255字节/%展开上限，并按QEMU规则转义逗号。
+同时传递准备清单的Wi-Fi/蓝牙地址，保留设备身份。nor-rw使用实例内.firmware-runtime/nor.bin，
+第一次复制原NOR，此后复用且不重置；原NOR和现有NAND继续保留。
+现有导入目录不改写清单、不重新准备或清空存档。构建用合成Foundation文件/参数契约检查这条路径；
+这些检查不等于iOS应用/客体启动通过，解除Logo等待仍待新真机证据。
+
 最新两份真机日志在初始化完成后立即因`tb_gen_code: max_insns > 1`退出，
 尚未执行图形自检。日志缺提交号，不能仅凭文件名确定来源；新包启动时额外记录包内提交号。
 查实固定引擎默认使用960KiB的AArch64元数据分离布局，而TCI的exit_tb/goto_tb
