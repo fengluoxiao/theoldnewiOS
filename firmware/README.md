@@ -3,6 +3,17 @@
 宿主仅 iOS27，CPU 使用 QEMU TCI 解释执行，无 JIT、客体 AOT 或额外签名权限。
 系统界面由客体固件提供。独立 bundle ID，保留原 OldNewiOS 的资源和存档。
 
+8d920fc 真机反馈：导入成功，点击启动后退出。用户 runtime.log 明确指出
+`AMC decoding requires a build with libavcodec support`，引擎初始化主动退出，
+还未进入固件执行。本批补 FFmpeg 的 AAC/MP3/ALAC/H264 解码与 AAC 编码；
+编译前后核对 codec 组件与 IT_HAVE_AVCODEC，启动前检查真实 codec 注册。
+TCI 缓存上限设为 64MiB。初始化退出仅在同线程、初始化阶段返回宿主，
+引擎不能在同一进程重启；不尝试恢复任意信号或运行时内存错误。
+
+“诊断”可读取新宿主日志与旧包保留的 runtime.log。输入电脑的 Tailscale IP，
+沿用 TCP 27891、POST /logs 的原接收端协议；下次打开自动恢复发送。
+这不是系统“分析”日志，也不代表当前错误以外的启动问题已通过真机验证。
+
 当前只接入 iPod touch 2G 的已准备固件目录。**尚无本项目 iOS27 固件启动成功记录，
 不能视为已经支持 iOS3–9。** 首个验收目标为 iOS3.1.3；N88、N42 及 iOS6–9 后续接入。
 本阶段尚未接音频、网络、传感器、快照与 IPSW 准备；触摸暂用上游两触点接口。

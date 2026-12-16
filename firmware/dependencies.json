@@ -34,6 +34,13 @@
       "archive": "openssl-3.6.3.tar.gz",
       "sha256": "243a86649cf6f23eeb6a2ff2456e09e5d77dd9018a54d3d96b0c6bdd6ba6c7f1",
       "size": 54953005
+    },
+    "ffmpeg": {
+      "version": "9.0.1",
+      "url": "https://ffmpeg.org/releases/ffmpeg-9.0.1.tar.xz",
+      "archive": "ffmpeg-9.0.1.tar.xz",
+      "sha256": "cf38e0e28c7e5605942c4a77755349b0145804a397af37eb1fb4c77cb237f635",
+      "size": 12036420
     }
   },
   "errors": {}

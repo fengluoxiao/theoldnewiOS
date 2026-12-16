@@ -83,7 +83,7 @@ def main():
     run([cc, *flags, '-fobjc-arc', '-fmodules', '-Werror=implicit-function-declaration',
          '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
          '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
-    for name in ['libffi', 'pcre2', 'pixman', 'glib', 'openssl']:
+    for name in ['libffi', 'pcre2', 'pixman', 'glib', 'openssl', 'ffmpeg']:
         spec = deps[name]
         dep_source = fetch(name, spec)
         stamp = PREFIX / ('.' + name + '-' + spec['sha256'])
@@ -91,7 +91,22 @@ def main():
             continue
         build = WORK / ('dep-' + name)
         build.mkdir(exist_ok=True)
-        if name == 'openssl':
+        if name == 'ffmpeg':
+            run([dep_source/'configure', '--prefix=' + str(PREFIX), '--libdir=' + str(PREFIX/'lib'),
+                 '--enable-cross-compile', '--target-os=darwin', '--arch=aarch64', '--cc=' + cc, '--cxx=' + cxx,
+                 '--ar=' + ar, '--sysroot=' + sdk, '--extra-cflags=' + shlex.join(flags),
+                 '--extra-ldflags=' + shlex.join(flags[:4]), '--disable-autodetect', '--disable-everything',
+                 '--disable-programs', '--disable-doc', '--disable-network', '--disable-shared', '--enable-static',
+                 '--enable-pic', '--disable-avdevice', '--disable-avformat', '--disable-avfilter',
+                 '--disable-swscale', '--disable-swresample', '--enable-avcodec', '--enable-avutil',
+                 '--enable-decoder=aac,mp3,alac,h264', '--enable-encoder=aac', '--enable-parser=aac,mpegaudio,h264'], cwd=build, env=env)
+            run(['make', '-j', str(os.cpu_count() or 2)], cwd=build, env=env)
+            run(['make', 'install'], cwd=build, env=env)
+            components = (build/'config_components.h').read_text()
+            for symbol in ('AAC_DECODER', 'MP3_DECODER', 'ALAC_DECODER', 'H264_DECODER', 'AAC_ENCODER'):
+                if not re.search(r'^#define CONFIG_' + symbol + r'\s+1\s*$', components, re.M):
+                    raise RuntimeError('Required guest codec missing: ' + symbol)
+        elif name == 'openssl':
             run(['perl', dep_source/'Configure', 'ios64-xcrun', 'no-shared', 'no-tests',
                  'no-dso', 'no-module', '--prefix=' + str(PREFIX), '--libdir=lib'], cwd=build, env=env)
             run(['make', '-j', str(os.cpu_count() or 2), 'build_libs'], cwd=build, env=env)
@@ -130,10 +145,19 @@ def main():
     # compiler into an iOS compiler (its sanity executable cannot run on macOS).
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
-    from patch_engine import patch_renderer
+    from patch_engine import patch_renderer, patch_initialization
     patch_renderer(source, ROOT)
+    patch_initialization(source)
     run(['xcrun', '--sdk', 'macosx', 'clang', ROOT/'tests/firmware-unpack.c', '-o', WORK/'unpack-check'], env=env)
     run([WORK/'unpack-check'], env=env)
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11',
+         ROOT/'tests/firmware-init-guard.c', ROOT/'firmware/engine/init-guard.c',
+         '-o', WORK/'init-guard-check'], env=env)
+    for mode in ('1', '2'):
+        run([WORK/'init-guard-check', mode], env=env)
+    late_exit = subprocess.run([str(WORK/'init-guard-check'), '3'], env=env)
+    if late_exit.returncode != 12:
+        raise RuntimeError('The initialization guard intercepted an out-of-scope runtime exit')
     # Only host frame ownership changes. Guest instructions/devices stay pinned.
     ui = source / 'contrib/ios-app/qemu-ios-ui.c'
     upstream_ui = run(['git', '-C', source, 'show', 'HEAD:contrib/ios-app/qemu-ios-ui.c'], capture=True)
@@ -161,6 +185,8 @@ def main():
             raise RuntimeError('Missing Apple board dependency: ' + symbol)
     # Relink Ninja's real engine closure, not a hand-maintained list of objects.
     commands = run(['ninja', '-t', 'commands', 'qemu-system-arm-unsigned'], cwd=build, capture=True)
+    if '-DIT_HAVE_AVCODEC' not in commands:
+        raise RuntimeError('Apple media devices were built without the required libavcodec backend')
     link = shlex.split(commands.splitlines()[-1])
     main_object = next(a for a in link if a.endswith('system_main.c.o'))
     # Build every link input, without linking/running a CLI executable.
@@ -172,7 +198,8 @@ def main():
                 source/'host/include/aarch64', source/'host/include/generic', source/'tcg/tci']
     objects = []
     for path in [source/'contrib/ios-app/qemu-ios-entry.c', source/'contrib/ios-app/qemu-ios-ui.c',
-                 source/'contrib/macos-app/qemu-macos-extras.c', ROOT/'firmware/engine/bridge.c']:
+                 source/'contrib/macos-app/qemu-macos-extras.c', ROOT/'firmware/engine/bridge.c',
+                 ROOT/'firmware/engine/init-guard.c']:
         obj = build / (path.stem + '.o')
         run([cc, *flags, '-std=gnu11', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
              *sum((['-I', str(p)] for p in includes), []), *cflags, '-c', path, '-o', obj], cwd=build, env=env)
@@ -193,7 +220,7 @@ def main():
             args.append(arg)
     library = build / 'libOldFirmware.dylib'
     exports = build / 'exports.txt'
-    api = ['qemu_ios_main', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
+    api = ['qemu_ios_main', 'onios_run', 'onios_codec_mask', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
            'qemu_ios_ui_button', 'qemu_ios_ui_ready', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
            'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_interpreter']
     exports.write_text(''.join('_' + a + '\n' for a in api))
@@ -214,6 +241,8 @@ def main():
             'CFBundleShortVersionString': '0.1', 'CFBundleVersion': os.environ.get('GITHUB_RUN_NUMBER', '1'),
             'MinimumOSVersion': '27.0', 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
             'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
+            'NSLocalNetworkUsageDescription': '连接你指定的电脑，发送本应用的运行诊断。',
+            'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
             'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False,
                 'UISceneConfigurations': {'UIWindowSceneSessionRoleApplication': [
                     {'UISceneConfigurationName': 'Firmware', 'UISceneDelegateClassName': 'FirmwareScene'}]}},
@@ -222,11 +251,12 @@ def main():
     receipt = dict(source_commit=run(['git', 'rev-parse', 'HEAD'], capture=True).strip(),
                    engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
+                   required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    limitations=['No audio/network/sensors yet', 'Initial EAGL renderer uses OpenGL ES1',
                                 'Two touch contacts in initial engine API',
                                 'Prepared n72 firmware only; IPSW preparation not integrated'])
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
-        for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h',
+        for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
                      ROOT/'scripts/firmware/patch_engine.py']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
@@ -237,7 +267,7 @@ def main():
     shutil.copy2(ROOT/'firmware/dependencies.json', licenses/'sources.json')
     for name, spec in deps.items():
         dep_path = WORK/'sources'/(name + '-' + spec['version'])
-        for filename in ('COPYING', 'COPYING.LIB', 'LICENSE', 'LICENSE.txt', 'LICENCE', 'AUTHORS'):
+        for filename in ('COPYING', 'COPYING.LIB', 'COPYING.LGPLv2.1', 'COPYING.LGPLv3', 'LICENSE', 'LICENSE.txt', 'LICENCE', 'AUTHORS'):
             if (dep_path/filename).is_file():
                 shutil.copy2(dep_path/filename, licenses/(name + '-' + filename))
     for filename in ('COPYING', 'LICENSE', 'README.md'):

@@ -8,10 +8,13 @@
 #import <unistd.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
+#import <arpa/inet.h>
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
 
 extern int onios_interpreter(void);
+extern unsigned onios_codec_mask(void);
+extern int onios_run(int, char **);
 extern bool onios_copy_frame(void *, size_t, int *, int *, uint64_t *);
 
 static NSString * const VMError = @"OldNewFirmware";
@@ -101,16 +104,22 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
 }
 
 #import "ArchiveImport.inc"
+#import "Diagnostics.inc"
 
 static void *RunVM(void *opaque) {
     @autoreleasepool {
         NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);
-        int status = qemu_ios_main((int)arguments.count, argv);
+        fprintf(stderr, "[FIRMWARE-STAGE] engine-enter\n"); fflush(stderr);
+        int status = onios_run((int)arguments.count, argv);
         NSLog(@"Firmware engine stopped: %d", status);
         for (NSUInteger i = 0; i < arguments.count; i++) free(argv[i]);
         free(argv);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
+            [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareEngineStopped" object:@(status)];
+        });
     }
     return NULL;
 }
@@ -178,6 +187,7 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL paused;
 @property(nonatomic) uint64_t serial;
+@property(nonatomic, strong) UIBarButtonItem *pauseButton;
 @end
 
 @implementation FirmwareController
@@ -187,6 +197,8 @@ static void *RunVM(void *opaque) {
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"导入文件夹"
         style:UIBarButtonItemStylePlain target:self action:@selector(importFolder)];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"诊断"
+        style:UIBarButtonItemStylePlain target:self action:@selector(diagnostics)];
     self.list = [[UIStackView alloc] init];
     self.list.axis = UILayoutConstraintAxisVertical;
     self.list.spacing = 16;
@@ -199,6 +211,13 @@ static void *RunVM(void *opaque) {
     self.status = [UILabel new]; self.status.numberOfLines = 0;
     [self.list addArrangedSubview:self.status];
     [self refresh];
+    if (PreviousLaunchInterrupted) self.status.text = @"上次固件启动未正常结束，请点“诊断”查看保留的日志。";
+    NSString *computerIP = [NSUserDefaults.standardUserDefaults stringForKey:@"remoteLogComputerIP"];
+    if (computerIP.length) [[FirmwareLogSender shared] connect:computerIP];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(engineStopped:)
+        name:@"FirmwareEngineStopped" object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(memoryWarning:)
+        name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(background)
         name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(foreground)
@@ -209,6 +228,51 @@ static void *RunVM(void *opaque) {
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)diagnostics {
+    UIViewController *page = [UIViewController new]; page.title = @"启动诊断";
+    UITextView *text = [[UITextView alloc] initWithFrame:CGRectZero]; text.editable = NO;
+    text.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    text.text = FirmwareDiagnosticReport(); page.view = text;
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:page];
+    page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"完成"
+        primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            [navigation dismissViewControllerAnimated:YES completion:nil];
+        }]];
+    page.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"接收端 IP"
+        primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"电脑的 Tailscale IP"
+                message:@"使用原来的实时日志接收端，连接后自动回传保留的启动日志。" preferredStyle:UIAlertControllerStyleAlert];
+            [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+                field.text = [NSUserDefaults.standardUserDefaults stringForKey:@"remoteLogComputerIP"];
+                field.placeholder = @"100.x.x.x"; field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+                field.autocorrectionType = UITextAutocorrectionTypeNo;
+            }];
+            [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"连接" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+                if (![[FirmwareLogSender shared] connect:alert.textFields.firstObject.text]) {
+                    text.text = @"请输入有效的 IP 地址。\n\n";
+                } else text.text = @"已开启自动发送。\n\n";
+                text.text = [text.text stringByAppendingString:FirmwareDiagnosticReport()];
+            }]];
+            [page presentViewController:alert animated:YES completion:nil];
+        }]];
+    [self presentViewController:navigation animated:YES completion:nil];
+}
+- (void)engineStopped:(NSNotification *)notification {
+    [self.displayLink invalidate]; self.displayLink = nil;
+    self.guest.hidden = YES; self.list.hidden = NO;
+    self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。请重新打开应用后再启动固件；“诊断”中保留了错误。", notification.object];
+    self.navigationItem.rightBarButtonItems = @[];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"诊断"
+        style:UIBarButtonItemStylePlain target:self action:@selector(diagnostics)];
+    UIApplication.sharedApplication.idleTimerDisabled = NO;
+    [[FirmwareLogSender shared] send];
+    fprintf(stderr, "[HOST-VM-STOPPED] status=%s\n", [notification.object description].UTF8String);
+}
+- (void)memoryWarning:(NSNotification *)notification {
+    fprintf(stderr, "[HOST-MEMORY-WARNING] vm-ready=%d serial=%llu\n", qemu_ios_ui_ready(), (unsigned long long)self.serial);
+    fflush(stderr); [[FirmwareLogSender shared] send];
 }
 - (void)refresh {
     for (UIView *view in self.list.arrangedSubviews.copy) if (view != self.status) [view removeFromSuperview];
@@ -282,6 +346,9 @@ static void *RunVM(void *opaque) {
     NSDictionary *manifest = Validate(folder, &error);
     if (!manifest) { [self error:error]; return; }
     if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
+    unsigned codecs = onios_codec_mask();
+    fprintf(stderr, "[FIRMWARE-PREFLIGHT] interpreter=1 codecs=%u required-codecs=31 tb-size-mib=64\n", codecs);
+    if (codecs != 31) { [self error:Failure(@"媒体解码组件不完整，无法启动此固件")]; return; }
     NSDictionary *files = manifest[@"files"];
     NSMutableString *machine = [[NSString stringWithFormat:@"iPod-Touch,bootrom=%@,nor=%@,nand=%@",
         [folder URLByAppendingPathComponent:files[@"bootrom"]].path,
@@ -294,14 +361,11 @@ static void *RunVM(void *opaque) {
     if (manifest[@"aesUID"]) [machine appendFormat:@",aes-uid=%@", manifest[@"aesUID"]];
     if (manifest[@"ecid"]) [machine appendFormat:@",ecid=%@", manifest[@"ecid"]];
     // One engine invocation; no external executable, shell, JIT or host jailbreak.
-    NSArray *arguments = @[@"OldNewFirmware", @"-M", machine, @"-accel", @"tcg,thread=single",
+    NSArray *arguments = @[@"OldNewFirmware", @"-M", machine, @"-accel", @"tcg,thread=single,tb-size=64",
                           @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
                           @"-audio", @"driver=none", @"-nic", @"none"];
-    NSString *log = [[folder URLByAppendingPathComponent:@"runtime.log"] path];
-    fflush(stdout); fflush(stderr);
-    freopen(log.fileSystemRepresentation, "a", stdout);
-    freopen(log.fileSystemRepresentation, "a", stderr);
-    setvbuf(stdout, NULL, _IOLBF, 0); setvbuf(stderr, NULL, _IOLBF, 0);
+    [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    fprintf(stderr, "[FIRMWARE-ARGS]\n%s\n", [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
     NSLog(@"Starting firmware: %@; interpreter=1", manifest[@"name"]);
     pthread_attr_t attr; pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
@@ -314,8 +378,10 @@ static void *RunVM(void *opaque) {
     self.started = YES;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     self.list.hidden = YES;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
+    self.pauseButton = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
         style:UIBarButtonItemStylePlain target:self action:@selector(togglePause)];
+    self.navigationItem.rightBarButtonItems = @[self.pauseButton, [[UIBarButtonItem alloc] initWithTitle:@"诊断"
+        style:UIBarButtonItemStylePlain target:self action:@selector(diagnostics)]];
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Home"
         style:UIBarButtonItemStylePlain target:self action:@selector(home)];
     self.guest = [GuestView new]; self.guest.translatesAutoresizingMaskIntoConstraints = NO;
@@ -353,7 +419,7 @@ static void *RunVM(void *opaque) {
     [self.guest releaseTouches];
     self.paused = !self.paused;
     if (self.paused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
-    self.navigationItem.rightBarButtonItem.title = self.paused ? @"继续" : @"暂停";
+    self.pauseButton.title = self.paused ? @"继续" : @"暂停";
 }
 - (void)home {
     if (!qemu_ios_ui_ready()) return;
@@ -391,5 +457,8 @@ static void *RunVM(void *opaque) {
 @end
 
 int main(int argc, char **argv) {
-    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(FirmwareApp.class)); }
+    @autoreleasepool {
+        DiagnosticsStart();
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(FirmwareApp.class));
+    }
 }

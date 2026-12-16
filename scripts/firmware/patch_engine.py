@@ -10,7 +10,7 @@ def replace(text, old, new, count=1):
 
 def patch_renderer(source, root):
     path = Path(source) / 'hw/arm/gles-host.c'
-    text = path.read_text()
+    text = path.read_text(encoding='utf-8')
     text = replace(text, '#include <OpenGLES/ES1/glext.h>', '''#include <OpenGLES/ES1/glext.h>
 /* Shared wire validation also names ES2/3 tokens. Declarations are not a
  * claim that an ES1 context supports the corresponding capabilities. */
@@ -63,5 +63,20 @@ static inline void onios_gl_clip_plane(GLenum plane, const double *equation)
             return gles_reject(GL_INVALID_VALUE);
         n = unpack.bytes;
         gles_unpack_apply(&unpack);''', count=2)
-    path.write_text(text)
-    (Path(source)/'hw/arm/onios-unpack.h').write_text((Path(root)/'firmware/engine/unpack.h').read_text())
+    path.write_text(text, encoding='utf-8')
+    (Path(source)/'hw/arm/onios-unpack.h').write_text((Path(root)/'firmware/engine/unpack.h').read_text(encoding='utf-8'))
+
+
+def patch_initialization(source):
+    path = Path(source)/'meson.build'
+    text = path.read_text(encoding='utf-8')
+    # Target-only project arguments leave compiler feature probes, native build
+    # generators and separately built dependency archives intact.
+    marker = "have_rust = add_languages('rust', native: false,"
+    text = replace(text, marker, "add_project_arguments('-Dexit=onios_engine_exit', language: all_languages, native: false)\n" + marker)
+    path.write_text(text, encoding='utf-8')
+    path = Path(source)/'contrib/ios-app/qemu-ios-entry.c'
+    text = path.read_text(encoding='utf-8')
+    text = replace(text, '    qemu_init(argc, argv);', '    qemu_init(argc, argv);\n    onios_init_complete();')
+    text = replace(text, 'int qemu_ios_main(int argc, char **argv);', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv);')
+    path.write_text(text, encoding='utf-8')
