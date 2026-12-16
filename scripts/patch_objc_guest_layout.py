@@ -2,6 +2,9 @@
 
 
 def apply(root,replace_once):
+    replace_once(root/'src/environment.rs','        self.current_thread = new_thread;',
+        '        self.current_thread = new_thread;\n'
+        '        crate::frameworks::core_text::native_fonts::glyph_storage::thread_switched(new_thread);')
     path=root/'src/objc.rs'
     replace_once(path,'mod objects;','mod objects;\npub(crate) mod oldnewios_layout;')
     path=root/'src/objc/classes.rs'

@@ -37,20 +37,33 @@ def instrument():
         module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     shutil.copyfile(Path(__file__).with_name('dispatch_service_probe.rs'),RUNTIME/'src/libc/dispatch/ci_services.rs')
     append(RUNTIME/'src/libc/dispatch.rs','\nmod ci_services;\npub(crate) use ci_services::ci_dispatch_services;\n')
+    append(RUNTIME/'src/frameworks/core_text/native_fonts/glyph_storage/transport.rs',
+           Path(__file__).with_name('glyph_storage_probe.rs').read_text(encoding='utf-8'))
+    append(RUNTIME/'src/frameworks/core_text/native_fonts/glyph_storage.rs',
+           'pub(crate) use transport::{CI_CLASSES,ci_glyph_storage};')
+    path=RUNTIME/'src/frameworks/core_text.rs';text=path.read_text(encoding='utf-8')
+    before='    class_exports: &[';assert text.count(before)==1
+    path.write_text(text.replace(before,before+'native_fonts::glyph_storage::CI_CLASSES,'),encoding='utf-8',newline='\n')
+    shutil.copyfile(Path(__file__).with_name('glyph_storage_probe.inc'),RUNTIME/'native/glyph_storage_probe.inc')
+    append(RUNTIME/'native/core_text_fonts.m','#include "glyph_storage_probe.inc"')
     append(RUNTIME/'src/environment.rs',r'''
 impl Environment {
     // A CI-only fixture uses the production multi-thread scheduler. The app
     // picker's single-thread executor cannot validate dispatch workers.
-    pub(crate) fn ci_services(mut self) {
+    pub(crate) fn ci_services(mut self,case:u32) {
         #[cfg(target_os="ios")]
         crate::clear_host_exit_request();
         self.is_app_picker=false;
         self.options.popup_errors=false;
-        self.threads[0].host_context=Some(coroutine_with_big_stack(|yielder,mut env| {
+        self.threads[0].host_context=Some(coroutine_with_big_stack(move |yielder,mut env| {
             let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                env.with_yielder(yielder,|env| {
-                    frameworks::core_foundation::cf_run_loop::oldnewios_driver::ci_runloop_lifecycle(env);
-                    libc::dispatch::ci_dispatch_services(env);
+                env.with_yielder(yielder,move |env| {
+                    match case {
+                        0=>frameworks::core_foundation::cf_run_loop::oldnewios_driver::ci_runloop_lifecycle(env),
+                        1=>libc::dispatch::ci_dispatch_services(env),
+                        2=>frameworks::core_text::native_fonts::glyph_storage::ci_glyph_storage(env),
+                        _=>panic!("Unknown native callback fixture"),
+                    }
                     #[cfg(target_os="ios")]
                     crate::request_host_exit();
                     env.yield_thread(ThreadBlock::NotBlocked);
@@ -68,17 +81,17 @@ impl Environment {
 }
 ''')
     append(RUNTIME/'src/lib.rs',r'''
-pub fn ci_runloop_native() -> Result<(), String> {
+pub fn ci_runloop_native(case:u32) -> Result<(), String> {
     let icon=image::Image::from_pixel_vec(vec![0,0,0,255],(1,1));
     let env=Environment::new_without_app(Default::default(),icon)?;
-    env.ci_services();
+    env.ci_services(case);
     Ok(())
 }
 ''')
     append(RUNTIME/'platform/ios/rust-entry/src/lib.rs',r'''
 #[no_mangle]
-pub extern "C" fn oldnewios_ci_runloop_native() -> i32 {
-    match std::panic::catch_unwind(touchHLE::ci_runloop_native) {
+pub extern "C" fn oldnewios_ci_runloop_native(case:u32) -> i32 {
+    match std::panic::catch_unwind(||touchHLE::ci_runloop_native(case)) {
         Ok(Ok(())) => 0,
         Ok(Err(error)) => {eprintln!("[CI-RUNLOOP-FAIL] {}",error);1},
         Err(_) => {eprintln!("[CI-RUNLOOP-FAIL] interpreter callback panic");2}
@@ -98,16 +111,17 @@ pub extern "C" fn oldnewios_ci_runloop_native() -> i32 {
         [@"native fixture started" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         NSString *version=UIDevice.currentDevice.systemVersion;
         if(![version hasPrefix:@"27."])abort();
-        NSDictionary *reference=ONRunLoopReference();
+        uint32_t testcase=(uint32_t)strtoul(getenv("OLDNEWIOS_CALLBACK_CASE")?:"0",NULL,10);
+        NSDictionary *reference=testcase==0?ONRunLoopReference():@{@"passed":@YES,@"evidence":@"CF oracle belongs to the separate run-loop fixture"};
         [@"native CF reference complete" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         NSString *library=[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"liboldnewios_core.dylib"];
         void *handle=dlopen(library.UTF8String,RTLD_NOW|RTLD_LOCAL);
-        int32_t(*probe)(void)=handle?(int32_t(*)(void))dlsym(handle,"oldnewios_ci_runloop_native"):NULL;
+        int32_t(*probe)(uint32_t)=handle?(int32_t(*)(uint32_t))dlsym(handle,"oldnewios_ci_runloop_native"):NULL;
         [@"entering interpreter callback probe" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         SDL_iPhoneSetEventPump(SDL_TRUE);
-        int32_t status=probe?probe():3;
+        int32_t status=probe?probe(testcase):3;
         SDL_iPhoneSetEventPump(SDL_FALSE);
-        NSDictionary *result=@{@"token":@(getenv("OLDNEWIOS_RUNLOOP_TOKEN")),@"system_version":version,
+        NSDictionary *result=@{@"token":@(getenv("OLDNEWIOS_RUNLOOP_TOKEN")),@"case":@(testcase),@"system_version":version,
             @"native_reference":reference,@"interpreter_status":@(status),
             @"passed":@(status==0&&[reference[@"passed"] boolValue]),
             @"evidence":@"Native iOS27 CF and interpreter callbacks only; no original UIKit/application/UI pass"};
@@ -122,6 +136,8 @@ pub extern "C" fn oldnewios_ci_runloop_native() -> i32 {
     inputs=[inspect.getsource(instrument).encode(),Path(__file__).with_name('runloop_reference.inc').read_bytes(),
             Path(__file__).with_name('runloop_lifecycle_probe.rs').read_bytes(),
             Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
+            Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
+            Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
             Path(__file__).with_name('compile_runloop.py').read_bytes()]
     digest=hashlib.sha256(b'\0'.join(inputs)).hexdigest()
     (OUTPUT/'compiled-probe-contract.json').write_text(json.dumps(dict(probe_contract_sha256=digest,
@@ -147,6 +163,32 @@ def runtime_attempts(module,runtimes,phone,sdk):
     return result[:2]
 
 
+def fixture_target(module,runtimes,types,devices,sdk):
+    """Prefer a prepared device on the exact installed SDK's iOS27 runtime.
+
+    Earlier failures only exercised new iPhone17 devices on27.0/27.2. The
+    inventory also contains a prepared model-specific27.1 device; compatibility
+    must be decided from supportedDeviceTypes, not a hardcoded model name.
+    """
+    candidates=[]
+    for runtime in runtimes:
+        for phone in types:
+            if not phone['name'].startswith('iPhone'):continue
+            try:module.compatible_runtime([runtime],phone['identifier'])
+            except RuntimeError:continue
+            prepared=[d for d in devices.get(runtime['identifier'],[])
+                      if d.get('isAvailable')and d.get('deviceTypeIdentifier')==phone['identifier']
+                      and d.get('dataPathSize',0)>1024*1024]
+            prepared.sort(key=lambda d:d.get('dataPathSize',0),reverse=True)
+            version=tuple(map(int,runtime['version'].split('.')))
+            exact=version[:2]==tuple(map(int,sdk.split('.')))[:2]
+            score=(exact,bool(prepared),version,phone['name']=='iPhone 17')
+            candidates.append((score,runtime,phone,prepared[0]if prepared else None))
+    if not candidates:raise RuntimeError('No compatible native iOS27 fixture device')
+    _,runtime,phone,prepared=max(candidates,key=lambda c:c[0])
+    return runtime,phone,prepared
+
+
 def check_compiled_source(manifest,contract):
     source=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
     compiled=manifest['commit']
@@ -154,6 +196,8 @@ def check_compiled_source(manifest,contract):
     inputs=[inspect.getsource(instrument).encode(),Path(__file__).with_name('runloop_reference.inc').read_bytes(),
             Path(__file__).with_name('runloop_lifecycle_probe.rs').read_bytes(),
             Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
+            Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
+            Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
             Path(__file__).with_name('compile_runloop.py').read_bytes()]
     if contract['probe_contract_sha256']!=hashlib.sha256(b'\0'.join(inputs)).hexdigest():
         raise RuntimeError('Compiled probe does not match the current callback fixture')
@@ -243,23 +287,27 @@ def observe():
     sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-version').stdout.strip()
     if not sdk.startswith('27.'):raise RuntimeError('iOS27 SDK required')
     types=json.loads(run('xcrun','simctl','list','devicetypes','--json').stdout)['devicetypes']
-    phone=next(t for t in types if t['name']=='iPhone 17')
     runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json').stdout)['runtimes']
-    attempts=runtime_attempts(module,runtimes,phone['identifier'],sdk)
     module.recover_ephemeral_service()
+    inventory=json.loads((OUTPUT/'recovered-devices.json').read_text())['devices']
+    selected,phone,prepared=fixture_target(module,runtimes,types,inventory,sdk)
+    attempts=[selected]
+    (OUTPUT/'runtime-selection.json').write_text(json.dumps(dict(sdk=sdk,runtime=selected['identifier'],
+        device_type=phone['identifier'],prepared_device=prepared['udid']if prepared else None,
+        evidence='One compatible native iOS27 runtime; prepared-device recovery hypothesis, not a root cause'),indent=2)+'\n')
     app=RUNTIME/'build/host-iphonesimulator/Build/Products/Release-iphonesimulator/OldNewiOS.app'
     manifest=json.loads((ROOT/'dist/build-manifest.json').read_text())
     contract=json.loads((OUTPUT/'compiled-probe-contract.json').read_text())
     source,compiled=check_compiled_source(manifest,contract)
     if manifest['guest_jit']or manifest['guest_aot']:raise RuntimeError('Interpreter-only test required')
-    bundle='io.github.fengluoxiao.theoldnewios';token=uuid.uuid4().hex
+    bundle='io.github.fengluoxiao.theoldnewios'
     container=None;devices=[];boot_attempts=[]
     try:
         run('codesign','--force','--deep','--sign','-',app,timeout=90)
         for index,runtime in enumerate(attempts):
-            device=run('xcrun','simctl','create','OldNewiOS CF callback probe',phone['identifier'],runtime['identifier']).stdout.strip()
-            uuid.UUID(device);devices.append(device)
-            record=dict(runtime=runtime['identifier'],device=device,phase='boot')
+            device=prepared['udid']if prepared else run('xcrun','simctl','create','OldNewiOS callback contracts',phone['identifier'],runtime['identifier']).stdout.strip()
+            uuid.UUID(device);devices.append((device,prepared is None))
+            record=dict(runtime=runtime['identifier'],device=device,phase='boot',created=prepared is None)
             boot_attempts.append(record)
             try:
                 developer=Path(run('xcode-select','-p').stdout.strip())
@@ -267,7 +315,7 @@ def observe():
                 if simulator.is_dir():
                     run('open','-a',simulator,'--args','-CurrentDeviceUDID',device,timeout=30)
                 run('xcrun','simctl','boot',device,check=False)
-                run('xcrun','simctl','bootstatus',device,'-b',timeout=120)
+                run('xcrun','simctl','bootstatus',device,'-b',timeout=360)
                 record['phase']='install'
                 run('xcrun','simctl','install',device,app,timeout=90)
                 record['phase']='ready';break
@@ -276,7 +324,7 @@ def observe():
                 # Preserve the reason the native runtime did not boot. This
                 # reads only OS/service state on this disposable CI host.
                 for label,command in [
-                    ('services',('ps','-axo','pid,ppid,stat,comm')),
+                    ('services',('ps','-axo','pid,ppid,stat,%cpu,time,comm')),
                     ('simulator-system',('log','show','--style','compact','--last','3m','--predicate',
                         'process == "CoreSimulatorService" OR process == "launchd_sim"')),
                 ]:
@@ -291,27 +339,48 @@ def observe():
             finally:
                 (OUTPUT/'boot-attempts.json').write_text(json.dumps(boot_attempts,indent=2)+'\n')
         container=Path(run('xcrun','simctl','get_app_container',device,bundle,'data').stdout.strip())
-        env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_RUNLOOP_TOKEN=token)
-        process=subprocess.run(['xcrun','simctl','launch','--terminate-running-process',device,bundle],
-            capture_output=True,text=True,env=env,timeout=60)
-        (OUTPUT/'launch.log').write_text(process.stdout+'\n'+process.stderr)
-        process.check_returncode()
-        result=container/'Documents/runloop-result.json';deadline=time.monotonic()+90
-        while not result.exists()and time.monotonic()<deadline:time.sleep(2)
-        if not result.exists():raise RuntimeError('Native process did not complete the interpreter callback probe')
-        report=json.loads(result.read_text());report.update(source=compiled,execution_source=source,runtime=runtime['identifier'],manifest=manifest)
+        reports=[]
+        for case,name in enumerate(['runloop','dispatch','glyph-storage']):
+            prefix='case-'+str(case)+'-'+name;token=uuid.uuid4().hex
+            result=container/'Documents/runloop-result.json'
+            try:run('xcrun','simctl','terminate',device,bundle,timeout=15,check=False)
+            except (OSError,subprocess.SubprocessError):pass
+            for filename in ['runloop-result.json','runloop-stage.log','touchhle-host.log','touchHLE_log.txt']:
+                (container/'Documents'/filename).unlink(missing_ok=True)
+            env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_RUNLOOP_TOKEN=token,SIMCTL_CHILD_OLDNEWIOS_CALLBACK_CASE=str(case))
+            try:
+                process=subprocess.run(['xcrun','simctl','launch','--terminate-running-process',device,bundle],
+                    capture_output=True,text=True,env=env,timeout=60)
+                (OUTPUT/(prefix+'-launch.log')).write_text(process.stdout+'\n'+process.stderr)
+                process.check_returncode();deadline=time.monotonic()+90
+                while not result.exists()and time.monotonic()<deadline:time.sleep(2)
+                if not result.exists():raise RuntimeError('Native fixture process did not produce its result')
+                report=json.loads(result.read_text())
+                if report.get('token')!=token or report.get('case')!=case or not report.get('system_version','').startswith('27.'):
+                    raise RuntimeError('Result did not come from this exact iOS27 fixture process')
+            except (OSError,subprocess.SubprocessError,RuntimeError,ValueError)as error:
+                report=dict(passed=False,error=str(error))
+            report.update(case=case,name=name,source=compiled,execution_source=source,runtime=runtime['identifier'])
+            reports.append(report)
+            (OUTPUT/(prefix+'-result.json')).write_text(json.dumps(report,indent=2)+'\n')
+            for filename in ['touchhle-host.log','touchHLE_log.txt','runloop-stage.log']:
+                path=container/'Documents'/filename
+                if path.is_file():shutil.copyfile(path,OUTPUT/(prefix+'-'+filename))
+        report=dict(source=compiled,execution_source=source,manifest=manifest,cases=reports,
+            passed=all(r.get('passed')for r in reports),evidence='Native API/ABI fixtures only; original UIKit/application UI not tested')
         (OUTPUT/'result.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8')
-        if report['token']!=token or not report['system_version'].startswith('27.'):
-            raise RuntimeError('Result did not come from this iOS27 native launch')
-        if not report.get('passed'):raise RuntimeError('Native CF/interpreter callback contract failed; inspect result/logs')
         print(json.dumps(report,indent=2),flush=True)
+        if not report['passed']:raise RuntimeError('One or more independent native callback cases failed; inspect individual results')
     finally:
         if container:
             for name in ['touchhle-host.log','touchHLE_log.txt','runloop-stage.log','runloop-result.json']:
                 path=container/'Documents'/name
                 if path.is_file():shutil.copyfile(path,OUTPUT/name)
-        for device in devices:
-            for operation in ['shutdown','delete']:
+        for device,created in devices:
+            if not created:
+                try:run('xcrun','simctl','uninstall',device,bundle,timeout=30,check=False)
+                except (OSError,subprocess.SubprocessError):pass
+            for operation in (['shutdown','delete']if created else ['shutdown']):
                 try:run('xcrun','simctl',operation,device,timeout=30,check=False)
                 except (OSError,subprocess.SubprocessError):pass
 

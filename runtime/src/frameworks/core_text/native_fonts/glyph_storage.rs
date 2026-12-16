@@ -4,6 +4,7 @@
 use super::*;
 use crate::{dyld::{ConstantExports,HostConstant},objc::oldnewios_layout::{GuestLayout,GuestIvar}};
 mod transport;
+pub(crate) use transport::thread_switched;
 
 pub(crate) const LAYOUT:GuestLayout=GuestLayout{size:28,ivars:&[
     GuestIvar{name:"_glyphCount",encoding:"l",offset:4,size:4,alignment:2},

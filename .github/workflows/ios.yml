@@ -125,7 +125,7 @@ jobs:
     if: ${{ always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
     needs: original-runloop-native
     runs-on: xcode-27
-    timeout-minutes: 12
+    timeout-minutes: 20
     permissions:
       contents: read
       actions: read

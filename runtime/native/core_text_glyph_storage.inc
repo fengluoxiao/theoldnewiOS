@@ -18,15 +18,34 @@ typedef struct {
 typedef int32_t (*ONCTGlyphCallback)(void *,uint32_t,ONCTGlyphMessage *);
 typedef struct ONCTGlyphFrame {
     ONCTGlyphCallback callback;void *context;BOOL failed;
+    uint64_t guestThread;struct ONCTGlyphFrame *next;
 } ONCTGlyphFrame;
 _Static_assert(sizeof(ONCTGlyphSnapshot)==48,"native glyph snapshot ABI");
 _Static_assert(sizeof(ONCTGlyphMessage)==96,"native glyph callback ABI");
 _Static_assert(sizeof(CGFloat)==8&&sizeof(CFIndex)==8,"native CoreText widths");
-static _Thread_local ONCTGlyphFrame *ONCTActiveGlyphFrame;
+static _Thread_local ONCTGlyphFrame *ONCTGlyphFrames;
+static _Thread_local uint64_t ONCTGlyphGuestThread;
+void oldnewios_ct_set_guest_thread(uint64_t thread) {ONCTGlyphGuestThread=thread;}
+static ONCTGlyphFrame *ONCTGlyphActiveFrame(void) {
+    for(ONCTGlyphFrame *frame=ONCTGlyphFrames;frame;frame=frame->next)
+        if(frame->guestThread==ONCTGlyphGuestThread)return frame;
+    return NULL;
+}
+static void ONCTGlyphPushFrame(ONCTGlyphFrame *frame) {
+    frame->guestThread=ONCTGlyphGuestThread;frame->next=ONCTGlyphFrames;ONCTGlyphFrames=frame;
+}
+static void ONCTGlyphPopFrame(ONCTGlyphFrame *frame) {
+    // Guest coroutines can yield inside a callback. Their native calls may
+    // finish in a different order, so a single TLS stack would dangle.
+    ONCTGlyphFrame **link=&ONCTGlyphFrames;
+    while(*link&&*link!=frame)link=&(*link)->next;
+    if(*link==frame)*link=frame->next;
+}
 static char ONCTGlyphPayloadKey;
 @interface ONCTGlyphPayload:NSObject
 @property(nonatomic)uint32_t guest;
 @property(nonatomic,strong)NSMutableArray *arrays;
+@property(nonatomic,strong)NSMutableArray *retiredArrays;
 @end
 @implementation ONCTGlyphPayload
 @end
@@ -36,7 +55,7 @@ static char ONCTGlyphPayloadKey;
 @end
 static BOOL ONCTGlyphSend(id object,ONCTGlyphMessage *message) {
     ONCTGlyphPayload *payload=objc_getAssociatedObject(object,&ONCTGlyphPayloadKey);
-    ONCTGlyphFrame *frame=ONCTActiveGlyphFrame;
+    ONCTGlyphFrame *frame=ONCTGlyphActiveFrame();
     if(!payload)return NO;
     if(!frame) {
         NSLog(@"OldNewiOS CoreText glyph callback arrived outside an active guest transport");return NO;
@@ -75,9 +94,22 @@ static BOOL ONCTGlyphRefresh(id object) {
         if(size!=sizeof(void *))return NO;
     }
     NSMutableArray *arrays=[NSMutableArray new];
+    ONCTGlyphPayload *payload=objc_getAssociatedObject(object,&ONCTGlyphPayloadKey);
+    BOOL replaced=NO;
     for(unsigned i=0;i<5;i++) {
-        NSMutableData *data=sources[i]?[NSMutableData dataWithBytes:sources[i] length:(size_t)s.count*strides[i]]:nil;
-        [arrays addObject:data?:NSNull.null];
+        size_t length=(size_t)s.count*strides[i];
+        id previous=i<payload.arrays.count?payload.arrays[i]:nil;
+        NSMutableData *data=nil;
+        if(sources[i]) {
+            if([previous isKindOfClass:NSMutableData.class]&&[previous length]==length) {
+                // _CTMutableGlyphStorage caches these pointers. Scalar
+                // changes must update bytes without invalidating its cache.
+                data=previous;if(length)memcpy(data.mutableBytes,sources[i],length);
+            }else data=[[NSMutableData alloc]initWithBytes:sources[i] length:length];
+        }
+        id entry=data?:NSNull.null;
+        if(previous!=entry)replaced=YES;
+        [arrays addObject:entry];
     }
     // Set every pointer before releasing the old snapshot. The original
     // interface owns guest arrays; native CoreText sees a converted copy.
@@ -89,12 +121,17 @@ static BOOL ONCTGlyphRefresh(id object) {
     const void *origins=NULL;
     if(class_getInstanceVariable(object_getClass(object),"_origins")&&
        !ONCTGlyphSetField(object,"_origins",&origins,sizeof(origins)))return NO;
-    ONCTGlyphPayload *payload=objc_getAssociatedObject(object,&ONCTGlyphPayloadKey);
+    // Structural edits may allocate new arrays. Keep old arrays alive until
+    // the enclosing native storage sync has completed and read the new fields.
+    if(replaced&&payload.arrays) {
+        if(!payload.retiredArrays)payload.retiredArrays=[NSMutableArray new];
+        [payload.retiredArrays addObject:payload.arrays];
+    }
     payload.arrays=arrays;return YES;
 }
 static void ONCTGlyphMutate(id object,ONCTGlyphMessage *message) {
     if(!ONCTGlyphSend(object,message)||!ONCTGlyphRefresh(object)) {
-        if(ONCTActiveGlyphFrame)ONCTActiveGlyphFrame->failed=YES;
+        ONCTGlyphFrame *frame=ONCTGlyphActiveFrame();if(frame)frame->failed=YES;
     }
 }
 static void *ONCTGlyphCopy(id object,SEL command,CFRange range) {
@@ -166,9 +203,11 @@ static Class ONCTGlyphProxyClass(void) {
 }
 uint64_t oldnewios_ct_glyph_call(uint32_t operation,uint64_t handle,uint32_t guest,
                                ONCTGlyphCallback callback,void *context) {
-    @autoreleasepool {
-        ONCTGlyphFrame frame={.callback=callback,.context=context},*previous=ONCTActiveGlyphFrame;
-        ONCTActiveGlyphFrame=&frame;uint64_t result=0;
+    // Do not push an OS-thread autorelease pool across a guest callback:
+    // guest coroutines can suspend and finish their native calls out of order.
+    // This bridge's temporary objects use explicit ARC-owned allocations.
+        ONCTGlyphFrame frame={.callback=callback,.context=context};ONCTGlyphPushFrame(&frame);
+        uint64_t result=0;
         @try {
             if(operation==0) {
                 Class proxyClass=ONCTGlyphProxyClass(),storageClass=NSClassFromString(@"_CTMutableGlyphStorage");
@@ -179,6 +218,7 @@ uint64_t oldnewios_ct_glyph_call(uint32_t operation,uint64_t handle,uint32_t gue
                         id storage=[[storageClass alloc]initWithInterface:proxy];
                         if(storage&&!frame.failed) {
                             objc_setAssociatedObject(storage,&ONCTGlyphPayloadKey,proxy,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                            payload.retiredArrays=nil;
                             result=(uint64_t)(uintptr_t)CFBridgingRetain(storage);
                         }
                     }
@@ -186,14 +226,18 @@ uint64_t oldnewios_ct_glyph_call(uint32_t operation,uint64_t handle,uint32_t gue
             }else if(operation==1) {
                 id storage=(__bridge id)(void *)(uintptr_t)handle;
                 id proxy=objc_getAssociatedObject(storage,&ONCTGlyphPayloadKey);
-                if(proxy&&ONCTGlyphRefresh(proxy)){[storage sync];if(!frame.failed)result=1;}
+                if(proxy&&ONCTGlyphRefresh(proxy)) {
+                    [storage sync];
+                    ONCTGlyphPayload *payload=objc_getAssociatedObject(proxy,&ONCTGlyphPayloadKey);
+                    payload.retiredArrays=nil;
+                    if(!frame.failed)result=1;
+                }
             }else if(operation==2) {
                 if(handle)CFRelease((CFTypeRef)(uintptr_t)handle);
                 if(!frame.failed)result=1;
             }
         }@catch(NSException *exception) {
             NSLog(@"OldNewiOS CoreText glyph transport failed: %@",exception.name);
-        }@finally {ONCTActiveGlyphFrame=previous;}
+        }@finally {ONCTGlyphPopFrame(&frame);}
         return result;
-    }
 }

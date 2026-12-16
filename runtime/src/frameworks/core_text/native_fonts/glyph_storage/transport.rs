@@ -23,8 +23,15 @@ struct Message {opcode:u32,reserved:u32,index:i64,other:i64,x:f64,y:f64,result:u
 const _:()=assert!(std::mem::size_of::<Snapshot>()==48);
 const _:()=assert!(std::mem::size_of::<Message>()==96);
 extern "C" {
+    fn oldnewios_ct_set_guest_thread(thread:u64);
     fn oldnewios_ct_glyph_call(operation:u32,handle:u64,guest:u32,
         callback:extern "C" fn(*mut c_void,u32,*mut Message)->i32,context:*mut c_void)->u64;
+}
+pub(crate) fn thread_switched(thread:usize){
+    #[cfg(target_os="ios")]
+    unsafe{oldnewios_ct_set_guest_thread(thread as u64);}
+    #[cfg(not(target_os="ios"))]
+    let _=thread;
 }
 pub(super) struct Storage {interface:id,handle:u64,copies:Vec<id>}
 impl HostObject for Storage {}
@@ -114,6 +121,7 @@ extern "C" fn callback(context:*mut c_void,interface:u32,message:*mut Message)->
 }
 fn call(env:&mut Environment,operation:u32,handle:u64,interface:id)->(u64,Vec<id>) {
     assert!(cfg!(target_os="ios"),"Glyph transport requires a native iOS27 host");
+    thread_switched(env.current_thread);
     let mut frame=Frame{env,arrays:Arrays::default(),copies:Vec::new(),panic:None};
     let result=unsafe{oldnewios_ct_glyph_call(operation,handle,interface.to_bits(),callback,
         (&mut frame as *mut Frame).cast())};
@@ -130,9 +138,11 @@ pub(super) fn create(env:&mut Environment,interface:id)->id {
 }
 pub(super) fn interface(env:&Environment,value:id)->id {env.objc.require_host_object::<Storage>(value).interface}
 pub(super) fn sync(env:&mut Environment,value:id){
+    retain(env,value);
     let host=env.objc.require_host_object::<Storage>(value);let (interface,handle)=(host.interface,host.handle);
     let (status,copies)=call(env,1,handle,interface);
     env.objc.require_host_object_mut::<Storage>(value).copies.extend(copies);
+    release(env,value);
     assert_eq!(status,1,"Native glyph interface synchronization failed");
 }
 pub(super) fn dealloc(env:&mut Environment,value:id){
