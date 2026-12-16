@@ -6,6 +6,10 @@
 #define ONIOS_EAGL_PLATFORM_H
 #include <stdbool.h>
 #include <stdint.h>
+/* Apple publishes core declarations rather than Khronos PFN typedefs.
+ * Derive the exact ABI from the SDK; this does not enable an ES3 context. */
+typedef __typeof__(glBlitFramebuffer) *PFNGLBLITFRAMEBUFFERPROC;
+typedef __typeof__(glRenderbufferStorageMultisample) *PFNGLRENDERBUFFERSTORAGEMULTISAMPLEPROC;
 bool onios_eagl_create(unsigned api, void *share, void **output);
 int onios_eagl_set_current(void *context);
 void onios_eagl_release(void *context);

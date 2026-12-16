@@ -64,24 +64,29 @@ static bool has_extension(const char *list, const char *name)
         if ((p == list || p[-1] == ' ') && (!p[n] || p[n] == ' ')) return true;
     return false;
 }
-/* Real APPLE_sync implements the fence leaf's three EGL contracts. */
+/* APPLE_sync has the core sync ABI/tokens but is an ES2 extension. Resolve
+ * its actual entries only after checking that extension on this context.
+ * ES3 headers omit these extension spellings after promotion to core. */
+static __typeof__(glFenceSync) *apple_fence;
+static __typeof__(glClientWaitSync) *apple_wait;
+static __typeof__(glDeleteSync) *apple_delete;
 static EGLSyncKHR native_fence(EGLDisplay d, EGLenum type, const EGLint *attrs)
 {
     if (type != EGL_SYNC_FENCE_KHR || (attrs && attrs[0] != 0x3038)) return NULL;
-    return (void *)glFenceSyncAPPLE(GL_SYNC_GPU_COMMANDS_COMPLETE_APPLE, 0);
+    return (void *)apple_fence(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 }
 static EGLint native_wait(EGLDisplay d, EGLSyncKHR sync, EGLint flags, EGLTimeKHR timeout)
 {
-    GLenum result = glClientWaitSyncAPPLE((GLsync)sync,
-        flags & EGL_SYNC_FLUSH_COMMANDS_BIT_KHR ? GL_SYNC_FLUSH_COMMANDS_BIT_APPLE : 0, timeout);
-    if (result == GL_TIMEOUT_EXPIRED_APPLE) return EGL_TIMEOUT_EXPIRED_KHR;
-    if (result == GL_ALREADY_SIGNALED_APPLE || result == GL_CONDITION_SATISFIED_APPLE)
+    GLenum result = apple_wait((GLsync)sync,
+        flags & EGL_SYNC_FLUSH_COMMANDS_BIT_KHR ? GL_SYNC_FLUSH_COMMANDS_BIT : 0, timeout);
+    if (result == GL_TIMEOUT_EXPIRED) return EGL_TIMEOUT_EXPIRED_KHR;
+    if (result == GL_ALREADY_SIGNALED || result == GL_CONDITION_SATISFIED)
         return EGL_CONDITION_SATISFIED_KHR;
     return 0;
 }
 static EGLBoolean native_destroy(EGLDisplay d, EGLSyncKHR sync)
 {
-    glDeleteSyncAPPLE((GLsync)sync);
+    apple_delete((GLsync)sync);
     return 1;
 }
 void *onios_eagl_get_proc(const char *name)
@@ -89,6 +94,12 @@ void *onios_eagl_get_proc(const char *name)
     if (!strncmp(name, "egl", 3)) {
         if (!eagl_current || !has_extension((const char *)glGetString(GL_EXTENSIONS), "GL_APPLE_sync"))
             return NULL; /* Shared fence leaf falls back to real glFinish. */
+        if (!apple_fence) {
+            apple_fence = dlsym(RTLD_DEFAULT, "glFenceSyncAPPLE");
+            apple_wait = dlsym(RTLD_DEFAULT, "glClientWaitSyncAPPLE");
+            apple_delete = dlsym(RTLD_DEFAULT, "glDeleteSyncAPPLE");
+        }
+        if (!apple_fence || !apple_wait || !apple_delete) return NULL;
         if (!strcmp(name, "eglCreateSyncKHR")) return (void *)native_fence;
         if (!strcmp(name, "eglClientWaitSyncKHR")) return (void *)native_wait;
         if (!strcmp(name, "eglDestroySyncKHR")) return (void *)native_destroy;
