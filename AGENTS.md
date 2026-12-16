@@ -1,3 +1,5 @@
+- 628fd42 FrontBoard批次已通过公开SDK454/run49728471456，job153188626735，xcode-27/Xcode27.1/iPhoneOS27.1原生服务/Swift/SDL/完整Rust设备入口及注入夹具编译成功。日志D:/OldNewiOS/outputs/original-uikit-sdk-628fd42，运行来源与artifact摘要/本机内容校验成功。没有执行夹具/完整App链接/原版UI通过，没有IPA，不重试已反复失败的相同simulator安装。
+
 - 最新FrontBoard源码批次新增真实SDL窗口/UIWindowScene会话及旧FBSUIApplicationSystemService的9项原版方法，保留NSObject直接继承/12字节/2字段、owned queue及assign delegate。26项FrontBoard方法ABI和实例布局已独立核对；新原生状态/所有权夹具待执行。仅服务查询/背光连接，不是workspace/client/scene启动或原版UI通过；badge/wake/suspend七项仍缺，不能称FrontBoard完成。旧原生FBSUIApplicationWorkspace也已删除，不能创建第二个现代FBSWorkspace或伪造启动回调。
 
 - 793c6fc文字构造批次已通过公开SDK453/run49724732250，Xcode27.1/iPhoneOS27.1原生服务/Swift/SDL/完整Rust设备入口及注入夹具编译成功；日志D:/OldNewiOS/outputs/original-uikit-sdk-793c6fc。仅编译，无私有C行为/原版UI/IPA通过；新FrontBoard代码不能套用该结果。

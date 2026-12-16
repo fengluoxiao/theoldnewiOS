@@ -26,6 +26,12 @@ key window 或 connectedScenes 的第一个场景，不申请第二个 FBSWorksp
 启动派发、NSIS、CAContext/CADisplay、完整IME/clip也未齐。此批不是
 原版UIKit/Music启动或UI通过结果，没有可交付的新IPA。
 
+628fd42随后通过公开454/run49728471456，唯一执行的original-uikit-sdk
+job153188626735使用xcode-27，Xcode27.1/iPhoneOS27.1原生服务、Swift、SDL、
+完整Rust设备入口及注入夹具检查成功；Rust检查耗时2分29秒。日志下载至
+D:/OldNewiOS/outputs/original-uikit-sdk-628fd42，已核对运行来源、artifact摘要
+及本机解压内容。夹具未执行，未链接完整App或运行原版UIKit，未生成IPA。
+
 上批793c6fc已通过公开453/run49724732250：Xcode27.1/iPhoneOS27.1的
 原生服务、Swift、SDL和完整Rust设备入口及注入夹具编译成功。日志位于
 D:/OldNewiOS/outputs/original-uikit-sdk-793c6fc；没有执行夹具或链接/运行
