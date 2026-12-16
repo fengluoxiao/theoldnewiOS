@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * EAGL lifetime/symbol adapter. EGL spellings serve only the shared fence
+ * leaf; no EGL runtime, display, surface or Android GL driver is linked.
+ */
+#ifndef ONIOS_EAGL_PLATFORM_H
+#define ONIOS_EAGL_PLATFORM_H
+#include <stdbool.h>
+#include <stdint.h>
+bool onios_eagl_create(unsigned api, void *share, void **output);
+int onios_eagl_set_current(void *context);
+void onios_eagl_release(void *context);
+void *onios_eagl_get_proc(const char *name);
+int onios_eagl_selftest(void);
+typedef void *EGLContext;
+typedef void *EGLDisplay;
+typedef void *EGLSyncKHR;
+typedef unsigned EGLenum;
+typedef int EGLint;
+typedef unsigned EGLBoolean;
+typedef uint64_t EGLTimeKHR;
+typedef EGLSyncKHR (*PFNEGLCREATESYNCKHRPROC)(EGLDisplay, EGLenum, const EGLint *);
+typedef EGLint (*PFNEGLCLIENTWAITSYNCKHRPROC)(EGLDisplay, EGLSyncKHR, EGLint, EGLTimeKHR);
+typedef EGLBoolean (*PFNEGLDESTROYSYNCKHRPROC)(EGLDisplay, EGLSyncKHR);
+#define EGL_NO_DISPLAY ((EGLDisplay)0)
+#define EGL_NO_SYNC_KHR ((EGLSyncKHR)0)
+#define EGL_SYNC_FENCE_KHR 0x30F9
+#define EGL_SYNC_FLUSH_COMMANDS_BIT_KHR 1
+#define EGL_TIMEOUT_EXPIRED_KHR 0x30F5
+#define EGL_CONDITION_SATISFIED_KHR 0x30F6
+#define EGL_FOREVER_KHR UINT64_MAX
+#define eglGetProcAddress onios_eagl_get_proc
+#endif

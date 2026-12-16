@@ -10,62 +10,89 @@ def replace(text, old, new, count=1):
 
 
 def patch_renderer(source, root):
-    path = Path(source) / 'hw/arm/gles-host.c'
+    """Reuse Chestnut's native ES executor, replacing only EGL lifetime/lookup.
+
+    Preserve its texture namespace, errors, pixels, ES1/ES2 dispatch, queue,
+    shader handling and FBO bookkeeping. All replacements check the exact pin.
+    """
+    arm = Path(source) / 'hw/arm'
+    path = arm / 'gles-host.c'
     text = path.read_text(encoding='utf-8')
-    text = replace(text, '#include <OpenGLES/ES1/glext.h>', '''#include <OpenGLES/ES1/glext.h>
-/* Shared wire validation also names ES2/3 tokens. Declarations are not a
- * claim that an ES1 context supports the corresponding capabilities. */
-#include <OpenGLES/ES3/gl.h>
-static inline void onios_gl_clip_plane(GLenum plane, const double *equation)
+    text = replace(text, '#include "qemu/osdep.h"', '''#include "qemu/osdep.h"
+/* Select the shared native ES path; GLES_HOST_EGL denotes its context
+ * wrapper contract here, not an EGL library or Android driver. */
+#define GLES_HOST_EGL 1
+#define GLES_HOST_EGL_ES 1
+#define GLES_HOST_ONIOS 1''')
+    text = replace(text, '#include <GLES/gl.h>\n#include <GLES/glext.h>',
+                   '#include <OpenGLES/ES1/gl.h>\n#include <OpenGLES/ES1/glext.h>')
+    text = replace(text, '#include <GLES3/gl3.h>',
+                   '#include <OpenGLES/ES3/gl.h>\n#include <OpenGLES/ES3/glext.h>')
+    text = replace(text, '#include "gles-host-egl.c.inc"',
+                   '#include "gles-host-onios.c.inc"', count=2)
+    path.write_text(text, encoding='utf-8')
+
+    # Retain the upstream shared texture/context metadata and final-release
+    # cleanup ordering; there is no EGL display, pbuffer or driver on iOS.
+    text = (arm / 'gles-host-egl.c.inc').read_text(encoding='utf-8')
+    start = text.index('typedef struct GLESEGLLevel')
+    end = text.index('#ifndef __ANDROID__\n/* The desktop')
+    text = '/* SPDX-License-Identifier: GPL-2.0-or-later\n * Derived from the pinned gles-host-egl.c.inc; native lifetime only. */\n' + \
+           '#include "eagl-platform.h"\n#define GLES_DRIVER_RAW(name) name\n' + text[start:end]
+    text = replace(text, '    EGLSurface surface;\n', '')
+    text = replace(text, 'static EGLConfig gles_egl_config;\n', '')
+    start = text.index('static bool gles_egl_current_check(void)')
+    end = text.index('    CGLContextObj previous = gles_egl_current;', start)
+    text = text[:start] + '''static int CGLSetCurrentContext(CGLContextObj c)
 {
-    GLfloat values[4];
-    for (unsigned i = 0; i < 4; i++) values[i] = equation[i];
-    glClipPlanef(plane, values);
-}
-#define glClipPlane onios_gl_clip_plane
-#ifndef GL_UNSIGNED_INT_8_8_8_8
-#define GL_UNSIGNED_INT_8_8_8_8 0x8035
-#define GL_UNSIGNED_INT_8_8_8_8_REV 0x8367
-#endif''')
-    text = replace(text, '#include "powervr/pvrtc.h"', '#include "powervr/pvrtc.h"\n#include "onios-unpack.h"')
-    # ES1 has no core unpack row-length control. Upload bounded packed rows
-    # instead; desktop and ANGLE retain their native pixel-store path.
-    text = replace(text, '    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);', '''#if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE)
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-#endif''', count=4)
-    text = replace(text, '    glPixelStorei(GL_UNPACK_ROW_LENGTH, u->row_length);', '''#if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE)
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, u->row_length);
-#endif''')
-    marker = 'static size_t gles_image_bytes(uint32_t w, uint32_t h, size_t bpp,\n                               size_t align)\n{'
-    helper = '''static bool onios_unpack_pixels(GLESUnpack *u, uint32_t w, uint32_t h,
-    size_t bpp, const uint8_t **pixels, void **owned)
+    if (gles_egl_current == c) return 0;
+    if (onios_eagl_set_current(c ? c->context : NULL)) return -1;
+''' + text[end:]
+    text = replace(text, '    eglDestroyContext(gles_egl_display, c->context);\n    eglDestroySurface(gles_egl_display, c->surface);',
+                   '    onios_eagl_release(c->context);')
+    text += '''
+static bool gles_egl_create(CGLContextObj share, unsigned api, CGLContextObj *out)
 {
-#if defined(GLES_HOST_EAGL) && !defined(GLES_HOST_ANGLE)
-    if (u->row_length && *pixels && w && h) {
-        size_t row = (size_t)w * bpp;
-        if (row > GLES_MAX_TEX_BYTES || h > GLES_MAX_TEX_BYTES / row) return false;
-        size_t bytes = row * h;
-        *owned = g_malloc(bytes);
-        if (!onios_tighten_rows(*pixels, u->bytes, *owned, bytes, w, h, bpp,
-                               (size_t)u->row_length * bpp)) return false;
-        *pixels = *owned;
-        u->bytes = bytes;
-        u->row_length = 0;
-        u->alignment = 1;
+    static bool checked;
+    *out = NULL;
+    /* Protocol0 and NEW_CONTEXT without an API argument mean ES1. */
+    if (!api) api = 1;
+    if (!checked) {
+        checked = true;
+        fprintf(stderr, "[FIRMWARE-GRAPHICS] backend=chestnut-native-es platform=eagl api=1,2 readback=bounded\\n");
+        /* First use runs under the renderer's foreground gate. No guest GL
+         * objects exist yet. Test failures are reported, never fake draws. */
+        onios_eagl_selftest();
     }
-#endif
+    if (api != 1 && api != 2) return false;
+    CGLContextObj c = calloc(1, sizeof(*c));
+    if (!c) return false;
+    c->refs = 1;
+    c->api = api;
+    c->rectangle_zero = ++gles_egl_rectangle_zero;
+    c->unpack_alignment = 4;
+    c->textures = share ? share->textures : calloc(1, sizeof(*c->textures));
+    if (!c->textures) { free(c); return false; }
+    c->textures->refs++;
+    if (!onios_eagl_create(api, share ? share->context : NULL, &c->context) || CGLSetCurrentContext(c)) {
+        onios_eagl_release(c->context);
+        if (!--c->textures->refs) free(c->textures);
+        free(c);
+        fprintf(stderr, "[FIRMWARE-GRAPHICS] create-context api=%u failed\\n", api);
+        return false;
+    }
+    /* A non-null lifetime marker for the shared fence leaf; not an EGLDisplay. */
+    gles_egl_display = (void *)1;
+    c->next_context = c->textures->contexts;
+    c->textures->contexts = c;
+    *out = c;
     return true;
 }
-
 '''
-    text = replace(text, marker, helper + marker)
-    text = replace(text, '        gles_unpack_apply(&unpack);', '''        g_autofree void *host_pixels = NULL;
-        if (!onios_unpack_pixels(&unpack, w, h, bpp, &px, &host_pixels))
-            return gles_reject(GL_INVALID_VALUE);
-        n = unpack.bytes;
-        gles_unpack_apply(&unpack);''', count=2)
-    path.write_text(text, encoding='utf-8')
-    (Path(source)/'hw/arm/onios-unpack.h').write_text((Path(root)/'firmware/engine/unpack.h').read_text(encoding='utf-8'))
+    (arm / 'gles-host-onios.c.inc').write_text(text, encoding='utf-8')
+    # Meson already compiles this platform leaf with the OpenGLES dependency.
+    (arm / 'gles-host-eagl.c').write_text((Path(root) / 'firmware/engine/eagl-context.c').read_text(encoding='utf-8'), encoding='utf-8')
+    (arm / 'eagl-platform.h').write_text((Path(root) / 'firmware/engine/eagl-platform.h').read_text(encoding='utf-8'), encoding='utf-8')
 
 
 def patch_initialization(source, root):
@@ -86,7 +113,7 @@ def patch_initialization(source, root):
     fprintf(stderr, "[FIRMWARE-BOOT-CONTRACT] tvout-ready=1 model=upstream-compat\\n");
     qemu_init(argc, argv);''')
     text = replace(text, '    qemu_init(argc, argv);', '    qemu_init(argc, argv);\n    onios_init_complete();')
-    text = replace(text, 'int qemu_ios_main(int argc, char **argv);', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv);')
+    text = replace(text, 'int qemu_ios_main(int argc, char **argv)\n{', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv)\n{')
     text = replace(text, 'void onios_init_complete(void);', '''void onios_init_complete(void);
 void onios_progress_start(void);
 void onios_progress_stop(void);''')

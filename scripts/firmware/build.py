@@ -82,6 +82,8 @@ def main():
     if not (source / '.git').exists():
         run(['git', 'init', source])
         run(['git', '-C', source, 'remote', 'add', 'origin', LOCK['qemu']['repository']])
+    else:
+        run(['git', '-C', source, 'remote', 'set-url', 'origin', LOCK['qemu']['repository']])
     run(['git', '-C', source, 'fetch', '--depth=1', 'origin', LOCK['qemu']['commit']])
     run(['git', '-C', source, 'checkout', '--detach', LOCK['qemu']['commit']])
     # Check the whole host source against the real device SDK before spending
@@ -219,6 +221,9 @@ def main():
     print('Apple shared device closure verified:', json.dumps(DEVICES), flush=True)
     if '-DIT_HAVE_AVCODEC' not in commands:
         raise RuntimeError('Apple media devices were built without the required libavcodec backend')
+    for name in ('hw_arm_gles-host.c.o', 'hw_arm_gles-host-eagl.c.o'):
+        if name not in commands:
+            raise RuntimeError('Missing shared native GLES link input: ' + name)
     link = shlex.split(commands.splitlines()[-1])
     main_object = next(a for a in link if a.endswith('system_main.c.o'))
     # Build every link input, without linking/running a CLI executable.
@@ -285,12 +290,17 @@ def main():
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    shared_device_dependencies=DEVICES,
                    upstream_boot_environment={'IT_TVOUT_READY': '1'},
-                   limitations=['No audio/network/sensors yet', 'Initial EAGL renderer uses OpenGL ES1',
+                   graphics_backend={'executor': 'chestnut-native-es', 'platform': 'EAGL',
+                                     'api_versions': [1, 2], 'es3_executor': False,
+                                     'presentation': 'shared-bounded-readback',
+                                     'native_selftests': 'on-first-graphics-use; execution not verified by build'},
+                   limitations=['No audio/network/sensors yet', 'ES3 guest executor is not implemented',
                                 'TV-out ready gates use upstream compatibility behavior, not a complete hardware model',
                                 'Two touch contacts in initial engine API',
                                 'Prepared n72 firmware only; IPSW preparation not integrated'])
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
+                     ROOT/'firmware/engine/eagl-context.c', ROOT/'firmware/engine/eagl-platform.h',
                      ROOT/'scripts/firmware/patch_engine.py', ROOT/'firmware/engine/devices.json',
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',

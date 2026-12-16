@@ -64,7 +64,21 @@ ec90a2e 真机新日志已确认约十秒进入 usr32，虚拟时钟和定时器
 `IT_TVOUT_READY=1`。本批在 QEMU 初始化前补齐并记录到日志/构建清单，适用于这套
 共享设备模型，不按固件版本或客体地址跳过代码。该开关让上游 TV-Out 就绪握手返回
 兼容状态，其中部分未知寄存器仍返回全1；这是上游兼容选项，**不是完整硬件建模**，
-仍需完善具体寄存器与状态转换。新包尚待真机确认是否解除 Logo 等待。
+仍需完善具体寄存器与状态转换。用户确认630d6e7仍停在苹果Logo，未解决。
+
+当前图形迁移参考 [Chestnut（原LightTouch Android）](https://github.com/blake-lucas/Chestnut)，
+引擎固定到 [blake-lucas/qemu-ios](https://github.com/blake-lucas/qemu-ios/tree/caccc2bd009c066718695ef20ac83e3541c45fcb)。
+复用其原生ES1/ES2共用执行器：纹理命名空间、像素打包、FBO、错误状态、队列和原生ESSL路径；
+只把EGL生命周期和函数查询换为EAGL，不链接Android驱动或EGL库。上下文不再共用一个ES1对象。
+呈现使用共用的有界读回路径，尚无IOSurface零拷贝性能承诺。共享fence通过真实APPLE_sync，
+未支持时使用真实glFinish。首次客体图形调用前，在同一图形线程运行隔离的ES1/ES2自检，
+检查资源共享/隔离、上下文状态、FBO像素及ES2着色器/VBO绘制；结果写入运行日志。
+编译不代表这些检查已在设备运行，也不证明客体SpringBoard已经启动。
+另每五秒记录真实GL上下文数、guest-package/GL协议握手及agent存活状态，不发送客体命令。
+
+iOS7仍使用OpenGL ES：老设备ES2，A7支持ES3；旧ES1应用仍可运行。Metal从iOS8引入。
+本批ES执行器只支持API1/2，**没有ES3客体执行器或A7/ARM64客体支持**，不能因此宣称iOS7固件已可用。
+Chestnut的Android性能来自TCG动态翻译；本项目继续强制TCI，不能照搬其JIT性能结论。
 
 “运行日志”在系统运行时也可打开，自动刷新日志末尾；“导出”提供当前完整日志、
 上次日志与运行标记的文件副本，通过系统分享面板保存或分享。原文件继续留在 Documents。
@@ -83,5 +97,5 @@ IPSW 下载、进度/取消、本地 IPSW 导入、SHA256 校验与 ZIP/ZIP64 �
 `scripts/firmware/build.py` 校验源码摘要、Xcode/SDK27、CONFIG_TCG_INTERPRETER，
 从 Ninja 真实链接闭包生成嵌入库。编译证据与客体启动结果分开记录。
 
-引擎源代码：samhenrigold/qemu-ios，固定版本见 sources.json。使用 GPL 条款，
+引擎源代码：blake-lucas/qemu-ios（Chestnut Android共用后端），固定版本见 sources.json。使用 GPL 条款，
 源代码与本仓库构建胶水一并提供；不包含 Apple 固件、SDK 或客体程序。

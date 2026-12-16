@@ -1,7 +1,7 @@
 {
   "qemu": {
-    "repository": "https://github.com/samhenrigold/qemu-ios.git",
-    "commit": "5cf978107abc26e3a5cb60996b964c0ad39424ef",
+    "repository": "https://github.com/blake-lucas/qemu-ios.git",
+    "commit": "caccc2bd009c066718695ef20ac83e3541c45fcb",
     "license": "GPL-2.0-only",
     "cpu_backend": "tcg-interpreter",
     "guest_target": "arm-softmmu"

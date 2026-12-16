@@ -4,7 +4,12 @@
 #include "qemu/atomic.h"
 #include "qemu/timer.h"
 #include "qemu-ios-ui.h"
+#include "hw/arm/ipod-agent.h"
+#define GUEST_PKG_CORE_ONLY
+#include "hw/arm/guest-package.h"
 #include <sys/resource.h>
+/* The public gles.h also pulls target cpu.h; this atomic-only query is shared. */
+int gles_host_context_count(void);
 
 typedef struct ProgressCPU {
     CPUState *cpu;
@@ -58,6 +63,15 @@ static void progress_cpu_sample(CPUState *cpu, run_on_cpu_data data)
 static void progress_tick(void *opaque)
 {
     qatomic_set(&last_loop_us, g_get_monotonic_time());
+    /* Read existing publications only: do not issue guest commands, consume
+     * replies, modify its state or mistake an absent agent for a dead CPU. */
+    IPodAgent *agent = ipod_agent_acquire();
+    g_autofree char *package = guest_pkg_status();
+    g_autofree char *escaped = g_strescape(package ? package : "unavailable", NULL);
+    fprintf(stderr, "[FIRMWARE-SERVICES] gl-contexts=%d agent=%s package=%.2048s\n",
+            gles_host_context_count(),
+            agent ? ipod_agent_status(agent, g_get_monotonic_time() / 1000) : "unpublished", escaped);
+    if (agent) ipod_agent_free(agent);
     for (GSList *item = progress_cpus; item; item = item->next) {
         ProgressCPU *slot = item->data;
         /* At most one outstanding request per CPU, even if it is stuck in a

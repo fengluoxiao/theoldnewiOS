@@ -55,6 +55,9 @@ def verify(path, expected_commit=None):
             raise ValueError('Unexpected build/test claims')
         if receipt['engine']['cpu_backend'] != 'tcg-interpreter':
             raise ValueError('Not an interpreter build')
+        graphics = receipt.get('graphics_backend', {})
+        if graphics.get('executor') != 'chestnut-native-es' or graphics.get('platform') != 'EAGL' or graphics.get('api_versions') != [1, 2]:
+            raise ValueError('Missing the shared native ES1/ES2 backend receipt')
         dependencies = json.loads((Path(__file__).resolve().parents[2]/'firmware/engine/devices.json').read_text(encoding='utf-8'))
         if receipt.get('shared_device_dependencies') != dependencies:
             raise ValueError('Missing or mismatched shared device dependency audit')
