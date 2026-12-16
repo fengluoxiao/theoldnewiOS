@@ -5,7 +5,7 @@
 @implementation FirmwareBackground
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
-        self.backgroundColor = UIColor.systemGroupedBackground;
+        self.backgroundColor = UIColor.systemGroupedBackgroundColor;
         _gradient = [CAGradientLayer layer];
         _gradient.colors = @[(id)[UIColor.systemBlueColor colorWithAlphaComponent:0.13].CGColor,
             (id)UIColor.clearColor.CGColor, (id)[UIColor.systemIndigoColor colorWithAlphaComponent:0.08].CGColor];
