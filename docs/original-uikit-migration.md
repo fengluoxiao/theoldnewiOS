@@ -1,5 +1,27 @@
 # 原版 iOS 9 UIKit 迁移状态
 
+## 原生检查 450–452 的实际结果
+
+450 / 05e24cf：完整 iOS27.1 simulator app、原生 C/ObjC 服务和 Rust core
+编译链接成功；专用测试代码也编入实际宿主。编译产物已下载、校验并
+保存在 D:/OldNewiOS/outputs/native-runloop-compiled-05e24cf。
+
+450 的独立对照程序在开机后编译超时；执行工具随后把编译移到开机前。
+451 复用同一份宿主、保留源码和测试 hash 检查；独立 UIKit 小程序
+编译成功，但 simctl install 60 秒超时，没有 scene 或解释器测试结果。
+
+452 再次复用同一宿主，只在一次性 GitHub runner 上修复实际观察到的
+fallback runtime 注册。watchOS27.0 / tvOS27.0 各有 Ready、Unusable
+两份注册；按 runner-images15416 的方案从原始 DMG 做 APFS clone、
+清理对应注册、重新注册为同版本 Disk Image，最终均为单一 Ready。
+没有运行非 iOS 应用，没有修改本地电脑或用户资源，也未上传系统 DMG。
+
+修复后独立 UIKit 小程序仍在 install 60 秒超时，因此不能将 fallback
+挂载认定为本次安装失败的根因。四组接口测试均未开始，没有原版
+UIKit/Music 的启动、渲染、输入或稳定性通过证据。停止重复相同的
+云端安装重试；没有生成设备 IPA。结果与安装失败记录位于
+D:/OldNewiOS/outputs/native-runloop-repair-28c9d6f。
+
 ## 最新：私有 CoreText line/run 连接（待原生行为验证）
 
 新增原版 UIFoundation 使用的 9 个底层入口：CTLineCreateWithRunArray、
