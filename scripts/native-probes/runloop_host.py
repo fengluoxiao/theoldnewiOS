@@ -44,6 +44,11 @@ def instrument():
            'pub(crate) use application_service::ci_application_service;')
     shutil.copyfile(Path(__file__).with_name('front_board_probe.inc'),RUNTIME/'native/front_board_probe.inc')
     append(RUNTIME/'native/front_board.m','#include "front_board_probe.inc"')
+    append(RUNTIME/'src/frameworks/front_board_services/scene_settings.rs',
+           Path(__file__).with_name('scene_settings_probe.rs').read_text(encoding='utf-8'))
+    path=RUNTIME/'src/frameworks/front_board_services.rs';text=path.read_text(encoding='utf-8')
+    text=text.replace('scene_settings::CLASSES]', 'scene_settings::CLASSES,scene_settings::CI_CLASSES]')
+    path.write_text(text+'\npub(crate) use scene_settings::ci_scene_settings;\n',encoding='utf-8',newline='\n')
     append(RUNTIME/'src/frameworks/core_text/native_fonts/glyph_storage/transport.rs',
            Path(__file__).with_name('glyph_storage_probe.rs').read_text(encoding='utf-8'))
     append(RUNTIME/'src/frameworks/core_text/native_fonts/glyph_storage.rs',
@@ -150,6 +155,7 @@ pub extern "C" fn oldnewios_ci_runloop_native(case:u32) -> i32 {
             Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
             Path(__file__).with_name('front_board_probe.rs').read_bytes(),
             Path(__file__).with_name('front_board_probe.inc').read_bytes(),
+            Path(__file__).with_name('scene_settings_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
             Path(__file__).with_name('private_text_probe.rs').read_bytes(),

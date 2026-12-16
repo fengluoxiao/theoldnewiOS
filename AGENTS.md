@@ -1,3 +1,5 @@
+- 新场景参数源码批次新增4类FBSScene/ClientSettings及mutable counterparts，保留48/24字节、15字段和原版子类内存；FrontBoard合计85方法ABI/5类布局核对通过。扩展设置/比较/哈希使用原版BaseBoard，不重写BSSettings；遮挡转发native CoreGraphics保持原版归一化包围语义。NSValue添加历史CGRect别名。私有v8开发包新增原版BaseBoard资源2项，SHA256=10b2995d6db36e401a1f44f47a9c5b88503259021e6a02ac0052ae7621720b1c；原版BaseBoard还有140项静态C导入候选缺口，不能称可用。新夹具尚未执行，完整workspace/client/scene/transition/NSIS/CA/IME/clip仍缺，无IPA，不套用454旧源码结果。
+
 - 628fd42 FrontBoard批次已通过公开SDK454/run49728471456，job153188626735，xcode-27/Xcode27.1/iPhoneOS27.1原生服务/Swift/SDL/完整Rust设备入口及注入夹具编译成功。日志D:/OldNewiOS/outputs/original-uikit-sdk-628fd42，运行来源与artifact摘要/本机内容校验成功。没有执行夹具/完整App链接/原版UI通过，没有IPA，不重试已反复失败的相同simulator安装。
 
 - 最新FrontBoard源码批次新增真实SDL窗口/UIWindowScene会话及旧FBSUIApplicationSystemService的9项原版方法，保留NSObject直接继承/12字节/2字段、owned queue及assign delegate。26项FrontBoard方法ABI和实例布局已独立核对；新原生状态/所有权夹具待执行。仅服务查询/背光连接，不是workspace/client/scene启动或原版UI通过；badge/wake/suspend七项仍缺，不能称FrontBoard完成。旧原生FBSUIApplicationWorkspace也已删除，不能创建第二个现代FBSWorkspace或伪造启动回调。

@@ -576,6 +576,8 @@ pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_
     patch_dispatch_objects(destination,replace_once)
     from patch_objc_guest_layout import apply as patch_objc_guest_layout
     patch_objc_guest_layout(destination,replace_once)
+    from patch_frontboard_scene_settings import apply as patch_frontboard_scene_settings
+    patch_frontboard_scene_settings(destination,replace_once)
     replace_once(destination/'build.rs','"legacy_controls", "core_text_fonts"] {',
                  '"legacy_controls", "core_text_fonts", "front_board"] {')
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:

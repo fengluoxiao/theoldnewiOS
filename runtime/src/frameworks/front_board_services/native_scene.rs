@@ -62,3 +62,13 @@ pub(crate) fn set_backlight(env:&mut Environment,session:&Session,level:f32)->bo
     }
     let _=(env,session);false
 }
+
+pub(super) fn occluded(rectangles:&[[f32;4]])->bool{
+    #[cfg(target_os="ios")]
+    unsafe{
+        extern "C" {fn oldnewios_fb_occluded(rectangles:*const f32,count:usize)->u8;}
+        return oldnewios_fb_occluded(rectangles.as_ptr().cast(),rectangles.len())!=0;
+    }
+    #[cfg(not(target_os="ios"))]
+    {let _=rectangles;panic!("Scene occlusion requires native iOS27 CoreGraphics");}
+}

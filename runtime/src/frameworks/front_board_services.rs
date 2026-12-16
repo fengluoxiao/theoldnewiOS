@@ -12,6 +12,12 @@ use crate::{
 use std::collections::VecDeque;
 pub(crate) mod native_scene;
 mod application_service;
+mod scene_settings;
+
+fn require_baseboard(env:&Environment){
+    assert!(env.bins.iter().any(|image|image.name=="/System/Library/PrivateFrameworks/BaseBoard.framework/BaseBoard"),
+        "Original scene settings require the matching original BaseBoard resource image");
+}
 
 struct Serial {
     queue:MutVoidPtr,modes:id,items:VecDeque<ConstVoidPtr>,semaphores:Vec<MutVoidPtr>,
@@ -186,5 +192,5 @@ pub const CLASSES:ClassExports=objc_classes!{
 };
 pub const DYLIB:HostDylib=HostDylib{
     path:"/System/Library/PrivateFrameworks/FrontBoardServices.framework/FrontBoardServices",aliases:&[],
-    class_exports:&[CLASSES,application_service::CLASSES],constant_exports:&[],function_exports:&[],
+    class_exports:&[CLASSES,application_service::CLASSES,scene_settings::CLASSES],constant_exports:&[],function_exports:&[],
 };

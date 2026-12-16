@@ -95,6 +95,7 @@ pub(crate) fn ci_dispatch_services(env:&mut Environment){
     assert_eq!(*EVENTS.lock().unwrap(),[1,2,3,4]);
     assert_eq!(env.current_thread,0);
     crate::frameworks::front_board_services::ci_application_service(env);
+    crate::frameworks::front_board_services::ci_scene_settings(env);
     release(env,pool);
     eprintln!("[CI-DISPATCH-SERVICES-TEST] ObjC queue identity/ownership, duplicate labels, serial targets, inherited specifics, delayed function ARM32 ABI, destructors/finalizers and FBS mode delivery passed");
 }

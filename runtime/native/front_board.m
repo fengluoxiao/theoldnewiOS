@@ -90,3 +90,19 @@ uint8_t oldnewios_fb_set_backlight(uint64_t token,float level) {
     window.screen.brightness=(CGFloat)level;
     return 1;
 }
+
+uint8_t oldnewios_fb_occluded(const float *rectangles,size_t count) {
+    if(!count)return 0;
+    if(!rectangles)return 0;
+    const float *last=rectangles+(count-1)*4;
+    CGRect combined=CGRectMake(last[0],last[1],last[2],last[3]);
+    for(size_t index=0;index<count;index++){
+        const float *r=rectangles+index*4;
+        CGRect result=CGRectUnion(combined,CGRectMake(r[0],r[1],r[2],r[3]));
+        // Every original CGRectUnion returns an ARM32 CGFloat record. Keep
+        // that rounding boundary between calls, including .9f + .1f edges.
+        combined=CGRectMake((float)result.origin.x,(float)result.origin.y,
+                            (float)result.size.width,(float)result.size.height);
+    }
+    return CGRectContainsRect(combined,CGRectMake(0,0,1,1));
+}

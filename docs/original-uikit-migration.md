@@ -1,5 +1,37 @@
 # 原版 iOS 9 UIKit 迁移状态
 
+## 场景与客户端参数对象（源码批次，尚未执行）
+
+新增 FBSSceneSettings/FBSMutableSceneSettings 与
+FBSSceneClientSettings/FBSMutableSceneClientSettings，保留原版NSObject
+继承关系、48/24字节实例和15个字段，供原版UIKit子类继续直接访问。
+加上前批服务共85项FrontBoard方法ABI、5类实例布局与原始缓存核对无差异；
+4项description-provider默认返回nil另由原始指令独立确认，不作为未知
+接口的通用返回零处理。
+
+参数对象保存原版frame/bounds、level、方向、前后台标记、遮挡矩形和扩展
+设置；保留集合拷贝、mutable/immutable身份、派生字段与遮挡缓存失效。
+遮挡按原版语义对归一化CGRect取包围并判断是否包含单位矩形，转发本机
+CoreGraphics，并在每次结果边界转回ARM32 CGFloat；不改为猜测的屏幕
+frame相交，也不把不连续的遮挡矩形擅自改成区域覆盖算法。
+
+扩展设置、对象比较、浮点/矩形比较与哈希继续执行同一iOS9.3.2缓存里的
+原版BaseBoard；未另写BSSettings。只读检查发现BaseBoard有61类、140项
+C导入候选缺口，这些并非全部实际阻塞，也不能称原版BaseBoard已通过。
+开发资源包新增原版BaseBoard的2个资源文件，保留相同cache SHA256：
+D:/OldNewiOS/outputs/iOS9.3.2-original-UIKit-v8-development.zip，
+242170042字节，SHA256=10b2995d6db36e401a1f44f47a9c5b88503259021e6a02ac0052ae7621720b1c。
+该包仍是私有开发资料，尚不能作为可用新版交付，原有资源/歌曲/存档不清理。
+
+专用公开夹具只检查不需要私有BaseBoard文件的字段、CGRect返回、集合
+快照与CoreGraphics遮挡，原版BaseBoard本体、扩展设置、比较/哈希、
+UIKit启动/显示不在其通过范围。当前夹具尚未执行。FBSWorkspace/client/
+scene生命周期派发、场景transition context、NSIS、CAContext/CADisplay
+和完整IME/clip仍需继续，没有可交付的新IPA。
+实际重新生成并注入夹具的Windows整树类型检查仍仅有18项既有Apple/Unix
+平台错误，0项新增错误；不是完整Windows构建通过。7483项方法的回调
+源码检查critical为0。上述结果不代表原生执行或原版应用通过。
+
 ## 当前窗口的 FrontBoard 应用服务（源码批次）
 
 旧 FBSUIApplicationSystemService 直接继承 NSObject，不能替换为现代
