@@ -69,6 +69,18 @@ def main():
         '[properties]', 'needs_exe_wrapper = true',
         'pkg_config_libdir = ' + repr(str(PREFIX / 'lib/pkgconfig')), ''
     ]))
+    source = WORK / 'qemu'
+    if not (source / '.git').exists():
+        run(['git', 'init', source])
+        run(['git', '-C', source, 'remote', 'add', 'origin', LOCK['qemu']['repository']])
+    run(['git', '-C', source, 'fetch', '--depth=1', 'origin', LOCK['qemu']['commit']])
+    run(['git', '-C', source, 'checkout', '--detach', LOCK['qemu']['commit']])
+    # Check the whole host source against the real device SDK before spending
+    # time compiling the engine. Linking later reuses this exact object.
+    host_object = WORK / 'host.o'
+    run([cc, *flags, '-fobjc-arc', '-fmodules', '-Werror=implicit-function-declaration',
+         '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
+         '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
     for name in ['libffi', 'pcre2', 'pixman', 'glib']:
         spec = deps[name]
         source = fetch(name, spec)
@@ -96,12 +108,6 @@ def main():
                  '--wrap-mode=nofallback', *options], env=env)
             run(['ninja', '-C', build, 'install'], env=env)
         stamp.touch()
-    source = WORK / 'qemu'
-    if not (source / '.git').exists():
-        run(['git', 'init', source])
-        run(['git', '-C', source, 'remote', 'add', 'origin', LOCK['qemu']['repository']])
-    run(['git', '-C', source, 'fetch', '--depth=1', 'origin', LOCK['qemu']['commit']])
-    run(['git', '-C', source, 'checkout', '--detach', LOCK['qemu']['commit']])
     # Only host frame ownership changes. Guest instructions/devices stay pinned.
     ui = source / 'contrib/ios-app/qemu-ios-ui.c'
     upstream_ui = run(['git', '-C', source, 'show', 'HEAD:contrib/ios-app/qemu-ios-ui.c'], capture=True)
@@ -166,9 +172,7 @@ def main():
     app = out / 'Payload/OldNewFirmware.app'
     (app / 'Frameworks').mkdir(parents=True, exist_ok=True)
     shutil.copy2(library, app / 'Frameworks/libOldFirmware.dylib')
-    run([cc, *flags, '-fobjc-arc', '-fmodules', '-Werror=implicit-function-declaration',
-         '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
-         ROOT/'firmware/ios/main.m', '-L', build, '-lOldFirmware',
+    run([cc, *flags, host_object, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
          '-framework', 'UniformTypeIdentifiers', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
          '-o', app/'OldNewFirmware'], env=env)
