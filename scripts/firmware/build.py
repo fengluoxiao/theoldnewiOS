@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -134,9 +135,9 @@ def main():
          '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
          '--without-default-features', '--disable-docs', '--disable-tools', '--disable-guest-agent',
          '--disable-plugins', '--disable-hvf', '--disable-cocoa', '--disable-slirp',
-         '--disable-rust', '--disable-fdt', '--audio-drv-list=', '--disable-werror'], cwd=build, env=env)
+         '--disable-rust', '--enable-fdt=internal', '--audio-drv-list=', '--disable-werror'], cwd=build, env=env)
     config = (build / 'config-host.h').read_text()
-    if '#define CONFIG_TCG_INTERPRETER 1' not in config or '#define CONFIG_HVF 1' in config:
+    if not re.search(r'^#define CONFIG_TCG_INTERPRETER(?:\s+1)?\s*$', config, re.M) or re.search(r'^#define CONFIG_HVF\b', config, re.M):
         raise RuntimeError('Refusing a non-interpreter engine')
     # Relink Ninja's real engine closure, not a hand-maintained list of objects.
     commands = run(['ninja', '-t', 'commands', 'qemu-system-arm-unsigned'], cwd=build, capture=True)

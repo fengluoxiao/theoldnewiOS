@@ -82,6 +82,7 @@ jobs:
           brew list ninja >/dev/null 2>&1 || brew install ninja
           brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
       - uses: actions/cache@v4
+        id: firmware-deps
         with:
           path: |
             build/firmware/downloads
@@ -109,6 +110,15 @@ jobs:
             build/firmware/dep-pixman/meson-logs/meson-log.txt
           retention-days: 7
           if-no-files-found: error
+      - name: Keep completed source dependencies when a later engine stage fails
+        if: ${{ always() && steps.firmware-deps.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/firmware/downloads
+            build/firmware/sources
+            build/firmware/prefix
+          key: ios27-firmware-deps-v1-${{ hashFiles('firmware/dependencies.json', 'scripts/firmware/build.py') }}
   native-service-diagnostics:
     if: ${{ !inputs.firmware_only && inputs.service_diagnostics_only }}
     runs-on: xcode-27
