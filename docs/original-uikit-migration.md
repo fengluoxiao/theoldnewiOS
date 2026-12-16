@@ -208,3 +208,36 @@ launch 或完成回调。17 项实际 Rust 方法声明已与本机原始缓存�
 完整编译包后校验清单，并采用已经成功采集元数据时的 Simulator 启动步骤。
 此前两次完整宿主编译成功但模拟器未开机，不是这些 API 或原版 UI 通过。
 此批仍待原生执行，没有新 IPA、原版 UIKit 启动或 Music 界面通过。
+
+实际公开验证 446 的完整模拟器宿主编译、链接成功；独立新执行机上的
+27.0、27.2 都在 bootstatus 120 秒超时，尚未安装应用。447 复用同一宿主，
+验证 artifact 摘要、生产源码和探针契约完全一致后先试 27.2，仍然开机
+超时；没有执行任何解释器回调。这两轮不算原版应用或新 API 行为通过。
+日志及完整编译包已保存在 D 盘，停止无依据重复开机测试。
+
+## 字形接口存储与原版子类回调
+
+ObjC 模板现可声明经过核验的客体字段，而非把所有宿主类实例都缩为一个
+isa 指针。继承时保留 superclass 实际大小，字段提供同一份 offset cell、
+类型、对齐与 introspection 记录；声明越界、重叠或与类型宽度冲突会拒绝。
+这是一项通用对象 ABI 能力，不按应用、版本或执行地址修补。
+
+CTGlyphStorageInterface 保留 28 字节及 6 个原版字段；14 个基类方法遵循
+原版抽象默认行为，实际修改仍派发到原版 NSATSGlyphStorage 等子类。
+6 个字段、14 项旧方法和抽象返回行为已从原始缓存独立核对。原生代理的
+14 个 C 方法声明又与实际 iOS27.2 采集的方法编码核对，无差异。
+
+新增 CTGlyphStorageCreateMutableWithInterface / GetInterface / GetRefCon /
+SyncWithInterface 四个旧入口。创建和同步交给宿主 _CTMutableGlyphStorage；
+宿主 proxy 保留真实现代基类，将 CGFloat、CFIndex、数组与范围按宽度
+转换，调用客体原有子类回调后更新原生数据。旧 GetRefCon/GetInterface
+实际都发送 refCon，返回的是原版 interface 对象，不能把 ARM64 原生指针
+直接交给客体。native proxy 不保存 Environment 指针，回调只在同步调用
+作用域使用当前上下文；异常先返回 Rust 边界再恢复，避免跨 C 栈展开。
+
+当前只接存储生命周期和这四个入口。CTRunCreateMutableRunsWithStorageAndOptions、
+可变 run/typesetter/line 全链仍缺；未来 run wrapper 必须继续持有 guest
+storage 以保留原版接口和 copy 的生命周期。跨线程异步字形回调、转换复制
+开销及实际文字结果未验证。不能称完整 UIFoundation、排版或原版 UI 可用。
+新代码尚待此批 Xcode27 SDK 编译与真正 iOS27 行为检查；不生成已知缺少
+完整启动链的设备 IPA。原有资源、歌曲和存档不清理。

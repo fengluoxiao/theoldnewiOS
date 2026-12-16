@@ -574,6 +574,8 @@ pub extern "C" fn touchhle_ios_presented_frames() -> u32 { touchHLE::host_frame_
     patch_original_runloop(destination,replace_once)
     from patch_dispatch_objects import apply as patch_dispatch_objects
     patch_dispatch_objects(destination,replace_once)
+    from patch_objc_guest_layout import apply as patch_objc_guest_layout
+    patch_objc_guest_layout(destination,replace_once)
     for relative in ["vendor/dynarmic", "src/cpu/dynarmic_wrapper"]:
         path = destination / relative
         if path.exists():

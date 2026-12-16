@@ -13,6 +13,7 @@ mod codec;
 pub(crate) mod api;
 pub(crate) mod layout;
 pub(crate) mod extended;
+pub(crate) mod glyph_storage;
 
 pub(crate) const FONT: u32 = 1;
 pub(crate) const DESCRIPTOR: u32 = 2;

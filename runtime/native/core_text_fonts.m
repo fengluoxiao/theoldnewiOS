@@ -474,3 +474,4 @@ int oldnewios_ct_draw(uint64_t object,uint32_t kind,uint8_t *pixels,uint32_t wid
 #pragma clang diagnostic pop
 
 #include "core_text_layout.inc"
+#include "core_text_glyph_storage.inc"
