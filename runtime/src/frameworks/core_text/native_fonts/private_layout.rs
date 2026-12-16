@@ -11,29 +11,36 @@ extern "C" {
 
 pub(crate) fn keep_copies(env:&mut Environment,owners:&[id],copies:Vec<id>){
     if copies.is_empty(){return;}
-    let Some(&owner)=owners.first()else{
+    let Some(&owner)=owners.iter().find(|&&owner|transport::is_storage(env,owner)||mutable_layout::is_context(env,owner))else{
         for copy in copies{release(env,copy);}
         panic!("Native text operation copied a guest interface without a storage owner");
     };
-    transport::add_copies(env,owner,copies);
+    let mut fresh=Vec::new();
+    for copy in copies {
+        // A native copy may share a previously supplied binding. Keeping an
+        // extra reference to our own owner would create a cycle.
+        if owners.contains(&copy){release(env,copy);}else{fresh.push(copy);}
+    }
+    if transport::is_storage(env,owner){transport::add_copies(env,owner,fresh);}
+    else{mutable_layout::add_leases(env,owner,fresh);}
 }
 pub(super) fn attach(env:&mut Environment,value:id,owners:&[id]){
     if value==nil{return;}
     for &owner in owners {
-        if owner!=nil&&!native(env,value).glyph_owners.borrow().contains(&owner){
-            retain(env,owner);native(env,value).glyph_owners.borrow_mut().push(owner);
+        if owner!=nil&&!native(env,value).callback_owners.borrow().contains(&owner){
+            retain(env,owner);native(env,value).callback_owners.borrow_mut().push(owner);
         }
     }
 }
 pub(super) fn inherit(env:&mut Environment,value:id,source:id){
-    let owners=native(env,source).glyph_owners.borrow().clone();attach(env,value,&owners);
+    let owners=native(env,source).callback_owners.borrow().clone();attach(env,value,&owners);
 }
 pub(super) fn scoped_object<R>(env:&mut Environment,value:id,body:impl FnOnce()->R)->R{
     scoped_context(env,value,|_|body())
 }
 pub(super) fn scoped_context<R>(env:&mut Environment,value:id,body:impl FnOnce(&mut Environment)->R)->R{
     retain(env,value);
-    let owners=native(env,value).glyph_owners.borrow().clone();
+    let owners=native(env,value).callback_owners.borrow().clone();
     let(result,copies)=transport::scoped_with_env(env,body);
     keep_copies(env,&owners,copies);release(env,value);result
 }
@@ -46,7 +53,7 @@ pub(super) fn sources(env:&mut Environment,handles:&[u64])->Vec<id>{
 fn call(env:&mut Environment,op:u32,value:id,handles:&[u64],range:CFRange,a:f64,b:f64,flags:u64)->(u64,[f64;2]){
     if !cfg!(target_os="ios"){return (0,[0.0;2]);}
     let handle=if value==nil{0}else{native(env,value).handle};
-    let owners=if value==nil{Vec::new()}else{native(env,value).glyph_owners.borrow().clone()};
+    let owners=if value==nil{Vec::new()}else{native(env,value).callback_owners.borrow().clone()};
     // The caller retains value and the run-array snapshot across any guest
     // callback. No borrow of a host-object map survives native reentrancy.
     let mut out=[0.0;2];
@@ -59,7 +66,7 @@ fn index(value:f64)->i32{
     assert!(value.is_finite()&&value.fract()==0.0&&value>=i32::MIN as f64&&value<=i32::MAX as f64,
         "Native text index does not fit the original CFIndex ABI");value as i32
 }
-fn snapshot(env:&mut Environment,array:id)->(Vec<id>,Vec<u64>){
+pub(super) fn snapshot(env:&mut Environment,array:id)->(Vec<id>,Vec<u64>){
     let immutable:id=msg![env;array copy];let count:u32=msg![env;immutable count];
     let mut runs=Vec::new();let mut handles=Vec::new();
     for i in 0..count {
@@ -69,9 +76,9 @@ fn snapshot(env:&mut Environment,array:id)->(Vec<id>,Vec<u64>){
     }
     release(env,immutable);(runs,handles)
 }
-fn owners(env:&Environment,runs:&[id])->Vec<id>{
+pub(super) fn owners(env:&Environment,runs:&[id])->Vec<id>{
     let mut owners=Vec::new();
-    for &run in runs{for &owner in native(env,run).glyph_owners.borrow().iter(){
+    for &run in runs{for &owner in native(env,run).callback_owners.borrow().iter(){
         if !owners.contains(&owner){owners.push(owner);}
     }}owners
 }
@@ -81,7 +88,7 @@ fn CTRunGetGlyphStorage(env:&mut Environment,value:id,out:MutPtr<CFRange>)->id {
     if require(env,value,RUN).is_none(){return nil;}
     retain(env,value);
     let (handle,range)=call(env,1,value,&[],CFRange::default(),0.0,0.0,0);
-    let storage=transport::wrap_storage(env,handle,nil,Vec::new());
+    let storage=transport::wrap_storage(env,handle,MutPtr::null(),Vec::new());
     if storage!=nil {
         attach(env,value,&[storage]);
         if !out.is_null(){env.mem.write(out,CFRange{location:index(range[0]),length:index(range[1])});}

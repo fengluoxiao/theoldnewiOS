@@ -15,6 +15,7 @@ pub(crate) mod layout;
 pub(crate) mod extended;
 pub(crate) mod glyph_storage;
 pub(crate) mod private_layout;
+pub(crate) mod mutable_layout;
 
 pub(crate) const FONT: u32 = 1;
 pub(crate) const DESCRIPTOR: u32 = 2;
@@ -58,7 +59,7 @@ struct Native {
     // Native runs can retain a glyph proxy whose callbacks still target an
     // original guest subclass. Keep the guest storage (and its copies) alive
     // for every independently retained run/line, without a parent/child cycle.
-    glyph_owners:RefCell<Vec<id>>,
+    callback_owners:RefCell<Vec<id>>,
 }
 impl HostObject for Native {}
 impl Drop for Native {
@@ -101,7 +102,7 @@ fn wrap(env:&mut Environment, handle:u64, kind:u32, zero:bool) -> id {
         _=>layout::class_name(kind).expect("Unknown CoreText native object kind") };
     let class=env.objc.get_known_class(name,&mut env.mem);
     let identity=Rc::new(Cell::new(nil));
-    let value=env.objc.alloc_object(class,Box::new(Native {handle,kind,zero,registry:registry.clone(),identity:identity.clone(),children:RefCell::new(HashMap::new()),buffers:RefCell::new(HashMap::new()),glyph_owners:RefCell::new(Vec::new())}),&mut env.mem);
+    let value=env.objc.alloc_object(class,Box::new(Native {handle,kind,zero,registry:registry.clone(),identity:identity.clone(),children:RefCell::new(HashMap::new()),buffers:RefCell::new(HashMap::new()),callback_owners:RefCell::new(Vec::new())}),&mut env.mem);
     identity.set(value);registry.borrow_mut().insert(key,value);value
 }
 fn create(env:&mut Environment, op:u32, base:u64, secondary:u64, tree:Option<&Value>, size:f32,
@@ -243,7 +244,7 @@ fn dealloc(env:&mut Environment,value:id) {
     // inside a callback scope. Environment teardown uses Drop's no-callback
     // release, as it already does for the other native CF transports.
     let handle=native(env,value).handle;
-    let owners=std::mem::take(&mut *native(env,value).glyph_owners.borrow_mut());
+    let owners=std::mem::take(&mut *native(env,value).callback_owners.borrow_mut());
     if !owners.is_empty() && cfg!(target_os="ios") {
         let key=(handle,native(env,value).kind,native(env,value).zero);
         native(env,value).registry.borrow_mut().remove(&key);

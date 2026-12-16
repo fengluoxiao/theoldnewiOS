@@ -209,7 +209,9 @@ jobs:
       - name: Check complete iOS27 Rust integration without producing an IPA
         run: |
           set -euo pipefail
-          python3 scripts/native-probes/compile_runloop.py
+          # Compile the real native callback fixtures too; none are executed
+          # or included in the separate shipping-device preparation.
+          python3 scripts/native-probes/runloop_host.py instrument
           sh build/runtime/platform/ios/scripts/build-sdl-shared.sh iphoneos 2>&1 | tee sdk-sdl.log
           sh build/runtime/platform/ios/scripts/build-rust.sh aarch64-apple-ios Release check 2>&1 | tee sdk-rust.log
       - name: Upload source compilation diagnostics

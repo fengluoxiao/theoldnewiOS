@@ -20,9 +20,9 @@ def apply(root,replace_once):
     path=root/'src/frameworks/core_text.rs'
     replace_once(path,'use crate::Environment;',
                  'use crate::Environment;\npub(crate) mod native_fonts;\npub(crate) use native_fonts::State;')
-    replace_once(path,'    class_exports: &[CLASSES],','    class_exports: &[CLASSES,native_fonts::CLASSES,native_fonts::layout::CLASSES,native_fonts::glyph_storage::CLASSES],')
+    replace_once(path,'    class_exports: &[CLASSES],','    class_exports: &[CLASSES,native_fonts::CLASSES,native_fonts::layout::CLASSES,native_fonts::glyph_storage::CLASSES,native_fonts::mutable_layout::CLASSES],')
     replace_once(path,'    constant_exports: &[','    constant_exports: &[native_fonts::glyph_storage::CONSTANTS,')
-    replace_once(path,'    function_exports: &[FUNCTIONS],','    function_exports: &[FUNCTIONS,native_fonts::api::FUNCTIONS,native_fonts::layout::FUNCTIONS,native_fonts::extended::FUNCTIONS,native_fonts::glyph_storage::FUNCTIONS,native_fonts::private_layout::FUNCTIONS],')
+    replace_once(path,'    function_exports: &[FUNCTIONS],','    function_exports: &[FUNCTIONS,native_fonts::api::FUNCTIONS,native_fonts::layout::FUNCTIONS,native_fonts::extended::FUNCTIONS,native_fonts::glyph_storage::FUNCTIONS,native_fonts::private_layout::FUNCTIONS,native_fonts::mutable_layout::FUNCTIONS],')
     replace_once(root/'src/frameworks.rs','    uikit: uikit::State,',
                  '    core_text: core_text::State,\n    uikit: uikit::State,')
     enabled='crate::frameworks::original_ui::enabled(env)'
@@ -204,5 +204,5 @@ fn CGContextGetTextMatrix(env:&mut Environment,context:CGContextRef)->CGAffineTr
     replace_once(root/'build.rs','"layout_fitting", "legacy_controls"] {',
                  '"layout_fitting", "legacy_controls", "core_text_fonts"] {')
     replace_once(root/'build.rs','        let mut objects = Vec::new();',
-                 '        println!("cargo:rerun-if-changed=native/core_text_layout.inc");\n        println!("cargo:rerun-if-changed=native/core_text_extended.inc");\n        println!("cargo:rerun-if-changed=native/core_text_glyph_storage.inc");\n        println!("cargo:rerun-if-changed=native/core_text_private_layout.inc");\n        let mut objects = Vec::new();')
+                 '        println!("cargo:rerun-if-changed=native/core_text_layout.inc");\n        println!("cargo:rerun-if-changed=native/core_text_extended.inc");\n        println!("cargo:rerun-if-changed=native/core_text_glyph_storage.inc");\n        println!("cargo:rerun-if-changed=native/core_text_private_layout.inc");\n        println!("cargo:rerun-if-changed=native/core_text_mutable_layout.inc");\n        let mut objects = Vec::new();')
     replace_once(root/'build.rs','"CoreTelephony"] {','"CoreTelephony", "CoreText"] {')

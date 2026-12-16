@@ -44,6 +44,8 @@ def instrument():
            'pub(crate) use transport::{CI_CLASSES,ci_glyph_storage};')
     append(RUNTIME/'src/frameworks/core_text/native_fonts/private_layout.rs',
            Path(__file__).with_name('private_text_probe.rs').read_text(encoding='utf-8'))
+    append(RUNTIME/'src/frameworks/core_text/native_fonts/mutable_layout.rs',
+           Path(__file__).with_name('mutable_text_probe.rs').read_text(encoding='utf-8'))
     path=RUNTIME/'src/frameworks/core_text.rs';text=path.read_text(encoding='utf-8')
     before='    class_exports: &[';assert text.count(before)==1
     path.write_text(text.replace(before,before+'native_fonts::glyph_storage::CI_CLASSES,'),encoding='utf-8',newline='\n')
@@ -143,6 +145,7 @@ pub extern "C" fn oldnewios_ci_runloop_native(case:u32) -> i32 {
             Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
             Path(__file__).with_name('private_text_probe.rs').read_bytes(),
+            Path(__file__).with_name('mutable_text_probe.rs').read_bytes(),
             Path(__file__).with_name('compile_runloop.py').read_bytes()]
     digest=hashlib.sha256(b'\0'.join(inputs)).hexdigest()
     (OUTPUT/'compiled-probe-contract.json').write_text(json.dumps(dict(probe_contract_sha256=digest,
@@ -204,6 +207,7 @@ def check_compiled_source(manifest,contract):
             Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
             Path(__file__).with_name('private_text_probe.rs').read_bytes(),
+            Path(__file__).with_name('mutable_text_probe.rs').read_bytes(),
             Path(__file__).with_name('compile_runloop.py').read_bytes()]
     if contract['probe_contract_sha256']!=hashlib.sha256(b'\0'.join(inputs)).hexdigest():
         raise RuntimeError('Compiled probe does not match the current callback fixture')

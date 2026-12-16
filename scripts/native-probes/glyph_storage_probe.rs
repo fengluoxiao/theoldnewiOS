@@ -8,6 +8,14 @@ static CI_GLYPH_MAIN_YIELD:AtomicU32=AtomicU32::new(0);
 static CI_GLYPH_BG_YIELD:AtomicU32=AtomicU32::new(0);
 static CI_GLYPH_MAIN_DONE:AtomicU32=AtomicU32::new(0);
 static CI_GLYPH_BG_RESULT:AtomicU32=AtomicU32::new(0);
+const CI_LAYOUT:crate::objc::oldnewios_layout::GuestLayout=crate::objc::oldnewios_layout::GuestLayout{size:32,ivars:&[
+    crate::objc::oldnewios_layout::GuestIvar{name:"_ciChildren",encoding:"@",offset:28,size:4,alignment:2},
+]};
+fn ci_children(env:&mut Environment,value:id)->id{
+    let slot=(value.cast::<u8>()+28).cast();let current:id=env.mem.read(slot);
+    if current!=nil{return current;}
+    let children:id=msg_class![env;NSMutableArray new];env.mem.write(slot,children);children
+}
 fn ci_fields(env:&Environment,value:id)->Fields{env.mem.read((value.cast::<u8>()+4).cast())}
 fn ci_array<T:SafeRead+SafeWrite+Copy>(env:&mut Environment,values:&[T])->MutPtr<T>{
     let out=env.mem.alloc((values.len()as u32).checked_mul(guest_size_of::<T>()).unwrap()).cast();
@@ -49,8 +57,10 @@ fn ci_insert(env:&mut Environment,value:id,range:CFRange){
 pub(crate) const CI_CLASSES:ClassExports=objc_classes!{
 (env,this,_cmd);
 @implementation OldNewiOSGlyphTestInterface: CTGlyphStorageInterface
+@guest_layout CI_LAYOUT;
 - (MutVoidPtr)createCopy:(CFRange)range {
-    let child=ci_make(env,Some((this,range)));let copy=create(env,child);release(env,child);copy.cast()
+    let child=ci_make(env,Some((this,range)));let children=ci_children(env,this);
+    ()=msg![env;children addObject:child];let copy=create(env,child);release(env,child);copy.cast()
 }
 - (())setGlyphID:(u16)value forIndex:(i32)index {
     if CI_GLYPH_ARMED.load(SeqCst)==1 {
@@ -70,7 +80,10 @@ pub(crate) const CI_CLASSES:ClassExports=objc_classes!{
 - (())setAbsorbedCount:(i32)value forIndex:(i32)index {let f=ci_fields(env,this);env.mem.write(f.absorbed+index as u32,value);}
 - (())setStringIndex:(i32)value forIndex:(i32)index {let f=ci_fields(env,this);env.mem.write(f.indexes+index as u32,value);}
 - (())insertGlyphs:(CFRange)range {ci_insert(env,this,range);}
-- (())dealloc {let f=ci_fields(env,this);ci_free(env,f);CI_GLYPH_FREES.fetch_add(1,SeqCst);env.objc.dealloc_object(this,&mut env.mem);}
+- (())dealloc {
+    let children:id=env.mem.read((this.cast::<u8>()+28).cast());release(env,children);
+    let f=ci_fields(env,this);ci_free(env,f);CI_GLYPH_FREES.fetch_add(1,SeqCst);env.objc.dealloc_object(this,&mut env.mem);
+}
 @end
 };
 extern "C" {fn oldnewios_ci_glyph_storage(handle:u64)->u32;}
@@ -79,10 +92,10 @@ fn ci_glyph_case(env:&mut Environment,main:bool)->u32{
     let base=env.objc.get_known_class("CTGlyphStorageInterface",&mut env.mem);
     let derived=env.objc.get_known_class("OldNewiOSGlyphTestInterface",&mut env.mem);
     assert_eq!(env.objc.class_instance_size(base),28);
-    assert_eq!(env.objc.class_instance_size(derived),28);
+    assert_eq!(env.objc.class_instance_size(derived),32);
     assert_eq!(env.mem.read(env.objc.guest_ivar_offset_cell(derived,"_advances").unwrap()),12);
     let storage=create(env,original);assert_ne!(storage,nil);
-    assert_eq!(interface(env,storage),original);release(env,original);
+    assert_eq!(interface(env,storage),original);
     let handle=env.objc.require_host_object::<Storage>(storage).handle;
     if main {
         let f:crate::dyld::HostFunction=&(ci_glyph_background as fn(&mut Environment,MutVoidPtr)->MutVoidPtr);
@@ -101,7 +114,7 @@ fn ci_glyph_case(env:&mut Environment,main:bool)->u32{
     assert_eq!(env.mem.read(f.indexes+1),70000);
     assert_eq!(env.mem.read(f.absorbed+1),3);
     let width=env.mem.read(f.advances+1).width;assert_eq!(width,1.25);
-    release(env,storage);result
+    release(env,storage);release(env,original);result
 }
 fn ci_glyph_background(env:&mut Environment,_context:MutVoidPtr)->MutVoidPtr {
     let result=ci_glyph_case(env,false);CI_GLYPH_BG_RESULT.store(result,SeqCst);MutVoidPtr::null()
@@ -117,7 +130,16 @@ pub(crate) fn ci_glyph_storage(env:&mut Environment){
     }
     assert_eq!(CI_GLYPH_BG_RESULT.load(SeqCst),0x7f);
     assert_eq!(CI_GLYPH_MAIN_YIELD.load(SeqCst),1);assert_eq!(CI_GLYPH_BG_YIELD.load(SeqCst),1);
+    // The original storage borrows its interface. Keep the storage alive
+    // while its interface is released; neither a cycle nor a recycled guest
+    // address may turn this into a reference to a different object.
+    let original=ci_make(env,None);let storage=create(env,original);assert_ne!(storage,nil);
+    let before=CI_GLYPH_FREES.load(SeqCst);release(env,original);
+    assert_eq!(CI_GLYPH_FREES.load(SeqCst),before+1);assert_eq!(interface(env,storage),nil);
+    let replacement=ci_make(env,None);assert_eq!(interface(env,storage),nil);
+    release(env,storage);release(env,replacement);
     assert!(CI_GLYPH_ALLOCS.load(SeqCst)>=4);
     assert_eq!(CI_GLYPH_FREES.load(SeqCst),CI_GLYPH_ALLOCS.load(SeqCst));
+    super::super::mutable_layout::ci_mutable_callbacks(env);
     eprintln!("[CI-GLYPH-STORAGE-TEST] native storage, inherited28-byte guest layout, scalar cache identity, structural edits, copy ownership and interleaved native callbacks passed");
 }

@@ -1,3 +1,5 @@
+- 最新文字构造源码批次补 CTRunCreateMutableRunsWithStorageAndOptions、CTTypesetterCreateWithRunArray 及三类原版函数回调；修正原版 _CTMutableGlyphStorage 借用接口的所有权（独立原始构造器检查确认直接存储且不 retain，现用零化弱槽与回调临时保留）。整棵实际生成/注入的 Windows 检查为18项既有平台错误、0新错误；不是应用验证。此批尚无新 iOS27 私有 C ABI/行为或原版 UI 通过、无 IPA；不得拿旧450编译结果冒充。SDK-only 改为编译完整回调夹具，不执行或打包。451/452 连独立原生 UIKit 小程序也 install60s 超时，452官方 fallback 挂载修复已完成仍失败；不要重复相同安装重试。原版 FrontBoard 启动、NSIS、CAContext/CADisplay、IME/clip 仍未完成。
+
 - 2026-12-16 最新生产代码bf5afd1已通过公开SDK441/run49631913902，Xcode27.1/iPhoneOS27.1原生Objective-C/Swift、SDL和完整Rust设备入口检查通过。日志/来源摘要D:/OldNewiOS/outputs/original-uikit-sdk-bf5afd1。仅编译，原版UIKit启动/显示/输入/稳定性仍未验证，没有IPA；主账号公开SDK检查，不是私有回归。
 - 2026-12-16 新增20项通用公开CoreText字体工厂/descriptor family/traits/variation/features、UTF16范围字体回退、字符集/语言/级联/名称、连字光标/光学边界/原生字形轮廓入口；数字键CF字典保留类型及矩阵宽度，修复制零点字号带新descriptor时丢失状态。122项公开ABI核对无差异；Windows整树仍18项平台接口错误，本批其他错误已清除。私有CTGlyphStorageInterface基类实际28字节含6个字段，不能因14方法默认空就添加无状态空类；未添加。详见docs/original-uikit-migration.md。
 - 原生底层方法采集438/439/440均未取得数据：bootstatus、spawn或install超时；440正常原生App在simctl install超时，证据D:/OldNewiOS/outputs/native-backend-metadata-f04f11d/tool.log。停止重复此类任务，不能称已拿到iOS27私有方法ABI。生产SDK检查与采集失败分别记录，未运行旧应用或生成IPA。

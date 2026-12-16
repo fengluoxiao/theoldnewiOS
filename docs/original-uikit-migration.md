@@ -1,5 +1,41 @@
 # 原版 iOS 9 UIKit 迁移状态
 
+## 可变 run / typesetter 构造与原版回调（源码批次）
+
+新增 CTRunCreateMutableRunsWithStorageAndOptions、
+CTTypesetterCreateWithRunArray，调用真实宿主 CoreText。原版传入的
+字符串、双向文字级别和复制 run 三类函数指针继续执行 ARM32 代码；
+字符串按 UTF-16 转换，bidi 指针在宿主转换缓冲区内保持寿命与身份，
+复制 run 返回真实 native run 的独立 +1。原版返回单个 run 或数组
+两种形式分别转换，允许 typesetter 的可选字符串与复制回调为 NULL。
+不把宿主指针传给原版回调，也不自动 retain 原版 void* 用户上下文。
+
+回调上下文不保存 Environment 指针；按当前客体线程查找同步帧。
+run、line、typesetter 和各自独立保留的子对象共同持有回调绑定。
+原版复制操作产生的新存储/绑定保留至 native 引用释放；共享已有绑定
+时消耗额外引用，避免绑定持有自身。原版异常在 native 调用返回后恢复，
+目标查找、临时 retain 与释放也包含在禁止 Rust panic 穿越 C 的边界内。
+
+独立检查原版 _CTMutableGlyphStorage.initWithInterface: 发现：构造器
+只有 initWithCount: 与失败路径 release 两项消息，_interface 在偏移24
+直接存放借用参数；C 工厂也没有额外 retain，没有 dealloc/cxx_destruct。
+此前桥接长期 retain 接口会改变此所有权并可能形成循环，现改为零化
+弱槽，仅在执行同步回调时临时保留接口。失效目标不会变成另一个复用
+相同客体地址的对象。原版接口的持有责任仍属于调用者。
+
+专用原生夹具增加 UTF-16 代理对、CFIndex 70000 转换、bidi 缓冲区身份、
+原始 void* 上下文与 +1 run 回调；字形夹具增加接口先于存储释放、地址
+复用和带额外字段的派生类布局检查。全部只注入检查用生成树，不进入
+设备 IPA。SDK-only 工作流也编译这些 C/Rust 夹具，不执行它们。
+
+Windows 整棵实际生成/注入源码检查仍失败于18项既有 Unix/Apple 平台
+接口；本批新错误为0，不算 Windows 完整编译通过。原版构造器所有权
+检查报告位于 D:/OldNewiOS/outputs/glyph-storage-original-ownership.json。
+尚无本批 iOS27 私有 C 签名、构造/回调行为、原版 UIKit/Music 启动或
+UI 通过证据；这些仍需可运行的原生环境验证，不能以源码或编译替代。
+FrontBoard workspace/client/scene、NSIS、CAContext/CADisplay、完整
+IME/clip 等必要连接仍未齐，没有可交付的新 IPA。
+
 ## 原生检查 450–452 的实际结果
 
 450 / 05e24cf：完整 iOS27.1 simulator app、原生 C/ObjC 服务和 Rust core

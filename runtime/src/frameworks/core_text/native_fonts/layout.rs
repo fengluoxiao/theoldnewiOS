@@ -32,7 +32,7 @@ fn create_layout(env:&mut Environment,op:u32,base:u64,secondary:u64,tree:Option<
     if tree.as_ref().is_some_and(|tree|plist::to_writer_binary(&mut bytes,tree).is_err()){return nil;}
     let sources=private_layout::sources(env,&[base,secondary]);
     let mut owners=Vec::new();
-    for &source in &sources{for &owner in native(env,source).glyph_owners.borrow().iter(){if !owners.contains(&owner){owners.push(owner);}}}
+    for &source in &sources{for &owner in native(env,source).callback_owners.borrow().iter(){if !owners.contains(&owner){owners.push(owner);}}}
     let(handle,copies)=glyph_storage::transport::scoped(env,||unsafe{oldnewios_ct_layout_create(op,base,secondary,
         if tree.is_some(){bytes.as_ptr()}else{std::ptr::null()},bytes.len(),
         range.location,range.length,offset,width,flags)});

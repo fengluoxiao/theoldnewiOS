@@ -41,3 +41,29 @@ uint32_t oldnewios_ci_glyph_storage(uint64_t handle) {
     }@catch(NSException *exception) {NSLog(@"Native glyph fixture failed: %@",exception);flags=0;}
     return flags;
 }
+uint32_t oldnewios_ci_mutable_callbacks(uint64_t handle) {
+    ONCTTextContext *context=(__bridge ONCTTextContext *)(void *)(uintptr_t)handle;
+    uint32_t flags=0;CFStringRef string=ONCTOriginalString(70000,3,(__bridge void *)context);
+    if(string) {
+        UniChar chars[3]={0};
+        if(CFStringGetLength(string)==3) {
+            CFStringGetCharacters(string,CFRangeMake(0,3),chars);
+            if(chars[0]=='A'&&chars[1]==0xd83d&&chars[2]==0xde00)flags|=1;
+        }
+        CFRelease(string);
+    }
+    const uint8_t *first=ONCTOriginalBidi(70000,3,(__bridge void *)context);
+    if(first&&first[0]==0&&first[1]==1&&first[2]==2)flags|=2;
+    string=ONCTOriginalString(70000,3,(__bridge void *)context);if(string)CFRelease(string);
+    const uint8_t *second=ONCTOriginalBidi(70000,3,(__bridge void *)context);
+    if(first&&first==second&&first[2]==2)flags|=4;
+    id font=CFBridgingRelease(CTFontCreateWithName(CFSTR("Helvetica"),16,NULL));
+    NSAttributedString *text=[[NSAttributedString alloc]initWithString:@"A" attributes:@{(__bridge NSString *)kCTFontAttributeName:font}];
+    CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+    CFArrayRef runs=CTLineGetGlyphRuns(line);
+    CTRunRef run=CFArrayGetValueAtIndex(runs,0);
+    CTRunRef copied=ONCTOriginalRunCopy(run,123,(__bridge void *)context);
+    if(copied==run)flags|=8;
+    if(copied&&CFGetTypeID(copied)==CTRunGetTypeID()&&CTRunGetGlyphCount(copied)==1)flags|=16;
+    if(copied)CFRelease(copied);CFRelease(line);return flags;
+}
