@@ -83,7 +83,7 @@ def main():
          '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
     for name in ['libffi', 'pcre2', 'pixman', 'glib']:
         spec = deps[name]
-        source = fetch(name, spec)
+        dep_source = fetch(name, spec)
         stamp = PREFIX / ('.' + name + '-' + spec['sha256'])
         if stamp.exists():
             continue
@@ -94,14 +94,14 @@ def main():
                        '--libdir=' + str(PREFIX / 'lib'), '--enable-static', '--disable-shared']
             options += (['--disable-exec-static-tramp'] if name == 'libffi' else
                         ['--disable-jit', '--disable-pcre2grep-libz', '--disable-pcre2grep-libbz2'])
-            run([source / 'configure', *options], cwd=build, env=env)
+            run([dep_source / 'configure', *options], cwd=build, env=env)
             run(['make', '-j', str(os.cpu_count() or 2)], cwd=build, env=env)
             run(['make', 'install'], cwd=build, env=env)
         else:
             if name == 'glib':
                 # GLib still needs its gettext ABI when NLS is disabled. Use
                 # its own explicitly pinned fallback for untranslated host logs.
-                intl = source / 'subprojects/proxy-libintl'
+                intl = dep_source / 'subprojects/proxy-libintl'
                 spec_intl = LOCK['host_log_localization']
                 if not (intl / '.git').exists():
                     run(['git', 'init', intl])
@@ -113,7 +113,7 @@ def main():
                         '-Dman-pages=disabled', '-Ddtrace=disabled', '-Dsystemtap=disabled',
                         '-Dsysprof=disabled', '-Dlibmount=disabled', '-Dselinux=disabled',
                         '-Dlibelf=disabled', '-Dintrospection=disabled', '-Dnls=disabled', '-Dxattr=false'])
-            run(['meson', 'setup', build, source, '--cross-file', cross,
+            run(['meson', 'setup', build, dep_source, '--cross-file', cross,
                  '--prefix', PREFIX, '--libdir', 'lib', '--default-library=static',
                  '--wrap-mode=nodownload', *options], env=env)
             run(['ninja', '-C', build, 'install'], env=env)
