@@ -6,6 +6,9 @@ static NSError *Failure(NSString *reason) {
     return [NSError errorWithDomain:@"BootProfileContract" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];
 }
 // The real shared path resolver is extracted from main.m by the build.
+// macOS Foundation imports Carbon's Component typedef; alias only the local
+// function spelling in this host fixture, keeping its complete body intact.
+#define Component FirmwareFixtureComponent
 #include FIRMWARE_COMPONENT_CONTRACT
 #import "../firmware/ios/BootProfile.inc"
 
