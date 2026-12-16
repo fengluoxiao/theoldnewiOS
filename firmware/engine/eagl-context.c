@@ -9,10 +9,61 @@
 #include <OpenGLES/ES3/gl.h>
 #include <OpenGLES/ES3/glext.h>
 #include <dlfcn.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOSurface/IOSurfaceRef.h>
 #include "eagl-platform.h"
+#ifndef GL_BGRA_EXT
+#define GL_BGRA_EXT 0x80E1
+#endif
 
 typedef struct { id object; unsigned api; } OnEAGL;
 static __thread OnEAGL *eagl_current;
+static unsigned mapped_api_mask;
+
+static void surface_int(CFMutableDictionaryRef d, CFStringRef key, int value)
+{
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberIntType, &value);
+    if (number) { CFDictionarySetValue(d, key, number); CFRelease(number); }
+}
+void *onios_eagl_surface_create(void *opaque, unsigned width, unsigned height)
+{
+    OnEAGL *context = opaque;
+    if (!context || context != eagl_current || !width || !height || width > 2048 || height > 2048)
+        return NULL;
+    SEL selector = sel_registerName("texImageIOSurface:target:internalFormat:width:height:format:type:plane:");
+    if (!((BOOL (*)(id, SEL, SEL))objc_msgSend)(context->object,
+        sel_registerName("respondsToSelector:"), selector)) return NULL;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0,
+        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return NULL;
+    surface_int(d, kIOSurfaceWidth, width); surface_int(d, kIOSurfaceHeight, height);
+    surface_int(d, kIOSurfaceBytesPerElement, 4); surface_int(d, kIOSurfacePixelFormat, 0x42475241);
+    IOSurfaceRef surface = IOSurfaceCreate(d); CFRelease(d);
+    if (!surface) return NULL;
+    /* Exact EAGLIOSurface ABI, shared by ES1 and ES2. */
+    typedef BOOL (*Bind)(id, SEL, IOSurfaceRef, unsigned long, unsigned long,
+                         uint32_t, uint32_t, unsigned long, unsigned long, uint32_t);
+    if (!((Bind)objc_msgSend)(context->object, selector, surface, GL_TEXTURE_2D,
+        GL_RGBA, width, height, GL_BGRA_EXT, GL_UNSIGNED_BYTE, 0)) {
+        CFRelease(surface); return NULL;
+    }
+    return surface;
+}
+void onios_eagl_surface_release(void *surface) { if (surface) CFRelease(surface); }
+const void *onios_eagl_surface_lock(void *opaque, size_t *stride)
+{
+    IOSurfaceRef surface = opaque;
+    if (!surface || IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL)) return NULL;
+    const void *bytes = IOSurfaceGetBaseAddress(surface);
+    if (!bytes) { IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL); return NULL; }
+    *stride = IOSurfaceGetBytesPerRow(surface);
+    return bytes;
+}
+void onios_eagl_surface_unlock(void *surface)
+{
+    if (surface) IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL);
+}
+bool onios_eagl_surface_ready(unsigned api) { return api <= 2 && (mapped_api_mask & (1u << api)); }
 int onios_eagl_set_current(void *opaque)
 {
     OnEAGL *context = opaque;
@@ -200,8 +251,52 @@ done:
             api, shared, isolated, state, pixels, shaders, passed ? "pass" : "fail");
     return passed;
 }
+static bool native_surface_test(unsigned api)
+{
+    void *context = NULL, *surface = NULL;
+    GLuint texture = 0, fbo = 0;
+    bool ok = false;
+    if (!onios_eagl_create(api, NULL, &context) || onios_eagl_set_current(context)) goto done;
+    glGenTextures(1, &texture); glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    if (api == 1) { glGenFramebuffersOES(1, &fbo); glBindFramebufferOES(GL_FRAMEBUFFER_OES, fbo); }
+    else { glGenFramebuffers(1, &fbo); glBindFramebuffer(GL_FRAMEBUFFER, fbo); }
+    for (unsigned step = 0; step < 2; step++) {
+        unsigned w = step ? 13 : 8, h = step ? 7 : 8;
+        void *next = onios_eagl_surface_create(context, w, h);
+        if (!next) goto done;
+        onios_eagl_surface_release(surface); surface = next;
+        if (api == 1) glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, texture, 0);
+        else glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0);
+        GLenum status = api == 1 ? glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) : glCheckFramebufferStatus(GL_FRAMEBUFFER);
+        if (status != GL_FRAMEBUFFER_COMPLETE) goto done;
+        glViewport(0, 0, w, h); glDisable(GL_SCISSOR_TEST);
+        glClearColor(0, 0, 1, 1); glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_SCISSOR_TEST); glScissor(0, 0, 1, 1);
+        glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); glDisable(GL_SCISSOR_TEST);
+        glFlush(); /* Lock is the real producer/consumer wait, no AvoidSync. */
+        size_t stride = 0;
+        const uint8_t *p = onios_eagl_surface_lock(surface, &stride);
+        if (!p) goto done;
+        if (stride < w*4) { onios_eagl_surface_unlock(surface); goto done; }
+        const uint8_t *last = p + (h-1) * stride + (w-1) * 4;
+        bool pixels = stride >= w*4 && p[0] == 0 && p[1] == 0 && p[2] == 255 && p[3] == 255 &&
+            last[0] == 255 && last[1] == 0 && last[2] == 0 && last[3] == 255;
+        onios_eagl_surface_unlock(surface);
+        if (!pixels || glGetError() != GL_NO_ERROR) goto done;
+    }
+    ok = true;
+done:
+    onios_eagl_set_current(NULL); onios_eagl_release(context); onios_eagl_surface_release(surface);
+    if (ok) mapped_api_mask |= 1u << api;
+    fprintf(stderr, "[FIRMWARE-GRAPHICS] native-es%u IOSurface BGRA/origin/stride/resize result=%s\n",
+            api, ok ? "pass" : "fallback-readback");
+    return ok;
+}
 int onios_eagl_selftest(void)
 {
     bool es1 = native_test(1), es2 = native_test(2);
+    native_surface_test(1); native_surface_test(2);
     return es1 && es2;
 }

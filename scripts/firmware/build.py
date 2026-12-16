@@ -112,6 +112,11 @@ def main():
          ROOT/'tests/firmware-boot-profile.m', '-framework', 'Foundation',
          '-o', WORK/'boot-profile-check'], env=native_env)
     run([WORK/'boot-profile-check'], env=native_env)
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-fsanitize=address,undefined',
+         ROOT/'tests/firmware-frame-pool.m', '-framework', 'CoreGraphics', '-framework', 'CoreFoundation',
+         '-o', WORK/'frame-pool-check'], env=native_env)
+    run([WORK/'frame-pool-check'], env=native_env)
+    print('Offline CoreGraphics immutable frame-pool ownership passed. No guest executed.', flush=True)
     fixtures = WORK/'zip-fixtures'
     run([sys.executable, ROOT/'tests/firmware-zip-fixtures.py', fixtures], env=native_env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', '-g', '-O1',
@@ -255,7 +260,8 @@ def main():
     objects = []
     for path in [source/'contrib/ios-app/qemu-ios-entry.c', source/'contrib/ios-app/qemu-ios-ui.c',
                  source/'contrib/macos-app/qemu-macos-extras.c', ROOT/'firmware/engine/bridge.c',
-                 ROOT/'firmware/engine/init-guard.c', ROOT/'firmware/engine/progress.c']:
+                 ROOT/'firmware/engine/init-guard.c', ROOT/'firmware/engine/progress.c',
+                 ROOT/'firmware/engine/scheduling.c']:
         obj = build / (path.stem + '.o')
         run([cc, *flags, '-std=gnu11', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
              *sum((['-I', str(p)] for p in includes), []), *cflags, '-c', path, '-o', obj], cwd=build, env=env)
@@ -279,7 +285,7 @@ def main():
     api = ['qemu_ios_main', 'onios_run', 'onios_codec_mask', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
            'qemu_ios_ui_button', 'qemu_ios_ui_ready', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
            'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_frame_changed',
-           'onios_interpreter', 'onios_report_progress']
+           'onios_interpreter', 'onios_report_progress', 'qemu_ios_ui_frame_size']
     exports.write_text(''.join('_' + a + '\n' for a in api))
     run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/libOldFirmware.dylib',
          '-Wl,-exported_symbols_list,' + str(exports)], cwd=build, env=env)
@@ -319,8 +325,14 @@ def main():
                                'offline_actual_allocator_encoder_contract': True},
                    graphics_backend={'executor': 'chestnut-native-es', 'platform': 'EAGL',
                                      'api_versions': [1, 2], 'es3_executor': False,
-                                     'presentation': 'shared-bounded-readback',
+                                     'presentation': 'per-context IOSurface with transactional resize; readback fallback',
+                                     'mapping_admission': 'device BGRA/origin/stride/resize pixel oracle per API',
                                      'native_selftests': 'on-first-graphics-use; execution not verified by build'},
+                   performance={'host_frame_pool': '3 immutable CoreGraphics pixel leases; bounded, no per-frame zero fill',
+                                'host_workers': ['TCI vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
+                                'guest_vcpus': 1, 'scheduling': 'Darwin QoS; no CPU affinity',
+                                'offline_frame_pool_contract': True,
+                                'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'},
                    limitations=['No audio/network/sensors yet', 'ES3 guest executor is not implemented',
                                 'TV-out ready gates use upstream compatibility behavior, not a complete hardware model',
                                 'Two touch contacts in initial engine API',
@@ -328,6 +340,8 @@ def main():
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
                      ROOT/'firmware/engine/eagl-context.c', ROOT/'firmware/engine/eagl-platform.h',
+                     ROOT/'firmware/engine/eagl-surface.inc', ROOT/'firmware/engine/scheduling.c',
+                     ROOT/'firmware/ios/FramePool.h', ROOT/'tests/firmware-frame-pool.m',
                      ROOT/'scripts/firmware/patch_engine.py', ROOT/'firmware/engine/devices.json',
                      ROOT/'scripts/firmware/tci_contract.py', ROOT/'tests/firmware-tci-layout.c',
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',

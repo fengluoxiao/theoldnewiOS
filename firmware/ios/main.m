@@ -9,6 +9,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
 #import <stdatomic.h>
+#import "FramePool.h"
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
 
@@ -116,6 +117,8 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
 
 static void *RunVM(void *opaque) {
     @autoreleasepool {
+        int priority = pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+        fprintf(stderr, "[FIRMWARE-THREAD] role=event-loop qos=initiated result=%d\n", priority);
         NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);
@@ -209,6 +212,11 @@ static void *RunVM(void *opaque) {
 @property(nonatomic, strong) UIBarButtonItem *pauseButton;
 @property(nonatomic, strong) UIBarButtonItem *logButton;
 @property(nonatomic, strong) UIBarButtonItem *importButton;
+@property(nonatomic) uint64_t frameCount;
+@property(nonatomic) uint64_t frameBusy;
+@property(nonatomic) double frameReportAt;
+@property(nonatomic) double frameCopyTime;
+@property(nonatomic) double frameImageTime;
 @end
 
 @implementation FirmwareController
@@ -408,20 +416,47 @@ static void *RunVM(void *opaque) {
 }
 - (void)frame {
     if (!qemu_ios_ui_ready() || self.paused || !onios_frame_changed(self.serial)) return;
+    static FirmwareFramePool pool;
+    static CGColorSpaceRef colors;
+    static dispatch_once_t colorOnce;
+    dispatch_once(&colorOnce, ^{ colors = CGColorSpaceCreateDeviceRGB(); });
     int width = 0, height = 0;
+    qemu_ios_ui_frame_size(&width, &height);
+    if (width <= 0 || height <= 0 || (size_t)width > SIZE_MAX / 4 / (size_t)height) return;
+    size_t size = (size_t)width * height * 4;
+    FirmwareFrameSlot *slot = FirmwareFrameAcquire(&pool, size);
+    if (!slot) { self.frameBusy++; return; }
     uint64_t serial = self.serial;
-    // This phase only admits n72's 320x480 panel. Never retain upstream pixels.
-    NSMutableData *pixels = [NSMutableData dataWithLength:320 * 480 * 4];
-    if (!onios_copy_frame(pixels.mutableBytes, pixels.length, &width, &height, &serial)) return;
-    self.serial = serial;
-    pixels.length = (NSUInteger)width * (NSUInteger)height * 4;
-    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    double began = CACurrentMediaTime();
+    if (!onios_copy_frame(slot->bytes, slot->capacity, &width, &height, &serial)) {
+        FirmwareFrameRelease(slot); return;
+    }
+    double copied = CACurrentMediaTime();
+    size = (size_t)width * height * 4;
+    CGDataProviderRef provider = CGDataProviderCreateWithData(slot, slot->bytes, size, FirmwareFrameProviderRelease);
+    if (!provider) { FirmwareFrameRelease(slot); return; }
     CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
         kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, provider, NULL, NO, kCGRenderingIntentDefault);
+    if (!image) { CGDataProviderRelease(provider); return; }
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
     self.guest.layer.contents = (__bridge id)image;
+    [CATransaction commit];
+    self.serial = serial;
     atomic_store_explicit(&PresentedSerial, serial, memory_order_relaxed);
-    CGImageRelease(image); CGColorSpaceRelease(colors); CGDataProviderRelease(provider);
+    CGImageRelease(image); CGDataProviderRelease(provider);
+    self.frameCount++;
+    self.frameCopyTime += copied - began;
+    double now = CACurrentMediaTime();
+    self.frameImageTime += now - copied;
+    if (!self.frameReportAt) self.frameReportAt = began;
+    if (now - self.frameReportAt >= 5) {
+        fprintf(stderr, "[HOST-PRESENT] submissions=%llu interval-ms=%.1f copy-avg-ms=%.3f image-avg-ms=%.3f pool-busy=%llu\n",
+            (unsigned long long)self.frameCount, (now - self.frameReportAt)*1000,
+            self.frameCopyTime*1000/self.frameCount, self.frameImageTime*1000/self.frameCount,
+            (unsigned long long)self.frameBusy);
+        self.frameCount = self.frameBusy = 0; self.frameCopyTime = self.frameImageTime = 0;
+        self.frameReportAt = now;
+    }
     CGSize bounds = self.guest.bounds.size;
     CGFloat scale = fmin(bounds.width / width, bounds.height / height);
     self.guest.guestRect = CGRectMake((bounds.width - width * scale) / 2, (bounds.height - height * scale) / 2,

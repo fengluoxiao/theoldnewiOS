@@ -10,6 +10,7 @@
 #include <sys/resource.h>
 /* The public gles.h also pulls target cpu.h; this atomic-only query is shared. */
 int gles_host_context_count(void);
+void gles_host_prof(uint64_t *call_ns, uint64_t *present_ns);
 
 typedef struct ProgressCPU {
     CPUState *cpu;
@@ -72,6 +73,12 @@ static void progress_tick(void *opaque)
             gles_host_context_count(),
             agent ? ipod_agent_status(agent, g_get_monotonic_time() / 1000) : "unpublished", escaped);
     if (agent) ipod_agent_free(agent);
+    static uint64_t last_gl, last_present;
+    uint64_t gl, present;
+    gles_host_prof(&gl, &present);
+    fprintf(stderr, "[FIRMWARE-PERF] interval-gl-call-ms=%.3f interval-gl-present-ms=%.3f\n",
+            (gl-last_gl)/1e6, (present-last_present)/1e6);
+    last_gl = gl; last_present = present;
     for (GSList *item = progress_cpus; item; item = item->next) {
         ProgressCPU *slot = item->data;
         /* At most one outstanding request per CPU, even if it is stuck in a

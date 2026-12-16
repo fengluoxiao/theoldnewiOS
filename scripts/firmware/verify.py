@@ -63,6 +63,8 @@ def verify(path, expected_commit=None):
             raise ValueError('Missing TCI layout range contract')
         if not receipt.get('prepared_boot_profile', {}).get('offline_contract'):
             raise ValueError('Missing prepared boot profile contract')
+        if not receipt.get('performance', {}).get('offline_frame_pool_contract'):
+            raise ValueError('Missing immutable frame ownership contract')
         dependencies = json.loads((Path(__file__).resolve().parents[2]/'firmware/engine/devices.json').read_text(encoding='utf-8'))
         if receipt.get('shared_device_dependencies') != dependencies:
             raise ValueError('Missing or mismatched shared device dependency audit')

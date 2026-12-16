@@ -49,6 +49,68 @@ def patch_renderer(source, root):
                    '#include <OpenGLES/ES3/gl.h>\n#include <OpenGLES/ES3/glext.h>')
     text = replace(text, '#include "gles-host-egl.c.inc"',
                    '#include "gles-host-onios.c.inc"', count=2)
+    text = replace(text, '''#else
+static bool gles_platform_attach_iosurface(void) { return false; }
+static void *gles_platform_frame_lock(size_t *stride) { return NULL; }
+static void gles_platform_frame_unlock(void) {}
+#endif''', '''#elif defined(GLES_HOST_ONIOS)
+#include "onios-surface.inc"
+#else
+static bool gles_platform_attach_iosurface(void) { return false; }
+static void *gles_platform_frame_lock(size_t *stride) { return NULL; }
+static void gles_platform_frame_unlock(void) {}
+#endif''')
+    text = replace(text, '''    glFinish();
+    bool read = gles_read_pixels''', '''    /* glReadPixels itself waits for the drawable; no prior global drain. */
+    bool read = gles_read_pixels''')
+    text = replace(text, '''        glFinish();
+        if (sample) {
+            sample->path = 2;''', '''        /* Synchronous readback below already waits for these pixels. */
+        if (sample) {
+            sample->path = 2;''')
+    text = replace(text, '''        gles_ahb_free(&gh.ahb);
+#endif
+    }
+
+    GLenum init_status''', '''        gles_ahb_free(&gh.ahb);
+#endif
+#ifdef GLES_HOST_ONIOS
+        onios_eagl_surface_release(gles_egl_current->frame_surface);
+        gles_egl_current->frame_surface = NULL;
+#endif
+    }
+
+    GLenum init_status''')
+    path.write_text(text, encoding='utf-8')
+
+    # Resize storage transactionally: only publish the new mapping once the
+    # complete framebuffer passes; a failed resize retains the previous one.
+    path = arm / 'gles-host-drawable-storage.c.inc'
+    text = path.read_text(encoding='utf-8')
+    text = replace(text, '    bool mapped = false;', '    bool mapped = false;\n    void *onios_surface = NULL;')
+    text = replace(text, '    if (!mapped) {\n        glTexImage2D', '''#ifdef GLES_HOST_ONIOS
+    mapped = !gles_no_iosurface && onios_surface_attach(width, height, &onios_surface);
+#endif
+    if (!mapped) {
+        glTexImage2D''')
+    text = replace(text, '    error = glGetError();', '''#ifdef GLES_HOST_ONIOS
+    if (mapped && status != GL_FRAMEBUFFER_COMPLETE_EXT) {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        onios_eagl_surface_release(onios_surface); onios_surface = NULL;
+        mapped = false;
+        status = glCheckFramebufferStatusEXT(GL_FRAMEBUFFER_EXT);
+    }
+#endif
+    error = glGetError();''')
+    text = replace(text, '        gh.iosurface = mapped;', '''        gh.iosurface = mapped;
+#ifdef GLES_HOST_ONIOS
+        onios_eagl_surface_release(gles_egl_current->frame_surface);
+        gles_egl_current->frame_surface = onios_surface;
+        onios_surface = NULL;
+#endif''')
+    text = replace(text, '    } else {\n#ifdef GLES_HOST_AHB', '''    } else {
+        onios_eagl_surface_release(onios_surface);
+#ifdef GLES_HOST_AHB''')
     path.write_text(text, encoding='utf-8')
 
     # Retain the upstream shared texture/context metadata and final-release
@@ -59,6 +121,7 @@ def patch_renderer(source, root):
     text = '/* SPDX-License-Identifier: GPL-2.0-or-later\n * Derived from the pinned gles-host-egl.c.inc; native lifetime only. */\n' + \
            '#include "eagl-platform.h"\n#define GLES_DRIVER_RAW(name) name\n' + text[start:end]
     text = replace(text, '    EGLSurface surface;\n', '')
+    text = replace(text, '    EGLContext context;', '    EGLContext context;\n    void *frame_surface;')
     text = replace(text, 'static EGLConfig gles_egl_config;\n', '')
     start = text.index('static bool gles_egl_current_check(void)')
     end = text.index('    CGLContextObj previous = gles_egl_current;', start)
@@ -68,7 +131,7 @@ def patch_renderer(source, root):
     if (onios_eagl_set_current(c ? c->context : NULL)) return -1;
 ''' + text[end:]
     text = replace(text, '    eglDestroyContext(gles_egl_display, c->context);\n    eglDestroySurface(gles_egl_display, c->surface);',
-                   '    onios_eagl_release(c->context);')
+                   '    onios_eagl_release(c->context);\n    onios_eagl_surface_release(c->frame_surface);')
     text += '''
 static bool gles_egl_create(CGLContextObj share, unsigned api, CGLContextObj *out)
 {
@@ -112,6 +175,12 @@ static bool gles_egl_create(CGLContextObj share, unsigned api, CGLContextObj *ou
     # Meson already compiles this platform leaf with the OpenGLES dependency.
     (arm / 'gles-host-eagl.c').write_text((Path(root) / 'firmware/engine/eagl-context.c').read_text(encoding='utf-8'), encoding='utf-8')
     (arm / 'eagl-platform.h').write_text((Path(root) / 'firmware/engine/eagl-platform.h').read_text(encoding='utf-8'), encoding='utf-8')
+    (arm / 'onios-surface.inc').write_text((Path(root) / 'firmware/engine/eagl-surface.inc').read_text(encoding='utf-8'), encoding='utf-8')
+    path = arm / 'gles-host-queue.c.inc'
+    text = path.read_text(encoding='utf-8')
+    text = replace(text, 'static void *glq_worker(void *opaque)\n{',
+                   'static void *glq_worker(void *opaque)\n{\n    onios_thread_role("graphics");')
+    path.write_text(text, encoding='utf-8')
 
 
 def patch_initialization(source, root):
@@ -131,6 +200,11 @@ def patch_initialization(source, root):
     text = replace(text, '    qemu_init(argc, argv);', '''    g_setenv("IT_TVOUT_READY", "1", TRUE);
     fprintf(stderr, "[FIRMWARE-BOOT-CONTRACT] tvout-ready=1 model=upstream-compat\\n");
     qemu_init(argc, argv);''')
+    text = replace(text, '    qemu_init(argc, argv);', '''    /* Bounded upstream profiling; actual GL/frame activity, no guest tracing. */
+    g_setenv("IT_GLES_PROF", "1", TRUE);
+    g_setenv("LT_GL_THREAD", "on", TRUE);
+    g_setenv("LT_GL_THREAD_LOG", "1", TRUE);
+    qemu_init(argc, argv);''')
     text = replace(text, '    qemu_init(argc, argv);', '    qemu_init(argc, argv);\n    onios_init_complete();')
     text = replace(text, 'int qemu_ios_main(int argc, char **argv)\n{', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv)\n{')
     text = replace(text, 'void onios_init_complete(void);', '''void onios_init_complete(void);
@@ -138,6 +212,11 @@ void onios_progress_start(void);
 void onios_progress_stop(void);''')
     text = replace(text, '    qemu_ios_ui_vm_started();', '    qemu_ios_ui_vm_started();\n    onios_progress_start();')
     text = replace(text, '    qemu_ios_ui_vm_stopped();', '    onios_progress_stop();\n    qemu_ios_ui_vm_stopped();')
+    path.write_text(text, encoding='utf-8')
+    path = Path(source)/'accel/tcg/tcg-accel-ops-rr.c'
+    text = path.read_text(encoding='utf-8')
+    text = replace(text, 'static void *rr_cpu_thread_fn(void *arg)\n{',
+                   'void onios_thread_role(const char *role);\nstatic void *rr_cpu_thread_fn(void *arg)\n{\n    onios_thread_role("vcpu");')
     path.write_text(text, encoding='utf-8')
     # qemu_init_subsystems performs QOM registration under the engine lock.
     # Check the shared device classes only after that existing call; do not

@@ -3,6 +3,19 @@
 宿主仅 iOS27，CPU 使用 QEMU TCI 解释执行，无 JIT、客体 AOT 或额外签名权限。
 系统界面由客体固件提供。独立 bundle ID，保留原 OldNewiOS 的资源和存档。
 
+04b5e89用户真机已确认可以进入系统，但界面很卡。Firmware-host(4).log确认同提交、
+3个GL上下文、agent alive、GL协议匹配；ES1/ES2原生共享/状态/像素/着色器自检均通过，
+实际GPU为Apple A20 Pro GPU / OpenGL Metal。活跃时进程约占一个核心，原生呈现仍为readback。
+不能把此前无GL/Logo等待记录当作这次性能结论；呈现序号变化率也不等于连续动画帧率。
+
+本批将原生EAGL的IOSurface目标接入共用ES1/ES2后端，逐上下文持有，resize失败保留旧目标；
+设备先实际验证BGRA、行距、原点和resize像素，通过的API才启用映射路径。失败保留同步读回，
+读回本身已等待GPU，因此删除其前面重复的glFinish。客体仍获得真实完整像素，不跳过绘制或客体代码。
+CPU、原生GL、事件循环及UIKit分别运行，使用Darwin QoS，不绑核；客体N72仍是单核，
+不能把-smp数字当作旧单核内核获得并行性能。主机改为3个不可变像素租约，CoreGraphics释放后才可复用，
+避免每帧清零/分配，并禁用contents隐式动画。日志区分GL调用、present与宿主copy/image耗时。
+这些是待真机比较的通用优化，不承诺60FPS；更高版本固件和ARM64用户空间仍有独立兼容范围。
+
 1bd8b01真机新日志已经确认TCI断言消失、约10秒进入用户态；运行到200秒仍无GL上下文、
 无gles-hello且agent absent，呈现序号停在4。因此尚无客体UI/原生GLES自检执行通过。
 该次iBoot明确打印`gBootArgs.commandLine = [ ]`：宿主遗漏了BootRecipe的boot-args属性，
@@ -91,7 +104,8 @@ ec90a2e 真机新日志已确认约十秒进入 usr32，虚拟时钟和定时器
 引擎固定到 [blake-lucas/qemu-ios](https://github.com/blake-lucas/qemu-ios/tree/caccc2bd009c066718695ef20ac83e3541c45fcb)。
 复用其原生ES1/ES2共用执行器：纹理命名空间、像素打包、FBO、错误状态、队列和原生ESSL路径；
 只把EGL生命周期和函数查询换为EAGL，不链接Android驱动或EGL库。上下文不再共用一个ES1对象。
-呈现使用共用的有界读回路径，尚无IOSurface零拷贝性能承诺。共享fence通过真实APPLE_sync，
+呈现使用共用的有界路径，当前新增经设备像素自检准入的IOSurface映射及读回后备；像素仍需复制到客体。
+没有端到端零拷贝性能承诺。共享fence通过真实APPLE_sync，
 未支持时使用真实glFinish。首次客体图形调用前，在同一图形线程运行隔离的ES1/ES2自检，
 检查资源共享/隔离、上下文状态、FBO像素及ES2着色器/VBO绘制；结果写入运行日志。
 编译不代表这些检查已在设备运行，也不证明客体SpringBoard已经启动。
