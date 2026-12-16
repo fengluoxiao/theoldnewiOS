@@ -1,0 +1,12 @@
+{
+  "boards": ["CONFIG_IPOD_TOUCH_2G", "CONFIG_IPOD_TOUCH_1G", "CONFIG_IPAD1"],
+  "shared": [
+    {"config": "CONFIG_FRAMEBUFFER", "source": "hw/display/framebuffer.c"},
+    {"config": "CONFIG_SSI", "source": "hw/ssi/ssi.c"},
+    {"config": "CONFIG_PL080", "source": "hw/dma/pl080.c", "type": "pl080"},
+    {"config": "CONFIG_PFLASH_CFI02", "source": "hw/block/pflash_cfi02.c", "type": "cfi.pflash02"},
+    {"config": "CONFIG_UNIMP", "source": "hw/misc/unimp.c", "type": "unimplemented-device"},
+    {"config": "CONFIG_SPLIT_IRQ", "source": "hw/core/split-irq.c", "type": "split-irq"},
+    {"config": "CONFIG_OR_IRQ", "source": "hw/core/or-irq.c", "type": "or-irq"}
+  ]
+}

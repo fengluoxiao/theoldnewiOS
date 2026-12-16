@@ -105,6 +105,7 @@ jobs:
             dist/firmware/build.json
             firmware-build.log
             build/firmware/qemu-build/config-host.h
+            build/firmware/qemu-build/arm-softmmu-config-devices.h
             build/firmware/qemu-build/meson-logs/meson-log.txt
             build/firmware/dep-glib/meson-logs/meson-log.txt
             build/firmware/dep-pixman/meson-logs/meson-log.txt

@@ -1,5 +1,6 @@
 """Auditable iOS API adjustments to the pinned upstream renderer; no guest patches."""
 from pathlib import Path
+import json
 
 
 def replace(text, old, new, count=1):
@@ -67,7 +68,7 @@ static inline void onios_gl_clip_plane(GLenum plane, const double *equation)
     (Path(source)/'hw/arm/onios-unpack.h').write_text((Path(root)/'firmware/engine/unpack.h').read_text(encoding='utf-8'))
 
 
-def patch_initialization(source):
+def patch_initialization(source, root):
     path = Path(source)/'meson.build'
     text = path.read_text(encoding='utf-8')
     # Target-only project arguments leave compiler feature probes, native build
@@ -79,4 +80,32 @@ def patch_initialization(source):
     text = path.read_text(encoding='utf-8')
     text = replace(text, '    qemu_init(argc, argv);', '    qemu_init(argc, argv);\n    onios_init_complete();')
     text = replace(text, 'int qemu_ios_main(int argc, char **argv);', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv);')
+    path.write_text(text, encoding='utf-8')
+    # qemu_init_subsystems performs QOM registration under the engine lock.
+    # Check the shared device classes only after that existing call; do not
+    # initialize modules twice or instantiate devices outside machine setup.
+    devices = json.loads((Path(root)/'firmware/engine/devices.json').read_text(encoding='utf-8'))
+    names = ',\n            '.join(json.dumps(device['type']) for device in devices['shared'] if 'type' in device)
+    check = '''
+    {
+        static const char *const required_types[] = {
+            %s
+        };
+        unsigned missing = 0;
+        for (size_t i = 0; i < G_N_ELEMENTS(required_types); i++) {
+            if (!object_class_by_name(required_types[i])) {
+                fprintf(stderr, "[FIRMWARE-DEVICE-MISSING] %%s\\n", required_types[i]);
+                missing++;
+            }
+        }
+        fprintf(stderr, "[FIRMWARE-DEVICES] required=%%zu missing=%%u\\n",
+                G_N_ELEMENTS(required_types), missing);
+        if (missing) {
+            exit(EXIT_FAILURE);
+        }
+    }
+''' % names
+    path = Path(source)/'system/vl.c'
+    text = path.read_text(encoding='utf-8')
+    text = replace(text, '    qemu_init_subsystems();', '    qemu_init_subsystems();\n' + check)
     path.write_text(text, encoding='utf-8')

@@ -10,6 +10,13 @@
 TCI 缓存上限设为 64MiB。初始化退出仅在同线程、初始化阶段返回宿主，
 引擎不能在同一进程重启；不尝试恢复任意信号或运行时内存错误。
 
+5bf3cb0 真机日志已确认 codec mask=31，上述媒体检查通过；接着因
+`unknown type 'unimplemented-device'` 在机器初始化退出，尚未启动客体。
+当前构建补入上游 UNIMP、SPLIT_IRQ、OR_IRQ 共享设备，按同一清单检查
+Kconfig 与实际 Ninja 链接输入，正常 QOM 注册后、创建机器前批量检查
+五个共享设备类型。UNIMP 是上游已有的未建模 MMIO 占位设备，不代表
+相关硬件功能已经实现，也不跳过客体指令。
+
 启动前及引擎日志直接写入应用容器 `Documents/Firmware-host.log`；上轮日志保留为
 `Documents/Firmware-host-previous.log`，旧包每个固件目录的 runtime.log 也继续保留，
 用户可在 LiveContainer 查看。初始化失败后需要完全重新启动宿主进程，不能在同一

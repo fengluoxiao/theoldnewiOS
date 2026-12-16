@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / 'build/firmware'
 PREFIX = WORK / 'prefix'
 LOCK = json.loads((ROOT / 'firmware/sources.json').read_text())
+DEVICES = json.loads((ROOT / 'firmware/engine/devices.json').read_text(encoding='utf-8'))
 
 
 def run(args, cwd=ROOT, env=None, capture=False):
@@ -147,7 +148,7 @@ def main():
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
     from patch_engine import patch_renderer, patch_initialization
     patch_renderer(source, ROOT)
-    patch_initialization(source)
+    patch_initialization(source, ROOT)
     run(['xcrun', '--sdk', 'macosx', 'clang', ROOT/'tests/firmware-unpack.c', '-o', WORK/'unpack-check'], env=env)
     run([WORK/'unpack-check'], env=env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11',
@@ -164,8 +165,8 @@ def main():
     ui.write_text(upstream_ui + '\n' + (ROOT/'firmware/engine/frame-copy.inc').read_text())
     # Select actual Apple boards; avoid unrelated default ARM platforms.
     (source / 'configs/devices/arm-softmmu/oldnewios.mak').write_text(
-        'CONFIG_IPOD_TOUCH_2G=y\nCONFIG_IPOD_TOUCH_1G=y\nCONFIG_IPAD1=y\n'
-        'CONFIG_FRAMEBUFFER=y\nCONFIG_SSI=y\nCONFIG_PL080=y\nCONFIG_PFLASH_CFI02=y\n')
+        ''.join(symbol + '=y\n' for symbol in
+                DEVICES['boards'] + [device['config'] for device in DEVICES['shared']]))
     build = WORK / 'qemu-build'
     build.mkdir(exist_ok=True)
     run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
@@ -180,11 +181,18 @@ def main():
     if not re.search(r'^#define CONFIG_TCG_INTERPRETER(?:\s+1)?\s*$', config, re.M) or re.search(r'^#define CONFIG_HVF\b', config, re.M):
         raise RuntimeError('Refusing a non-interpreter engine')
     devices = (build/'arm-softmmu-config-devices.h').read_text()
-    for symbol in ('CONFIG_FRAMEBUFFER', 'CONFIG_SSI', 'CONFIG_PL080', 'CONFIG_PFLASH_CFI02'):
-        if not re.search(r'^#define ' + symbol + r'\b', devices, re.M):
+    for symbol in DEVICES['boards'] + [device['config'] for device in DEVICES['shared']]:
+        if not re.search(r'^#define ' + symbol + r'\s+1\s*$', devices, re.M):
             raise RuntimeError('Missing Apple board dependency: ' + symbol)
     # Relink Ninja's real engine closure, not a hand-maintained list of objects.
     commands = run(['ninja', '-t', 'commands', 'qemu-system-arm-unsigned'], cwd=build, capture=True)
+    # Inspect the real target closure as well as Kconfig: a defined flag alone
+    # does not establish that its implementation reaches the embedded library.
+    for device in DEVICES['shared']:
+        obj = device['source'].replace('/', '_') + '.o'
+        if obj not in commands:
+            raise RuntimeError('Missing Apple board link input: ' + device['source'])
+    print('Apple shared device closure verified:', json.dumps(DEVICES), flush=True)
     if '-DIT_HAVE_AVCODEC' not in commands:
         raise RuntimeError('Apple media devices were built without the required libavcodec backend')
     link = shlex.split(commands.splitlines()[-1])
@@ -250,12 +258,13 @@ def main():
                    engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
+                   shared_device_dependencies=DEVICES,
                    limitations=['No audio/network/sensors yet', 'Initial EAGL renderer uses OpenGL ES1',
                                 'Two touch contacts in initial engine API',
                                 'Prepared n72 firmware only; IPSW preparation not integrated'])
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
-                     ROOT/'scripts/firmware/patch_engine.py']}
+                     ROOT/'scripts/firmware/patch_engine.py', ROOT/'firmware/engine/devices.json']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')

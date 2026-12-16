@@ -55,12 +55,16 @@ def verify(path, expected_commit=None):
             raise ValueError('Unexpected build/test claims')
         if receipt['engine']['cpu_backend'] != 'tcg-interpreter':
             raise ValueError('Not an interpreter build')
+        dependencies = json.loads((Path(__file__).resolve().parents[2]/'firmware/engine/devices.json').read_text(encoding='utf-8'))
+        if receipt.get('shared_device_dependencies') != dependencies:
+            raise ValueError('Missing or mismatched shared device dependency audit')
         images = {name: inspect_macho(package.read(root + name)) for name in
                   ['OldNewFirmware', 'Frameworks/libOldFirmware.dylib']}
         if any(n.lower().endswith(('.ipsw', '.itbase', '.pages', '.itpack')) for n in names):
             raise ValueError('Guest firmware must remain private')
     return dict(sha256=hashlib.file_digest(Path(path).open('rb'), 'sha256').hexdigest(),
-                source_commit=receipt['source_commit'], images=images, guest_boot_tested=False)
+                source_commit=receipt['source_commit'], images=images,
+                shared_device_dependencies=dependencies, guest_boot_tested=False)
 
 
 if __name__ == '__main__':
