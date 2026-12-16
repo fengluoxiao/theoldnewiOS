@@ -141,8 +141,8 @@ def main():
     build.mkdir(exist_ok=True)
     run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
          '--host-cc=xcrun --sdk macosx clang', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
-         '--extra-cflags=' + shlex.join(flags + ['-I', str(PREFIX/'include')]), '--extra-objcflags=' + shlex.join(flags),
-         '--extra-ldflags=' + shlex.join(flags[:4] + ['-L', str(PREFIX/'lib'), '-lcrypto']), '--enable-tcg', '--enable-tcg-interpreter',
+         '--extra-cflags=' + shlex.join(flags + ['-I' + str(PREFIX/'include')]), '--extra-objcflags=' + shlex.join(flags),
+         '--extra-ldflags=' + shlex.join(flags[:4] + ['-L' + str(PREFIX/'lib'), '-lcrypto']), '--enable-tcg', '--enable-tcg-interpreter',
          '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
          '--without-default-features', '--disable-docs', '--disable-tools', '--disable-guest-agent',
          '--disable-plugins', '--disable-hvf', '--disable-cocoa', '--disable-slirp',
