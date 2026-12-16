@@ -98,6 +98,16 @@ def main():
             run(['make', '-j', str(os.cpu_count() or 2)], cwd=build, env=env)
             run(['make', 'install'], cwd=build, env=env)
         else:
+            if name == 'glib':
+                # GLib still needs its gettext ABI when NLS is disabled. Use
+                # its own explicitly pinned fallback for untranslated host logs.
+                intl = source / 'subprojects/proxy-libintl'
+                spec_intl = LOCK['host_log_localization']
+                if not (intl / '.git').exists():
+                    run(['git', 'init', intl])
+                    run(['git', '-C', intl, 'remote', 'add', 'origin', spec_intl['repository']])
+                run(['git', '-C', intl, 'fetch', '--depth=1', 'origin', spec_intl['commit']])
+                run(['git', '-C', intl, 'checkout', '--detach', spec_intl['commit']])
             options = (['-Dtests=disabled', '-Ddemos=disabled', '-Dgtk=disabled'] if name == 'pixman' else
                        ['-Dtests=false', '-Dinstalled_tests=false', '-Ddocumentation=false',
                         '-Dman-pages=disabled', '-Ddtrace=disabled', '-Dsystemtap=disabled',
@@ -105,7 +115,7 @@ def main():
                         '-Dlibelf=disabled', '-Dintrospection=disabled', '-Dnls=disabled', '-Dxattr=false'])
             run(['meson', 'setup', build, source, '--cross-file', cross,
                  '--prefix', PREFIX, '--libdir', 'lib', '--default-library=static',
-                 '--wrap-mode=nofallback', *options], env=env)
+                 '--wrap-mode=nodownload', *options], env=env)
             run(['ninja', '-C', build, 'install'], env=env)
         stamp.touch()
     # Only host frame ownership changes. Guest instructions/devices stay pinned.

@@ -15,5 +15,10 @@
     "guest_aot": false,
     "special_entitlements": false
   },
+  "host_log_localization": {
+    "repository": "https://github.com/frida/proxy-libintl.git",
+    "commit": "c03e1a74b17fa7ec467e110130775409e4828a4c",
+    "purpose": "GLib upstream fallback with host log translations disabled; not a guest framework"
+  },
   "guest_firmware_bundled": false
 }
