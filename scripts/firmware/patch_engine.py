@@ -15,6 +15,13 @@ def patch_renderer(source, root):
 /* Shared wire validation also names ES2/3 tokens. Declarations are not a
  * claim that an ES1 context supports the corresponding capabilities. */
 #include <OpenGLES/ES3/gl.h>
+static inline void onios_gl_clip_plane(GLenum plane, const double *equation)
+{
+    GLfloat values[4];
+    for (unsigned i = 0; i < 4; i++) values[i] = equation[i];
+    glClipPlanef(plane, values);
+}
+#define glClipPlane onios_gl_clip_plane
 #ifndef GL_UNSIGNED_INT_8_8_8_8
 #define GL_UNSIGNED_INT_8_8_8_8 0x8035
 #define GL_UNSIGNED_INT_8_8_8_8_REV 0x8367
