@@ -51,4 +51,18 @@ def apply(root, replace_once):
     source = path.read_text(encoding='utf-8')
     source = source.replace('Self::find_template(', 'self.find_template(')
     source = source.replace('ObjC::find_template(', 'env.objc.find_template(')
+    # The legacy optional-ad filter's broad FB prefix also matched Apple's
+    # FrontBoard FBSWorkspace/FBSScene/etc and silently turned missing system
+    # services into nil. FBS has a capitalized class word; FBSession,
+    # FBSettings/FBShare and the FBSDK namespace remain optional third-party APIs.
+    before = '            let is_fake = name.starts_with("AdMob")'
+    assert source.count(before) == 1
+    source = source.replace(before, '''            let frontboard = name.strip_prefix("FBS")
+                .and_then(|suffix| suffix.as_bytes().first())
+                .is_some_and(|first| first.is_ascii_uppercase() || *first == b'_')
+                && !name.starts_with("FBSDK");
+            let is_fake = name.starts_with("AdMob")''')
+    before = '                || name.starts_with("FB")'
+    assert source.count(before) == 1
+    source = source.replace(before, '                || (name.starts_with("FB") && !frontboard)')
     path.write_text(source, encoding='utf-8', newline='\n')
