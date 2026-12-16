@@ -73,7 +73,7 @@ pub(crate) const CI_CLASSES:ClassExports=objc_classes!{
 - (())dealloc {let f=ci_fields(env,this);ci_free(env,f);CI_GLYPH_FREES.fetch_add(1,SeqCst);env.objc.dealloc_object(this,&mut env.mem);}
 @end
 };
-extern "C" {fn oldnewios_ci_glyph_storage(handle:u64,callback:extern "C" fn(*mut c_void,u32,*mut Message)->i32,context:*mut c_void)->u32;}
+extern "C" {fn oldnewios_ci_glyph_storage(handle:u64)->u32;}
 fn ci_glyph_case(env:&mut Environment,main:bool)->u32{
     let original=ci_make(env,None);
     let base=env.objc.get_known_class("CTGlyphStorageInterface",&mut env.mem);
@@ -90,12 +90,9 @@ fn ci_glyph_case(env:&mut Environment,main:bool)->u32{
         env.new_thread(entry,MutVoidPtr::null(),crate::mem::Mem::SECONDARY_THREAD_DEFAULT_STACK_SIZE);
         CI_GLYPH_ARMED.store(1,SeqCst);
     }
-    thread_switched(env.current_thread);
-    let mut frame=Frame{env,arrays:Arrays::default(),copies:Vec::new(),panic:None};
-    let result=unsafe{oldnewios_ci_glyph_storage(handle,callback,(&mut frame as *mut Frame).cast())};
+    let(result,copies)=scoped(env,||unsafe{oldnewios_ci_glyph_storage(handle)});
     if main{CI_GLYPH_MAIN_DONE.store(1,SeqCst);CI_GLYPH_ARMED.store(0,SeqCst);}
-    if let Some(error)=frame.panic{std::panic::resume_unwind(error);}
-    env.objc.require_host_object_mut::<Storage>(storage).copies.extend(frame.copies);
+    add_copies(env,storage,copies);
     assert_eq!(result,0x7f,"Native glyph data/cache/copy flags were {:#x}",result);
     sync(env,storage);
     let f=ci_fields(env,interface(env,storage));assert_eq!(f.count,4);

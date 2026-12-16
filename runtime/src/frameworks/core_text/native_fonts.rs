@@ -14,6 +14,7 @@ pub(crate) mod api;
 pub(crate) mod layout;
 pub(crate) mod extended;
 pub(crate) mod glyph_storage;
+pub(crate) mod private_layout;
 
 pub(crate) const FONT: u32 = 1;
 pub(crate) const DESCRIPTOR: u32 = 2;
@@ -26,6 +27,7 @@ const GRAPHICS_CLASS: &str = "_OldNewiOSGraphicsFont";
 pub(crate) struct State {
     default_sizes: HashMap<usize,f32>,
     objects: Registry,
+    glyph_objects: Rc<RefCell<HashMap<u64,id>>>,
 }
 type Registry=Rc<RefCell<HashMap<(u64,u32,bool),id>>>;
 
@@ -53,6 +55,10 @@ pub(crate) mod ffi {
 struct Native {
     handle:u64, kind:u32, zero:bool, registry:Registry, identity:Rc<Cell<id>>,
     children:RefCell<HashMap<u32,id>>, buffers:RefCell<HashMap<u32,MutVoidPtr>>,
+    // Native runs can retain a glyph proxy whose callbacks still target an
+    // original guest subclass. Keep the guest storage (and its copies) alive
+    // for every independently retained run/line, without a parent/child cycle.
+    glyph_owners:RefCell<Vec<id>>,
 }
 impl HostObject for Native {}
 impl Drop for Native {
@@ -62,7 +68,7 @@ impl Drop for Native {
         if registry.get(&key)==Some(&self.identity.get()){registry.remove(&key);}
         drop(registry);
         #[cfg(target_os="ios")]
-        unsafe { ffi::oldnewios_ct_release(self.handle); }
+        if self.handle!=0 {unsafe { ffi::oldnewios_ct_release(self.handle); }}
     }
 }
 pub(crate) fn object(env:&Environment, value:id) -> Option<(u64,u32)> {
@@ -95,7 +101,7 @@ fn wrap(env:&mut Environment, handle:u64, kind:u32, zero:bool) -> id {
         _=>layout::class_name(kind).expect("Unknown CoreText native object kind") };
     let class=env.objc.get_known_class(name,&mut env.mem);
     let identity=Rc::new(Cell::new(nil));
-    let value=env.objc.alloc_object(class,Box::new(Native {handle,kind,zero,registry:registry.clone(),identity:identity.clone(),children:RefCell::new(HashMap::new()),buffers:RefCell::new(HashMap::new())}),&mut env.mem);
+    let value=env.objc.alloc_object(class,Box::new(Native {handle,kind,zero,registry:registry.clone(),identity:identity.clone(),children:RefCell::new(HashMap::new()),buffers:RefCell::new(HashMap::new()),glyph_owners:RefCell::new(Vec::new())}),&mut env.mem);
     identity.set(value);registry.borrow_mut().insert(key,value);value
 }
 fn create(env:&mut Environment, op:u32, base:u64, secondary:u64, tree:Option<&Value>, size:f32,
@@ -232,7 +238,24 @@ fn dealloc(env:&mut Environment,value:id) {
     let buffers=std::mem::take(&mut *native(env,value).buffers.borrow_mut());
     for child in children.into_values(){release(env,child);}
     for buffer in buffers.into_values(){env.mem.free(buffer);}
+    // Release the native object before its callback destinations. Native
+    // destruction itself may use the interface; the normal teardown runs
+    // inside a callback scope. Environment teardown uses Drop's no-callback
+    // release, as it already does for the other native CF transports.
+    let handle=native(env,value).handle;
+    let owners=std::mem::take(&mut *native(env,value).glyph_owners.borrow_mut());
+    if !owners.is_empty() && cfg!(target_os="ios") {
+        let key=(handle,native(env,value).kind,native(env,value).zero);
+        native(env,value).registry.borrow_mut().remove(&key);
+        native_mut(env,value).handle=0;
+        let (_,copies)=glyph_storage::transport::scoped(env,||unsafe{ffi::oldnewios_ct_release(handle)});
+        private_layout::keep_copies(env,&owners,copies);
+    }
+    for owner in owners{release(env,owner);}
     env.objc.dealloc_object(value,&mut env.mem);
+}
+fn native_mut(env:&mut Environment,value:id)->&mut Native {
+    env.objc.require_host_object_mut::<Native>(value)
 }
 pub(super) const CLASSES:ClassExports=objc_classes! {
     (env,this,_cmd);

@@ -41,6 +41,15 @@ static void ONCTGlyphPopFrame(ONCTGlyphFrame *frame) {
     while(*link&&*link!=frame)link=&(*link)->next;
     if(*link==frame)*link=frame->next;
 }
+uint64_t oldnewios_ct_glyph_scope_enter(ONCTGlyphCallback callback,void *context) {
+    ONCTGlyphFrame *frame=calloc(1,sizeof(*frame));if(!frame)return 0;
+    frame->callback=callback;frame->context=context;ONCTGlyphPushFrame(frame);
+    return (uint64_t)(uintptr_t)frame;
+}
+int32_t oldnewios_ct_glyph_scope_leave(uint64_t scope) {
+    ONCTGlyphFrame *frame=(ONCTGlyphFrame *)(uintptr_t)scope;if(!frame)return 0;
+    BOOL success=!frame->failed;ONCTGlyphPopFrame(frame);free(frame);return success?1:0;
+}
 static char ONCTGlyphPayloadKey;
 @interface ONCTGlyphPayload:NSObject
 @property(nonatomic)uint32_t guest;
@@ -226,7 +235,7 @@ uint64_t oldnewios_ct_glyph_call(uint32_t operation,uint64_t handle,uint32_t gue
             }else if(operation==1) {
                 id storage=(__bridge id)(void *)(uintptr_t)handle;
                 id proxy=objc_getAssociatedObject(storage,&ONCTGlyphPayloadKey);
-                if(proxy&&ONCTGlyphRefresh(proxy)) {
+                if(storage&&(!proxy||ONCTGlyphRefresh(proxy))) {
                     [storage sync];
                     ONCTGlyphPayload *payload=objc_getAssociatedObject(proxy,&ONCTGlyphPayloadKey);
                     payload.retiredArrays=nil;

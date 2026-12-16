@@ -26,6 +26,8 @@ extern "C" {
     fn oldnewios_ct_set_guest_thread(thread:u64);
     fn oldnewios_ct_glyph_call(operation:u32,handle:u64,guest:u32,
         callback:extern "C" fn(*mut c_void,u32,*mut Message)->i32,context:*mut c_void)->u64;
+    fn oldnewios_ct_glyph_scope_enter(callback:extern "C" fn(*mut c_void,u32,*mut Message)->i32,context:*mut c_void)->u64;
+    fn oldnewios_ct_glyph_scope_leave(scope:u64)->i32;
 }
 pub(crate) fn thread_switched(thread:usize){
     #[cfg(target_os="ios")]
@@ -33,10 +35,16 @@ pub(crate) fn thread_switched(thread:usize){
     #[cfg(not(target_os="ios"))]
     let _=thread;
 }
-pub(super) struct Storage {interface:id,handle:u64,copies:Vec<id>}
+pub(super) struct Storage {
+    interface:id,handle:u64,copies:Vec<id>,
+    registry:Rc<RefCell<HashMap<u64,id>>>,identity:Rc<Cell<id>>,
+}
 impl HostObject for Storage {}
 impl Drop for Storage {
     fn drop(&mut self){
+        let mut registry=self.registry.borrow_mut();
+        if registry.get(&self.handle)==Some(&self.identity.get()){registry.remove(&self.handle);}
+        drop(registry);
         // Environment teardown cannot re-enter guest code. Normal -dealloc
         // uses an active callback frame and clears this owned handle first.
         #[cfg(target_os="ios")]
@@ -128,13 +136,60 @@ fn call(env:&mut Environment,operation:u32,handle:u64,interface:id)->(u64,Vec<id
     if let Some(error)=frame.panic{std::panic::resume_unwind(error);}
     (result,frame.copies)
 }
+/// Scope arbitrary native text operations as well as explicit storage calls.
+/// A run/line can enter the original interface while shaping, syncing or
+/// releasing; its native object must never retain an Environment pointer.
+pub(crate) fn scoped<R>(env:&mut Environment,body:impl FnOnce()->R)->(R,Vec<id>) {
+    scoped_with_env(env,|_|body())
+}
+pub(crate) fn scoped_with_env<R>(env:&mut Environment,body:impl FnOnce(&mut Environment)->R)->(R,Vec<id>) {
+    assert!(cfg!(target_os="ios"),"Native text callbacks require iOS27");
+    thread_switched(env.current_thread);
+    let mut frame=Frame{env,arrays:Arrays::default(),copies:Vec::new(),panic:None};
+    let scope=unsafe{oldnewios_ct_glyph_scope_enter(callback,(&mut frame as *mut Frame).cast())};
+    assert_ne!(scope,0,"Cannot allocate native text callback scope");
+    // Always unlink the native frame before propagating a Rust panic. Both
+    // guest callbacks and the operation body may fail, independently.
+    let result=catch_unwind(AssertUnwindSafe(||body(env)));
+    let valid=unsafe{oldnewios_ct_glyph_scope_leave(scope)};
+    if let Some(error)=frame.panic{std::panic::resume_unwind(error);}
+    let result=match result{Ok(result)=>result,Err(error)=>std::panic::resume_unwind(error)};
+    assert_eq!(valid,1,"Native text callback failed");
+    (result,frame.copies)
+}
+pub(crate) fn add_copies(env:&mut Environment,owner:id,copies:Vec<id>){
+    env.objc.require_host_object_mut::<Storage>(owner).copies.extend(copies);
+}
+pub(crate) fn native_handle(env:&Environment,value:id)->u64 {
+    env.objc.require_host_object::<Storage>(value).handle
+}
+/// Takes a native +1 and preserves the identity of an already bridged storage.
+pub(crate) fn wrap_storage(env:&mut Environment,handle:u64,interface:id,copies:Vec<id>)->id {
+    if handle==0{return nil;}
+    let registry=env.framework_state.core_text.glyph_objects.clone();
+    let previous=registry.borrow().get(&handle).copied();
+    if let Some(previous)=previous {
+        let matches=env.objc.get_host_object(previous).and_then(|host|host.as_any().downcast_ref::<Storage>())
+            .is_some_and(|storage|storage.handle==handle);
+        if matches {
+            retain(env,previous);add_copies(env,previous,copies);
+            unsafe{ffi::oldnewios_ct_release(handle);}
+            return previous;
+        }
+        registry.borrow_mut().remove(&handle);
+    }
+    retain(env,interface);
+    let identity=Rc::new(Cell::new(nil));
+    let class=env.objc.get_known_class("_OldNewiOSCTGlyphStorage",&mut env.mem);
+    let value=env.objc.alloc_object(class,Box::new(Storage{interface,handle,copies,registry:registry.clone(),identity:identity.clone()}),&mut env.mem);
+    identity.set(value);registry.borrow_mut().insert(handle,value);value
+}
 pub(super) fn create(env:&mut Environment,interface:id)->id {
     if interface==nil||!cfg!(target_os="ios"){return nil;}
     retain(env,interface);
     let (handle,copies)=call(env,0,0,interface);
     if handle==0 {for copy in copies{release(env,copy);}release(env,interface);log!("[CORETEXT] native glyph storage creation failed");return nil;}
-    let class=env.objc.get_known_class("_OldNewiOSCTGlyphStorage",&mut env.mem);
-    env.objc.alloc_object(class,Box::new(Storage{interface,handle,copies}),&mut env.mem)
+    let value=wrap_storage(env,handle,interface,copies);release(env,interface);value
 }
 pub(super) fn interface(env:&Environment,value:id)->id {env.objc.require_host_object::<Storage>(value).interface}
 pub(super) fn sync(env:&mut Environment,value:id){
@@ -147,7 +202,9 @@ pub(super) fn sync(env:&mut Environment,value:id){
 }
 pub(super) fn dealloc(env:&mut Environment,value:id){
     let host=env.objc.require_host_object_mut::<Storage>(value);
-    let (interface,handle)=(host.interface,host.handle);host.handle=0;
+    let (interface,handle)=(host.interface,host.handle);
+    if host.registry.borrow().get(&handle)==Some(&value){host.registry.borrow_mut().remove(&handle);}
+    host.handle=0;
     let copies=std::mem::take(&mut host.copies);
     if cfg!(target_os="ios")&&handle!=0 {
         let (_,more)=call(env,2,handle,interface);for copy in more{release(env,copy);}

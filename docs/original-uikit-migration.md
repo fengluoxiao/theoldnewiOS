@@ -1,5 +1,41 @@
 # 原版 iOS 9 UIKit 迁移状态
 
+## 最新：私有 CoreText line/run 连接（待原生行为验证）
+
+新增原版 UIFoundation 使用的 9 个底层入口：CTLineCreateWithRunArray、
+CTRunGetGlyphStorage、CTRunSyncWithStorage、CTLineSyncWithRuns、
+CTRunGetInitialAdvance、CTLineCreateFromLineWithOffset、
+CTLineCreateJustifiedLineWithOptions、CTLineSuggestLineBreakWithOffset、
+CTLineSuggestClusterBreakWithOffset。它们转发实际 iOS27 CoreText 对象，
+不实现 UIKit 控件、页面或文字布局策略。CFIndex、CGFloat、范围与
+结构体返回分别转换；不把宿主指针写进客体。
+
+原版构造器把 run 引用复制到内部向量，sync 重新计算已有 runs 的度量，
+不会重新读取传入的 CFArray；桥接保留该语义。Get 规则的字形存储按
+真实宿主身份复用，并由 run 持有；line、派生 line 与各独立 run 同时
+持有回调需要的客体字形根对象，不建立父子引用环。sync 清除客体 Get
+指针和已缓存 run 的快照。native 销毁先于回调目标释放。
+
+构造、度量、绘制、同步与销毁都能建立按客体线程区分的字形回调作用域。
+去除这些可重入路径中的嵌套宿主 autoreleasepool，避免客体 coroutine
+交错完成导致 pool 出栈顺序错误。专用 CI 测试增加实际 Unicode/RTL/font
+fallback 排版、9 项 ARM32 导出调用、存储身份、构造数组复制语义及释放
+顺序；原有字形测试改为使用生产的通用回调作用域。
+
+另修复可选 Facebook SDK 过滤规则误吞 Apple FBS 类的问题；原始缓存
+75 个 FrontBoard 类均不再返回静默 nil 占位。这不等于实现了这些类。
+
+原生检查仍有环境阻塞：449 完整 simulator host 编译链接成功，但安装
+90 秒超时，测试没有开始。执行工具新增独立的原生 UIKit scene 作为
+安装服务对照，记录 runtime 挂载状态；不自动删除或修改系统 runtime。
+公开 runner 问题 15374 / 修复 15416 只能提供排查方向，尚未证明与本次
+失败同因。没有新的原版 UIKit/Music 启动、渲染、输入或 IPA 通过证据。
+
+CTRunCreateMutableRunsWithStorageAndOptions 的原版回调、
+CTTypesetterCreateWithRunArray、FrontBoard 启动/scene、NSIS、CAContext/
+CADisplay、完整 IME/Quartz clip 仍是必要缺口。不得把上述 9 个入口
+或绿色编译称为完整迁移完成。
+
 目标是在 ARM32 解释器中执行 iOS 9 原版 UIKit、CoreUI 和 UIFoundation
 代码与资源，由通用 ABI/API 桥连接 iOS 27 的底层服务。没有启动旧系统，
 没有 JIT 或客体 AOT。此分支尚未完成应用运行验证，不能作为已修复的版本发布。

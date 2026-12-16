@@ -7,8 +7,8 @@ static CFIndex ONCIGlyphCount(id object) {
     Ivar field=class_getInstanceVariable(object_getClass(object),"_count");CFIndex count=-1;
     if(field)memcpy(&count,(char *)(__bridge void *)object+ivar_getOffset(field),sizeof(count));return count;
 }
-uint32_t oldnewios_ci_glyph_storage(uint64_t handle,ONCTGlyphCallback callback,void *context) {
-    ONCTGlyphFrame frame={.callback=callback,.context=context};ONCTGlyphPushFrame(&frame);
+uint32_t oldnewios_ci_glyph_storage(uint64_t handle) {
+    ONCTGlyphFrame *frame=ONCTGlyphActiveFrame();if(!frame)return 0;
     uint32_t flags=0;
     @try {
         id storage=(__bridge id)(void *)(uintptr_t)handle;
@@ -37,8 +37,7 @@ uint32_t oldnewios_ci_glyph_storage(uint64_t handle,ONCTGlyphCallback callback,v
         [storage sync];
         id proxy=objc_getAssociatedObject(storage,&ONCTGlyphPayloadKey);
         ONCTGlyphPayload *payload=objc_getAssociatedObject(proxy,&ONCTGlyphPayloadKey);payload.retiredArrays=nil;
-        if(frame.failed)flags=0;
+        if(frame->failed)flags=0;
     }@catch(NSException *exception) {NSLog(@"Native glyph fixture failed: %@",exception);flags=0;}
-    @finally {ONCTGlyphPopFrame(&frame);}
     return flags;
 }

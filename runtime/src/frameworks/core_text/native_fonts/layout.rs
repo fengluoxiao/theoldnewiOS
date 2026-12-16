@@ -30,17 +30,22 @@ fn create_layout(env:&mut Environment,op:u32,base:u64,secondary:u64,tree:Option<
     if !cfg!(target_os="ios") {return nil;}
     let mut bytes=Vec::new();
     if tree.as_ref().is_some_and(|tree|plist::to_writer_binary(&mut bytes,tree).is_err()){return nil;}
-    let handle=unsafe{oldnewios_ct_layout_create(op,base,secondary,
+    let sources=private_layout::sources(env,&[base,secondary]);
+    let mut owners=Vec::new();
+    for &source in &sources{for &owner in native(env,source).glyph_owners.borrow().iter(){if !owners.contains(&owner){owners.push(owner);}}}
+    let(handle,copies)=glyph_storage::transport::scoped(env,||unsafe{oldnewios_ct_layout_create(op,base,secondary,
         if tree.is_some(){bytes.as_ptr()}else{std::ptr::null()},bytes.len(),
-        range.location,range.length,offset,width,flags)};
+        range.location,range.length,offset,width,flags)});
+    private_layout::keep_copies(env,&owners,copies);
     if handle==0{log!("[CORETEXT] native layout creation failed (operation {})",op);}
-    wrap(env,handle,kind,false)
+    let result=wrap(env,handle,kind,false);private_layout::attach(env,result,&owners);
+    for source in sources{release(env,source);}result
 }
-fn query(env:&Environment,value:id,kind:u32,op:u32,range:CFRange,a:f64,b:f64,flags:u64)->Option<(f64,[f64;6])> {
+fn query(env:&mut Environment,value:id,kind:u32,op:u32,range:CFRange,a:f64,b:f64,flags:u64)->Option<(f64,[f64;6])> {
     let handle=require(env,value,kind)?;
     if !cfg!(target_os="ios"){return None;}
     let mut out=[0.0;6];
-    let result=unsafe{oldnewios_ct_layout_query(handle,kind,op,range.location,range.length,a,b,flags,out.as_mut_ptr())};
+    let result=private_layout::scoped_object(env,value,||unsafe{oldnewios_ct_layout_query(handle,kind,op,range.location,range.length,a,b,flags,out.as_mut_ptr())});
     (!result.is_nan()).then_some((result,out))
 }
 fn number(value:u32)->Value {Value::Integer(value.into())}
@@ -119,7 +124,7 @@ fn rect(out:[f64;6])->CGRect {CGRect{origin:CGPoint{x:out[0]as f32,y:out[1]as f3
 fn CTLineGetBoundsWithOptions(env:&mut Environment,value:id,options:u32)->CGRect {
     query(env,value,LINE,3,CFRange::default(),0.0,0.0,options as u64).map_or_else(CGRect::default,|v|rect(v.1))
 }
-fn string_range(env:&Environment,value:id,kind:u32,op:u32)->CFRange {
+fn string_range(env:&mut Environment,value:id,kind:u32,op:u32)->CFRange {
     query(env,value,kind,op,CFRange::default(),0.0,0.0,0).map_or_else(CFRange::default,|(_,v)|CFRange{location:v[0]as i32,length:v[1]as i32})
 }
 fn CTLineGetStringRange(env:&mut Environment,value:id)->CFRange {string_range(env,value,LINE,2)}
@@ -137,9 +142,10 @@ fn children(env:&mut Environment,value:id,kind:u32,child_kind:u32)->id {
     let count=query(env,value,kind,8,CFRange::default(),0.0,0.0,0).map_or(0,|v|v.0 as u32);
     let array:id=msg_class![env;NSMutableArray new];
     for index in 0..count {
-        let handle=unsafe{oldnewios_ct_layout_child(handle,kind,index)};
+        let handle=private_layout::scoped_object(env,value,||unsafe{oldnewios_ct_layout_child(handle,kind,index)});
         let child=wrap(env,handle,child_kind,false);
         if child==nil{release(env,array);return nil;}
+        private_layout::inherit(env,child,value);
         ()=msg![env;array addObject:child];release(env,child);
     }
     let immutable:id=msg![env;array copy];release(env,array);
@@ -163,7 +169,7 @@ fn CTRunGetAttributes(env:&mut Environment,value:id)->id {
     if let Some(&attrs)=native(env,value).children.borrow().get(&1){return attrs;}
     if !cfg!(target_os="ios"){return nil;}
     let mut length=0;
-    let pointer=unsafe{oldnewios_ct_layout_attributes(handle,&mut length)};
+    let pointer=private_layout::scoped_object(env,value,||unsafe{oldnewios_ct_layout_attributes(handle,&mut length)});
     if pointer.is_null(){return nil;}
     let tree=unsafe{Value::from_reader(std::io::Cursor::new(std::slice::from_raw_parts(pointer.cast::<u8>(),length as usize))).ok()};
     unsafe{ffi::oldnewios_ct_free(pointer);}
@@ -173,10 +179,10 @@ fn CTRunGetAttributes(env:&mut Environment,value:id)->id {
 fn data(env:&mut Environment,value:id,kind:u32,op:u32,range:CFRange)->Option<Vec<f64>> {
     let handle=require(env,value,kind)?;
     if !cfg!(target_os="ios"){return None;}
-    let length=unsafe{oldnewios_ct_layout_data(handle,kind,op,range.location,range.length,std::ptr::null_mut(),0)};
+    let length=private_layout::scoped_object(env,value,||unsafe{oldnewios_ct_layout_data(handle,kind,op,range.location,range.length,std::ptr::null_mut(),0)});
     if length==u32::MAX{return None;}
     let mut out=vec![0.0;length as usize];
-    let actual=unsafe{oldnewios_ct_layout_data(handle,kind,op,range.location,range.length,out.as_mut_ptr(),length)};
+    let actual=private_layout::scoped_object(env,value,||unsafe{oldnewios_ct_layout_data(handle,kind,op,range.location,range.length,out.as_mut_ptr(),length)});
     (actual==length).then_some(out)
 }
 macro_rules! run_data {
@@ -205,7 +211,7 @@ run_data!(CTRunGetPositions,CTRunGetPositionsPtr,1,CGPoint,2,|v:&[f64]|CGPoint{x
 run_data!(CTRunGetAdvances,CTRunGetAdvancesPtr,2,CGSize,2,|v:&[f64]|CGSize{width:v[0]as f32,height:v[1]as f32});
 run_data!(CTRunGetStringIndices,CTRunGetStringIndicesPtr,3,i32,1,|v:&[f64]|v[0]as i32);
 
-fn suggest(env:&Environment,value:id,start:i32,width:f64,offset:f64,cluster:bool)->i32 {
+fn suggest(env:&mut Environment,value:id,start:i32,width:f64,offset:f64,cluster:bool)->i32 {
     query(env,value,TYPESETTER,if cluster{12}else{11},CFRange{location:start,length:0},width,offset,0).map_or(0,|v|v.0 as i32)
 }
 fn CTTypesetterSuggestLineBreak(env:&mut Environment,value:id,start:i32,width:f64)->i32 {suggest(env,value,start,width,0.0,false)}
@@ -220,7 +226,7 @@ pub(crate) fn CTFramesetterSuggestFrameSizeWithConstraints(env:&mut Environment,
     if options.as_ref().is_some_and(|tree|plist::to_writer_binary(&mut bytes,tree).is_err())||!cfg!(target_os="ios"){return CGSize::default();}
     extern "C" {fn oldnewios_ct_frame_size(base:u64,location:i32,length:i32,attrs:*const u8,size:usize,width:f32,height:f32,out:*mut f64)->i32;}
     let mut out=[0.0;4];
-    let success=unsafe{oldnewios_ct_frame_size(base,range.location,range.length,if options.is_some(){bytes.as_ptr()}else{std::ptr::null()},bytes.len(),constraints.width,constraints.height,out.as_mut_ptr())};
+    let success=private_layout::scoped_object(env,value,||unsafe{oldnewios_ct_frame_size(base,range.location,range.length,if options.is_some(){bytes.as_ptr()}else{std::ptr::null()},bytes.len(),constraints.width,constraints.height,out.as_mut_ptr())});
     if success==0{return CGSize::default();}
     if !fit.is_null(){env.mem.write(fit,CFRange{location:out[2]as i32,length:out[3]as i32});}
     CGSize{width:out[0]as f32,height:out[1]as f32}
@@ -242,7 +248,8 @@ fn CTFramesetterGetTypesetter(env:&mut Environment,value:id)->id {
     let Some(handle)=require(env,value,FRAMESETTER)else{return nil;};
     if let Some(&value)=native(env,value).children.borrow().get(&2){return value;}
     if !cfg!(target_os="ios"){return nil;}
-    let result=wrap(env,unsafe{oldnewios_ct_layout_child(handle,FRAMESETTER,0)},TYPESETTER,false);
+    let child=private_layout::scoped_object(env,value,||unsafe{oldnewios_ct_layout_child(handle,FRAMESETTER,0)});
+    let result=wrap(env,child,TYPESETTER,false);private_layout::inherit(env,result,value);
     if result!=nil{native(env,value).children.borrow_mut().insert(2,result);}result
 }
 pub(crate) fn CTLineDraw(env:&mut Environment,value:id,context:id) {draw(env,value,context,LINE,4,CFRange::default());}
@@ -251,7 +258,11 @@ fn CTRunDraw(env:&mut Environment,value:id,context:id,range:CFRange) {draw(env,v
 fn draw(env:&mut Environment,value:id,context:id,kind:u32,op:u32,range:CFRange) {
     let Some(handle)=require(env,value,kind)else{return;};
     if context==nil{return;}
-    if crate::frameworks::core_graphics::cg_bitmap_context::oldnewios_native_drawing::layout(env,context,handle,kind,op,range).is_none(){
+    retain(env,context);
+    let result=private_layout::scoped_context(env,value,|env|
+        crate::frameworks::core_graphics::cg_bitmap_context::oldnewios_native_drawing::layout(env,context,handle,kind,op,range));
+    release(env,context);
+    if result.is_none(){
         log!("[CORETEXT] native layout drawing unavailable (operation {})",op);
     }
 }
@@ -260,7 +271,10 @@ fn CTRunGetImageBounds(env:&mut Environment,value:id,context:id,range:CFRange)->
 fn image_bounds(env:&mut Environment,value:id,context:id,kind:u32,range:CFRange)->CGRect {
     let Some(handle)=require(env,value,kind)else{return CGRect::default();};
     if context==nil{return query(env,value,kind,14,range,0.0,0.0,0).map_or_else(CGRect::default,|v|rect(v.1));}
-    crate::frameworks::core_graphics::cg_bitmap_context::oldnewios_native_drawing::layout(env,context,handle,kind,6,range).unwrap_or_default()
+    retain(env,context);
+    let result=private_layout::scoped_context(env,value,|env|
+        crate::frameworks::core_graphics::cg_bitmap_context::oldnewios_native_drawing::layout(env,context,handle,kind,6,range));
+    release(env,context);result.unwrap_or_default()
 }
 macro_rules! type_id_api {($name:ident,$kind:expr)=>{fn $name(env:&mut Environment)->i32 {env.objc.get_known_class(class_name($kind).unwrap(),&mut env.mem).to_bits()as i32}};}
 type_id_api!(CTLineGetTypeID,LINE);type_id_api!(CTRunGetTypeID,RUN);type_id_api!(CTTypesetterGetTypeID,TYPESETTER);

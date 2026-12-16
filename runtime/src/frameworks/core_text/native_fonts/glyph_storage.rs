@@ -3,7 +3,7 @@
 //! and override the mutators; the abstract base does not invent glyph data.
 use super::*;
 use crate::{dyld::{ConstantExports,HostConstant},objc::oldnewios_layout::{GuestLayout,GuestIvar}};
-mod transport;
+pub(crate) mod transport;
 pub(crate) use transport::thread_switched;
 
 pub(crate) const LAYOUT:GuestLayout=GuestLayout{size:28,ivars:&[

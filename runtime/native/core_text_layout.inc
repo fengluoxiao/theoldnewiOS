@@ -1,6 +1,10 @@
 /* This Source Code Form is subject to the Mozilla Public License, v. 2.0. */
 // Included by core_text_fonts.m so all attributes use the same typed transport.
 enum { ONCTLine=4, ONCTRun=5, ONCTTypesetter=6, ONCTFramesetter=7, ONCTFrame=8 };
+// Do not create an OS-thread autorelease pool across shaping callbacks.
+// The guest scheduler may suspend this call and finish another native call
+// first; such pools would be popped in the wrong order. ARC locals own the
+// bridge's temporary arrays, while the native host owns its outer pool.
 static NSDictionary *ONCTReadTree(const uint8_t *bytes,size_t length) {
     if(!bytes)return nil;
     id tree=[NSPropertyListSerialization propertyListWithData:[NSData dataWithBytesNoCopy:(void *)bytes length:length freeWhenDone:NO]
@@ -39,7 +43,7 @@ static CGPathRef ONCTPath(NSArray *instructions) CF_RETURNS_RETAINED {
 uint64_t oldnewios_ct_layout_create(uint32_t op,uint64_t base,uint64_t secondary,const uint8_t *bytes,size_t size,
                                   int32_t location,int32_t length,double offset,double width,uint64_t flags) {
     if(location<0 || length<0 || !isfinite(offset) || !isfinite(width))return 0;
-    @autoreleasepool {@try {
+    {@try {
         NSDictionary *tree=ONCTReadTree(bytes,size);CFTypeRef result=NULL;
         CFRange range=CFRangeMake(location,length);
         if(op==1 || op==2 || op==6) {
@@ -73,7 +77,7 @@ static void ONCTRect(CGRect rect,double *out) {out[0]=rect.origin.x;out[1]=rect.
 double oldnewios_ct_layout_query(uint64_t object,uint32_t kind,uint32_t op,int32_t location,int32_t length,
                                 double a,double b,uint64_t flags,double *out) {
     if(!object || !out)return NAN;
-    @autoreleasepool {@try {
+    {@try {
         CFRange range=CFRangeMake(location,length);CGFloat ascent=0,descent=0,leading=0;double width=0;
         if(kind==ONCTLine) {
             CTLineRef line=(CTLineRef)(uintptr_t)object;
@@ -122,7 +126,7 @@ uint64_t oldnewios_ct_layout_child(uint64_t object,uint32_t kind,uint32_t index)
 }
 uint32_t oldnewios_ct_layout_data(uint64_t object,uint32_t kind,uint32_t op,int32_t location,int32_t length,double *out,uint32_t capacity) {
     if(!object)return UINT32_MAX;
-    @autoreleasepool {@try {
+    {@try {
         CFRange range;CFIndex total=kind==ONCTRun?CTRunGetGlyphCount((CTRunRef)(uintptr_t)object):
             kind==ONCTFrame?CFArrayGetCount(CTFrameGetLines((CTFrameRef)(uintptr_t)object)):-1;
         if(!ONCTRange(total,location,length,&range))return UINT32_MAX;
@@ -151,7 +155,7 @@ uint32_t oldnewios_ct_layout_data(uint64_t object,uint32_t kind,uint32_t op,int3
 }
 void *oldnewios_ct_layout_attributes(uint64_t object,uint32_t *length) {
     *length=0;if(!object)return NULL;
-    @autoreleasepool {@try {
+    {@try {
         id tree=ONCTEncode((__bridge id)CTRunGetAttributes((CTRunRef)(uintptr_t)object),0,nil);if(!tree)return NULL;
         NSData *data=[NSPropertyListSerialization dataWithPropertyList:tree format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
         if(!data || data.length>UINT32_MAX)return NULL;
@@ -160,7 +164,7 @@ void *oldnewios_ct_layout_attributes(uint64_t object,uint32_t *length) {
 }
 int oldnewios_ct_frame_size(uint64_t base,int32_t location,int32_t length,const uint8_t *bytes,size_t size,float width,float height,double *out) {
     if(!base || !out || location<0 || length<0 || width<0 || height<0 || isnan(width) || isnan(height))return 0;
-    @autoreleasepool {@try {
+    {@try {
         id attrs=bytes?ONCTDecode(ONCTReadTree(bytes,size),0,nil):nil;
         if(bytes && ![attrs isKindOfClass:NSDictionary.class])return 0;
         CFRange fit;CGSize result=CTFramesetterSuggestFrameSizeWithConstraints((CTFramesetterRef)(uintptr_t)base,

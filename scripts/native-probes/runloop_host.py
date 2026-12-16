@@ -17,6 +17,7 @@ import uuid
 import zipfile
 import urllib.request
 import io
+import plistlib
 
 ROOT=Path(__file__).resolve().parents[2]
 OUTPUT=ROOT/'build/runloop-native'
@@ -41,6 +42,8 @@ def instrument():
            Path(__file__).with_name('glyph_storage_probe.rs').read_text(encoding='utf-8'))
     append(RUNTIME/'src/frameworks/core_text/native_fonts/glyph_storage.rs',
            'pub(crate) use transport::{CI_CLASSES,ci_glyph_storage};')
+    append(RUNTIME/'src/frameworks/core_text/native_fonts/private_layout.rs',
+           Path(__file__).with_name('private_text_probe.rs').read_text(encoding='utf-8'))
     path=RUNTIME/'src/frameworks/core_text.rs';text=path.read_text(encoding='utf-8')
     before='    class_exports: &[';assert text.count(before)==1
     path.write_text(text.replace(before,before+'native_fonts::glyph_storage::CI_CLASSES,'),encoding='utf-8',newline='\n')
@@ -62,6 +65,7 @@ impl Environment {
                         0=>frameworks::core_foundation::cf_run_loop::oldnewios_driver::ci_runloop_lifecycle(env),
                         1=>libc::dispatch::ci_dispatch_services(env),
                         2=>frameworks::core_text::native_fonts::glyph_storage::ci_glyph_storage(env),
+                        3=>frameworks::core_text::native_fonts::private_layout::ci_private_text(env),
                         _=>panic!("Unknown native callback fixture"),
                     }
                     #[cfg(target_os="ios")]
@@ -138,6 +142,7 @@ pub extern "C" fn oldnewios_ci_runloop_native(case:u32) -> i32 {
             Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
+            Path(__file__).with_name('private_text_probe.rs').read_bytes(),
             Path(__file__).with_name('compile_runloop.py').read_bytes()]
     digest=hashlib.sha256(b'\0'.join(inputs)).hexdigest()
     (OUTPUT/'compiled-probe-contract.json').write_text(json.dumps(dict(probe_contract_sha256=digest,
@@ -198,6 +203,7 @@ def check_compiled_source(manifest,contract):
             Path(__file__).with_name('dispatch_service_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.rs').read_bytes(),
             Path(__file__).with_name('glyph_storage_probe.inc').read_bytes(),
+            Path(__file__).with_name('private_text_probe.rs').read_bytes(),
             Path(__file__).with_name('compile_runloop.py').read_bytes()]
     if contract['probe_contract_sha256']!=hashlib.sha256(b'\0'.join(inputs)).hexdigest():
         raise RuntimeError('Compiled probe does not match the current callback fixture')
@@ -279,6 +285,54 @@ def restore():
         evidence='Exact compiled host restored on fresh runner; not an execution result'),indent=2)+'\n')
 
 
+def service_readiness(module,device):
+    """One independent native scene, without the interpreter/library bundle.
+
+    This is a diagnostic control, not a retry or proof that old UI works. A
+    failed install/launch remains an infrastructure failure and stops the run.
+    """
+    run=module.run;app=OUTPUT/'ServiceReadiness.app';app.mkdir(exist_ok=True)
+    bundle='com.oldnewios.service-readiness';executable=app/'ServiceReadiness'
+    with (app/'Info.plist').open('wb')as destination:
+        plistlib.dump(dict(CFBundleIdentifier=bundle,CFBundleExecutable=executable.name,
+            CFBundleName='ServiceReadiness',CFBundlePackageType='APPL',CFBundleVersion='1',
+            CFBundleShortVersionString='1.0',MinimumOSVersion='27.0',UIDeviceFamily=[1,2],LSRequiresIPhoneOS=True,
+            UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False,
+                UISceneConfigurations=dict(UIWindowSceneSessionRoleApplication=[dict(
+                    UISceneConfigurationName='Readiness',UISceneDelegateClassName='ONReadyScene')]))),destination)
+    sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-path').stdout.strip()
+    run('xcrun','--sdk','iphonesimulator','clang','-target','arm64-apple-ios27.0-simulator',
+        '-isysroot',sdk,'-fobjc-arc','-fblocks',Path(__file__).with_name('service_readiness.m'),
+        '-framework','UIKit','-framework','Foundation','-o',executable,timeout=60)
+    run('codesign','--force','--sign','-',app,timeout=30)
+    report=dict(phase='install',passed=False,evidence='Independent native service readiness only; not compatibility')
+    installed=False
+    try:
+        run('xcrun','simctl','install',device,app,timeout=60);installed=True
+        report['phase']='container'
+        container=Path(run('xcrun','simctl','get_app_container',device,bundle,'data',timeout=30).stdout.strip())
+        path=container/'Documents/service-ready.json';path.unlink(missing_ok=True)
+        token=uuid.uuid4().hex;env=dict(os.environ,SIMCTL_CHILD_OLDNEWIOS_SERVICE_TOKEN=token)
+        report['phase']='launch'
+        process=subprocess.run(['xcrun','simctl','launch',device,bundle],env=env,capture_output=True,text=True,timeout=45)
+        (OUTPUT/'service-readiness-launch.log').write_text(process.stdout+'\n'+process.stderr)
+        if process.returncode:raise RuntimeError('Native baseline launch failed')
+        deadline=time.monotonic()+35
+        while not path.is_file()and time.monotonic()<deadline:time.sleep(1)
+        if not path.is_file():raise RuntimeError('Independent native UIKit scene did not report readiness')
+        result=json.loads(path.read_text())
+        if result.get('token')!=token or not result.get('scene_connected')or not result.get('system_version','').startswith('27.'):
+            raise RuntimeError('Native baseline report does not match this iOS27 process')
+        report.update(phase='scene',passed=True,native=result)
+    except (OSError,subprocess.SubprocessError,RuntimeError,ValueError)as error:
+        report['error']=str(error);raise
+    finally:
+        (OUTPUT/'service-readiness.json').write_text(json.dumps(report,indent=2)+'\n')
+        if installed:
+            try:run('xcrun','simctl','uninstall',device,bundle,timeout=15,check=False)
+            except (OSError,subprocess.SubprocessError):pass
+
+
 def observe():
     spec=importlib.util.spec_from_file_location('metadata',Path(__file__).with_name('backend_metadata.py'))
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
@@ -289,6 +343,10 @@ def observe():
     types=json.loads(run('xcrun','simctl','list','devicetypes','--json').stdout)['devicetypes']
     runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json').stdout)['runtimes']
     module.recover_ephemeral_service()
+    try:
+        mounts=run('xcrun','simctl','runtime','list','--json',timeout=30).stdout
+        (OUTPUT/'runtime-mounts-before.json').write_text(mounts)
+    except (OSError,subprocess.SubprocessError):pass
     inventory=json.loads((OUTPUT/'recovered-devices.json').read_text())['devices']
     selected,phone,prepared=fixture_target(module,runtimes,types,inventory,sdk)
     attempts=[selected]
@@ -316,15 +374,18 @@ def observe():
                     run('open','-a',simulator,'--args','-CurrentDeviceUDID',device,timeout=30)
                 run('xcrun','simctl','boot',device,check=False)
                 run('xcrun','simctl','bootstatus',device,'-b',timeout=360)
+                record['phase']='independent-native-readiness'
+                service_readiness(module,device)
                 record['phase']='install'
                 run('xcrun','simctl','install',device,app,timeout=90)
                 record['phase']='ready';break
-            except (subprocess.TimeoutExpired,subprocess.CalledProcessError)as error:
+            except (subprocess.TimeoutExpired,subprocess.CalledProcessError,RuntimeError)as error:
                 record['error']=str(error)
                 # Preserve the reason the native runtime did not boot. This
                 # reads only OS/service state on this disposable CI host.
                 for label,command in [
                     ('services',('ps','-axo','pid,ppid,stat,%cpu,time,comm')),
+                    ('runtime-mounts',('xcrun','simctl','runtime','list','--json')),
                     ('simulator-system',('log','show','--style','compact','--last','3m','--predicate',
                         'process == "CoreSimulatorService" OR process == "launchd_sim"')),
                 ]:
@@ -340,7 +401,7 @@ def observe():
                 (OUTPUT/'boot-attempts.json').write_text(json.dumps(boot_attempts,indent=2)+'\n')
         container=Path(run('xcrun','simctl','get_app_container',device,bundle,'data').stdout.strip())
         reports=[]
-        for case,name in enumerate(['runloop','dispatch','glyph-storage']):
+        for case,name in enumerate(['runloop','dispatch','glyph-storage','private-text']):
             prefix='case-'+str(case)+'-'+name;token=uuid.uuid4().hex
             result=container/'Documents/runloop-result.json'
             try:run('xcrun','simctl','terminate',device,bundle,timeout=15,check=False)

@@ -429,7 +429,9 @@ int oldnewios_ct_draw(uint64_t object,uint32_t kind,uint8_t *pixels,uint32_t wid
     if((operation==0 || count) && !locations)return 0;
     for(int i=0;i<31;i++)if(!isfinite(state[i]))return 0;
     if(state[21]<0)return 0;
-    @autoreleasepool {
+    // Layout drawing can re-enter a guest glyph interface and yield. Keep
+    // the native host's outer pool; do not nest a pool across that callback.
+    {
         CGColorSpaceRef space=(info&31)==kCGImageAlphaOnly?NULL:(gray?CGColorSpaceCreateDeviceGray():CGColorSpaceCreateDeviceRGB());
         CGContextRef context=CGBitmapContextCreate(pixels,width,height,bits,row,space,info);
         if(space)CGColorSpaceRelease(space);if(!context)return 0;
@@ -475,3 +477,4 @@ int oldnewios_ct_draw(uint64_t object,uint32_t kind,uint8_t *pixels,uint32_t wid
 
 #include "core_text_layout.inc"
 #include "core_text_glyph_storage.inc"
+#include "core_text_private_layout.inc"
