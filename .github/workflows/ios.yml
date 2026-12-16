@@ -2,6 +2,10 @@ name: Check real main-thread dispatch and original iOS27 rendering regressions
 on:
   workflow_dispatch:
     inputs:
+      firmware_only:
+        description: Build the experimental firmware interpreter for iOS27 without legacy jobs or guest payloads
+        type: boolean
+        default: false
       service_diagnostics_only:
         description: Diagnose native iOS27 services without app installation or interpreter compilation
         type: boolean
@@ -64,8 +68,49 @@ defaults:
   run:
     shell: bash
 jobs:
+  firmware-device:
+    if: ${{ inputs.firmware_only }}
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Install source build tools
+        run: |
+          brew list meson >/dev/null 2>&1 || brew install meson
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/firmware/downloads
+            build/firmware/sources
+            build/firmware/prefix
+          key: ios27-firmware-deps-v1-${{ hashFiles('firmware/dependencies.json', 'scripts/firmware/build.py') }}
+          restore-keys: ios27-firmware-deps-v1-
+      - name: Build the pinned interpreter and device app
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/build.py 2>&1 | tee firmware-build.log
+      - name: Preserve exact build evidence and new IPA if available
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-device-${{ github.sha }}
+          path: |
+            dist/firmware/OldNewFirmware.ipa
+            dist/firmware/OldNewFirmware.ipa.sha256
+            dist/firmware/build.json
+            firmware-build.log
+            build/firmware/qemu-build/config-host.h
+            build/firmware/qemu-build/meson-logs/meson-log.txt
+            build/firmware/dep-glib/meson-logs/meson-log.txt
+            build/firmware/dep-pixman/meson-logs/meson-log.txt
+          retention-days: 7
+          if-no-files-found: error
   native-service-diagnostics:
-    if: ${{ inputs.service_diagnostics_only }}
+    if: ${{ !inputs.firmware_only && inputs.service_diagnostics_only }}
     runs-on: xcode-27
     timeout-minutes: 8
     steps:
@@ -84,7 +129,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   original-runloop-native:
-    if: ${{ !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
+    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -145,7 +190,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   original-runloop-execute:
-    if: ${{ !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
+    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
     needs: original-runloop-native
     runs-on: xcode-27
     timeout-minutes: 20
@@ -186,7 +231,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   native-backend-metadata:
-    if: ${{ !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
+    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -208,7 +253,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   original-uikit-sdk:
-    if: ${{ !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
+    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -246,7 +291,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   public-native-apps:
-    if: ${{ !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -409,7 +454,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
+    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:

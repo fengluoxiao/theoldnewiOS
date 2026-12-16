@@ -1,0 +1,19 @@
+{
+  "qemu": {
+    "repository": "https://github.com/samhenrigold/qemu-ios.git",
+    "commit": "5cf978107abc26e3a5cb60996b964c0ad39424ef",
+    "license": "GPL-2.0-only",
+    "cpu_backend": "tcg-interpreter",
+    "guest_target": "arm-softmmu"
+  },
+  "host": {
+    "sdk_major": 27,
+    "minimum_ios": "27.0",
+    "architecture": "arm64",
+    "runner": "xcode-27",
+    "guest_jit": false,
+    "guest_aot": false,
+    "special_entitlements": false
+  },
+  "guest_firmware_bundled": false
+}

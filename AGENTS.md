@@ -1,3 +1,7 @@
+- 2026-12-16 用户最新明确授权“现在就做”iPhoneOS3至iOS9固件运行方案，并让自行找文档。该新固件模式允许启动旧版客体系统，覆盖下方旧“不得启动旧系统”的范围限制；其他约束继续：宿主仅iOS27、Actions仅runs-on:xcode-27、禁止Linux/Ubuntu/WSL构建/执行/回归、无JIT/客体AOT/宿主越狱、Apple固件与游戏保持私有、输出D:/OldNewiOS/outputs、禁止子代理及要求用户采集日志。不要把新的授权误读为允许Linux、JIT或旧版宿主。
+- 固件模式在独立feat/firmware-tci分支/worktree实施，基于d3fe051；原UIKit迁移分支保留。先固定samhenrigold/qemu-ios 5cf978107abc26e3a5cb60996b964c0ad39424ef，使用--enable-tcg-interpreter并验证CONFIG_TCG_INTERPRETER、无可执行翻译缓冲，无额外签名权限。TCI中间字节码解释不等于把客体AOT为ARM64。当前未构建/启动固件，不得先称支持iOS3-9。
+- 用户新增并行调研Henge对iOS16至iOS26客体的可行性。已核对Leviidev/Henge README/architecture及commit86c81d05745541f23ee6d1bc8c253d2c689aa5ba：现为自有ARM64 JIT+vmapple虚拟Mac+PVG/Metal，README要求JIT，未提供通用iPhone/iOS固件启动路径；不能把iOS17+宿主说明当客体支持。此项只调研，不改变本次无JIT旧固件实现要求。
+
 - 原生诊断456/a7d8293（model-specific27.2/iPhoneDuo）和457/44fe9da（generic27.2/标准iPhone17，改为443成功机型）均未装App/启动解释器，bootstatus/内置launchctl仍超时。启动后宿主ps/sysctl/sample也变慢/超时，sample没有有效堆栈。3核/7GiB/无swap，但457 memory_pressure可用比例76%->72%->68%，不能宣称根因为内存不足。未重置服务/修挂载，没有原版UI或应用通过；停止重复这些云端尝试。证据D:/OldNewiOS/outputs/native-service-diagnostics-a7d8293与native-service-diagnostics-44fe9da，来源/摘要/本机内容已核验。
 
 - 场景参数60d36e1已通过公开SDK455/run49743655079/job153238001421，Xcode27.1/iPhoneOS27.1原生服务/Swift/SDL/完整Rust设备入口及注入夹具编译成功，日志/来源/artifact摘要/本机内容校验于D:/OldNewiOS/outputs/original-uikit-sdk-60d36e1。无夹具执行/原版UI/IPA。另有独立service_diagnostics_only模式，只采集原生iOS27进程/资源与launchctl，不安装App、重置服务或修改runtime，不把探针结果当应用通过。

@@ -1,0 +1,33 @@
+{
+  "sources": {
+    "libffi": {
+      "version": "3.4.6",
+      "url": "https://github.com/libffi/libffi/releases/download/v3.4.6/libffi-3.4.6.tar.gz",
+      "archive": "libffi-3.4.6.tar.gz",
+      "sha256": "b0dea9df23c863a7a50e825440f3ebffabd65df1497108e5d437747843895a4e",
+      "size": 1391684
+    },
+    "pcre2": {
+      "version": "10.44",
+      "url": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.44/pcre2-10.44.tar.bz2",
+      "archive": "pcre2-10.44.tar.bz2",
+      "sha256": "d34f02e113cf7193a1ebf2770d3ac527088d485d4e047ed10e5d217c6ef5de96",
+      "size": 1928086
+    },
+    "pixman": {
+      "version": "0.44.2",
+      "url": "https://www.cairographics.org/releases/pixman-0.44.2.tar.gz",
+      "archive": "pixman-0.44.2.tar.gz",
+      "sha256": "6349061ce1a338ab6952b92194d1b0377472244208d47ff25bef86fc71973466",
+      "size": 813915
+    },
+    "glib": {
+      "version": "2.82.5",
+      "url": "https://download.gnome.org/sources/glib/2.82/glib-2.82.5.tar.xz",
+      "archive": "glib-2.82.5.tar.xz",
+      "sha256": "05c2031f9bdf6b5aba7a06ca84f0b4aced28b19bf1b50c6ab25cc675277cbc3f",
+      "size": 5554704
+    }
+  },
+  "errors": {}
+}

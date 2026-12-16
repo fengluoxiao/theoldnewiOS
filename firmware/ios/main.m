@@ -1,0 +1,365 @@
+// Host controls only. The displayed system UI comes from the guest framebuffer.
+// GPL-2.0-or-later
+#import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <pthread.h>
+#import <sys/stat.h>
+#import "qemu-ios-ui.h"
+#import "qemu-macos-extras.h"
+
+extern int onios_interpreter(void);
+extern bool onios_copy_frame(void *, size_t, int *, int *, uint64_t *);
+
+static NSString * const VMError = @"OldNewFirmware";
+
+static NSURL *Library(void) {
+    NSURL *documents = [[NSFileManager defaultManager] URLsForDirectory:NSDocumentDirectory
+                                                            inDomains:NSUserDomainMask].firstObject;
+    NSURL *root = [documents URLByAppendingPathComponent:@"Firmware" isDirectory:YES];
+    [[NSFileManager defaultManager] createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:nil];
+    return root;
+}
+
+static NSError *Failure(NSString *reason) {
+    return [NSError errorWithDomain:VMError code:1 userInfo:@{NSLocalizedDescriptionKey: reason}];
+}
+
+// QEMU -M values use comma-separated properties; keep all imported paths relative
+// and reject symlinks and option delimiters before constructing that argument.
+static NSURL *Component(NSURL *root, id relative, BOOL directory, NSError **error) {
+    if (![relative isKindOfClass:NSString.class] || ![relative length] ||
+        [relative hasPrefix:@"/"] || [relative rangeOfCharacterFromSet:
+         [NSCharacterSet characterSetWithCharactersInString:@",\n\r"]].location != NSNotFound) {
+        *error = Failure(@"固件清单中的路径无效"); return nil;
+    }
+    NSURL *current = root;
+    for (NSString *part in [relative pathComponents]) {
+        if ([part isEqual:@".."] || [part isEqual:@"."] || [part isEqual:@"/"]) {
+            *error = Failure(@"固件路径必须位于导入文件夹内"); return nil;
+        }
+        current = [current URLByAppendingPathComponent:part];
+        NSDictionary *attributes = [[NSFileManager defaultManager] attributesOfItemAtPath:current.path error:error];
+        if (!attributes || [attributes[NSFileType] isEqual:NSFileTypeSymbolicLink]) {
+            if (attributes) *error = Failure(@"固件目录不能包含符号链接");
+            return nil;
+        }
+    }
+    BOOL isDirectory = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:current.path isDirectory:&isDirectory] || isDirectory != directory) {
+        *error = Failure(@"固件组件类型不正确"); return nil;
+    }
+    return current;
+}
+
+static NSDictionary *Validate(NSURL *root, NSError **error) {
+    NSURL *manifestURL = Component(root, @"firmware.json", NO, error);
+    if (!manifestURL) return nil;
+    NSData *data = [NSData dataWithContentsOfURL:manifestURL options:0 error:error];
+    if (!data) return nil;
+    id object = [NSJSONSerialization JSONObjectWithData:data options:0 error:error];
+    if (![object isKindOfClass:NSDictionary.class]) {
+        if (object) *error = Failure(@"firmware.json 必须为对象"); return nil;
+    }
+    NSDictionary *manifest = object;
+    if (![manifest[@"format"] isEqual:@1] || ![manifest[@"machine"] isEqual:@"iPod-Touch"]) {
+        *error = Failure(@"本批仅接入 iPod touch 2G 已准备固件，其他设备尚未验证"); return nil;
+    }
+    NSDictionary *files = manifest[@"files"];
+    if (![files isKindOfClass:NSDictionary.class]) {
+        *error = Failure(@"缺少 files 组件清单"); return nil;
+    }
+    for (NSString *key in @[@"bootrom", @"nor", @"nand"]) {
+        NSURL *file = Component(root, files[key], [key isEqual:@"nand"], error);
+        if (!file) return nil;
+        if ([key isEqual:@"nand"]) {
+            for (NSString *chip in @[@"cs0", @"cs1", @"cs2", @"cs3"]) {
+                // The upstream NAND store contains a directory for each chip.
+                if (!Component(root, [files[key] stringByAppendingPathComponent:chip], YES, error)) return nil;
+            }
+        }
+    }
+    return manifest;
+}
+
+static void *RunVM(void *opaque) {
+    @autoreleasepool {
+        NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
+        char **argv = calloc(arguments.count + 1, sizeof(char *));
+        for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);
+        int status = qemu_ios_main((int)arguments.count, argv);
+        NSLog(@"Firmware engine stopped: %d", status);
+        for (NSUInteger i = 0; i < arguments.count; i++) free(argv[i]);
+        free(argv);
+    }
+    return NULL;
+}
+
+@interface GuestView : UIView
+@property(nonatomic) NSMutableDictionary<NSValue *, NSNumber *> *contacts;
+@property(nonatomic) CGRect guestRect;
+- (void)releaseTouches;
+@end
+
+@implementation GuestView
+- (instancetype)init {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        self.multipleTouchEnabled = YES;
+        self.backgroundColor = UIColor.blackColor;
+        self.layer.contentsGravity = kCAGravityResizeAspect;
+        _contacts = [NSMutableDictionary dictionary];
+    }
+    return self;
+}
+- (void)deliver:(UITouch *)touch phase:(int)phase {
+    NSValue *key = [NSValue valueWithNonretainedObject:touch];
+    NSNumber *slot = self.contacts[key];
+    CGPoint point = [touch locationInView:self];
+    if (!slot && phase == QEMU_IOS_TOUCH_BEGIN && CGRectContainsPoint(self.guestRect, point)) {
+        // Upstream currently exposes two contacts. Do not report full host touch
+        // capacity until the digitizer protocol and generic slot API are extended.
+        for (int i = 0; i < 2; i++) {
+            if (![self.contacts.allValues containsObject:@(i)]) {
+                slot = @(i); self.contacts[key] = slot; break;
+            }
+        }
+    }
+    if (!slot || CGRectIsEmpty(self.guestRect)) return;
+    double x = fmin(1, fmax(0, (point.x - self.guestRect.origin.x) / self.guestRect.size.width));
+    double y = fmin(1, fmax(0, (point.y - self.guestRect.origin.y) / self.guestRect.size.height));
+    if (slot.intValue == 0) qemu_ios_ui_touch(0, phase, x, y);
+    else qemu_ios_ui_touch2(phase, x, y);
+    if (phase == QEMU_IOS_TOUCH_END) [self.contacts removeObjectForKey:key];
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_BEGIN];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_UPDATE];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_END];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_END];
+}
+- (void)releaseTouches {
+    if ([self.contacts.allValues containsObject:@0]) qemu_ios_ui_touch(0, QEMU_IOS_TOUCH_END, 0, 0);
+    if ([self.contacts.allValues containsObject:@1]) qemu_ios_ui_touch2(QEMU_IOS_TOUCH_END, 0, 0);
+    [self.contacts removeAllObjects];
+}
+@end
+
+@interface FirmwareController : UIViewController <UIDocumentPickerDelegate>
+@property(nonatomic) UIStackView *list;
+@property(nonatomic) UILabel *status;
+@property(nonatomic) GuestView *guest;
+@property(nonatomic) CADisplayLink *displayLink;
+@property(nonatomic) BOOL started;
+@property(nonatomic) BOOL paused;
+@property(nonatomic) uint64_t serial;
+@end
+
+@implementation FirmwareController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"OldNew 固件";
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"导入文件夹"
+        style:UIBarButtonItemStylePlain target:self action:@selector(importFolder)];
+    self.list = [[UIStackView alloc] init];
+    self.list.axis = UILayoutConstraintAxisVertical;
+    self.list.spacing = 16;
+    self.list.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.list];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.list.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:16],
+        [self.list.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-16],
+        [self.list.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16]]];
+    self.status = [UILabel new]; self.status.numberOfLines = 0;
+    [self.list addArrangedSubview:self.status];
+    [self refresh];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(background)
+        name:UIApplicationWillResignActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(foreground)
+        name:UIApplicationDidBecomeActiveNotification object:nil];
+}
+- (void)error:(NSError *)error {
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"固件" message:error.localizedDescription
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)refresh {
+    for (UIView *view in self.list.arrangedSubviews.copy) if (view != self.status) [view removeFromSuperview];
+    self.status.text = @"导入已准备的 iPod touch 2G 固件文件夹。普通 IPSW 尚不能直接启动。";
+    NSArray<NSURL *> *items = [[NSFileManager defaultManager] contentsOfDirectoryAtURL:Library()
+        includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+    for (NSURL *folder in items) {
+        NSError *error = nil;
+        NSDictionary *manifest = Validate(folder, &error);
+        if (!manifest) continue;
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+        [button setTitle:[NSString stringWithFormat:@"启动 %@", manifest[@"name"] ?: folder.lastPathComponent]
+                forState:UIControlStateNormal];
+        [button addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) { [self start:folder]; }]
+         forControlEvents:UIControlEventTouchUpInside];
+        [self.list addArrangedSubview:button];
+    }
+}
+- (void)importFolder {
+    if (self.started) return;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *source = urls.firstObject;
+    if (!source || self.started) return;
+    self.status.text = @"正在复制固件，请保持应用打开…";
+    self.navigationItem.rightBarButtonItem.enabled = NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL access = [source startAccessingSecurityScopedResource];
+        __block NSError *error = nil;
+        NSURL *staging = [Library() URLByAppendingPathComponent:[@".import-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *readable) {
+            // Reject links throughout the tree before copying; QEMU writes NAND/NOR.
+            NSDirectoryEnumerator *entries = [[NSFileManager defaultManager] enumeratorAtURL:readable
+                includingPropertiesForKeys:@[NSURLIsSymbolicLinkKey] options:0
+                errorHandler:^BOOL(NSURL *url, NSError *problem) { error = problem; return NO; }];
+            for (NSURL *entry in entries) {
+                NSNumber *link = nil;
+                if (![entry getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] || link.boolValue) {
+                    if (!error) error = Failure(@"固件包含符号链接，导入已取消"); break;
+                }
+            }
+            if (!error && Validate(readable, &error)) {
+                [[NSFileManager defaultManager] copyItemAtURL:readable toURL:staging error:&error];
+                if (!error && Validate(staging, &error)) {
+                    NSURL *destination = [Library() URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+                    [[NSFileManager defaultManager] moveItemAtURL:staging toURL:destination error:&error];
+                }
+            }
+        }];
+        [[NSFileManager defaultManager] removeItemAtURL:staging error:nil];
+        if (access) [source stopAccessingSecurityScopedResource];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.navigationItem.rightBarButtonItem.enabled = YES;
+            [self refresh];
+            if (error) [self error:error];
+        });
+    });
+}
+- (void)start:(NSURL *)folder {
+    if (self.started) { [self error:Failure(@"每次打开应用只能启动一个系统，请重新打开应用后再启动")]; return; }
+    NSError *error = nil;
+    NSDictionary *manifest = Validate(folder, &error);
+    if (!manifest) { [self error:error]; return; }
+    if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
+    NSDictionary *files = manifest[@"files"];
+    NSString *machine = [NSString stringWithFormat:@"iPod-Touch,bootrom=%@,nor=%@,nand=%@",
+        [folder URLByAppendingPathComponent:files[@"bootrom"]].path,
+        [folder URLByAppendingPathComponent:files[@"nor"]].path,
+        [folder URLByAppendingPathComponent:files[@"nand"]].path];
+    // One engine invocation; no external executable, shell, JIT or host jailbreak.
+    NSArray *arguments = @[@"OldNewFirmware", @"-M", machine, @"-accel", @"tcg,thread=single",
+                          @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
+                          @"-audio", @"driver=none", @"-nic", @"none"];
+    NSString *log = [[folder URLByAppendingPathComponent:@"runtime.log"] path];
+    fflush(stdout); fflush(stderr);
+    freopen(log.fileSystemRepresentation, "a", stdout);
+    freopen(log.fileSystemRepresentation, "a", stderr);
+    setvbuf(stdout, NULL, _IOLBF, 0); setvbuf(stderr, NULL, _IOLBF, 0);
+    NSLog(@"Starting firmware: %@; interpreter=1", manifest[@"name"]);
+    pthread_attr_t attr; pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_t thread;
+    void *context = (__bridge_retained void *)arguments;
+    int result = pthread_create(&thread, &attr, RunVM, context);
+    pthread_attr_destroy(&attr);
+    if (result) { CFBridgingRelease(context); [self error:Failure(@"无法创建解释执行线程")]; return; }
+    self.started = YES;
+    UIApplication.sharedApplication.idleTimerDisabled = YES;
+    self.list.hidden = YES;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
+        style:UIBarButtonItemStylePlain target:self action:@selector(togglePause)];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Home"
+        style:UIBarButtonItemStylePlain target:self action:@selector(home)];
+    self.guest = [GuestView new]; self.guest.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.guest];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.guest.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+        [self.guest.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
+        [self.guest.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [self.guest.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]]];
+    self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
+    [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)frame {
+    if (!qemu_ios_ui_ready() || self.paused) return;
+    int width = 0, height = 0;
+    uint64_t serial = self.serial;
+    // This phase only admits n72's 320x480 panel. Never retain upstream pixels.
+    NSMutableData *pixels = [NSMutableData dataWithLength:320 * 480 * 4];
+    if (!onios_copy_frame(pixels.mutableBytes, pixels.length, &width, &height, &serial)) return;
+    self.serial = serial;
+    pixels.length = (NSUInteger)width * (NSUInteger)height * 4;
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
+    CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
+    CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
+        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, provider, NULL, NO, kCGRenderingIntentDefault);
+    self.guest.layer.contents = (__bridge id)image;
+    CGImageRelease(image); CGColorSpaceRelease(colors); CGDataProviderRelease(provider);
+    CGSize bounds = self.guest.bounds.size;
+    CGFloat scale = fmin(bounds.width / width, bounds.height / height);
+    self.guest.guestRect = CGRectMake((bounds.width - width * scale) / 2, (bounds.height - height * scale) / 2,
+                                    width * scale, height * scale);
+}
+- (void)togglePause {
+    if (!qemu_ios_ui_ready()) return;
+    [self.guest releaseTouches];
+    self.paused = !self.paused;
+    if (self.paused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
+    self.navigationItem.rightBarButtonItem.title = self.paused ? @"继续" : @"暂停";
+}
+- (void)home {
+    if (!qemu_ios_ui_ready()) return;
+    qemu_ios_ui_button(QEMU_IOS_BUTTON_HOME, true);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        qemu_ios_ui_button(QEMU_IOS_BUTTON_HOME, false);
+    });
+}
+- (void)background {
+    [self.guest releaseTouches];
+    qemu_ios_set_foreground(false);
+    if (qemu_ios_ui_ready()) qemu_ios_ui_pause();
+}
+- (void)foreground { qemu_ios_set_foreground(true); if (self.paused && qemu_ios_ui_ready()) qemu_ios_ui_pause(); }
+@end
+
+@interface FirmwareApp : UIResponder <UIApplicationDelegate>
+@end
+@implementation FirmwareApp
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    return YES;
+}
+@end
+
+@interface FirmwareScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic) UIWindow *window;
+@end
+@implementation FirmwareScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    if (![scene isKindOfClass:UIWindowScene.class]) return;
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[FirmwareController new]];
+    [self.window makeKeyAndVisible];
+}
+@end
+
+int main(int argc, char **argv) {
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(FirmwareApp.class)); }
+}

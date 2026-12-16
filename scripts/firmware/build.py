@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""Build the pinned interpreter with an iOS27 device SDK. Never execute guest code here."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import shutil
+import subprocess
+import sys
+import tarfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+WORK = ROOT / 'build/firmware'
+PREFIX = WORK / 'prefix'
+LOCK = json.loads((ROOT / 'firmware/sources.json').read_text())
+
+
+def run(args, cwd=ROOT, env=None, capture=False):
+    print('+', shlex.join(map(str, args)), flush=True)
+    return subprocess.run(list(map(str, args)), cwd=cwd, env=env, check=True,
+                          text=True, stdout=subprocess.PIPE if capture else None).stdout
+
+
+def fetch(name, spec):
+    archive = WORK / 'downloads' / spec['archive']
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    if not archive.exists():
+        with urllib.request.urlopen(spec['url'], timeout=90) as response, archive.open('wb') as out:
+            shutil.copyfileobj(response, out)
+    if hashlib.file_digest(archive.open('rb'), 'sha256').hexdigest() != spec['sha256']:
+        raise RuntimeError('Source digest mismatch: ' + name)
+    source = WORK / 'sources' / (name + '-' + spec['version'])
+    if not source.exists():
+        source.parent.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive) as package:
+            package.extractall(source.parent, filter='data')
+    return source
+
+
+def main():
+    if platform.system() != 'Darwin':
+        raise SystemExit('Only an Xcode27 Apple host may build this target.')
+    xcode = run(['xcodebuild', '-version'], capture=True).strip()
+    sdk_version = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'], capture=True).strip()
+    if not xcode.startswith('Xcode 27.') or not sdk_version.startswith('27.'):
+        raise SystemExit('Xcode27 and iPhoneOS27 SDK required')
+    WORK.mkdir(parents=True, exist_ok=True)
+    sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], capture=True).strip()
+    cc = run(['xcrun', '--sdk', 'iphoneos', '-f', 'clang'], capture=True).strip()
+    cxx = run(['xcrun', '--sdk', 'iphoneos', '-f', 'clang++'], capture=True).strip()
+    ar = run(['xcrun', '-f', 'ar'], capture=True).strip()
+    flags = ['-target', 'arm64-apple-ios27.0', '-isysroot', sdk, '-O2', '-fPIC']
+    env = dict(os.environ, CC=cc, CXX=cxx, AR=ar,
+               CFLAGS=shlex.join(flags), CXXFLAGS=shlex.join(flags),
+               OBJCFLAGS=shlex.join(flags), LDFLAGS=shlex.join(flags[:4]),
+               PKG_CONFIG_LIBDIR=str(PREFIX / 'lib/pkgconfig'), PKG_CONFIG_PATH='',
+               MACOSX_DEPLOYMENT_TARGET='', IPHONEOS_DEPLOYMENT_TARGET='27.0')
+    deps = json.loads((ROOT / 'firmware/dependencies.json').read_text())['sources']
+    cross = WORK / 'ios.ini'
+    cross.write_text('\n'.join([
+        '[binaries]', 'c = ' + repr([cc] + flags), 'cpp = ' + repr([cxx] + flags),
+        'objc = ' + repr([cc] + flags), 'ar = ' + repr(ar),
+        'strip = ' + repr(run(['xcrun', '-f', 'strip'], capture=True).strip()),
+        "pkg-config = 'pkg-config'", '[host_machine]', "system = 'darwin'",
+        "subsystem = 'ios'", "cpu_family = 'aarch64'", "cpu = 'arm64'", "endian = 'little'",
+        '[properties]', 'needs_exe_wrapper = true',
+        'pkg_config_libdir = ' + repr(str(PREFIX / 'lib/pkgconfig')), ''
+    ]))
+    for name in ['libffi', 'pcre2', 'pixman', 'glib']:
+        spec = deps[name]
+        source = fetch(name, spec)
+        stamp = PREFIX / ('.' + name + '-' + spec['sha256'])
+        if stamp.exists():
+            continue
+        build = WORK / ('dep-' + name)
+        build.mkdir(exist_ok=True)
+        if name in ('libffi', 'pcre2'):
+            options = ['--host=aarch64-apple-darwin', '--prefix=' + str(PREFIX),
+                       '--libdir=' + str(PREFIX / 'lib'), '--enable-static', '--disable-shared']
+            options += (['--disable-exec-static-tramp'] if name == 'libffi' else
+                        ['--disable-jit', '--disable-pcre2grep-libz', '--disable-pcre2grep-libbz2'])
+            run([source / 'configure', *options], cwd=build, env=env)
+            run(['make', '-j', str(os.cpu_count() or 2)], cwd=build, env=env)
+            run(['make', 'install'], cwd=build, env=env)
+        else:
+            options = (['-Dtests=disabled', '-Ddemos=disabled', '-Dgtk=disabled'] if name == 'pixman' else
+                       ['-Dtests=false', '-Dinstalled_tests=false', '-Ddocumentation=false',
+                        '-Dman-pages=disabled', '-Ddtrace=disabled', '-Dsystemtap=disabled',
+                        '-Dsysprof=disabled', '-Dlibmount=disabled', '-Dselinux=disabled',
+                        '-Dlibelf=disabled', '-Dintrospection=disabled', '-Dnls=disabled', '-Dxattr=false'])
+            run(['meson', 'setup', build, source, '--cross-file', cross,
+                 '--prefix', PREFIX, '--libdir', 'lib', '--default-library=static',
+                 '--wrap-mode=nofallback', *options], env=env)
+            run(['ninja', '-C', build, 'install'], env=env)
+        stamp.touch()
+    source = WORK / 'qemu'
+    if not (source / '.git').exists():
+        run(['git', 'init', source])
+        run(['git', '-C', source, 'remote', 'add', 'origin', LOCK['qemu']['repository']])
+    run(['git', '-C', source, 'fetch', '--depth=1', 'origin', LOCK['qemu']['commit']])
+    run(['git', '-C', source, 'checkout', '--detach', LOCK['qemu']['commit']])
+    # Only host frame ownership changes. Guest instructions/devices stay pinned.
+    ui = source / 'contrib/ios-app/qemu-ios-ui.c'
+    upstream_ui = run(['git', '-C', source, 'show', 'HEAD:contrib/ios-app/qemu-ios-ui.c'], capture=True)
+    ui.write_text(upstream_ui + '\n' + (ROOT/'firmware/engine/frame-copy.inc').read_text())
+    # Select actual Apple boards; avoid unrelated default ARM platforms.
+    (source / 'configs/devices/arm-softmmu/oldnewios.mak').write_text(
+        'CONFIG_IPOD_TOUCH_2G=y\nCONFIG_IPOD_TOUCH_1G=y\nCONFIG_IPAD1=y\n')
+    build = WORK / 'qemu-build'
+    build.mkdir(exist_ok=True)
+    run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
+         '--host-cc=cc', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
+         '--extra-cflags=' + shlex.join(flags), '--extra-objcflags=' + shlex.join(flags),
+         '--extra-ldflags=' + shlex.join(flags[:4]), '--enable-tcg', '--enable-tcg-interpreter',
+         '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
+         '--without-default-features', '--disable-docs', '--disable-tools', '--disable-guest-agent',
+         '--disable-plugins', '--disable-hvf', '--disable-cocoa', '--disable-slirp',
+         '--disable-rust', '--disable-fdt', '--audio-drv-list=', '--disable-werror'], cwd=build, env=env)
+    config = (build / 'config-host.h').read_text()
+    if '#define CONFIG_TCG_INTERPRETER 1' not in config or '#define CONFIG_HVF 1' in config:
+        raise RuntimeError('Refusing a non-interpreter engine')
+    # Relink Ninja's real engine closure, not a hand-maintained list of objects.
+    commands = run(['ninja', '-t', 'commands', 'qemu-system-arm-unsigned'], cwd=build, capture=True)
+    link = shlex.split(commands.splitlines()[-1])
+    main_object = next(a for a in link if a.endswith('system_main.c.o'))
+    # Build every link input, without linking/running a CLI executable.
+    targets = [a for a in link if (a.endswith('.a') or a.endswith('.o')) and not Path(a).is_absolute()]
+    run(['ninja', *targets], cwd=build, env=env)
+    cflags = shlex.split(run(['pkg-config', '--cflags', 'glib-2.0', 'pixman-1'], env=env, capture=True))
+    includes = [build, build/'qapi', build/'trace', build/'ui', source,
+                source/'include', source/'contrib/ios-app', source/'contrib/macos-app',
+                source/'host/include/aarch64', source/'host/include/generic', source/'tcg/tci']
+    objects = []
+    for path in [source/'contrib/ios-app/qemu-ios-entry.c', source/'contrib/ios-app/qemu-ios-ui.c',
+                 source/'contrib/macos-app/qemu-macos-extras.c', ROOT/'firmware/engine/bridge.c']:
+        obj = build / (path.stem + '.o')
+        run([cc, *flags, '-std=gnu11', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
+             *sum((['-I', str(p)] for p in includes), []), *cflags, '-c', path, '-o', obj], cwd=build, env=env)
+        objects.append(str(obj))
+    args = []
+    index = 0
+    for arg in link:
+        if index:
+            index = 0
+            continue
+        if arg == '-o':
+            index = 1
+        elif arg == main_object:
+            args.extend(objects)
+        elif arg.startswith('@') or arg == '-pie':
+            continue
+        else:
+            args.append(arg)
+    library = build / 'libOldFirmware.dylib'
+    exports = build / 'exports.txt'
+    api = ['qemu_ios_main', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
+           'qemu_ios_ui_button', 'qemu_ios_ui_ready', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
+           'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_interpreter']
+    exports.write_text(''.join('_' + a + '\n' for a in api))
+    run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/libOldFirmware.dylib',
+         '-Wl,-exported_symbols_list,' + str(exports)], cwd=build, env=env)
+    out = ROOT / 'dist/firmware'
+    app = out / 'Payload/OldNewFirmware.app'
+    (app / 'Frameworks').mkdir(parents=True, exist_ok=True)
+    shutil.copy2(library, app / 'Frameworks/libOldFirmware.dylib')
+    run([cc, *flags, '-fobjc-arc', '-fmodules', '-Werror=implicit-function-declaration',
+         '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
+         ROOT/'firmware/ios/main.m', '-L', build, '-lOldFirmware',
+         '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
+         '-framework', 'UniformTypeIdentifiers', '-Wl,-rpath,@executable_path/Frameworks',
+         '-o', app/'OldNewFirmware'], env=env)
+    import plistlib
+    info = {'CFBundleIdentifier': 'com.fengluoxiao.oldnewios.firmware',
+            'CFBundleExecutable': 'OldNewFirmware', 'CFBundleName': 'OldNewFirmware',
+            'CFBundleDisplayName': 'OldNew 固件', 'CFBundlePackageType': 'APPL',
+            'CFBundleShortVersionString': '0.1', 'CFBundleVersion': os.environ.get('GITHUB_RUN_NUMBER', '1'),
+            'MinimumOSVersion': '27.0', 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
+            'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
+            'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False,
+                'UISceneConfigurations': {'UIWindowSceneSessionRoleApplication': [
+                    {'UISceneConfigurationName': 'Firmware', 'UISceneDelegateClassName': 'FirmwareScene'}]}},
+            'UILaunchScreen': {}, 'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait']}
+    (app/'Info.plist').write_bytes(plistlib.dumps(info))
+    receipt = dict(source_commit=run(['git', 'rev-parse', 'HEAD'], capture=True).strip(),
+                   engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
+                   interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
+                   limitations=['No audio/network/sensors yet', 'Two touch contacts in initial engine API',
+                                'Prepared n72 firmware only; IPSW preparation not integrated'])
+    (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')
+    shutil.copy2(source/'COPYING', app/'QEMU-COPYING.txt')
+    # Ad-hoc signing requests no JIT, platform, debugger or memory entitlements.
+    run(['codesign', '--force', '--sign', '-', app/'Frameworks/libOldFirmware.dylib'])
+    run(['codesign', '--force', '--sign', '-', app])
+    run(['codesign', '--verify', '--deep', '--strict', app])
+    run(['ditto', '-c', '-k', '--keepParent', 'Payload', 'OldNewFirmware.ipa'], cwd=out)
+    ipa = out/'OldNewFirmware.ipa'
+    (out/'OldNewFirmware.ipa.sha256').write_text(hashlib.file_digest(ipa.open('rb'), 'sha256').hexdigest() + '  OldNewFirmware.ipa\n')
+
+
+if __name__ == '__main__':
+    main()
