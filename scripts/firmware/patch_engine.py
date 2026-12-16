@@ -26,6 +26,8 @@ def patch_interpreter(source):
         tcg_tb_meta_apart = !(v && (!strcmp(v, "off") || !strcmp(v, "0")));
 #endif''')
     path.write_text(text, encoding='utf-8')
+    from tci_dispatch import patch as patch_dispatch
+    patch_dispatch(source, Path(__file__).resolve().parents[2])
 
 
 def patch_renderer(source, root):

@@ -188,11 +188,18 @@ def main():
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
     from patch_engine import patch_renderer, patch_initialization, patch_interpreter
     from tci_contract import prepare as prepare_tci_contract
+    from tci_dispatch import prepare_contract as prepare_dispatch_contract
+    dispatch_contract = prepare_dispatch_contract(source, WORK)
     baseline_contract = prepare_tci_contract(source, WORK, 'baseline')
     patch_interpreter(source)
     fixed_contract = prepare_tci_contract(source, WORK, 'adjacent')
     patch_renderer(source, ROOT)
     patch_initialization(source, ROOT)
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-O2',
+         '-Wno-initializer-overrides', '-ferror-limit=0', '-fsanitize=address,undefined',
+         '-DTCI_DISPATCH_CONTRACT="' + str(dispatch_contract) + '"',
+         ROOT/'tests/firmware-tci-dispatch.c', '-lffi', '-o', WORK/'tci-dispatch-check'], env=native_env)
+    run([WORK/'tci-dispatch-check'], env=native_env)
     for name, contract in [('baseline', baseline_contract), ('adjacent', fixed_contract)]:
         probe = WORK / ('tci-layout-' + name)
         run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-fsanitize=address,undefined',
@@ -329,6 +336,8 @@ def main():
                                      'mapping_admission': 'device BGRA/origin/stride/resize pixel oracle per API',
                                      'native_selftests': 'on-first-graphics-use; execution not verified by build'},
                    performance={'host_frame_pool': '3 immutable CoreGraphics pixel leases; bounded, no per-frame zero fill',
+                                'tci_dispatch': '79 unchanged opcode bodies; static threaded or switch selected by device checksum/timing',
+                                'offline_dispatch_contract': True,
                                 'host_workers': ['TCI vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
                                 'guest_vcpus': 1, 'scheduling': 'Darwin QoS; no CPU affinity',
                                 'offline_frame_pool_contract': True,
@@ -344,6 +353,8 @@ def main():
                      ROOT/'firmware/ios/FramePool.h', ROOT/'tests/firmware-frame-pool.m',
                      ROOT/'scripts/firmware/patch_engine.py', ROOT/'firmware/engine/devices.json',
                      ROOT/'scripts/firmware/tci_contract.py', ROOT/'tests/firmware-tci-layout.c',
+                     ROOT/'scripts/firmware/tci_dispatch.py', ROOT/'firmware/engine/tci-dispatch.inc',
+                     ROOT/'tests/firmware-tci-dispatch.c',
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',
