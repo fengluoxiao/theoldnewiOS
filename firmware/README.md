@@ -3,6 +3,14 @@
 宿主仅 iOS27，CPU 使用 QEMU TCI 解释执行，无 JIT、客体 AOT 或额外签名权限。
 系统界面由客体固件提供。独立 bundle ID，保留原 OldNewiOS 的资源和存档。
 
+最新两份真机日志在初始化完成后立即因`tb_gen_code: max_insns > 1`退出，
+尚未执行图形自检。日志缺提交号，不能仅凭文件名确定来源；新包启动时额外记录包内提交号。
+查实固定引擎默认使用960KiB的AArch64元数据分离布局，而TCI的exit_tb/goto_tb
+只有signed20-bit字节偏移（约±512KiB），连单指令块也会发生越界。
+本批按CONFIG_TCG_INTERPRETER恢复相邻元数据分配，保留原断言/溢出检查、所有客体指令和新GLES后端。
+构建在Xcode宿主提取实际固定版本分配器与TCI编码器，先重现原布局越界，再以ASAN/UBSAN检查
+修正布局和正负范围边界；这是离线局部逻辑检查，不运行客体，也不等于真机启动通过。
+
 8d920fc 真机反馈：导入成功，点击启动后退出。用户 runtime.log 明确指出
 `AMC decoding requires a build with libavcodec support`，引擎初始化主动退出，
 还未进入固件执行。本批补 FFmpeg 的 AAC/MP3/ALAC/H264 解码与 AAC 编码；

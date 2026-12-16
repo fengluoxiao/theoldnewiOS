@@ -9,6 +9,25 @@ def replace(text, old, new, count=1):
     return text.replace(old, new)
 
 
+def patch_interpreter(source):
+    path = Path(source) / 'tcg/tcg.c'
+    text = path.read_text(encoding='utf-8')
+    # Native AArch64 literal loads reach +/-1MiB. TCI exit_tb/goto_tb
+    # encode a signed20-bit BYTE offset: +/-512KiB. The upstream960KiB
+    # split chunk cannot be used by TCI, even for a one-instruction TB.
+    # Keep the proven adjacent allocator, including all overflow checks.
+    text = replace(text,
+        '        tcg_tb_meta_apart = !(v && (!strcmp(v, "off") || !strcmp(v, "0")));',
+        '''#ifdef CONFIG_TCG_INTERPRETER
+        (void)v;
+        tcg_tb_meta_apart = false;
+        fprintf(stderr, "[FIRMWARE-TCI-LAYOUT] metadata=adjacent signed-pcrel-bits=20 native-split=disabled\\n");
+#else
+        tcg_tb_meta_apart = !(v && (!strcmp(v, "off") || !strcmp(v, "0")));
+#endif''')
+    path.write_text(text, encoding='utf-8')
+
+
 def patch_renderer(source, root):
     """Reuse Chestnut's native ES executor, replacing only EGL lifetime/lookup.
 

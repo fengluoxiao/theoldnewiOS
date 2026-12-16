@@ -172,9 +172,19 @@ def main():
     # compiler into an iOS compiler (its sanity executable cannot run on macOS).
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
-    from patch_engine import patch_renderer, patch_initialization
+    from patch_engine import patch_renderer, patch_initialization, patch_interpreter
+    from tci_contract import prepare as prepare_tci_contract
+    baseline_contract = prepare_tci_contract(source, WORK, 'baseline')
+    patch_interpreter(source)
+    fixed_contract = prepare_tci_contract(source, WORK, 'adjacent')
     patch_renderer(source, ROOT)
     patch_initialization(source, ROOT)
+    for name, contract in [('baseline', baseline_contract), ('adjacent', fixed_contract)]:
+        probe = WORK / ('tci-layout-' + name)
+        run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-fsanitize=address,undefined',
+             '-DCONFIG_TCG_INTERPRETER=1', '-DTCI_CONTRACT="' + str(contract) + '"',
+             ROOT/'tests/firmware-tci-layout.c', '-o', probe], env=env)
+        run([probe, name], env=dict(env, LT_TB_META_APART='on'))
     run(['xcrun', '--sdk', 'macosx', 'clang', ROOT/'tests/firmware-unpack.c', '-o', WORK/'unpack-check'], env=env)
     run([WORK/'unpack-check'], env=env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11',
@@ -290,6 +300,9 @@ def main():
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    shared_device_dependencies=DEVICES,
                    upstream_boot_environment={'IT_TVOUT_READY': '1'},
+                   tci_layout={'metadata': 'adjacent', 'relative_offset_bits': 20,
+                               'native_split_disabled': True,
+                               'offline_actual_allocator_encoder_contract': True},
                    graphics_backend={'executor': 'chestnut-native-es', 'platform': 'EAGL',
                                      'api_versions': [1, 2], 'es3_executor': False,
                                      'presentation': 'shared-bounded-readback',
@@ -302,6 +315,7 @@ def main():
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
                      ROOT/'firmware/engine/eagl-context.c', ROOT/'firmware/engine/eagl-platform.h',
                      ROOT/'scripts/firmware/patch_engine.py', ROOT/'firmware/engine/devices.json',
+                     ROOT/'scripts/firmware/tci_contract.py', ROOT/'tests/firmware-tci-layout.c',
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',

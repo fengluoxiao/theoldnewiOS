@@ -30,4 +30,10 @@ static void DiagnosticsStart(void) {
     fprintf(stderr, "[HOST-START] iOS=%s previous-launch-incomplete=%d physical-memory=%llu\n",
             UIDevice.currentDevice.systemVersion.UTF8String, PreviousLaunchInterrupted,
             (unsigned long long)NSProcessInfo.processInfo.physicalMemory);
+    NSURL *receiptURL = [NSBundle.mainBundle URLForResource:@"build" withExtension:@"json"];
+    NSData *receiptData = receiptURL ? [NSData dataWithContentsOfURL:receiptURL] : nil;
+    id receipt = receiptData ? [NSJSONSerialization JSONObjectWithData:receiptData options:0 error:nil] : nil;
+    if ([receipt isKindOfClass:NSDictionary.class] && [receipt[@"source_commit"] isKindOfClass:NSString.class]) {
+        fprintf(stderr, "[HOST-BUILD] source=%s\n", [receipt[@"source_commit"] UTF8String]);
+    }
 }
