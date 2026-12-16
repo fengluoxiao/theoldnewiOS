@@ -285,12 +285,8 @@ def restore():
         evidence='Exact compiled host restored on fresh runner; not an execution result'),indent=2)+'\n')
 
 
-def service_readiness(module,device):
-    """One independent native scene, without the interpreter/library bundle.
-
-    This is a diagnostic control, not a retry or proof that old UI works. A
-    failed install/launch remains an infrastructure failure and stops the run.
-    """
+def build_service_readiness(module):
+    """Compile before booting a simulator, independently of its services."""
     run=module.run;app=OUTPUT/'ServiceReadiness.app';app.mkdir(exist_ok=True)
     bundle='com.oldnewios.service-readiness';executable=app/'ServiceReadiness'
     with (app/'Info.plist').open('wb')as destination:
@@ -303,8 +299,18 @@ def service_readiness(module,device):
     sdk=run('xcrun','--sdk','iphonesimulator','--show-sdk-path').stdout.strip()
     run('xcrun','--sdk','iphonesimulator','clang','-target','arm64-apple-ios27.0-simulator',
         '-isysroot',sdk,'-fobjc-arc','-fblocks',Path(__file__).with_name('service_readiness.m'),
-        '-framework','UIKit','-framework','Foundation','-o',executable,timeout=60)
+        '-framework','UIKit','-framework','Foundation','-o',executable,timeout=120)
     run('codesign','--force','--sign','-',app,timeout=30)
+    return app,bundle
+
+
+def service_readiness(module,device,app,bundle):
+    """One independent native scene, without the interpreter/library bundle.
+
+    This is a diagnostic control, not a retry or proof that old UI works. A
+    failed install/launch remains an infrastructure failure and stops the run.
+    """
+    run=module.run
     report=dict(phase='install',passed=False,evidence='Independent native service readiness only; not compatibility')
     installed=False
     try:
@@ -343,6 +349,14 @@ def observe():
     types=json.loads(run('xcrun','simctl','list','devicetypes','--json').stdout)['devicetypes']
     runtimes=json.loads(run('xcrun','simctl','list','runtimes','--json').stdout)['runtimes']
     module.recover_ephemeral_service()
+    readiness=dict(phase='compile',passed=False)
+    try:
+        baseline_app,baseline_bundle=build_service_readiness(module)
+        readiness.update(phase='compiled',passed=True,evidence='Native baseline compilation only')
+    except (OSError,subprocess.SubprocessError)as error:
+        readiness['error']=str(error);raise
+    finally:
+        (OUTPUT/'service-readiness-build.json').write_text(json.dumps(readiness,indent=2)+'\n')
     try:
         mounts=run('xcrun','simctl','runtime','list','--json',timeout=30).stdout
         (OUTPUT/'runtime-mounts-before.json').write_text(mounts)
@@ -375,7 +389,7 @@ def observe():
                 run('xcrun','simctl','boot',device,check=False)
                 run('xcrun','simctl','bootstatus',device,'-b',timeout=360)
                 record['phase']='independent-native-readiness'
-                service_readiness(module,device)
+                service_readiness(module,device,baseline_app,baseline_bundle)
                 record['phase']='install'
                 run('xcrun','simctl','install',device,app,timeout=90)
                 record['phase']='ready';break
