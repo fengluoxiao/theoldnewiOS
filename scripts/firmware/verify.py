@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Offline IPA structure/provenance checks. Not evidence of guest boot."""
+import hashlib
+import json
+from pathlib import Path
+import plistlib
+import struct
+import sys
+import zipfile
+
+
+def inspect_macho(data):
+    magic, cpu, subtype, kind, count, size, flags, reserved = struct.unpack_from('<8I', data)
+    if magic != 0xfeedfacf or cpu != 0x100000c:
+        raise ValueError('Expected a thin arm64 Mach-O')
+    position = 32
+    platform = None
+    imports = []
+    signed = False
+    for _ in range(count):
+        command, length = struct.unpack_from('<II', data, position)
+        if length < 8 or position + length > 32 + size:
+            raise ValueError('Invalid Mach-O load command')
+        if command == 0x32:
+            platform, minimum, sdk = struct.unpack_from('<III', data, position + 8)
+            if platform != 2 or minimum >> 16 != 27 or sdk >> 16 != 27:
+                raise ValueError('Expected device iOS27 SDK and deployment target')
+        if command == 0x1d:
+            signed = True
+        if command in (0xc, 0x80000018, 0x8000001f, 0x80000023):
+            offset = struct.unpack_from('<I', data, position + 8)[0]
+            name = data[position + offset:position + length].split(b'\0')[0].decode()
+            if not name.startswith(('/usr/lib/', '/System/Library/', '@rpath/libOldFirmware.dylib')):
+                raise ValueError('Unexpected device dependency: ' + name)
+            imports.append(name)
+        position += length
+    if platform is None or not signed:
+        raise ValueError('Missing build version or code signature')
+    return dict(architecture='arm64', platform='iphoneos', sdk_major=27, imports=imports)
+
+
+def verify(path, expected_commit=None):
+    with zipfile.ZipFile(path) as package:
+        root = 'Payload/OldNewFirmware.app/'
+        names = package.namelist()
+        if any(not n.startswith(root) and n != 'Payload/' for n in names):
+            raise ValueError('Unexpected IPA member')
+        info = plistlib.loads(package.read(root + 'Info.plist'))
+        if info['CFBundleIdentifier'] != 'com.fengluoxiao.oldnewios.firmware' or info['MinimumOSVersion'] != '27.0':
+            raise ValueError('Invalid firmware host identity')
+        receipt = json.loads(package.read(root + 'build.json'))
+        if expected_commit and receipt['source_commit'] != expected_commit:
+            raise ValueError('The IPA does not match the requested source commit')
+        if not receipt['interpreter'] or receipt['guest_boot_tested'] or receipt['guest_firmware_bundled']:
+            raise ValueError('Unexpected build/test claims')
+        if receipt['engine']['cpu_backend'] != 'tcg-interpreter':
+            raise ValueError('Not an interpreter build')
+        images = {name: inspect_macho(package.read(root + name)) for name in
+                  ['OldNewFirmware', 'Frameworks/libOldFirmware.dylib']}
+        if any(n.lower().endswith(('.ipsw', '.itbase', '.pages', '.itpack')) for n in names):
+            raise ValueError('Guest firmware must remain private')
+    return dict(sha256=hashlib.file_digest(Path(path).open('rb'), 'sha256').hexdigest(),
+                source_commit=receipt['source_commit'], images=images, guest_boot_tested=False)
+
+
+if __name__ == '__main__':
+    print(json.dumps(verify(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None), indent=2))

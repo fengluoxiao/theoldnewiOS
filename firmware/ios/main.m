@@ -5,6 +5,9 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <pthread.h>
 #import <sys/stat.h>
+#import <unistd.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <zlib.h>
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
 
@@ -29,8 +32,8 @@ static NSError *Failure(NSString *reason) {
 // and reject symlinks and option delimiters before constructing that argument.
 static NSURL *Component(NSURL *root, id relative, BOOL directory, NSError **error) {
     if (![relative isKindOfClass:NSString.class] || ![relative length] ||
-        [relative hasPrefix:@"/"] || [relative rangeOfCharacterFromSet:
-         [NSCharacterSet characterSetWithCharactersInString:@",\n\r"]].location != NSNotFound) {
+        [relative hasPrefix:@"/"] || [relative containsString:@","] ||
+        [relative rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
         *error = Failure(@"固件清单中的路径无效"); return nil;
     }
     NSURL *current = root;
@@ -74,13 +77,30 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
         if (!file) return nil;
         if ([key isEqual:@"nand"]) {
             for (NSString *chip in @[@"cs0", @"cs1", @"cs2", @"cs3"]) {
-                // The upstream NAND store contains a directory for each chip.
-                if (!Component(root, [files[key] stringByAppendingPathComponent:chip], YES, error)) return nil;
+                NSString *pages = [files[key] stringByAppendingPathComponent:[chip stringByAppendingString:@".pages"]];
+                if ([[NSFileManager defaultManager] fileExistsAtPath:[root URLByAppendingPathComponent:pages].path]) {
+                    if (!Component(root, pages, NO, error)) return nil;
+                } else if (!Component(root, [files[key] stringByAppendingPathComponent:chip], YES, error)) return nil;
             }
         }
     }
+    for (NSString *key in @[@"iboot", @"gidBlobs"]) {
+        if (files[key] && !Component(root, files[key], NO, error)) return nil;
+    }
+    id aes = manifest[@"aesUID"];
+    if (aes && ![@[@"legacy", @"engine", @"hardware"] containsObject:aes]) {
+        *error = Failure(@"无效的 AES 模式"); return nil;
+    }
+    id ecid = manifest[@"ecid"];
+    if (ecid && (![ecid isKindOfClass:NSString.class] || ![ecid length] ||
+                 [ecid rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:
+                   @"0123456789abcdefABCDEFx"] invertedSet]].location != NSNotFound)) {
+        *error = Failure(@"无效的 ECID"); return nil;
+    }
     return manifest;
 }
+
+#import "ArchiveImport.inc"
 
 static void *RunVM(void *opaque) {
     @autoreleasepool {
@@ -235,8 +255,12 @@ static void *RunVM(void *opaque) {
                     if (!error) error = Failure(@"固件包含符号链接，导入已取消"); break;
                 }
             }
-            if (!error && Validate(readable, &error)) {
-                [[NSFileManager defaultManager] copyItemAtURL:readable toURL:staging error:&error];
+            if (!error) {
+                if ([[NSFileManager defaultManager] fileExistsAtPath:[readable URLByAppendingPathComponent:@"index.json"].path]) {
+                    RestoreArchive(readable, staging, &error);
+                } else if (Validate(readable, &error)) {
+                    [[NSFileManager defaultManager] copyItemAtURL:readable toURL:staging error:&error];
+                }
                 if (!error && Validate(staging, &error)) {
                     NSURL *destination = [Library() URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
                     [[NSFileManager defaultManager] moveItemAtURL:staging toURL:destination error:&error];
@@ -259,10 +283,16 @@ static void *RunVM(void *opaque) {
     if (!manifest) { [self error:error]; return; }
     if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
     NSDictionary *files = manifest[@"files"];
-    NSString *machine = [NSString stringWithFormat:@"iPod-Touch,bootrom=%@,nor=%@,nand=%@",
+    NSMutableString *machine = [[NSString stringWithFormat:@"iPod-Touch,bootrom=%@,nor=%@,nand=%@",
         [folder URLByAppendingPathComponent:files[@"bootrom"]].path,
         [folder URLByAppendingPathComponent:files[@"nor"]].path,
-        [folder URLByAppendingPathComponent:files[@"nand"]].path];
+        [folder URLByAppendingPathComponent:files[@"nand"]].path] mutableCopy];
+    for (NSString *key in @[@"iboot", @"gidBlobs"]) {
+        if (files[key]) [machine appendFormat:@",%@=%@", [key isEqual:@"iboot"] ? @"direct-iboot" : @"gid-blobs",
+                        [folder URLByAppendingPathComponent:files[key]].path];
+    }
+    if (manifest[@"aesUID"]) [machine appendFormat:@",aes-uid=%@", manifest[@"aesUID"]];
+    if (manifest[@"ecid"]) [machine appendFormat:@",ecid=%@", manifest[@"ecid"]];
     // One engine invocation; no external executable, shell, JIT or host jailbreak.
     NSArray *arguments = @[@"OldNewFirmware", @"-M", machine, @"-accel", @"tcg,thread=single",
                           @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",

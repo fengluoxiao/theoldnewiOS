@@ -170,7 +170,7 @@ def main():
          '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
          ROOT/'firmware/ios/main.m', '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
-         '-framework', 'UniformTypeIdentifiers', '-Wl,-rpath,@executable_path/Frameworks',
+         '-framework', 'UniformTypeIdentifiers', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
          '-o', app/'OldNewFirmware'], env=env)
     import plistlib
     info = {'CFBundleIdentifier': 'com.fengluoxiao.oldnewios.firmware',
@@ -199,6 +199,7 @@ def main():
     run(['codesign', '--verify', '--deep', '--strict', app])
     run(['ditto', '-c', '-k', '--keepParent', 'Payload', 'OldNewFirmware.ipa'], cwd=out)
     ipa = out/'OldNewFirmware.ipa'
+    run([sys.executable, ROOT/'scripts/firmware/verify.py', ipa, receipt['source_commit']])
     (out/'OldNewFirmware.ipa.sha256').write_text(hashlib.file_digest(ipa.open('rb'), 'sha256').hexdigest() + '  OldNewFirmware.ipa\n')
 
 
