@@ -140,7 +140,8 @@ def main():
     ui.write_text(upstream_ui + '\n' + (ROOT/'firmware/engine/frame-copy.inc').read_text())
     # Select actual Apple boards; avoid unrelated default ARM platforms.
     (source / 'configs/devices/arm-softmmu/oldnewios.mak').write_text(
-        'CONFIG_IPOD_TOUCH_2G=y\nCONFIG_IPOD_TOUCH_1G=y\nCONFIG_IPAD1=y\n')
+        'CONFIG_IPOD_TOUCH_2G=y\nCONFIG_IPOD_TOUCH_1G=y\nCONFIG_IPAD1=y\n'
+        'CONFIG_FRAMEBUFFER=y\nCONFIG_SSI=y\nCONFIG_PL080=y\nCONFIG_PFLASH_CFI02=y\n')
     build = WORK / 'qemu-build'
     build.mkdir(exist_ok=True)
     run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
@@ -154,6 +155,10 @@ def main():
     config = (build / 'config-host.h').read_text()
     if not re.search(r'^#define CONFIG_TCG_INTERPRETER(?:\s+1)?\s*$', config, re.M) or re.search(r'^#define CONFIG_HVF\b', config, re.M):
         raise RuntimeError('Refusing a non-interpreter engine')
+    devices = (build/'arm-softmmu-config-devices.h').read_text()
+    for symbol in ('CONFIG_FRAMEBUFFER', 'CONFIG_SSI', 'CONFIG_PL080', 'CONFIG_PFLASH_CFI02'):
+        if not re.search(r'^#define ' + symbol + r'\b', devices, re.M):
+            raise RuntimeError('Missing Apple board dependency: ' + symbol)
     # Relink Ninja's real engine closure, not a hand-maintained list of objects.
     commands = run(['ninja', '-t', 'commands', 'qemu-system-arm-unsigned'], cwd=build, capture=True)
     link = shlex.split(commands.splitlines()[-1])
