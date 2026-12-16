@@ -1,3 +1,5 @@
+- 原生诊断456/a7d8293（model-specific27.2/iPhoneDuo）和457/44fe9da（generic27.2/标准iPhone17，改为443成功机型）均未装App/启动解释器，bootstatus/内置launchctl仍超时。启动后宿主ps/sysctl/sample也变慢/超时，sample没有有效堆栈。3核/7GiB/无swap，但457 memory_pressure可用比例76%->72%->68%，不能宣称根因为内存不足。未重置服务/修挂载，没有原版UI或应用通过；停止重复这些云端尝试。证据D:/OldNewiOS/outputs/native-service-diagnostics-a7d8293与native-service-diagnostics-44fe9da，来源/摘要/本机内容已核验。
+
 - 场景参数60d36e1已通过公开SDK455/run49743655079/job153238001421，Xcode27.1/iPhoneOS27.1原生服务/Swift/SDL/完整Rust设备入口及注入夹具编译成功，日志/来源/artifact摘要/本机内容校验于D:/OldNewiOS/outputs/original-uikit-sdk-60d36e1。无夹具执行/原版UI/IPA。另有独立service_diagnostics_only模式，只采集原生iOS27进程/资源与launchctl，不安装App、重置服务或修改runtime，不把探针结果当应用通过。
 
 - 新场景参数源码批次新增4类FBSScene/ClientSettings及mutable counterparts，保留48/24字节、15字段和原版子类内存；FrontBoard合计85方法ABI/5类布局核对通过。扩展设置/比较/哈希使用原版BaseBoard，不重写BSSettings；遮挡转发native CoreGraphics保持原版归一化包围语义。NSValue添加历史CGRect别名。私有v8开发包新增原版BaseBoard资源2项，SHA256=10b2995d6db36e401a1f44f47a9c5b88503259021e6a02ac0052ae7621720b1c；原版BaseBoard还有140项静态C导入候选缺口，不能称可用。新夹具尚未执行，完整workspace/client/scene/transition/NSIS/CA/IME/clip仍缺，无IPA，不套用454旧源码结果。

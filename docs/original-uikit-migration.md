@@ -43,6 +43,17 @@ D:/OldNewiOS/outputs/original-uikit-sdk-60d36e1。只编译，没有执行夹具
 采集启动前后CPU/内存/磁盘、守护进程sample和内置launchctl探针。它用于
 补齐原生安装阻塞的进程证据，不是修复已证实，也不能充当应用测试。
 
+实际诊断456/a7d8293、457/44fe9da均在任何App安装/解释器启动前失败。
+456选中model-specific iOS27.2/iPhone Duo；457改为成功元数据采集443
+用过的generic iOS27.2/标准iPhone17。两轮都不重置服务、不修挂载，
+bootstatus和内置launchctl仍超时；启动后主机ps/sysctl/sample也明显
+变慢或超时，sample没有写出有效堆栈文件。机器为3核/7GiB/0 swap。
+457的memory_pressure报告76%→72%→68%，不能据此把根因归为内存不足。
+这证明当前环境连独立原生进程检查都没完成，不是旧应用运行证据；
+具体系统/虚拟化/运行时根因仍未确定。停止继续重复这些云端尝试。
+原始文本、命令耗时和来源/artifact校验分别保存在D盘
+native-service-diagnostics-a7d8293、native-service-diagnostics-44fe9da。
+
 ## 当前窗口的 FrontBoard 应用服务（源码批次）
 
 旧 FBSUIApplicationSystemService 直接继承 NSObject，不能替换为现代
