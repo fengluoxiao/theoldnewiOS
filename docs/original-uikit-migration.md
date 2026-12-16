@@ -32,6 +32,17 @@ scene生命周期派发、场景transition context、NSIS、CAContext/CADisplay
 平台错误，0项新增错误；不是完整Windows构建通过。7483项方法的回调
 源码检查critical为0。上述结果不代表原生执行或原版应用通过。
 
+60d36e1已通过公开455/run49743655079/job153238001421：Xcode27.1/
+iPhoneOS27.1原生服务、Swift、SDL、完整Rust设备入口与注入夹具检查
+成功，Rust检查2分52秒；日志与来源/artifact摘要/本机内容已校验，位于
+D:/OldNewiOS/outputs/original-uikit-sdk-60d36e1。只编译，没有执行夹具、
+链接或运行完整App，也没有原版UIKit/Music启动或IPA结果。
+
+另新增独立service_diagnostics_only公开检查模式：不编译解释器或安装
+程序，不重置CoreSimulator或重挂runtime；优先使用已Booted的iOS27设备，
+采集启动前后CPU/内存/磁盘、守护进程sample和内置launchctl探针。它用于
+补齐原生安装阻塞的进程证据，不是修复已证实，也不能充当应用测试。
+
 ## 当前窗口的 FrontBoard 应用服务（源码批次）
 
 旧 FBSUIApplicationSystemService 直接继承 NSObject，不能替换为现代
