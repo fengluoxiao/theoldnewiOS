@@ -241,8 +241,6 @@ def main():
             'CFBundleShortVersionString': '0.1', 'CFBundleVersion': os.environ.get('GITHUB_RUN_NUMBER', '1'),
             'MinimumOSVersion': '27.0', 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
             'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
-            'NSLocalNetworkUsageDescription': '连接你指定的电脑，发送本应用的运行诊断。',
-            'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
             'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False,
                 'UISceneConfigurations': {'UIWindowSceneSessionRoleApplication': [
                     {'UISceneConfigurationName': 'Firmware', 'UISceneDelegateClassName': 'FirmwareScene'}]}},

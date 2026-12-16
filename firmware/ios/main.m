@@ -8,7 +8,6 @@
 #import <unistd.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
-#import <arpa/inet.h>
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
 
@@ -197,8 +196,6 @@ static void *RunVM(void *opaque) {
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"导入文件夹"
         style:UIBarButtonItemStylePlain target:self action:@selector(importFolder)];
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"诊断"
-        style:UIBarButtonItemStylePlain target:self action:@selector(diagnostics)];
     self.list = [[UIStackView alloc] init];
     self.list.axis = UILayoutConstraintAxisVertical;
     self.list.spacing = 16;
@@ -211,9 +208,7 @@ static void *RunVM(void *opaque) {
     self.status = [UILabel new]; self.status.numberOfLines = 0;
     [self.list addArrangedSubview:self.status];
     [self refresh];
-    if (PreviousLaunchInterrupted) self.status.text = @"上次固件启动未正常结束，请点“诊断”查看保留的日志。";
-    NSString *computerIP = [NSUserDefaults.standardUserDefaults stringForKey:@"remoteLogComputerIP"];
-    if (computerIP.length) [[FirmwareLogSender shared] connect:computerIP];
+    if (PreviousLaunchInterrupted) self.status.text = @"上次固件启动未正常结束，日志已保存在 Documents/Firmware-host-previous.log。";
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(engineStopped:)
         name:@"FirmwareEngineStopped" object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(memoryWarning:)
@@ -229,50 +224,18 @@ static void *RunVM(void *opaque) {
     [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-- (void)diagnostics {
-    UIViewController *page = [UIViewController new]; page.title = @"启动诊断";
-    UITextView *text = [[UITextView alloc] initWithFrame:CGRectZero]; text.editable = NO;
-    text.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    text.text = FirmwareDiagnosticReport(); page.view = text;
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:page];
-    page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"完成" image:nil
-        primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-            [navigation dismissViewControllerAnimated:YES completion:nil];
-        }] menu:nil];
-    page.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"接收端 IP" image:nil
-        primaryAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"电脑的 Tailscale IP"
-                message:@"使用原来的实时日志接收端，连接后自动回传保留的启动日志。" preferredStyle:UIAlertControllerStyleAlert];
-            [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-                field.text = [NSUserDefaults.standardUserDefaults stringForKey:@"remoteLogComputerIP"];
-                field.placeholder = @"100.x.x.x"; field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
-                field.autocorrectionType = UITextAutocorrectionTypeNo;
-            }];
-            [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-            [alert addAction:[UIAlertAction actionWithTitle:@"连接" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-                if (![[FirmwareLogSender shared] connect:alert.textFields.firstObject.text]) {
-                    text.text = @"请输入有效的 IP 地址。\n\n";
-                } else text.text = @"已开启自动发送。\n\n";
-                text.text = [text.text stringByAppendingString:FirmwareDiagnosticReport()];
-            }]];
-            [page presentViewController:alert animated:YES completion:nil];
-        }] menu:nil];
-    [self presentViewController:navigation animated:YES completion:nil];
-}
 - (void)engineStopped:(NSNotification *)notification {
     [self.displayLink invalidate]; self.displayLink = nil;
     self.guest.hidden = YES; self.list.hidden = NO;
-    self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。请重新打开应用后再启动固件；“诊断”中保留了错误。", notification.object];
+    self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。", notification.object];
     self.navigationItem.rightBarButtonItems = @[];
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"诊断"
-        style:UIBarButtonItemStylePlain target:self action:@selector(diagnostics)];
+    self.navigationItem.leftBarButtonItem = nil;
     UIApplication.sharedApplication.idleTimerDisabled = NO;
-    [[FirmwareLogSender shared] send];
     fprintf(stderr, "[HOST-VM-STOPPED] status=%s\n", [notification.object description].UTF8String);
 }
 - (void)memoryWarning:(NSNotification *)notification {
     fprintf(stderr, "[HOST-MEMORY-WARNING] vm-ready=%d serial=%llu\n", qemu_ios_ui_ready(), (unsigned long long)self.serial);
-    fflush(stderr); [[FirmwareLogSender shared] send];
+    fflush(stderr);
 }
 - (void)refresh {
     for (UIView *view in self.list.arrangedSubviews.copy) if (view != self.status) [view removeFromSuperview];
@@ -380,8 +343,7 @@ static void *RunVM(void *opaque) {
     self.list.hidden = YES;
     self.pauseButton = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
         style:UIBarButtonItemStylePlain target:self action:@selector(togglePause)];
-    self.navigationItem.rightBarButtonItems = @[self.pauseButton, [[UIBarButtonItem alloc] initWithTitle:@"诊断"
-        style:UIBarButtonItemStylePlain target:self action:@selector(diagnostics)]];
+    self.navigationItem.rightBarButtonItem = self.pauseButton;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Home"
         style:UIBarButtonItemStylePlain target:self action:@selector(home)];
     self.guest = [GuestView new]; self.guest.translatesAutoresizingMaskIntoConstraints = NO;
