@@ -10,7 +10,7 @@ static NSData *ZipData(mz_zip_archive *zip,const char *path){
     size_t size=0;void *p=mz_zip_reader_extract_file_to_heap(zip,path,&size,0);assert(p);
     return [NSData dataWithBytesNoCopy:p length:size freeWhenDone:YES];
 }
-static void CheckSeal(NSData *data,NSData *resources){
+static void CheckSeal(NSData *data,NSData *resources,BOOL preservedOriginalSlots){
     const uint8_t *b=data.bytes;NSUInteger pos=IPAWord(b,NO)==0xfeedfacf?32:28,offset=0;
     for(unsigned i=0;i<IPAWord(b+16,NO);i++){if(IPAWord(b+pos,NO)==0x1d)offset=IPAWord(b+pos+8,NO);pos+=IPAWord(b+pos+4,NO);}
     assert(offset && offset<data.length);const uint8_t *sig=b+offset;
@@ -29,7 +29,7 @@ static void CheckSeal(NSData *data,NSData *resources){
             for(unsigned i=0;i<n;i++)fprintf(stderr,"%s%u",i?",":"",IPAWord(sig+12+i*8,YES));
             fputc('\n',stderr);
         }
-        assert(found);
+        assert(found==preservedOriginalSlots);
     }
     for(unsigned i=0;i<slots;i++){CC_SHA1(b+i*4096,MIN(4096u,limit-i*4096),digest);assert(!memcmp(digest,cd+hashes+i*20,20));}
 }
@@ -56,7 +56,7 @@ int main(int argc,char **argv) { @autoreleasepool {
     assert(mz_zip_reader_init_file(&old,source.fileSystemRepresentation,0));
     NSData *resources=ZipData(&zip,"Payload/Fixture.app/_CodeSignature/CodeResources");
     NSData *executable=ZipData(&zip,"Payload/Fixture.app/Fixture"),*original=ZipData(&old,"Payload/Fixture.app/Fixture");
-    CheckSeal(executable,resources);
+    CheckSeal(executable,resources,YES);
     assert([ZipData(&zip,"outside.txt") isEqual:ZipData(&old,"outside.txt")]);
     NSDictionary *manifest=[NSPropertyListSerialization propertyListWithData:resources options:0 format:nil error:nil];
     NSData *asset=ZipData(&zip,"Payload/Fixture.app/asset.txt");unsigned char hash[20];CC_SHA1(asset.bytes,(CC_LONG)asset.length,hash);
@@ -85,7 +85,7 @@ int main(int argc,char **argv) { @autoreleasepool {
     assert(IPAMachOResourceRequired(fatSeal,nil,NO));
     for(unsigned i=0;i<2;i++){
         const uint8_t *b=fatSeal.bytes;unsigned off=IPAWord(b+16+i*20,YES),length=IPAWord(b+20+i*20,YES);
-        CheckSeal([fatSeal subdataWithRange:NSMakeRange(off,length)],resources);
+        CheckSeal([fatSeal subdataWithRange:NSMakeRange(off,length)],resources,YES);
     }
     NSMutableData *wide=[NSMutableData dataWithLength:16384];
     uint32_t head[]={0xfeedfacf,0x100000c,0,2,2,144,0,0};memcpy(wide.mutableBytes,head,sizeof(head));
@@ -96,7 +96,7 @@ int main(int argc,char **argv) { @autoreleasepool {
         memcpy((uint8_t *)wide.mutableBytes+p+24,&addr,8);memcpy((uint8_t *)wide.mutableBytes+p+32,&size,8);
         memcpy((uint8_t *)wide.mutableBytes+p+40,&off,8);memcpy((uint8_t *)wide.mutableBytes+p+48,&size,8);
     }
-    NSData *wideSeal=IPASignMachO(wide,@"example.fixture",nil,resources,&error);assert(wideSeal && !error);CheckSeal(wideSeal,resources);
+    NSData *wideSeal=IPASignMachO(wide,@"example.fixture",nil,resources,&error);assert(wideSeal && !error);CheckSeal(wideSeal,resources,NO);
     assert([IPAPrepareResourceSeal(result,[root.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"unused.ipa"],info,^BOOL{return NO;},&error) isEqual:result]);
     [NSFileManager.defaultManager removeItemAtURL:result error:nil];
     puts("Offline IPA metadata contracts pass: payload/executable, traversal, multiple apps, minimum OS, missing/empty/not-ZIP/truncated diagnostics.");
