@@ -210,8 +210,13 @@ def main():
     preparer_source.joinpath('PreparationCatalog.json').write_text(
         json.dumps(build_preparation_catalog(preparer_source), separators=(',', ':'), ensure_ascii=False)+'\n', encoding='utf-8')
     run(['rustup','target','add','aarch64-apple-ios'], env=native_env)
+    cargo_env = dict(env, CARGO_TARGET_DIR=str(preparer_source/'target'))
+    # rustc parses an empty macOS deployment target before it considers the
+    # requested iOS target; the native compiler environment uses this key only
+    # for C/ObjC probes, so remove it for Cargo and keep the iOS target set.
+    cargo_env.pop('MACOSX_DEPLOYMENT_TARGET', None)
     run(['cargo','build','--locked','--release','--lib','-p','oldnew-preparer','--target','aarch64-apple-ios'],
-        cwd=preparer_source, env=dict(env, CARGO_TARGET_DIR=str(preparer_source/'target')))
+        cwd=preparer_source, env=cargo_env)
     preparer_lib=preparer_source/'target/aarch64-apple-ios/release/liboldnew_preparer.a'
     if not preparer_lib.is_file(): raise RuntimeError('Embedded IPSW preparer library was not built')
     preparer_resource=WORK/'preparer-resources'; preparer_resource.mkdir(parents=True,exist_ok=True)
