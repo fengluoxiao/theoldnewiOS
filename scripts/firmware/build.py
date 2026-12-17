@@ -76,8 +76,10 @@ def main():
     miniz_headers = WORK/'miniz-include'
     miniz_headers.mkdir(exist_ok=True)
     (miniz_headers/'miniz_export.h').write_text('#define MINIZ_EXPORT\n')
+    # Keep zlib's public symbols isolated, but retain miniz's archive writer:
+    # the IPA repair path copies original ZIP entries and adds its private seal.
     zip_flags = ['-DMINIZ_NO_ZLIB_APIS', '-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES',
-                 '-DMINIZ_NO_DEFLATE_APIS', '-I', miniz_headers, '-I', miniz]
+                 '-I', miniz_headers, '-I', miniz]
     cross = WORK / 'ios.ini'
     cross.write_text('\n'.join([
         '[binaries]', 'c = ' + repr([cc] + flags), 'cpp = ' + repr([cxx] + flags),
