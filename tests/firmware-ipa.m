@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include <assert.h>
+#include <stdio.h>
 #import "miniz.h"
 #import "../firmware/ios/ZIPPath.h"
 static NSError *Failure(NSString *reason) {return [NSError errorWithDomain:@"IPAContract" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];}
@@ -41,7 +42,9 @@ int main(int argc,char **argv) { @autoreleasepool {
     NSURL *source=[root URLByAppendingPathComponent:@"seal-source.ipa"],*result=[root.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"seal-result.ipa"];
     NSData *before=[NSData dataWithContentsOfURL:source];NSError *error=nil;
     NSDictionary *info=GuestIPAMetadata(source,@"3.1.3",&error);assert(info && !error);
-    assert([IPAPrepareResourceSeal(source,result,info,^BOOL{return NO;},&error) isEqual:result] && !error);
+    NSURL *repaired=IPAPrepareResourceSeal(source,result,info,^BOOL{return NO;},&error);
+    if(!repaired || error)fprintf(stderr,"Resource-seal fixture failed: %s\n",error.localizedDescription.UTF8String ?: "no diagnostic");
+    assert([repaired isEqual:result] && !error);
     assert([before isEqual:[NSData dataWithContentsOfURL:source]]);
     mz_zip_archive zip={0},old={0};assert(mz_zip_reader_init_file(&zip,result.fileSystemRepresentation,0));
     assert(mz_zip_reader_init_file(&old,source.fileSystemRepresentation,0));
