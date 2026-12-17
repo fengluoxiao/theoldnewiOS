@@ -3,6 +3,12 @@
 // are changed here. Existing imported instances are resolved without rewriting.
 #import "FirmwareProfiles.inc"
 
+// BootProfile is also compiled by the standalone Foundation contract test,
+// where NAND validation is included after this file. Keep the shared
+// declaration here so either include order remains valid under C99.
+static BOOL ValidateNANDStoreShape(NSURL *root, NSString *relative,
+                                   NSString *board, NSError **error);
+
 static BOOL ValidIMEI(id value) {
     if (![value isKindOfClass:NSString.class] || [value length] != 15) return NO;
     return [value rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location == NSNotFound;
