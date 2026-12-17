@@ -53,9 +53,12 @@ static NSData *IPASignMachO(NSData *input,NSString *identifier,NSData *info,NSDa
         codeLength=off;
         if(size>=12 && IPAWord(raw+off,YES)==0xfade0cc0) {
             uint32_t n=IPAWord(raw+off+8,YES);
+            fprintf(stderr,"[GUEST-IPA-SIGN] original-superblob offset=%u size=%u count=%u magic=0x%08x\n",off,size,n,IPAWord(raw+off,YES));
             if(n>(size-12)/8){*error=Failure(@"原签名索引越界");return nil;}
             for(uint32_t j=0;j<n;j++) {
-                uint32_t slot=IPAWord(raw+off+12+j*8,YES);if(slot!=2 && slot!=4 && slot!=5)continue;
+                uint32_t slot=IPAWord(raw+off+12+j*8,YES);
+                fprintf(stderr,"[GUEST-IPA-SIGN] original-superblob-index=%u slot=%u offset=%u\n",j,slot,IPAWord(raw+off+16+j*8,YES));
+                if(slot!=2 && slot!=4 && slot!=5)continue;
                 uint32_t e=IPAWord(raw+off+16+j*8,YES);
                 if(e>size || size-e<8){*error=Failure(@"原权限签名越界");return nil;}
                 uint32_t el=IPAWord(raw+off+e+4,YES);
