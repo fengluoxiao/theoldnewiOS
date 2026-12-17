@@ -60,11 +60,30 @@ def verify(path, expected_commit=None):
             raise ValueError('Unexpected build/test claims')
         keys = json.loads(package.read(root + 'FirmwareKeysN42.json'))
         key_receipt = receipt.get('public_firmware_keys', {})
+        key_resource_sha256 = hashlib.sha256(package.read(root + 'FirmwareKeysN42.json')).hexdigest()
         if keys.get('source', {}).get('commit') != '74fd468affa2b522f3b69b04a9c34ba6b998fabe' or \
                 keys.get('source', {}).get('sha256') != 'ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1' or \
+                key_resource_sha256 != '83aed2f44a41bde91123aa6df0ed7106ba937806293c0f1f844b7980f46cfe97' or \
+                key_receipt.get('resource_sha256') != key_resource_sha256 or \
                 key_receipt.get('source', {}).get('commit') != keys['source']['commit'] or \
                 [x.get('build') for x in key_receipt.get('builds', [])] != ['11D257', '12H321', '13G36']:
             raise ValueError('Missing or mismatched public N42 firmware key receipt')
+        expected_manifests = {'11D257': '8954448abc537c3a958c19f4a24f827fffc46125283d9e1255e9d71eb8b17d2a',
+                              '12H321': 'b89d57d025e380799e609b6e3345617a817bcc7ad2c3a7892ec822dc84a4d652',
+                              '13G36': '49530abb4bdc39d231d4696f7df1fa41552dfa9bda71deda621cd91d9b363ce0'}
+        manifests = key_receipt.get('apple_manifests', [])
+        if key_receipt.get('apple_manifest_fixture_sha256') != '51964d416d698a2fde825b34b262e78a58681e84f15b1c5a86593a93956b74eb' or \
+                len(manifests) != 3 or \
+                {x.get('build'): x.get('manifest_sha256') for x in manifests} != expected_manifests or \
+                any(x.get('raw_identity_components') != 20 or x.get('unique_ap_img3_components') != 15 or \
+                    x.get('same_file_restore_aliases') != 3 for x in manifests):
+            raise ValueError('Missing or mismatched pinned Apple N42 BuildManifest evidence')
+        host_patches = receipt.get('host_patches', {})
+        for source_path in ('firmware/ios/FirmwareKeyCoverage.inc', 'firmware/ios/IPSWPrepareInspect.inc',
+                            'tests/firmware-key-coverage.m', 'tests/fixtures/n42-buildmanifest-contract.json'):
+            digest = host_patches.get(source_path, '')
+            if len(digest) != 64 or any(char not in '0123456789abcdef' for char in digest):
+                raise ValueError('Missing source hash in build receipt: ' + source_path)
         for build in ('11D257', '12H321', '13G36'):
             entry = keys.get('entries', {}).get('iPhone5,2 ' + build, {}).get('keys', {})
             if len(entry) != 17 or len(entry.get('rootfs', {}).get('iv', '')) != 72:

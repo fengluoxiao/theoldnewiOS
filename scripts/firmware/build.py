@@ -22,6 +22,9 @@ DEVICES = json.loads((ROOT / 'firmware/engine/devices.json').read_text(encoding=
 PUBLIC_KEYS = ROOT / 'firmware/ios/FirmwareKeysN42.json'
 PUBLIC_KEYS_COMMIT = '74fd468affa2b522f3b69b04a9c34ba6b998fabe'
 PUBLIC_KEYS_SOURCE_SHA256 = 'ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1'
+PUBLIC_KEYS_RESOURCE_SHA256 = '83aed2f44a41bde91123aa6df0ed7106ba937806293c0f1f844b7980f46cfe97'
+N42_MANIFEST_FIXTURE = ROOT / 'tests/fixtures/n42-buildmanifest-contract.json'
+N42_MANIFEST_FIXTURE_SHA256 = '51964d416d698a2fde825b34b262e78a58681e84f15b1c5a86593a93956b74eb'
 PUBLIC_KEYS_BUILDS = ('11D257', '12H321', '13G36')
 PUBLIC_KEY_NAMES = {'applelogo', 'batterycharging0', 'batterycharging1', 'batteryfull', 'batterylow0',
                     'batterylow1', 'devicetree', 'glyphplugin', 'ibec', 'iboot', 'ibss', 'kernelcache',
@@ -31,10 +34,38 @@ def validate_public_firmware_keys():
     if not PUBLIC_KEYS.is_file():
         raise RuntimeError('Missing public N42 firmware key metadata: ' + str(PUBLIC_KEYS))
     payload = json.loads(PUBLIC_KEYS.read_text(encoding='utf-8'))
+    resource_sha256 = hashlib.sha256(PUBLIC_KEYS.read_bytes()).hexdigest()
+    if resource_sha256 != PUBLIC_KEYS_RESOURCE_SHA256:
+        raise RuntimeError('Bundled N42 key metadata does not match its reviewed SHA-256')
     source = payload.get('source', {})
     if source.get('repository') != 'https://github.com/nobbele/FirmwareKeys' or source.get('commit') != PUBLIC_KEYS_COMMIT or \
             source.get('sha256') != PUBLIC_KEYS_SOURCE_SHA256:
         raise RuntimeError('Public firmware key metadata is not pinned to the reviewed source commit')
+    if not N42_MANIFEST_FIXTURE.is_file() or hashlib.sha256(N42_MANIFEST_FIXTURE.read_bytes()).hexdigest() != N42_MANIFEST_FIXTURE_SHA256:
+        raise RuntimeError('Pinned Apple N42 BuildManifest contract fixture is missing or changed')
+    fixture = json.loads(N42_MANIFEST_FIXTURE.read_text(encoding='utf-8'))
+    expected_components = {'AppleLogo', 'BasebandFirmware', 'BatteryCharging0', 'BatteryCharging1', 'BatteryFull',
+                           'BatteryLow0', 'BatteryLow1', 'BatteryPlugin', 'DeviceTree', 'KernelCache', 'LLB', 'OS',
+                           'RecoveryMode', 'RestoreDeviceTree', 'RestoreKernelCache', 'RestoreLogo', 'RestoreRamDisk',
+                           'iBEC', 'iBSS', 'iBoot'}
+    expected_versions = {'11D257': '7.1.2', '12H321': '8.4.1', '13G36': '9.3.5'}
+    expected_manifest_digests = {'11D257': '8954448abc537c3a958c19f4a24f827fffc46125283d9e1255e9d71eb8b17d2a',
+                                 '12H321': 'b89d57d025e380799e609b6e3345617a817bcc7ad2c3a7892ec822dc84a4d652',
+                                 '13G36': '49530abb4bdc39d231d4696f7df1fa41552dfa9bda71deda621cd91d9b363ce0'}
+    if fixture.get('schema') != 1 or set(fixture.get('fixtures', {})) != set(PUBLIC_KEYS_BUILDS):
+        raise RuntimeError('Pinned Apple N42 BuildManifest contract has an unexpected build set')
+    manifest_reports = []
+    for build, expected_digest in expected_manifest_digests.items():
+        record = fixture['fixtures'][build]
+        identity = record.get('identity', {})
+        manifest = identity.get('Manifest', {})
+        if record.get('manifest_sha256') != expected_digest or record.get('product_version') != expected_versions[build] or record.get('product_build') != build or \
+                record.get('supported_product_types') != ['iPhone5,2'] or \
+                identity.get('Info') != {'DeviceClass': 'n42ap', 'RestoreBehavior': 'Erase'} or set(manifest) != expected_components or \
+                any(not isinstance(value.get('Info', {}).get('Path'), str) or not value['Info']['Path'] for value in manifest.values()):
+            raise RuntimeError('Pinned Apple N42 BuildManifest identity contract is invalid for ' + build)
+        manifest_reports.append({'build': build, 'manifest_sha256': expected_digest, 'raw_identity_components': 20,
+                                 'unique_ap_img3_components': 15, 'same_file_restore_aliases': 3})
     reports = []
     for build in PUBLIC_KEYS_BUILDS:
         name = 'iPhone5,2 ' + build
@@ -42,15 +73,18 @@ def validate_public_firmware_keys():
         if not isinstance(keys, dict) or set(keys) != PUBLIC_KEY_NAMES:
             raise RuntimeError(name + ' must contain exactly the reviewed 17 component entries')
         rootfs = keys['rootfs']
-        if set(rootfs) != {'iv'} or len(rootfs.get('iv', '')) != 72:
+        if set(rootfs) != {'iv'} or not isinstance(rootfs.get('iv'), str) or not re.fullmatch(r'[0-9a-fA-F]{72}', rootfs['iv']):
             raise RuntimeError(name + ' rootfs must contain a 36-byte VFDecrypt key in iv')
         for component, value in keys.items():
             if component == 'rootfs': continue
-            if set(value) != {'iv', 'key'} or len(value.get('iv', '')) != 32 or len(value.get('key', '')) != 64:
+            if set(value) != {'iv', 'key'} or not isinstance(value.get('iv'), str) or not isinstance(value.get('key'), str) or \
+                    not re.fullmatch(r'[0-9a-fA-F]{32}', value['iv']) or not re.fullmatch(r'[0-9a-fA-F]{64}', value['key']):
                 raise RuntimeError(name + ' has an invalid IMG3 key/IV for ' + component)
         reports.append({'build': build, 'entry': name, 'ap_key_count': 16, 'rootfs_vfdecrypt_bytes': 36,
                         'baseband': 'separate Mav5 component'})
-    return {'source': source, 'builds': reports, 'status': 'public keys only; IPSW decryption and NAND preparation are separate'}
+    return {'source': source, 'resource_sha256': resource_sha256, 'builds': reports,
+            'apple_manifest_fixture_sha256': N42_MANIFEST_FIXTURE_SHA256, 'apple_manifests': manifest_reports,
+            'status': 'public keys only; IPSW decryption and NAND preparation are separate'}
 
 
 def run(args, cwd=ROOT, env=None, capture=False):
@@ -171,6 +205,12 @@ def main():
          ROOT/'tests/firmware-boot-profile.m', '-framework', 'Foundation',
          '-o', WORK/'boot-profile-check'], env=native_env)
     run([WORK/'boot-profile-check'], env=native_env)
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', '-fsanitize=address,undefined',
+         '-DPUBLIC_N42_KEYS_PATH="' + str(PUBLIC_KEYS) + '"',
+         '-DPUBLIC_N42_MANIFEST_PATH="' + str(ROOT/'tests/fixtures/n42-buildmanifest-contract.json') + '"',
+         ROOT/'tests/firmware-key-coverage.m', '-framework', 'Foundation',
+         '-o', WORK/'firmware-key-coverage-check'], env=native_env)
+    run([WORK/'firmware-key-coverage-check'], env=native_env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-fsanitize=address,undefined',
          ROOT/'tests/firmware-frame-pool.m', '-framework', 'CoreGraphics', '-framework', 'CoreFoundation',
          '-o', WORK/'frame-pool-check'], env=native_env)
@@ -473,6 +513,8 @@ def main():
                      ROOT/'tests/firmware-zip.m', ROOT/'tests/firmware-zip-fixtures.py',
                      ROOT/'firmware/ios/FirmwareProfiles.inc', ROOT/'firmware/ios/BootProfile.inc',
                      ROOT/'firmware/ios/FirmwareNANDValidation.inc', ROOT/'tests/firmware-boot-profile.m',
+                     ROOT/'firmware/ios/FirmwareKeyCoverage.inc', ROOT/'tests/firmware-key-coverage.m',
+                     ROOT/'tests/fixtures/n42-buildmanifest-contract.json',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
                      ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/main.m']}

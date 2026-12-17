@@ -1,0 +1,354 @@
+{
+  "schema": 1,
+  "source": "Apple CDN Restore IPSW BuildManifest.plist",
+  "fixtures": {
+    "11D257": {
+      "manifest_sha256": "8954448abc537c3a958c19f4a24f827fffc46125283d9e1255e9d71eb8b17d2a",
+      "product_version": "7.1.2",
+      "product_build": "11D257",
+      "supported_product_types": [
+        "iPhone5,2"
+      ],
+      "identity": {
+        "Info": {
+          "DeviceClass": "n42ap",
+          "RestoreBehavior": "Erase"
+        },
+        "Manifest": {
+          "AppleLogo": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/applelogo@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BasebandFirmware": {
+            "Info": {
+              "Path": "Firmware/Mav5-6.02.00.Release.bbfw"
+            }
+          },
+          "BatteryCharging0": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterycharging0@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryCharging1": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterycharging1@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryFull": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batteryfull@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryLow0": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterylow0@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryLow1": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterylow1@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryPlugin": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/glyphplugin@1136~iphone-lightning.s5l8950x.img3"
+            }
+          },
+          "DeviceTree": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/DeviceTree.n42ap.img3"
+            }
+          },
+          "KernelCache": {
+            "Info": {
+              "Path": "kernelcache.release.n42"
+            }
+          },
+          "LLB": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/LLB.n42ap.RELEASE.img3"
+            }
+          },
+          "OS": {
+            "Info": {
+              "Path": "058-4447-009.dmg"
+            }
+          },
+          "RecoveryMode": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/recoverymode@1136~iphone-lightning.s5l8950x.img3"
+            }
+          },
+          "RestoreDeviceTree": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/DeviceTree.n42ap.img3"
+            }
+          },
+          "RestoreKernelCache": {
+            "Info": {
+              "Path": "kernelcache.release.n42"
+            }
+          },
+          "RestoreLogo": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/applelogo@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "RestoreRamDisk": {
+            "Info": {
+              "Path": "058-4276-009.dmg"
+            }
+          },
+          "iBEC": {
+            "Info": {
+              "Path": "Firmware/dfu/iBEC.n42ap.RELEASE.dfu"
+            }
+          },
+          "iBSS": {
+            "Info": {
+              "Path": "Firmware/dfu/iBSS.n42ap.RELEASE.dfu"
+            }
+          },
+          "iBoot": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/iBoot.n42ap.RELEASE.img3"
+            }
+          }
+        }
+      }
+    },
+    "12H321": {
+      "manifest_sha256": "b89d57d025e380799e609b6e3345617a817bcc7ad2c3a7892ec822dc84a4d652",
+      "product_version": "8.4.1",
+      "product_build": "12H321",
+      "supported_product_types": [
+        "iPhone5,2"
+      ],
+      "identity": {
+        "Info": {
+          "DeviceClass": "n42ap",
+          "RestoreBehavior": "Erase"
+        },
+        "Manifest": {
+          "AppleLogo": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/applelogo@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BasebandFirmware": {
+            "Info": {
+              "Path": "Firmware/Mav5-8.02.00.Release.bbfw"
+            }
+          },
+          "BatteryCharging0": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterycharging0@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryCharging1": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterycharging1@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryFull": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batteryfull@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryLow0": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterylow0@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryLow1": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterylow1@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryPlugin": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/glyphplugin@1136~iphone-lightning.s5l8950x.img3"
+            }
+          },
+          "DeviceTree": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/DeviceTree.n42ap.img3"
+            }
+          },
+          "KernelCache": {
+            "Info": {
+              "Path": "kernelcache.release.n42"
+            }
+          },
+          "LLB": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/LLB.n42.RELEASE.img3"
+            }
+          },
+          "OS": {
+            "Info": {
+              "Path": "058-24110-023.dmg"
+            }
+          },
+          "RecoveryMode": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/recoverymode@1136~iphone-lightning.s5l8950x.img3"
+            }
+          },
+          "RestoreDeviceTree": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/DeviceTree.n42ap.img3"
+            }
+          },
+          "RestoreKernelCache": {
+            "Info": {
+              "Path": "kernelcache.release.n42"
+            }
+          },
+          "RestoreLogo": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/applelogo@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "RestoreRamDisk": {
+            "Info": {
+              "Path": "058-23947-023.dmg"
+            }
+          },
+          "iBEC": {
+            "Info": {
+              "Path": "Firmware/dfu/iBEC.n42.RELEASE.dfu"
+            }
+          },
+          "iBSS": {
+            "Info": {
+              "Path": "Firmware/dfu/iBSS.n42.RELEASE.dfu"
+            }
+          },
+          "iBoot": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/iBoot.n42.RELEASE.img3"
+            }
+          }
+        }
+      }
+    },
+    "13G36": {
+      "manifest_sha256": "49530abb4bdc39d231d4696f7df1fa41552dfa9bda71deda621cd91d9b363ce0",
+      "product_version": "9.3.5",
+      "product_build": "13G36",
+      "supported_product_types": [
+        "iPhone5,2"
+      ],
+      "identity": {
+        "Info": {
+          "DeviceClass": "n42ap",
+          "RestoreBehavior": "Erase"
+        },
+        "Manifest": {
+          "AppleLogo": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/applelogo@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BasebandFirmware": {
+            "Info": {
+              "Path": "Firmware/Mav5-10.01.00.Release.bbfw"
+            }
+          },
+          "BatteryCharging0": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterycharging0@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryCharging1": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterycharging1@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryFull": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batteryfull@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryLow0": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterylow0@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryLow1": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/batterylow1@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "BatteryPlugin": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/glyphplugin@1136~iphone-lightning.s5l8950x.img3"
+            }
+          },
+          "DeviceTree": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/DeviceTree.n42ap.img3"
+            }
+          },
+          "KernelCache": {
+            "Info": {
+              "Path": "kernelcache.release.n42"
+            }
+          },
+          "LLB": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/LLB.n42.RELEASE.img3"
+            }
+          },
+          "OS": {
+            "Info": {
+              "Path": "058-49065-036.dmg"
+            }
+          },
+          "RecoveryMode": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/recoverymode@1136~iphone-lightning.s5l8950x.img3"
+            }
+          },
+          "RestoreDeviceTree": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/DeviceTree.n42ap.img3"
+            }
+          },
+          "RestoreKernelCache": {
+            "Info": {
+              "Path": "kernelcache.release.n42"
+            }
+          },
+          "RestoreLogo": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/applelogo@2x~iphone.s5l8950x.img3"
+            }
+          },
+          "RestoreRamDisk": {
+            "Info": {
+              "Path": "058-49199-036.dmg"
+            }
+          },
+          "iBEC": {
+            "Info": {
+              "Path": "Firmware/dfu/iBEC.n42.RELEASE.dfu"
+            }
+          },
+          "iBSS": {
+            "Info": {
+              "Path": "Firmware/dfu/iBSS.n42.RELEASE.dfu"
+            }
+          },
+          "iBoot": {
+            "Info": {
+              "Path": "Firmware/all_flash/all_flash.n42ap.production/iBoot.n42.RELEASE.img3"
+            }
+          }
+        }
+      }
+    }
+  }
+}

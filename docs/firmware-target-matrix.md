@@ -1,9 +1,9 @@
 # 固件目标版本与设备板号
 
 核对日期：2026-12-17。固件下载表的来源是 `https://api.ipsw.me/v4`，文件本体仍只从
-Apple CDN 下载。以下 iOS 7/8/9 项来自 iPhone 5,2 的 Apple Restore IPSW；直接读取
-IPSW ZIP 中的 `BuildManifest.plist`，检查 `SupportedProductTypes` 和所有
-`BuildIdentities[].Info.DeviceClass`，没有下载整份固件。
+Apple CDN 下载。以下 iOS 7/8/9 项来自 iPhone 5,2 的 Apple Restore IPSW；通过 HTTP Range 实际读取 ZIP 中的
+`BuildManifest.plist`，核对 `SupportedProductTypes`、`BuildIdentities[].Info.DeviceClass` 与原始清单 SHA-256，
+本次没有下载整份固件。
 
 | 系统 | Build | 产品类型 | BuildManifest 板号 | Apple CDN SHA-256 |
 | --- | --- | --- | --- | --- |
@@ -26,6 +26,12 @@ BuildManifest、内核、恢复 ramdisk、组件密钥及系统卷参数处理�
 公开的 `nobbele/FirmwareKeys` 固定提交 `74fd468affa2b522f3b69b04a9c34ba6b998fabe`
 包含这三个 build 的各 17 个 key 条目。16 个 AP/IMG3 条目使用 32 字节 IV 与 64 字节
 key；RootFS 条目把 36 字节 VFDecrypt key 放在 `iv` 字段，这是该数据源的格式。
+三份清单中每份 n42ap Erase identity 有 20 个条目。扣除 OS/RootFS 和 BasebandFirmware，
+并合并内容路径相同的 RestoreDeviceTree、RestoreKernelCache、RestoreLogo 别名后，实际
+独立 AP/IMG3 组件为 15 个；公开 key 资源中的 16 个 AP key 不意味着清单会用到 16 个。
+夹具 tests/fixtures/n42-buildmanifest-contract.json 保存了这三份原始 BuildManifest 的
+SHA-256 及对应身份条目，离线覆盖率测试用这些实清单数据校验别名和缺 key 的分母。
+
 这只证明公开解密材料可被核验，不代表 Baseband Mav5、系统卷、PPN NAND 或恢复 ramdisk
 已经在宿主生成。IPA 内只携带这份公开元数据，不携带 IPSW 或密钥外的固件材料。
 
