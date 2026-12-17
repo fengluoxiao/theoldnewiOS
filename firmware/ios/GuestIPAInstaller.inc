@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Serial, bounded guest RPC; no guest files edited behind its FS.
 #import "GuestIPAArchive.inc"
+#import "GuestIPASigning.inc"
 @interface GuestIPAInstaller : NSObject
 @property(atomic) BOOL canceled;
 @property(nonatomic) BOOL busy;
@@ -30,7 +31,7 @@
                     NSScanner *scan=[NSScanner scannerWithString:code];
                     NSData *data=[[NSData alloc] initWithBase64EncodedString:[reply substringFromIndex:line.location+1] options:0];
                     if(![scan scanLongLong:&status] || !scan.isAtEnd || !data) *error=Failure(@"客体返回了无效的安装响应");
-                    else if(status) *error=Failure([NSString stringWithFormat:@"客体安装请求失败（%lld）：%@",status,
+                    else if(status) *error=Failure([NSString stringWithFormat:@"客体命令 %@ 返回状态 %lld：%@",[command componentsSeparatedByString:@" "].firstObject,status,
                         [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @""]);
                     else return data;
                     return nil;
@@ -61,10 +62,26 @@
     } while(offset<total);
     [handle closeAndReturnError:nil];return ok;
 }
+- (void)auditInstallationService {
+    for(NSString *path in @[@"/System/Library/LaunchDaemons/com.apple.installd.plist",@"/System/Library/LaunchDaemons/com.apple.mobile.installd.plist"]) {
+        NSError *ignored=nil;NSData *data=[self rpc:[@"get " stringByAppendingString:path] body:nil timeout:10 error:&ignored];
+        if(!data)continue;
+        id job=[NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nil error:nil];
+        if(![job isKindOfClass:NSDictionary.class])continue;
+        id environment=job[@"EnvironmentVariables"];id inserted=[environment isKindOfClass:NSDictionary.class]?environment[@"DYLD_INSERT_LIBRARIES"]:nil;
+        BOOL configured=[inserted isKindOfClass:NSString.class] && [[inserted componentsSeparatedByString:@":"] containsObject:@"/usr/lib/libappsync.dylib"];
+        fprintf(stderr,"[GUEST-INSTALL-SERVICE] plist=%s label=%s signature-compat-configured=%d configuration-only=1\n",
+            path.UTF8String,[job[@"Label"] isKindOfClass:NSString.class]?[job[@"Label"] UTF8String]:"unknown",configured);
+        break;
+    }
+    NSError *ignored=nil;NSData *header=[self rpc:@"getrange 0 32 /usr/lib/libappsync.dylib" body:nil timeout:10 error:&ignored];
+    fprintf(stderr,"[GUEST-INSTALL-SERVICE] signature-compat-library-readable=%d loaded-state=unverified\n",header.length>=4);
+}
 - (void)installURL:(NSURL *)url guestVersion:(NSString *)version {
     if(self.busy)return;self.busy=YES;self.canceled=NO;
     [self report:@"正在读取 IPA…" fraction:0];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        NSString *stage=@"导入文件";
         NSString *token=NSUUID.UUID.UUIDString;
         NSURL *directory=[[DiagnosticDocuments() URLByAppendingPathComponent:@"ImportedIPAs" isDirectory:YES]
             URLByAppendingPathComponent:token isDirectory:YES];
@@ -80,29 +97,41 @@
             },&copyError);
         }];
         if(access)[url stopAccessingSecurityScopedResource];error=error?:copyError;
+        NSDictionary *copied=[NSFileManager.defaultManager attributesOfItemAtPath:local.path error:nil];
+        fprintf(stderr,"[GUEST-IPA-COPY] source=%s security-scope=%d bytes=%llu error=%s\n",url.lastPathComponent.UTF8String,access,
+            (unsigned long long)copied.fileSize,error.description.UTF8String?:"none");
+        if(!error)stage=@"解析 IPA";
         NSDictionary *metadata=error?nil:GuestIPAMetadata(local,version,&error);
+        NSURL *prepared=local;
+        if(!error && metadata) {
+            stage=@"准备资源签名";[self report:@"正在检查安装资源签名…" fraction:0];
+            prepared=IPAPrepareResourceSeal(local,[directory URLByAppendingPathComponent:@"Install.ipa"],metadata,^BOOL{return self.canceled;},&error);
+        }
         NSString *remote=[@"/var/tmp/onios-install-" stringByAppendingString:token];
         NSString *archive=[remote stringByAppendingString:@".ipa"];
         BOOL wroteGuest=NO;
         if(!error && metadata) {
+            stage=@"连接客体助手";
             [self report:@"正在连接客体安装服务…" fraction:0];
             NSData *hello=[self rpc:@"ping" body:nil timeout:60 error:&error];
             NSString *text=hello?[[NSString alloc] initWithData:hello encoding:NSUTF8StringEncoding]:nil;
             NSArray *ops=[text componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             BOOL chunked=[ops containsObject:@"putpart"];
             if(!error && ![ops containsObject:@"spawn"])error=Failure(@"客体助手缺少安装所需的 spawn 服务");
+            if(!error) [self auditInstallationService];
             NSURL *resource=[NSBundle.mainBundle URLForResource:@"GuestInstaller-armv6.bin" withExtension:@"zlib"];
             NSURL *helper=[directory URLByAppendingPathComponent:@"Installer.bin"];
             if(!error) {
-                NSData *packed=[NSData dataWithContentsOfURL:resource];
+                NSData *packed=resource?[NSData dataWithContentsOfURL:resource]:nil;
                 NSMutableData *bytes=[NSMutableData dataWithLength:512*1024];uLongf length=bytes.length;
                 if(!packed || uncompress(bytes.mutableBytes,&length,packed.bytes,packed.length)!=Z_OK)
                     error=Failure(@"安装辅助程序缺失或损坏");
                 else { bytes.length=length;[bytes writeToURL:helper options:NSDataWritingAtomic error:&error]; }
             }
-            if(!error) { wroteGuest=YES;[self upload:helper path:remote chunked:chunked report:NO error:&error]; }
-            if(!error) [self upload:local path:archive chunked:chunked report:YES error:&error];
+            if(!error) { stage=@"传输安装助手";wroteGuest=YES;[self upload:helper path:remote chunked:chunked report:NO error:&error]; }
+            if(!error) { stage=@"传输 IPA";[self upload:prepared path:archive chunked:chunked report:YES error:&error]; }
             if(!error) {
+                stage=@"客体系统安装";
                 [self report:@"传输完成，客体系统正在安装…" fraction:1];
                 NSMutableData *args=[NSMutableData data];
                 for(NSString *argument in @[remote,archive]) { [args appendData:[argument dataUsingEncoding:NSUTF8StringEncoding]];uint8_t zero=0;[args appendBytes:&zero length:1]; }
@@ -117,7 +146,8 @@
             }
             self.canceled=canceled;
         }
-        fprintf(stderr,"[GUEST-IPA-INSTALL] bundle=%s result=%s\n",[metadata[@"CFBundleIdentifier"] UTF8String]?:"unknown",error.description.UTF8String?:"success");
+        fprintf(stderr,"[GUEST-IPA-INSTALL] stage=%s file=%s bundle=%s result=%s\n",stage.UTF8String,url.lastPathComponent.UTF8String,
+            [metadata[@"CFBundleIdentifier"] UTF8String]?:"unknown",error.description.UTF8String?:"success");
         dispatch_async(dispatch_get_main_queue(),^{self.busy=NO;if(self.completion)self.completion(error);});
     });
 }

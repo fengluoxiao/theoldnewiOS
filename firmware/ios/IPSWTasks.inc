@@ -210,7 +210,7 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
     if (paused) [self scheduleRecovery];
     else [BGTaskScheduler.sharedScheduler cancelTaskRequestWithIdentifier:IPSWProcessingID];
     [self publish:paused ? @"系统暂停了后台处理；IPSW 已保留，将在后台获准或返回应用后恢复。" :
-        error ? error.localizedDescription : @"解压完成 · 资源已保存，待设备准备。" fraction:error ? self.fraction : 1];
+        error ? error.localizedDescription : @"解压完成 · 清单已校验。点击已下载固件查看设备准备状态。" fraction:error ? self.fraction : 1];
     [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareSourcesChanged" object:nil];
 }
 - (void)beginDownload:(NSDictionary *)metadata {

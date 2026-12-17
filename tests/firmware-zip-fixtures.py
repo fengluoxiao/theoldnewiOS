@@ -8,12 +8,17 @@ import zipfile
 
 root = Path(sys.argv[1])
 root.mkdir(parents=True, exist_ok=True)
-manifest = plistlib.dumps({'ProductVersion': 'test', 'SupportedProductTypes': ['synthetic']})
+manifest = plistlib.dumps({'ProductVersion': '4.2.1', 'ProductBuildVersion': '8C148',
+                           'SupportedProductTypes': ['iPod2,1'], 'DeviceMap': [{'SCEP': 2}]})
+build_manifest = plistlib.dumps({'ProductVersion': '4.2.1', 'ProductBuildVersion': '8C148',
+                                 'SupportedProductTypes': ['iPod2,1'],
+                                 'BuildIdentities': [{'Info': {'DeviceClass': 'n72ap'}}]})
 
 
 def package(name, entries, mode=zipfile.ZIP_DEFLATED):
     with zipfile.ZipFile(root / (name + '.zip'), 'w', compression=mode) as z:
         z.writestr('Restore.plist', manifest)
+        z.writestr('BuildManifest.plist', build_manifest)
         for path, data in entries:
             z.writestr(path, data)
 
@@ -22,6 +27,7 @@ package('valid-store', [('Firmware/test.bin', b'a' * 65537)], zipfile.ZIP_STORED
 package('valid-deflate', [('Firmware/test.bin', b'abcdef' * 500000)])
 with zipfile.ZipFile(root / 'valid-zip64.zip', 'w') as z:
     z.writestr('Restore.plist', manifest)
+    z.writestr('BuildManifest.plist', build_manifest)
     with z.open('Firmware/test.bin', 'w', force_zip64=True) as f:
         f.write(b'zip64\n' * 1000)
 for index, path in enumerate(['../escape', '/absolute', 'x/../../escape', 'x\\escape', 'C:/escape', 'x//y', 'x/./y']):

@@ -8,6 +8,7 @@
 static NSError *Failure(NSString *reason) {
     return [NSError errorWithDomain:@"SyntheticZIP" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];
 }
+#import "../firmware/ios/IPSWPrepareInspect.inc"
 #import "../firmware/ios/IPSWArchive.inc"
 
 int main(int argc, char **argv) {
@@ -18,7 +19,9 @@ int main(int argc, char **argv) {
         [NSFileManager.defaultManager createDirectoryAtURL:output withIntermediateDirectories:YES attributes:nil error:nil];
         unsigned checked = 0;
         for (NSURL *zip in [NSFileManager.defaultManager contentsOfDirectoryAtURL:fixtures includingPropertiesForKeys:nil options:0 error:nil]) {
-            NSURL *destination = [output URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+            NSURL *recordFolder = [output URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+            NSURL *destination = [recordFolder URLByAppendingPathComponent:@"extracted" isDirectory:YES];
+            assert([NSFileManager.defaultManager createDirectoryAtURL:recordFolder withIntermediateDirectories:NO attributes:nil error:nil]);
             NSError *error = nil;
             fprintf(stderr, "[ZIP-CONTRACT] %s\n", zip.lastPathComponent.UTF8String); fflush(stderr);
             BOOL expected = [zip.lastPathComponent hasPrefix:@"valid-"];
@@ -35,21 +38,34 @@ int main(int argc, char **argv) {
             if (result) {
                 assert(updates >= 2 && previous == expectedTotal);
                 assert([NSFileManager.defaultManager fileExistsAtPath:[destination URLByAppendingPathComponent:@"Firmware/test.bin"].path]);
-                [NSFileManager.defaultManager removeItemAtURL:destination error:nil];
+                NSError *inspectError = nil;
+                NSDictionary *summary = IPSWPreparationSummary(@{@"folder":recordFolder}, &inspectError);
+                assert(summary && !inspectError && [summary[@"version"] isEqual:@"4.2.1"] &&
+                    [summary[@"build"] isEqual:@"8C148"] && [summary[@"product"] isEqual:@"iPod2,1"] &&
+                    [summary[@"boards"] isEqual:@"n72ap"] && [summary[@"identityCount"] unsignedIntegerValue] == 1 &&
+                    [summary[@"nandEpoch"] isEqual:@2]);
+                [NSFileManager.defaultManager removeItemAtURL:recordFolder error:nil];
+            } else {
+                [NSFileManager.defaultManager removeItemAtURL:recordFolder error:nil];
             }
             checked++;
         }
         __block BOOL canceled = NO;
         NSError *error = nil;
-        NSURL *destination = [output URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        NSURL *recordFolder = [output URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        NSURL *destination = [recordFolder URLByAppendingPathComponent:@"extracted" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:recordFolder withIntermediateDirectories:NO attributes:nil error:nil]);
         assert(!ExtractIPSW([fixtures URLByAppendingPathComponent:@"valid-deflate.zip"], destination,
             ^BOOL { return canceled; }, ^(uint64_t done, uint64_t total) { if (done > 32768) canceled = YES; }, &error));
         assert(![NSFileManager.defaultManager fileExistsAtPath:destination.path]);
+        [NSFileManager.defaultManager removeItemAtURL:recordFolder error:nil];
         // Expiration after the last output chunk must not publish a completed extraction.
         canceled = NO; error = nil;
+        assert([NSFileManager.defaultManager createDirectoryAtURL:recordFolder withIntermediateDirectories:NO attributes:nil error:nil]);
         assert(!ExtractIPSW([fixtures URLByAppendingPathComponent:@"valid-deflate.zip"], destination,
             ^BOOL { return canceled; }, ^(uint64_t done, uint64_t total) { if (done && done == total) canceled = YES; }, &error));
         assert(![NSFileManager.defaultManager fileExistsAtPath:destination.path]);
+        [NSFileManager.defaultManager removeItemAtURL:recordFolder error:nil];
         NSURL *copy = [output URLByAppendingPathComponent:@"copy.ipsw"];
         NSURL *source = [fixtures URLByAppendingPathComponent:@"valid-deflate.zip"];
         error = nil;

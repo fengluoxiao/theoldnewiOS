@@ -1,10 +1,59 @@
 // GPL-2.0-or-later. Observes app-owned downloads; leaving this page is harmless.
 #import "IPSWTasks.inc"
+#import "IPSWPrepareInspect.inc"
+@interface IPSWPreparationController : UITableViewController
+@property(nonatomic) NSDictionary *summary;
+@property(nonatomic,copy) void (^onImportPreparedDevice)(void);
+- (instancetype)initWithRecord:(NSDictionary *)record;
+@end
+@implementation IPSWPreparationController
+- (instancetype)initWithRecord:(NSDictionary *)record {
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
+        NSError *error = nil; _summary = IPSWPreparationSummary(record, &error);
+        if (!_summary) _summary = @{ @"error":error.localizedDescription ?: @"无法读取 IPSW 恢复清单" };
+    }
+    return self;
+}
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"设备准备"; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 5 : 1; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 1) return @"目前应用只接收已准备的 LightTouch format-2 设备目录；IPSW 下载与解压没有生成可启动 NAND 的准备器。准备器还需处理匹配的启动组件、系统卷/NAND、设备身份与该版本所需的 keybag。";
+    if (section == 2) return @"如果已有同一设备和固件版本的完整准备目录，可以导入；不能用另一台设备的 NAND、GID 数据或身份材料替代。";
+    return nil;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    if (indexPath.section == 0) {
+        NSArray *keys = @[@"version", @"build", @"product", @"boards", @"nandEpoch"];
+        NSArray *titles = @[@"iOS 版本", @"Build", @"支持产品", @"设备板号", @"NAND epoch (SCEP)"];
+        cell.textLabel.text = titles[indexPath.row]; cell.detailTextLabel.text = self.summary[keys[indexPath.row]] ?: self.summary[@"error"] ?: @"未知";
+        cell.detailTextLabel.numberOfLines = 0;
+    } else if (indexPath.section == 1) {
+        cell.textLabel.text = self.summary[@"error"] ? @"无法读取清单" : @"未生成设备镜像";
+        cell.detailTextLabel.text = self.summary[@"error"] ?: [NSString stringWithFormat:@"已检查 %lu 个恢复身份；当前版本尚未接入 IPSW → 可启动设备准备流程。", (unsigned long)[self.summary[@"identityCount"] unsignedIntegerValue]];
+        cell.detailTextLabel.numberOfLines = 0; cell.accessoryType = UITableViewCellAccessoryNone;
+    } else {
+        cell.textLabel.text = @"导入已准备设备目录"; cell.detailTextLabel.text = @"选择包含 firmware.json / index.json 的目录";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; cell.imageView.image = [UIImage systemImageNamed:@"folder.badge.plus"];
+    }
+    cell.selectionStyle = indexPath.section == 2 ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section == 2 && self.onImportPreparedDevice) self.onImportPreparedDevice();
+}
+@end
+
 @interface IPSWDownloadsController : UITableViewController <UIDocumentPickerDelegate>
 @property(nonatomic) NSArray<NSDictionary *> *catalog;
 @property(nonatomic) NSArray<NSDictionary *> *records;
 @property(nonatomic) UILabel *progressLabel;
 @property(nonatomic) UIProgressView *progressBar;
+@property(nonatomic) UIButton *prepareButton;
+@property(nonatomic,copy) void (^onImportPreparedDevice)(void);
 @end
 @implementation IPSWDownloadsController
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
@@ -16,9 +65,12 @@
     self.progressLabel = [UILabel new]; self.progressLabel.numberOfLines = 0;
     self.progressLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     self.progressBar = [UIProgressView new];
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[self.progressLabel, self.progressBar]];
+    self.prepareButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.prepareButton setTitle:@"继续：设备准备" forState:UIControlStateNormal];
+    [self.prepareButton addTarget:self action:@selector(continuePreparation) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[self.progressLabel, self.progressBar, self.prepareButton]];
     stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 12;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 140)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 176)];
     stack.translatesAutoresizingMaskIntoConstraints = NO; [header addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:20],
         [stack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-20],
@@ -37,8 +89,32 @@
         style:UIBarButtonItemStylePlain target:self action:@selector(cancelWork)] : nil;
     NSArray *records = IPSWRecords();
     if (![records isEqual:self.records]) { self.records = records; [self.tableView reloadData]; }
+    BOOL hasExtracted = NO;
+    for (NSDictionary *record in self.records)
+        if ([NSFileManager.defaultManager fileExistsAtPath:[record[@"folder"] URLByAppendingPathComponent:@"extracted"].path]) { hasExtracted = YES; break; }
+    self.prepareButton.hidden = !hasExtracted;
 }
 - (void)cancelWork { [IPSWTaskManager.shared cancel]; }
+- (void)continuePreparation {
+    NSMutableArray *ready = [NSMutableArray array];
+    for (NSDictionary *record in self.records)
+        if ([NSFileManager.defaultManager fileExistsAtPath:[record[@"folder"] URLByAppendingPathComponent:@"extracted"].path]) [ready addObject:record];
+    if (ready.count == 1) { [self showPreparation:ready.firstObject]; return; }
+    if (!ready.count) return;
+    UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"选择要继续的固件" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    for (NSDictionary *record in ready) {
+        NSString *title = [NSString stringWithFormat:@"%@ · iOS %@", record[@"name"] ?: @"IPSW", record[@"version"] ?: @"未知"];
+        [choice addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self showPreparation:record]; }]];
+    }
+    [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:choice animated:YES completion:nil];
+}
+- (void)showPreparation:(NSDictionary *)record {
+    IPSWPreparationController *controller = [[IPSWPreparationController alloc] initWithRecord:record];
+    __weak typeof(self) weakSelf = self;
+    controller.onImportPreparedDevice = ^{ if (weakSelf.onImportPreparedDevice) weakSelf.onImportPreparedDevice(); };
+    [self.navigationController pushViewController:controller animated:YES];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return section == 0 ? 2 : section == 1 ? self.catalog.count : self.records.count;
@@ -67,7 +143,7 @@
             NSURL *folder = item[@"folder"];
             BOOL extracted = [NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"extracted"].path];
             BOOL downloaded = [NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"firmware.ipsw"].path];
-            cell.detailTextLabel.text = extracted ? @"已解压 · 待设备准备" : downloaded ? @"IPSW 已保留 · 点击校验并解压" : @"下载未完成 · 点击继续";
+            cell.detailTextLabel.text = extracted ? @"已解压 · 点击查看设备准备" : downloaded ? @"IPSW 已保留 · 点击校验并解压" : @"下载未完成 · 点击继续";
             cell.imageView.image = [UIImage systemImageNamed:extracted ? @"archivebox" : @"arrow.down.doc"];
         }
     }
@@ -97,7 +173,7 @@
     else {
         NSDictionary *item = self.records[indexPath.row]; NSURL *folder = item[@"folder"];
         if ([NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"extracted"].path])
-            self.progressLabel.text = [NSString stringWithFormat:@"资源已解压，待设备准备。\nDocuments/FirmwareDownloads/%@/extracted", folder.lastPathComponent];
+            [self showPreparation:item];
         else if ([NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"firmware.ipsw"].path]) [manager extractRecord:item];
         else [manager beginDownload:item];
     }

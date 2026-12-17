@@ -20,6 +20,9 @@ extern int onios_run(int, char **);
 extern bool onios_copy_frame(void *, size_t, int *, int *, uint64_t *);
 extern bool onios_frame_changed(uint64_t);
 extern void onios_report_progress(uint64_t);
+extern int onios_power_on(void);
+extern int onios_power_on_status(void);
+extern void onios_set_host_foreground(bool);
 static atomic_uint_fast64_t PresentedSerial;
 
 static NSString * const VMError = @"OldNewFirmware";
@@ -225,6 +228,9 @@ static void *RunVM(void *opaque) {
 @property(nonatomic, strong) UIBarButtonItem *shutdownButton;
 @property(nonatomic) BOOL shuttingDown;
 @property(nonatomic) BOOL engineEnded;
+@property(nonatomic) BOOL poweredOff;
+@property(nonatomic) BOOL restarting;
+@property(nonatomic) NSURL *activeFolder;
 @property(nonatomic) BOOL ipaPicker;
 @property(nonatomic) NSString *guestVersion;
 @property(nonatomic) GuestIPAInstaller *installer;
@@ -240,7 +246,7 @@ static void *RunVM(void *opaque) {
 @implementation FirmwareController
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    if (self.started && !self.engineEnded) [self runtimeChrome];
+    if (self.started && !self.engineEnded && !self.poweredOff) [self runtimeChrome];
 }
 - (void)runtimeChrome {
     self.title = @""; self.navigationItem.title = @"";
@@ -316,7 +322,17 @@ static void *RunVM(void *opaque) {
     UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:[FirmwareLogController new]];
     [self presentViewController:navigation animated:YES completion:nil];
 }
-- (void)showDownloads { [self.navigationController pushViewController:[IPSWDownloadsController new] animated:YES]; }
+- (void)showDownloads {
+    IPSWDownloadsController *controller = [IPSWDownloadsController new];
+    __weak typeof(self) weakSelf = self;
+    controller.onImportPreparedDevice = ^{
+        [weakSelf.navigationController popToRootViewControllerAnimated:YES];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (weakSelf && !weakSelf.started) [weakSelf importFolder];
+        });
+    };
+    [self.navigationController pushViewController:controller animated:YES];
+}
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
 - (void)engineStopped:(NSNotification *)notification {
     self.engineEnded = YES; self.installer.canceled = YES;
@@ -335,9 +351,9 @@ static void *RunVM(void *opaque) {
     fflush(stderr);
 }
 - (void)refresh {
-    if (self.started) return;
+    if (self.started && !self.poweredOff) return;
     for (UIView *view in self.list.arrangedSubviews.copy) if (view != self.status) [view removeFromSuperview];
-    self.status.text = @"让旧时光，在新设备上继续。";
+    self.status.text = self.poweredOff ? @"系统已关机，点击原设备即可再次启动。" : @"让旧时光，在新设备上继续。";
     __weak typeof(self) weakSelf = self;
     [self.list addArrangedSubview:FirmwareCard(@"iPhoneOS · iOS", @"固件库 · 下载、导入与运行", @"iphone.gen1", UIColor.systemIndigoColor,
         ^{ [weakSelf showDownloads]; })];
@@ -422,7 +438,24 @@ static void *RunVM(void *opaque) {
     });
 }
 - (void)start:(NSURL *)folder {
-    if (self.started) { [self error:Failure(@"每次打开应用只能启动一个系统，请重新打开应用后再启动")]; return; }
+    if (self.started) {
+        if (self.poweredOff && !self.engineEnded && [folder isEqual:self.activeFolder]) {
+            onios_set_host_foreground(true);
+            if (!onios_power_on()) { [self error:Failure(@"设备暂时无法再次上电，请稍后重试")];return; }
+            self.restarting=YES;self.poweredOff=NO;self.paused=NO;self.serial=0;
+            self.homeScroll.hidden=YES;self.skin.hidden=NO;
+            self.shutdownButton.enabled=self.pauseButton.enabled=YES;
+            self.shutdownButton.title=@"关机";[self runtimeChrome];
+            self.guest.layer.contents=nil;
+            [@"Power-on requested for retained device\n" writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            UIApplication.sharedApplication.idleTimerDisabled=YES;
+            self.displayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
+            [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+            return;
+        }
+        [self error:Failure(self.poweredOff ? @"当前引擎保留的是另一台设备。切换设备仍需重开宿主；原设备可以直接再次启动。" :
+            @"当前引擎已经运行；若已异常退出，需要重开宿主。正常关机后可直接再次启动原设备。")];return;
+    }
     NSError *error = nil;
     NSDictionary *manifest = Validate(folder, &error);
     if (!manifest) { [self error:error]; return; }
@@ -438,7 +471,7 @@ static void *RunVM(void *opaque) {
     // One engine invocation; no external executable, shell, JIT or host jailbreak.
     NSArray *arguments = @[@"OldNewFirmware", @"-M", machine, @"-accel", @"tcg,thread=single,tb-size=64",
                           @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
-                          @"-audio", @"driver=none", @"-nic", @"none"];
+                          @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown"];
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
     fprintf(stderr, "[FIRMWARE-ARGS]\n%s\n", [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
     NSLog(@"Starting firmware: %@; interpreter=1", manifest[@"name"]);
@@ -451,6 +484,7 @@ static void *RunVM(void *opaque) {
     pthread_attr_destroy(&attr);
     if (result) { CFBridgingRelease(context); [self error:Failure(@"无法创建解释执行线程")]; return; }
     self.started = YES;
+    self.activeFolder=folder;
     self.guestVersion = [manifest[@"osVersion"] isKindOfClass:NSString.class] ? manifest[@"osVersion"] : nil;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     self.homeScroll.hidden = YES;
@@ -477,10 +511,14 @@ static void *RunVM(void *opaque) {
     });
 }
 - (void)frame {
-    if (self.shuttingDown && qemu_ios_ui_ready() && qemu_ios_ui_guest_shutdown_confirmed()) {
-        self.shuttingDown = NO;
-        fprintf(stderr, "[HOST-SHUTDOWN] guest-confirmed=1; quitting engine after guest halt\n");
-        qemu_ios_ui_quit(); return;
+    if (self.restarting) {
+        int state=onios_power_on_status();
+        if (state==1) return;
+        self.restarting=NO;
+        if (state<0) { [self poweredDown];[self error:Failure(@"设备冷复位未完成，已保持关机状态；原固件与存档保留。")];return; }
+    }
+    if (!self.poweredOff && qemu_ios_ui_ready() && qemu_ios_ui_guest_shutdown_confirmed()) {
+        [self poweredDown];return;
     }
     if (!qemu_ios_ui_ready() || self.paused || !onios_frame_changed(self.serial)) return;
     static FirmwareFramePool pool;
@@ -529,6 +567,21 @@ static void *RunVM(void *opaque) {
     CGFloat scale = fmin(bounds.width / width, bounds.height / height);
     self.guest.guestRect = CGRectMake((bounds.width - width * scale) / 2, (bounds.height - height * scale) / 2,
                                     width * scale, height * scale);
+}
+- (void)poweredDown {
+    self.shuttingDown=NO;self.poweredOff=YES;self.paused=YES;
+    self.frameCount=self.frameBusy=0;self.frameReportAt=self.frameCopyTime=self.frameImageTime=0;
+    [self.guest releaseTouches];[self.skin releaseButtons];
+    [self.displayLink invalidate];self.displayLink=nil;
+    self.skin.hidden=YES;self.homeScroll.hidden=NO;
+    self.navigationItem.titleView=nil;self.title=@"OldNew 固件";
+    self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeAutomatic;
+    self.logButton.image=nil;self.logButton.title=@"运行日志";
+    self.navigationItem.rightBarButtonItems=@[self.logButton];self.navigationItem.leftBarButtonItems=nil;
+    UIApplication.sharedApplication.idleTimerDisabled=NO;
+    [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
+    [self refresh];
+    fprintf(stderr,"[HOST-SHUTDOWN] guest-confirmed=1 retained-machine=1 can-power-on-again=1\n");
 }
 - (void)togglePause {
     if (!qemu_ios_ui_ready() || self.shuttingDown) return;
@@ -588,10 +641,17 @@ static void *RunVM(void *opaque) {
 }
 - (void)background {
     [self.guest releaseTouches]; [self.skin releaseButtons];
+    onios_set_host_foreground(false);
     qemu_ios_set_foreground(false);
-    if (qemu_ios_ui_ready()) qemu_ios_ui_pause();
+    if (!self.poweredOff && qemu_ios_ui_ready()) qemu_ios_ui_pause();
 }
-- (void)foreground { qemu_ios_set_foreground(true); if (self.paused && qemu_ios_ui_ready()) qemu_ios_ui_pause(); }
+- (void)foreground {
+    onios_set_host_foreground(true);
+    if (!self.poweredOff && !self.restarting) {
+        qemu_ios_set_foreground(true);
+        if (self.paused && qemu_ios_ui_ready()) qemu_ios_ui_pause();
+    }
+}
 @end
 
 @interface FirmwareApp : UIResponder <UIApplicationDelegate>

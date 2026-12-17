@@ -139,7 +139,36 @@ IPSW 下载、进度/取消、本地 IPSW 导入、SHA256 校验与 ZIP/ZIP64 �
 解压检查路径、重复名称、符号链接、文件大小上限和 CRC；取消或失败会清除新建的
 解压暂存目录，并保留已下载 IPSW。合成 ZIP 的 Xcode 宿主文件测试只是局部逻辑证据。
 原始恢复 IPSW **不等于可启动设备**：仍缺匹配的 NAND、引导和保护数据准备。
-解压资源保存在 `Documents/FirmwareDownloads`，UI 标为“待设备准备”，不会冒充可启动。
+解压资源保存在 `Documents/FirmwareDownloads`。下载页的“继续：设备准备”与已解压资源行会打开清单检查页，
+读取 `BuildManifest.plist` / `Restore.plist` 中的版本、产品类型、板号、恢复身份数和 NAND epoch；随后可导入已有的
+LightTouch format-2 设备目录。该页明确报告当前应用尚未把原始 IPSW 转成可启动设备；准备器还未接入，不能将解压目录标成已准备。
+
+下面的改动是待 `xcode-27` 构建与 iOS 27 真机验证的源码批次；它们尚未出现在 539a0fa IPA 中。
+
+2026-12-17 的 `Firmware-host(5).log` 确认来源是 `539a0fa`：运行页现在实际
+显示空导航标题、外框与新图标，关机后也等到客体确认并正常返回（状态 0）。
+宿主检查标记为 `title-length=0`、`screen-in-skin=1`、3 个右按钮。这解决了
+旧截图是否来自新构建的问题，不再沿用旧截图判断 539a0fa。
+
+同一日志里 IPA 错误发生在客体安装之前，宿主只报“无法读取 IPA”，没有区分
+本地打开失败与 ZIP 中央目录失败。本批源码新增原文件名、大小、前 16 字节及 miniz
+错误记录；对缺少资源 `CodeResources` 且 CodeDirectory 声明了资源散列的安装副本，
+拟按包自带 `ResourceRules.plist` 或 iOS3 默认规则重建资源散列表，只处理宿主私有副本，
+保留原 IPA、指令、requirements 和 XML/DER entitlement，并恢复可执行位。另将
+MobileInstallation 回调与近期 installd ASL 错误加入 guest helper 诊断路径。
+新增的本地哈希/权限/归档测试尚未由 Xcode 执行；签名是否能被客体安装器接受仍待真机验证。
+
+静态核对 Twitter 3.2.1：ZIP CRC 完好、最低 iOS3.1、ARMv6、cryptid=0，812 个
+SHA-1 代码页与原签名一致；但 CodeDirectory 有非零资源散列槽，IPA 未附
+`_CodeSignature/CodeResources`。这是已发现的安装输入缺口，尚未通过客体诊断证实
+它是唯一拒绝原因。新私有副本重建增加资源清单，不覆盖原始 IPA。
+
+关机复用同一 QEMU 进程：本批尝试用 `-no-shutdown` 保留设备模型，收到客体 PMU 关机确认后
+停掉显示链接并显示原设备卡片；再次启动请求冷复位并恢复运行。新增的离线顺序测试尚未运行，
+也没有在 iOS 27 宿主验证重复上电或存档完整性，不能视为关机重启已修好。
+
+本批还新增了下载完成后的设备准备检查页与可导入现成 format-2 目录的入口；它只读清单，
+不生成 NAND，也没有完成原始 IPSW 准备器。UI 与清单读取测试同样待 Xcode 构建及真机验证。
 
 下载/处理任务由应用级管理器持有，页面只订阅状态，返回、重入或切换页面不会取消。
 下载使用固定标识的后台 NSURLSession，并在进程重建时接回已有下载。校验和解压

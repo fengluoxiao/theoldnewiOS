@@ -1,7 +1,38 @@
 // GPL-2.0-or-later. Read bounded metadata; send the original archive to the guest.
+#import <errno.h>
+#import <sys/stat.h>
+static NSError *GuestIPAArchiveError(NSString *stage, NSString *reason, NSInteger code, NSError *underlying, uint64_t size) {
+    NSMutableDictionary *details=[@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"%@：%@\n大小：%@\n错误码：%ld",stage,reason,
+        [NSByteCountFormatter stringFromByteCount:size countStyle:NSByteCountFormatterCountStyleFile],(long)code],@"stage":stage,@"bytes":@(size)} mutableCopy];
+    if(underlying)details[NSUnderlyingErrorKey]=underlying;
+    return [NSError errorWithDomain:@"OldNewFirmware.IPA" code:code userInfo:details];
+}
 static NSDictionary *GuestIPAMetadata(NSURL *url, NSString *guestVersion, NSError **error) {
     mz_zip_archive zip={0}; NSDictionary *info=nil; NSString *infoPath=nil;
-    if (!mz_zip_reader_init_file(&zip,url.fileSystemRepresentation,0)) { *error=Failure(@"无法读取 IPA");return nil; }
+    errno=0;FILE *file=fopen(url.fileSystemRepresentation,"rb");
+    int saved=errno;struct stat attributes={0};
+    if(!file) {
+        NSError *cause=[NSError errorWithDomain:NSPOSIXErrorDomain code:saved userInfo:nil];
+        *error=GuestIPAArchiveError(@"打开 IPA",cause.localizedDescription,saved,cause,0);return nil;
+    }
+    if(fstat(fileno(file),&attributes) || !S_ISREG(attributes.st_mode)) {
+        saved=errno?:EINVAL;fclose(file);
+        NSError *cause=[NSError errorWithDomain:NSPOSIXErrorDomain code:saved userInfo:nil];
+        *error=GuestIPAArchiveError(@"读取 IPA 文件属性",cause.localizedDescription,saved,cause,0);return nil;
+    }
+    uint64_t bytes=attributes.st_size;
+    unsigned char prefix[16]={0};size_t prefixSize=fread(prefix,1,sizeof(prefix),file);rewind(file);
+    NSMutableString *signature=[NSMutableString string];for(size_t i=0;i<prefixSize;i++)[signature appendFormat:@"%02x",prefix[i]];
+    fprintf(stderr,"[GUEST-IPA-ARCHIVE] file=%s bytes=%llu header=%s\n",url.lastPathComponent.UTF8String,(unsigned long long)bytes,signature.UTF8String);
+    if (!mz_zip_reader_init_cfile(&zip,file,bytes,0)) {
+        mz_zip_error status=mz_zip_get_last_error(&zip);
+        NSString *native=[NSString stringWithUTF8String:mz_zip_get_error_string(status)] ?: @"unknown ZIP error";
+        NSString *reason=status==MZ_ZIP_FAILED_FINDING_CENTRAL_DIR ? @"找不到 ZIP 压缩目录；文件可能未下载完整或已截断" :
+            status==MZ_ZIP_NOT_AN_ARCHIVE ? @"文件不是完整的 ZIP/IPA 压缩包" : native;
+        reason=[NSString stringWithFormat:@"%@\nminiz：%@",reason,native];
+        fprintf(stderr,"[GUEST-IPA-ARCHIVE] init-failed zip-error=%d reason=%s\n",status,native.UTF8String);
+        fclose(file);*error=GuestIPAArchiveError(@"解析 IPA 压缩目录",reason,status,nil,bytes);return nil;
+    }
     mz_uint count=mz_zip_reader_get_num_files(&zip); BOOL valid=count>0 && count<=50000;
     NSMutableSet *seen=[NSMutableSet set];
     for(mz_uint i=0;valid && i<count;i++) {
@@ -31,8 +62,12 @@ static NSDictionary *GuestIPAMetadata(NSURL *url, NSString *guestVersion, NSErro
         NSString *path=[infoPath.stringByDeletingLastPathComponent stringByAppendingPathComponent:executable];
         valid=mz_zip_reader_locate_file(&zip,path.UTF8String,NULL,MZ_ZIP_FLAG_CASE_SENSITIVE)>=0;
     } else valid=NO;
-    mz_zip_reader_end(&zip);
-    if(!valid) { *error=Failure(@"IPA 的 Payload、应用信息或可执行文件无效");return nil; }
+    mz_zip_error zipError=mz_zip_get_last_error(&zip);
+    mz_zip_reader_end(&zip);fclose(file);
+    if(!valid) {
+        NSString *native=[NSString stringWithUTF8String:mz_zip_get_error_string(zipError)] ?: @"unknown";
+        *error=GuestIPAArchiveError(@"检查 IPA 内容",[NSString stringWithFormat:@"Payload、Info.plist 或可执行文件无效\nZIP：%@",native],1000+zipError,nil,bytes);return nil;
+    }
     NSString *minimum=[info[@"MinimumOSVersion"] isKindOfClass:NSString.class] ? info[@"MinimumOSVersion"] : nil;
     if(minimum && guestVersion && [minimum compare:guestVersion options:NSNumericSearch]==NSOrderedDescending) {
         *error=Failure([NSString stringWithFormat:@"此应用需要 iOS %@，当前客体为 %@",minimum,guestVersion]);return nil;

@@ -4,12 +4,15 @@
 #include "qemu/atomic.h"
 #include "qemu/timer.h"
 #include "qemu-ios-ui.h"
+#include "system/runstate.h"
 #include "hw/arm/ipod-agent.h"
 #define GUEST_PKG_CORE_ONLY
 #include "hw/arm/guest-package.h"
 #include <sys/resource.h>
 /* The public gles.h also pulls target cpu.h; this atomic-only query is shared. */
 int gles_host_context_count(void);
+void gles_host_set_allowed(bool);
+#include "power-cycle.inc"
 void gles_host_prof(uint64_t *call_ns, uint64_t *present_ns);
 
 typedef struct ProgressCPU {

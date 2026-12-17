@@ -119,11 +119,14 @@ def main():
          ROOT/'tests/firmware-scheduler.m','-framework','Foundation','-o',WORK/'scheduler-check'],env=native_env)
     run([WORK/'scheduler-check'],env=native_env)
     ipa_fixtures = WORK/'ipa-fixtures'
-    run([sys.executable,ROOT/'tests/firmware-ipa-fixtures.py',ipa_fixtures],env=native_env)
+    run([sys.executable,ROOT/'tests/firmware-ipa-fixtures.py',ipa_fixtures,guest_installer],env=native_env)
     run(['xcrun','--sdk','macosx','clang','-fobjc-arc','-fsanitize=address,undefined',*zip_flags,
          ROOT/'tests/firmware-ipa.m',miniz/'miniz.c',miniz/'miniz_tinfl.c',miniz/'miniz_zip.c',
          '-framework','Foundation','-o',WORK/'ipa-check'],env=native_env)
     run([WORK/'ipa-check',ipa_fixtures],env=native_env)
+    run(['xcrun','--sdk','macosx','clang','-std=c11','-fsanitize=address,undefined',
+         ROOT/'tests/firmware-power-cycle.c','-o',WORK/'power-cycle-check'],env=native_env)
+    run([WORK/'power-cycle-check'],env=native_env)
     from tci_contract import definition
     paths_contract = WORK/'firmware-component-contract.inc'
     paths_contract.write_text(definition((ROOT/'firmware/ios/main.m').read_text(),
@@ -316,6 +319,7 @@ def main():
            'onios_interpreter', 'onios_report_progress', 'qemu_ios_ui_frame_size',
            'qemu_ios_device_info', 'qemu_ios_ui_paused', 'qemu_ios_ui_shutdown', 'qemu_ios_ui_guest_shutdown_confirmed']
     api += ['qemu_ios_agent_request','qemu_ios_agent_cancel','qemu_ios_agent_result','qemu_ios_agent_free_result','qemu_ios_agent_status']
+    api += ['onios_power_on','onios_power_on_status','onios_set_host_foreground']
     exports.write_text(''.join('_' + a + '\n' for a in api))
     run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/'+engine_name,
          '-Wl,-exported_symbols_list,' + str(exports)], cwd=build, env=env)
@@ -374,15 +378,19 @@ def main():
                                 'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'},
                    host_workflows={'ipsw_downloads': 'app-owned background NSURLSession with task restoration',
                                    'ipsw_processing': 'continued processing + scheduled recovery; explicit hash/extract progress',
+                                   'ipsw_next_step': 'read-only BuildManifest/Restore identity report; import an existing prepared format-2 directory; raw IPSW preparation is not integrated',
                                    'background_admission': 'exact identifiers; registration/refusal/exception gate; offline failure contracts',
                                    'guest_ipa': 'bounded original archive upload and guest MobileInstallation; no host app execution',
+                                   'ipa_diagnostics': 'separate fopen/ZIP/init errors, original filename/size/header; guest callback and bounded installd ASL on failure',
+                                   'ipa_resource_repair': 'only missing declared resource seal; private copy ad-hoc, original bytes/instructions retained; offline hash/permission contracts',
+                                   'power_cycle': 'no-shutdown; retained same machine cold reset then resume, guarded and offline ordering contracts',
                                    'hardware_controls': 'guest button down/up; shutdown waits for guest PMU confirmation',
                                    'device_skin': 'vector enclosure chosen by guest device; original framebuffer retained',
                                    'ios_ui_background_behavior_tested': False},
                    limitations=['No audio/network/sensors yet', 'ES3 guest executor is not implemented',
                                 'TV-out ready gates use upstream compatibility behavior, not a complete hardware model',
                                 'Two touch contacts in initial engine API',
-                                'Prepared n72 firmware only; IPSW preparation not integrated'])
+                                'Prepared n72 runtime admission only; raw IPSW-to-device preparation is not integrated'])
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
                      ROOT/'firmware/engine/eagl-context.c', ROOT/'firmware/engine/eagl-platform.h',
@@ -393,17 +401,19 @@ def main():
                      ROOT/'scripts/firmware/tci_dispatch.py', ROOT/'firmware/engine/tci-dispatch.inc',
                      ROOT/'tests/firmware-tci-dispatch.c',
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
+                     ROOT/'firmware/engine/power-cycle.inc', ROOT/'tests/firmware-power-cycle.c',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',
                      ROOT/'firmware/ios/IPSWTasks.inc', ROOT/'firmware/ios/DeviceSkin.inc',
                      ROOT/'firmware/ios/IPSWTaskScheduler.inc', ROOT/'tests/firmware-scheduler.m',
                      ROOT/'firmware/ios/GuestIPAInstaller.inc', ROOT/'firmware/ios/GuestIPAArchive.inc',
+                     ROOT/'firmware/ios/GuestIPASigning.inc',
                      ROOT/'firmware/guest/install.c', ROOT/'scripts/firmware/guest_installer.py',
                      ROOT/'tests/firmware-ipa.m', ROOT/'tests/firmware-ipa-fixtures.py',
-                     ROOT/'tests/firmware-zip.m',
+                     ROOT/'tests/firmware-zip.m', ROOT/'tests/firmware-zip-fixtures.py',
                      ROOT/'firmware/ios/BootProfile.inc', ROOT/'tests/firmware-boot-profile.m',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
-                     ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/main.m']}
+                     ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')
