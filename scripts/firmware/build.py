@@ -19,6 +19,38 @@ WORK = ROOT / 'build/firmware'
 PREFIX = WORK / 'prefix'
 LOCK = json.loads((ROOT / 'firmware/sources.json').read_text())
 DEVICES = json.loads((ROOT / 'firmware/engine/devices.json').read_text(encoding='utf-8'))
+PUBLIC_KEYS = ROOT / 'firmware/ios/FirmwareKeysN42.json'
+PUBLIC_KEYS_COMMIT = '74fd468affa2b522f3b69b04a9c34ba6b998fabe'
+PUBLIC_KEYS_SOURCE_SHA256 = 'ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1'
+PUBLIC_KEYS_BUILDS = ('11D257', '12H321', '13G36')
+PUBLIC_KEY_NAMES = {'applelogo', 'batterycharging0', 'batterycharging1', 'batteryfull', 'batterylow0',
+                    'batterylow1', 'devicetree', 'glyphplugin', 'ibec', 'iboot', 'ibss', 'kernelcache',
+                    'llb', 'recoverymode', 'restoreramdisk', 'rootfs', 'updateramdisk'}
+
+def validate_public_firmware_keys():
+    if not PUBLIC_KEYS.is_file():
+        raise RuntimeError('Missing public N42 firmware key metadata: ' + str(PUBLIC_KEYS))
+    payload = json.loads(PUBLIC_KEYS.read_text(encoding='utf-8'))
+    source = payload.get('source', {})
+    if source.get('repository') != 'https://github.com/nobbele/FirmwareKeys' or source.get('commit') != PUBLIC_KEYS_COMMIT or \
+            source.get('sha256') != PUBLIC_KEYS_SOURCE_SHA256:
+        raise RuntimeError('Public firmware key metadata is not pinned to the reviewed source commit')
+    reports = []
+    for build in PUBLIC_KEYS_BUILDS:
+        name = 'iPhone5,2 ' + build
+        keys = payload.get('entries', {}).get(name, {}).get('keys')
+        if not isinstance(keys, dict) or set(keys) != PUBLIC_KEY_NAMES:
+            raise RuntimeError(name + ' must contain exactly the reviewed 17 component entries')
+        rootfs = keys['rootfs']
+        if set(rootfs) != {'iv'} or len(rootfs.get('iv', '')) != 72:
+            raise RuntimeError(name + ' rootfs must contain a 36-byte VFDecrypt key in iv')
+        for component, value in keys.items():
+            if component == 'rootfs': continue
+            if set(value) != {'iv', 'key'} or len(value.get('iv', '')) != 32 or len(value.get('key', '')) != 64:
+                raise RuntimeError(name + ' has an invalid IMG3 key/IV for ' + component)
+        reports.append({'build': build, 'entry': name, 'ap_key_count': 16, 'rootfs_vfdecrypt_bytes': 36,
+                        'baseband': 'separate Mav5 component'})
+    return {'source': source, 'builds': reports, 'status': 'public keys only; IPSW decryption and NAND preparation are separate'}
 
 
 def run(args, cwd=ROOT, env=None, capture=False):
@@ -52,6 +84,7 @@ def main():
     if not xcode.startswith('Xcode 27.') or not sdk_version.startswith('27.'):
         raise SystemExit('Xcode27 and iPhoneOS27 SDK required')
     WORK.mkdir(parents=True, exist_ok=True)
+    public_key_report = validate_public_firmware_keys()
     commit = run(['git', 'rev-parse', 'HEAD'], capture=True).strip()
     engine_name = 'libOldFirmware-' + commit[:7] + '.dylib'
     class_namespace = 'ONFW_' + commit[:7] + '_'
@@ -381,7 +414,7 @@ def main():
                    engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
-                   shared_device_dependencies=DEVICES,
+                   shared_device_dependencies=DEVICES, public_firmware_keys=public_key_report,
                    upstream_boot_environment={'IT_TVOUT_READY': '1'},
                    prepared_boot_profile={'helper_arguments': 'from declared guest-package hooks/jobs',
                                           'console': 'serial=3 debug=0x8',
@@ -441,11 +474,13 @@ def main():
                      ROOT/'firmware/ios/FirmwareProfiles.inc', ROOT/'firmware/ios/BootProfile.inc',
                      ROOT/'firmware/ios/FirmwareNANDValidation.inc', ROOT/'tests/firmware-boot-profile.m',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
-                     ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/main.m']}
+                     ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
+                     ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')
     shutil.copy2(ROOT/'firmware/ios/FirmwareCatalog.json', app/'FirmwareCatalog.json')
+    shutil.copy2(PUBLIC_KEYS, app/'FirmwareKeysN42.json')
     shutil.copy2(source/'COPYING', app/'QEMU-COPYING.txt')
     licenses = app/'Licenses'
     licenses.mkdir(exist_ok=True)

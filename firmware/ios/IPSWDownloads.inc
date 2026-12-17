@@ -16,7 +16,7 @@
 }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"设备准备"; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 6 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 7 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 1) return @"清单按 n72ap、n88ap、n42ap 识别 iBoot/KBoot 目标。当前仍没有把原始 IPSW 制作成可启动设备镜像的准备器；清单检查不代表系统镜像已生成。";
@@ -26,8 +26,8 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     if (indexPath.section == 0) {
-        NSArray *keys = @[@"version", @"build", @"product", @"boards", @"target", @"nandEpoch"];
-        NSArray *titles = @[@"iOS 版本", @"Build", @"IPSW 产品类型", @"设备板号", @"QEMU 目标配方", @"NAND epoch (SCEP)"];
+        NSArray *keys = @[@"version", @"build", @"product", @"boards", @"target", @"publicKeys", @"nandEpoch"];
+        NSArray *titles = @[@"iOS 版本", @"Build", @"IPSW 产品类型", @"设备板号", @"QEMU 目标配方", @"公开密钥覆盖", @"NAND epoch (SCEP)"];
         id value = self.summary[keys[indexPath.row]] ?: self.summary[@"error"] ?: @"未知";
         cell.textLabel.text = titles[indexPath.row];
         cell.detailTextLabel.text = [value isKindOfClass:NSString.class] ? value : [value description];

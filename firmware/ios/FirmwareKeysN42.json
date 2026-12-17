@@ -1,0 +1,223 @@
+{
+  "source": {
+    "repository": "https://github.com/nobbele/FirmwareKeys",
+    "commit": "74fd468affa2b522f3b69b04a9c34ba6b998fabe",
+    "file": "keys.json",
+    "sha256": "ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1"
+  },
+  "entries": {
+    "iPhone5,2 11D257": {
+      "keys": {
+        "applelogo": {
+          "iv": "9e81e7de70555a77c8ca9ee14d00420b",
+          "key": "89e683b3820c83b0971e46c28ef3f11e851a4907b85bedffa14c4ccde8e5736c"
+        },
+        "batterycharging0": {
+          "iv": "965f2f774639c72fd930617051ba95c9",
+          "key": "f59bcf24806eaaa712eb0966901ca2aa794f76544e4535bac141fb35dc5dc4d3"
+        },
+        "batterycharging1": {
+          "iv": "cbc4bb3fca585fa18877970ae8bab532",
+          "key": "db3a8402c16aee450b43460162f9cb95312f489a1dff1c56c2bc910464edbe11"
+        },
+        "batteryfull": {
+          "iv": "208203e66f8764b18a14d0edecb4815d",
+          "key": "e3c5e92bd17a8701d4eb7da1d7a7b24d1ca2bedf3dce130f5a180bb09bde40e6"
+        },
+        "batterylow0": {
+          "iv": "12ffe5e4a3fb42b9d09c23fd385264c1",
+          "key": "1fb973478062ea8d815db5bd5962542327428c7bf8f68243e0f1dd4292deb413"
+        },
+        "batterylow1": {
+          "iv": "ef8e4d282b7cc1394eab296f1983295d",
+          "key": "abe3dfb85d89a0309d823bb22af28cac11d7afce025faa58a9b735dc593dc3b3"
+        },
+        "devicetree": {
+          "iv": "814b4f2f7ea8aa695ba9503663293222",
+          "key": "3df14c776de506ce08353d1c87d997f6f5a75343c83f8f43d313dae058aae2bd"
+        },
+        "glyphplugin": {
+          "iv": "0c71f70cb151b1076e2b72b9ded2f44b",
+          "key": "a6d040af2c5c58b7375f8de97a9505aab9e16b6cf24c6a94a72cf4a3091e33de"
+        },
+        "ibec": {
+          "iv": "1d45b6ca42dafd5d711e3d23e5fa0fc7",
+          "key": "459912ddeeeb9d4a1c66068c8c1d8f46d8dd72e3e7dfa3ff0326f1ab6bb59c28"
+        },
+        "iboot": {
+          "iv": "422b9c5e642ff797dc38b9910f084826",
+          "key": "b23dbe781086f6000cba372e5e8ae01c3f61c032ab1fb6729129707e3ccb9463"
+        },
+        "ibss": {
+          "iv": "d279e5c309be7ac035fd313958a178be",
+          "key": "617f7e2d5d8e2940a325758cd42055b83e2e3d243f068d5a9015b0fe67bed815"
+        },
+        "kernelcache": {
+          "iv": "c7901452e5c32f32a7195a77d126e592",
+          "key": "2697534225bb043f54c2db418b1584c969f3e4f11bca8cb1e6baffe7c815e73e"
+        },
+        "llb": {
+          "iv": "f91c21637ca0b51522d4c4d4d0a68378",
+          "key": "3349b42d49224378ead053885503e426ebd08d3653538015630783314bab209c"
+        },
+        "recoverymode": {
+          "iv": "f91c21637ca0b51522d4c4d4d0a68378",
+          "key": "3349b42d49224378ead053885503e426ebd08d3653538015630783314bab209c"
+        },
+        "restoreramdisk": {
+          "iv": "13b6456bec67fa74faada14e1c3607aa",
+          "key": "4e0bcc542aefc750cd463f6d0ed4710f15fb0ec0d2a11d4e213b6f58c1e20e87"
+        },
+        "rootfs": {
+          "iv": "16f99aba62c8325456e9f9c36c9ad31b4498c6f034042540222321b81ec4734b1a3780d0"
+        },
+        "updateramdisk": {
+          "iv": "c609eba82fe8acb1710ec3539a1d37eb",
+          "key": "b3070f4fb8da78d478ee2f5422b0988883f295208e78ab0d79f84ced490c22dd"
+        }
+      }
+    },
+    "iPhone5,2 12H321": {
+      "keys": {
+        "applelogo": {
+          "iv": "ef41848f4bdd07ea7de5a2bd2d90b989",
+          "key": "967e260de1a600600ead78fa451865be406c851f8d97da4ddc6d7429173f5648"
+        },
+        "batterycharging0": {
+          "iv": "09c5d6fcc1036284ddfb44dbb3ee510c",
+          "key": "921f87621d26e902cd56f1d7eaf5d640fefa8427010a8bc87d2eabae020da064"
+        },
+        "batterycharging1": {
+          "iv": "51356ef38dfa424f8c2c1554c4b0f25e",
+          "key": "5688c6d98483945aeb71c5844e08c4bf508e97ddcc7db43da1ba08a77fe4ab0d"
+        },
+        "batteryfull": {
+          "iv": "a3f2f09bd0991ed670fff6375efff92f",
+          "key": "206ffd4863b3dba2baff6f21ca69309f810f7b1e476b12ddaa44a17ec08831e0"
+        },
+        "batterylow0": {
+          "iv": "a2bd56b795e07d4ce21ee0820212d2f2",
+          "key": "f793ca70cfb80595a3d851a8bb981f501dd492ac7a734fc9cb2819884d2c55c3"
+        },
+        "batterylow1": {
+          "iv": "c14003b9dccc6ffab60056c7ad8bbd68",
+          "key": "be25f0e2954dd5e41c80c4cc075bf450ccbcacf0ae659319126795ab3a205077"
+        },
+        "devicetree": {
+          "iv": "40dc28c4fc1b28df6f44bff7f833b44d",
+          "key": "dccfcf97891d4fa62fef944ff646ce9a81e821883f2b6bc3cc5ca3a22ee90ce9"
+        },
+        "glyphplugin": {
+          "iv": "f22b99dc38a5ae4441e3003e983bc44d",
+          "key": "92d0e023138feb0869639d4e3b076f647e8825579fab1c0b81d6c996d1d440a5"
+        },
+        "ibec": {
+          "iv": "ba178c287f6ce38acbec569f6adbf170",
+          "key": "888f24c26a13fdb2c8182b156d793b1350428e2b6c31a634d16a61752b236dc9"
+        },
+        "iboot": {
+          "iv": "9b5e8f3dad421c22a265015cc64b9261",
+          "key": "d1bc8a9f10d3040bd7b722933231b1430876349821f70fec74fb12f6db2d2478"
+        },
+        "ibss": {
+          "iv": "fdad2b7a35384fa2ffc7221213ca1082",
+          "key": "74cd68729b800a20b1f8e8a3cb5517024a09f074eaa05b099db530fb5783275e"
+        },
+        "kernelcache": {
+          "iv": "a037ef50ae5bf24ae2d373345b6e5be5",
+          "key": "66b8ca4f732113f54dae9de7d1713093d6c54731c06033eef94489c168a8db3a"
+        },
+        "llb": {
+          "iv": "9d94653602c0ad8eb856309dcc8c027d",
+          "key": "1c1c545f36c39878e7192d8e15b38a48722cb1846b2d1d91982ad529abf563f8"
+        },
+        "recoverymode": {
+          "iv": "b7f40a1a42819877650e7b0eea0a91ee",
+          "key": "9bbbb96c690eff8df79e7c60e6dd553c3443947528d8d5e600bb95f6dea219aa"
+        },
+        "restoreramdisk": {
+          "iv": "9f3c9ed053e2057f7b2be54a80c3eec8",
+          "key": "9bde35e15c13939b0e910e30f45109103cacabc3c5535a20a79f87d35d4a8c35"
+        },
+        "rootfs": {
+          "iv": "7f68bec2637d5ac0837e38878a8a411c72131fc6394b5a84fd0f878f54f97af3801f34fd"
+        },
+        "updateramdisk": {
+          "iv": "138eb80122fd5c8db347804c96f14596",
+          "key": "1c559fcfa3f06770111b0391fb6954a81c69093fbf09137b649597f49e2936b2"
+        }
+      }
+    },
+    "iPhone5,2 13G36": {
+      "keys": {
+        "applelogo": {
+          "iv": "5b65c19f8a4b2645033e0435c1484b01",
+          "key": "b0bb92961a1bca0166b24c475e3b8d5da31891ed52c8023120bbe0ce8a819c9d"
+        },
+        "batterycharging0": {
+          "iv": "00345a18b940e9d402db2df790e4f758",
+          "key": "31d787ceab74a849ae08b0fd66a330f51b042cc45714965672f266f9c774dfc9"
+        },
+        "batterycharging1": {
+          "iv": "c49d27587c7ea280b276fe1e4e029def",
+          "key": "222d413e488715a320ce3c525e8018a0ba092f91dfe3d88c1673ef9b19e8443c"
+        },
+        "batteryfull": {
+          "iv": "a9d393a99ecfb64470edbd35e0e641c5",
+          "key": "1b18c3260644e67744134a118642be92dd49c7c82adb4595e8ccd0f143a65c3c"
+        },
+        "batterylow0": {
+          "iv": "a45f71bc69487b2b3f9fde91412a61f8",
+          "key": "7e5cd8e21f9787f1e407307a05fc2dd8500f50d3f7b9c0fb4db8fd212013e1eb"
+        },
+        "batterylow1": {
+          "iv": "4fc776d92db40484cc0567ede674131f",
+          "key": "68809d7376e51077a320a8a17b51a83229f4c8a6488608173e43ad4e3211f1be"
+        },
+        "devicetree": {
+          "iv": "f621863d4002cffc6ef72786e87c6592",
+          "key": "705c22c32fb291a07c160c1fc3b9ac27ba799c00a74a7a785f31d13b44561017"
+        },
+        "glyphplugin": {
+          "iv": "7fc0831a6d63c14b6370002ce4662033",
+          "key": "c41fdadce746fbf67f4892a954d3a33996fd01a90ce619e36f1fa428e18fcf60"
+        },
+        "ibec": {
+          "iv": "d1adff5c7aa50e532c035a79b90d5da6",
+          "key": "0513a558444019cb1ffc3b176ad70fd83882aed61007e11d759dc3cd53066f06"
+        },
+        "iboot": {
+          "iv": "7d7d25b9f8d6d3ea15195f97f429e76e",
+          "key": "d958a3bfdf81fc24114183eec0c1a1e994723772129b5719efad04e504c06f08"
+        },
+        "ibss": {
+          "iv": "02cb95b9e89ab9330f1390d7bce54d54",
+          "key": "08f1756e61c6f68f66a302c830389830fb82ab1ee91d997d52badd2365b953c9"
+        },
+        "kernelcache": {
+          "iv": "2f2b867f7968c97c8b4fc381d2515920",
+          "key": "980214739bc45b6e1dcade4216d65f6f3f72abee62adc33be92a5899137a3d8e"
+        },
+        "llb": {
+          "iv": "3df4bd052cdace734af34eeee67d2617",
+          "key": "f378980b601dc41194372d70a8bd4a319339c88ba6cb0c6a9c38d0b420442287"
+        },
+        "recoverymode": {
+          "iv": "d75ced6cddbb430d62fe54e3dcc91b62",
+          "key": "7dfe94f3f33a9970bc95c1565882d09cc75619937d87f543998beb285c7671d2"
+        },
+        "restoreramdisk": {
+          "iv": "3cdac6e72bdcc6aa2c5cc066267e9549",
+          "key": "ae0a23ed91c8425d9239b92635cb1274dd4447115b61dd6c164812afc771ed7c"
+        },
+        "rootfs": {
+          "iv": "c1e95d290fffe973f1ff4880137b7b2fa41f8d04a18803a1ad1d6d74db5c20d8ea9c93fd"
+        },
+        "updateramdisk": {
+          "iv": "068844893d7601074cbdf700a03192a0",
+          "key": "26cb618c1b050aa558111ef99c1dfb934cc734f0e1e95020d4ce61a4a9151e17"
+        }
+      }
+    }
+  }
+}

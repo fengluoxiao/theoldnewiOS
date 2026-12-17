@@ -58,6 +58,17 @@ def verify(path, expected_commit=None):
             raise ValueError('The IPA does not match the requested source commit')
         if not receipt['interpreter'] or receipt['guest_boot_tested'] or receipt['guest_firmware_bundled']:
             raise ValueError('Unexpected build/test claims')
+        keys = json.loads(package.read(root + 'FirmwareKeysN42.json'))
+        key_receipt = receipt.get('public_firmware_keys', {})
+        if keys.get('source', {}).get('commit') != '74fd468affa2b522f3b69b04a9c34ba6b998fabe' or \
+                keys.get('source', {}).get('sha256') != 'ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1' or \
+                key_receipt.get('source', {}).get('commit') != keys['source']['commit'] or \
+                [x.get('build') for x in key_receipt.get('builds', [])] != ['11D257', '12H321', '13G36']:
+            raise ValueError('Missing or mismatched public N42 firmware key receipt')
+        for build in ('11D257', '12H321', '13G36'):
+            entry = keys.get('entries', {}).get('iPhone5,2 ' + build, {}).get('keys', {})
+            if len(entry) != 17 or len(entry.get('rootfs', {}).get('iv', '')) != 72:
+                raise ValueError('Invalid public N42 key resource for ' + build)
         if receipt['engine']['cpu_backend'] != 'tcg-interpreter':
             raise ValueError('Not an interpreter build')
         graphics = receipt.get('graphics_backend', {})

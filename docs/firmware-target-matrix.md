@@ -23,6 +23,12 @@ BuildManifest、内核、恢复 ramdisk、组件密钥及系统卷参数处理�
 恢复 ramdisk 将卷写入客体 NAND、再运行首次启动/封存。NAND 几何只验证容器形状，
 并不能代替这些恢复和首次启动步骤。
 
+公开的 `nobbele/FirmwareKeys` 固定提交 `74fd468affa2b522f3b69b04a9c34ba6b998fabe`
+包含这三个 build 的各 17 个 key 条目。16 个 AP/IMG3 条目使用 32 字节 IV 与 64 字节
+key；RootFS 条目把 36 字节 VFDecrypt key 放在 `iv` 字段，这是该数据源的格式。
+这只证明公开解密材料可被核验，不代表 Baseband Mav5、系统卷、PPN NAND 或恢复 ramdisk
+已经在宿主生成。IPA 内只携带这份公开元数据，不携带 IPSW 或密钥外的固件材料。
+
 当前 iOS27 IPA 的首页下载/解压和清单检查**仍没有实现上述 IPSW → 可启动 NAND 的
 准备流程**。源代码有 n42 KBoot 运行路由，但该路由尚未构建或在真机启动验证；新目录
 项也只是正确的下载候选，不能称为可启动 iOS 7/8/9 镜像。
