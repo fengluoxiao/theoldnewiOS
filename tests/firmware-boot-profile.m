@@ -47,7 +47,7 @@ int main(void) {
         assert([FirmwareBoardProfileForBoardConfig(@"n72ap")[@"machine"] isEqual:@"iPod-Touch"]);
         assert([FirmwareBoardProfileForBoardConfig(@"n88ap")[@"machine"] isEqual:@"n88"]);
         assert([FirmwareBoardProfileForBoardConfig(@"n42ap")[@"machine"] isEqual:@"iPhone-5"]);
-        assert(!FirmwareBoardProfileForBoardConfig(@"n90ap"));
+        assert([FirmwareBoardProfileForBoardConfig(@"n90ap")[@"machine"] isEqual:@"iPhone-4"]);
         NSError *error = nil;
         NSDictionary *profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && !error && [profile[@"arguments"] isEqual:@"serial=3 debug=0x8"]);
