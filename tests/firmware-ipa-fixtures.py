@@ -1,12 +1,19 @@
 from pathlib import Path
-import plistlib,sys,zipfile,struct,hashlib
+import plistlib,sys,zipfile,struct,hashlib,stat
 root=Path(sys.argv[1]);root.mkdir(parents=True,exist_ok=True)
 info={'CFBundleIdentifier':'example.fixture','CFBundleExecutable':'Fixture','MinimumOSVersion':'3.0'}
+
+def write_executable(z,path,data):
+    entry=zipfile.ZipInfo(path)
+    entry.create_system=3
+    entry.external_attr=(stat.S_IFREG|0o755)<<16
+    z.writestr(entry,data)
+
 for name in ('valid','missing-executable','traversal','two-apps','newer'):
     with zipfile.ZipFile(root/(name+'.ipa'),'w',zipfile.ZIP_DEFLATED) as z:
         current=dict(info,MinimumOSVersion='8.0') if name=='newer' else info
         z.writestr('Payload/Fixture.app/Info.plist',plistlib.dumps(current))
-        if name!='missing-executable':z.writestr('Payload/Fixture.app/Fixture',b'fixture metadata only; never executed')
+        if name!='missing-executable':write_executable(z,'Payload/Fixture.app/Fixture',b'fixture metadata only; never executed')
         if name=='traversal':z.writestr('../escape',b'no')
         if name=='two-apps':z.writestr('Payload/Other.app/Info.plist',plistlib.dumps(info))
 complete=(root/'valid.ipa').read_bytes()
@@ -47,6 +54,6 @@ if len(sys.argv)>2:
     data+=blob+bytes(padded-len(blob))
     with zipfile.ZipFile(root/'seal-source.ipa','w',zipfile.ZIP_DEFLATED) as z:
         z.writestr('Payload/Fixture.app/Info.plist',info_xml)
-        z.writestr('Payload/Fixture.app/Fixture',data)
+        write_executable(z,'Payload/Fixture.app/Fixture',data)
         z.writestr('Payload/Fixture.app/asset.txt',b'unchanged fixture resource')
         z.writestr('outside.txt',b'archive member preserved')
