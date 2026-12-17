@@ -72,13 +72,13 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
     NSDictionary *keyRecord = [keyRoot[@"entries"] isKindOfClass:NSDictionary.class] ? keyRoot[@"entries"][keyEntryName] : nil;
     NSDictionary *publicKeys = [keyRecord[@"keys"] isKindOfClass:NSDictionary.class] ? keyRecord[@"keys"] : nil;
     NSDictionary *keyCoverage = IPSWN42KeyCoverage(eraseIdentities.firstObject, buildNumber, publicKeys);
-    NSString *publicKeys = [NSString stringWithFormat:@"%@；AP %@/%@；RootFS %@；Baseband %@",
+    NSString *keySummary = [NSString stringWithFormat:@"%@；AP %@/%@；RootFS %@；Baseband %@",
         keyCoverage[@"status"], keyCoverage[@"apCovered"], keyCoverage[@"apRequired"], keyCoverage[@"rootfs"], keyCoverage[@"baseband"]];
     return @{ @"version":version, @"build":buildNumber,
         @"product":products.count ? [products componentsJoinedByString:@"、"] : product,
         @"boards":boards.count ? [[boards.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"、"] : @"清单未声明",
         @"target":targets.count ? [targets componentsJoinedByString:@"、"] : @"未识别板号",
         @"identityCount":@([identities isKindOfClass:NSArray.class] ? [identities count] : 0),
-        @"publicKeys":publicKeys, @"keyCoverage":keyCoverage,
+        @"publicKeys":keySummary, @"keyCoverage":keyCoverage,
         @"nandEpoch":epochText };
 }
