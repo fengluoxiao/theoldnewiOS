@@ -292,7 +292,8 @@ def main():
     api = ['qemu_ios_main', 'onios_run', 'onios_codec_mask', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
            'qemu_ios_ui_button', 'qemu_ios_ui_ready', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
            'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_frame_changed',
-           'onios_interpreter', 'onios_report_progress', 'qemu_ios_ui_frame_size']
+           'onios_interpreter', 'onios_report_progress', 'qemu_ios_ui_frame_size',
+           'qemu_ios_device_info', 'qemu_ios_ui_paused', 'qemu_ios_ui_shutdown', 'qemu_ios_ui_guest_shutdown_confirmed']
     exports.write_text(''.join('_' + a + '\n' for a in api))
     run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/libOldFirmware.dylib',
          '-Wl,-exported_symbols_list,' + str(exports)], cwd=build, env=env)
@@ -302,7 +303,7 @@ def main():
     shutil.copy2(library, app / 'Frameworks/libOldFirmware.dylib')
     run([cc, *flags, host_object, *zip_objects, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
-         '-framework', 'UniformTypeIdentifiers', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
+         '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
          '-o', app/'OldNewFirmware'], env=env)
     import plistlib
     info = {'CFBundleIdentifier': 'com.fengluoxiao.oldnewios.firmware',
@@ -311,6 +312,9 @@ def main():
             'CFBundleShortVersionString': '0.1', 'CFBundleVersion': os.environ.get('GITHUB_RUN_NUMBER', '1'),
             'MinimumOSVersion': '27.0', 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
             'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
+            'UIBackgroundModes': ['processing'],
+            'BGTaskSchedulerPermittedIdentifiers': ['com.fengluoxiao.oldnewios.firmware.ipsw-processing',
+                                                    'com.fengluoxiao.oldnewios.firmware.ipsw.*'],
             'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False,
                 'UISceneConfigurations': {'UIWindowSceneSessionRoleApplication': [
                     {'UISceneConfigurationName': 'Firmware', 'UISceneDelegateClassName': 'FirmwareScene'}]}},
@@ -342,6 +346,11 @@ def main():
                                 'guest_vcpus': 1, 'scheduling': 'Darwin QoS; no CPU affinity',
                                 'offline_frame_pool_contract': True,
                                 'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'},
+                   host_workflows={'ipsw_downloads': 'app-owned background NSURLSession with task restoration',
+                                   'ipsw_processing': 'continued processing + scheduled recovery; explicit hash/extract progress',
+                                   'hardware_controls': 'guest button down/up; shutdown waits for guest PMU confirmation',
+                                   'device_skin': 'vector enclosure chosen by guest device; original framebuffer retained',
+                                   'ios_ui_background_behavior_tested': False},
                    limitations=['No audio/network/sensors yet', 'ES3 guest executor is not implemented',
                                 'TV-out ready gates use upstream compatibility behavior, not a complete hardware model',
                                 'Two touch contacts in initial engine API',
@@ -358,6 +367,8 @@ def main():
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',
+                     ROOT/'firmware/ios/IPSWTasks.inc', ROOT/'firmware/ios/DeviceSkin.inc',
+                     ROOT/'tests/firmware-zip.m',
                      ROOT/'firmware/ios/BootProfile.inc', ROOT/'tests/firmware-boot-profile.m',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/main.m']}

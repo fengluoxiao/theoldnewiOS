@@ -114,6 +114,7 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
 #import "RuntimeLog.inc"
 #import "IPSWDownloads.inc"
 #import "FirmwareHome.inc"
+#import "DeviceSkin.inc"
 
 static void *RunVM(void *opaque) {
     @autoreleasepool {
@@ -148,10 +149,18 @@ static void *RunVM(void *opaque) {
 @interface GuestView : UIView
 @property(nonatomic) NSMutableDictionary<NSValue *, NSNumber *> *contacts;
 @property(nonatomic) CGRect guestRect;
+@property(nonatomic) CGSize nativeSize;
 - (void)releaseTouches;
 @end
 
 @implementation GuestView
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGSize pixels = self.nativeSize; if (pixels.width <= 0 || pixels.height <= 0) return;
+    CGFloat scale = fmin(self.bounds.size.width / pixels.width, self.bounds.size.height / pixels.height);
+    self.guestRect = CGRectMake((self.bounds.size.width-pixels.width*scale)/2, (self.bounds.size.height-pixels.height*scale)/2,
+        pixels.width*scale, pixels.height*scale);
+}
 - (instancetype)init {
     if ((self = [super initWithFrame:CGRectZero])) {
         self.multipleTouchEnabled = YES;
@@ -205,11 +214,14 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) UIScrollView *homeScroll;
 @property(nonatomic) UILabel *status;
 @property(nonatomic) GuestView *guest;
+@property(nonatomic) FirmwareDeviceSkin *skin;
 @property(nonatomic) CADisplayLink *displayLink;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL paused;
 @property(nonatomic) uint64_t serial;
 @property(nonatomic, strong) UIBarButtonItem *pauseButton;
+@property(nonatomic, strong) UIBarButtonItem *shutdownButton;
+@property(nonatomic) BOOL shuttingDown;
 @property(nonatomic, strong) UIBarButtonItem *logButton;
 @property(nonatomic, strong) UIBarButtonItem *importButton;
 @property(nonatomic) uint64_t frameCount;
@@ -277,7 +289,8 @@ static void *RunVM(void *opaque) {
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
 - (void)engineStopped:(NSNotification *)notification {
     [self.displayLink invalidate]; self.displayLink = nil;
-    self.guest.hidden = YES; self.homeScroll.hidden = NO;
+    [self.skin releaseButtons]; [self.guest releaseTouches];
+    self.skin.hidden = YES; self.homeScroll.hidden = NO; self.title = @"OldNew 固件";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
     self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。", notification.object];
     self.navigationItem.rightBarButtonItems = @[self.logButton];
@@ -398,23 +411,33 @@ static void *RunVM(void *opaque) {
     self.started = YES;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     self.homeScroll.hidden = YES;
+    self.title = nil; self.navigationItem.title = nil;
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     self.pauseButton = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
         style:UIBarButtonItemStylePlain target:self action:@selector(togglePause)];
-    self.navigationItem.rightBarButtonItems = @[self.pauseButton, self.logButton];
+    self.shutdownButton = [[UIBarButtonItem alloc] initWithTitle:@"关机"
+        style:UIBarButtonItemStylePlain target:self action:@selector(shutdown)];
+    self.navigationItem.rightBarButtonItems = @[self.shutdownButton, self.pauseButton, self.logButton];
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Home"
         style:UIBarButtonItemStylePlain target:self action:@selector(home)];
-    self.guest = [GuestView new]; self.guest.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:self.guest];
+    self.guest = [GuestView new];
+    self.skin = [[FirmwareDeviceSkin alloc] initWithScreen:self.guest machine:manifest[@"machine"]];
+    self.skin.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.skin];
     [NSLayoutConstraint activateConstraints:@[
-        [self.guest.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
-        [self.guest.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
-        [self.guest.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [self.guest.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]]];
+        [self.skin.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor],
+        [self.skin.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor],
+        [self.skin.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [self.skin.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]]];
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)frame {
+    if (self.shuttingDown && qemu_ios_ui_ready() && qemu_ios_ui_guest_shutdown_confirmed()) {
+        self.shuttingDown = NO;
+        fprintf(stderr, "[HOST-SHUTDOWN] guest-confirmed=1; quitting engine after guest halt\n");
+        qemu_ios_ui_quit(); return;
+    }
     if (!qemu_ios_ui_ready() || self.paused || !onios_frame_changed(self.serial)) return;
     static FirmwareFramePool pool;
     static CGColorSpaceRef colors;
@@ -440,6 +463,7 @@ static void *RunVM(void *opaque) {
     if (!image) { CGDataProviderRelease(provider); return; }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     self.guest.layer.contents = (__bridge id)image;
+    self.guest.nativeSize = CGSizeMake(width,height);
     [CATransaction commit];
     self.serial = serial;
     atomic_store_explicit(&PresentedSerial, serial, memory_order_relaxed);
@@ -463,11 +487,21 @@ static void *RunVM(void *opaque) {
                                     width * scale, height * scale);
 }
 - (void)togglePause {
-    if (!qemu_ios_ui_ready()) return;
-    [self.guest releaseTouches];
+    if (!qemu_ios_ui_ready() || self.shuttingDown) return;
+    [self.guest releaseTouches]; [self.skin releaseButtons];
     self.paused = !self.paused;
     if (self.paused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
     self.pauseButton.title = self.paused ? @"继续" : @"暂停";
+}
+- (void)shutdown {
+    if (!qemu_ios_ui_ready() || self.shuttingDown) return;
+    [self.guest releaseTouches]; [self.skin releaseButtons];
+    if (self.paused) { qemu_ios_ui_resume(); self.paused = NO; self.pauseButton.title = @"暂停"; }
+    int mode = qemu_ios_ui_shutdown();
+    fprintf(stderr, "[HOST-SHUTDOWN] request-mode=%d\n", mode);
+    if (!mode) { [self error:Failure(@"系统暂时无法关机，请稍后再试。")]; return; }
+    self.shuttingDown = YES; self.shutdownButton.title = @"关机中";
+    self.shutdownButton.enabled = self.pauseButton.enabled = NO;
 }
 - (void)home {
     if (!qemu_ios_ui_ready()) return;
@@ -477,7 +511,7 @@ static void *RunVM(void *opaque) {
     });
 }
 - (void)background {
-    [self.guest releaseTouches];
+    [self.guest releaseTouches]; [self.skin releaseButtons];
     qemu_ios_set_foreground(false);
     if (qemu_ios_ui_ready()) qemu_ios_ui_pause();
 }
@@ -488,7 +522,17 @@ static void *RunVM(void *opaque) {
 @end
 @implementation FirmwareApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    [IPSWTaskManager shared];
     return YES;
+}
+- (void)application:(UIApplication *)application handleEventsForBackgroundURLSession:(NSString *)identifier
+        completionHandler:(void (^)(void))completionHandler {
+    if (![identifier isEqual:IPSWSessionID]) { completionHandler(); return; }
+    IPSWTaskManager *manager = IPSWTaskManager.shared;
+    manager.sessionCompletion = completionHandler;
+    if (manager.sessionEventsFinished) {
+        manager.sessionEventsFinished = NO; manager.sessionCompletion = nil; completionHandler();
+    }
 }
 @end
 

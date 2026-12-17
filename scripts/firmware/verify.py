@@ -48,6 +48,9 @@ def verify(path, expected_commit=None):
         info = plistlib.loads(package.read(root + 'Info.plist'))
         if info['CFBundleIdentifier'] != 'com.fengluoxiao.oldnewios.firmware' or info['MinimumOSVersion'] != '27.0':
             raise ValueError('Invalid firmware host identity')
+        if info.get('UIBackgroundModes') != ['processing'] or set(info.get('BGTaskSchedulerPermittedIdentifiers', [])) != {
+                'com.fengluoxiao.oldnewios.firmware.ipsw-processing', 'com.fengluoxiao.oldnewios.firmware.ipsw.*'}:
+            raise ValueError('Missing IPSW background processing declarations')
         receipt = json.loads(package.read(root + 'build.json'))
         if expected_commit and receipt['source_commit'] != expected_commit:
             raise ValueError('The IPA does not match the requested source commit')
@@ -67,6 +70,8 @@ def verify(path, expected_commit=None):
             raise ValueError('Missing immutable frame ownership contract')
         if not receipt.get('performance', {}).get('offline_dispatch_contract'):
             raise ValueError('Missing TCI dispatch differential contract')
+        if not receipt.get('host_workflows', {}).get('ipsw_downloads'):
+            raise ValueError('Missing app-owned IPSW transfer receipt')
         dependencies = json.loads((Path(__file__).resolve().parents[2]/'firmware/engine/devices.json').read_text(encoding='utf-8'))
         if receipt.get('shared_device_dependencies') != dependencies:
             raise ValueError('Missing or mismatched shared device dependency audit')

@@ -22,11 +22,18 @@ int main(int argc, char **argv) {
             NSError *error = nil;
             fprintf(stderr, "[ZIP-CONTRACT] %s\n", zip.lastPathComponent.UTF8String); fflush(stderr);
             BOOL expected = [zip.lastPathComponent hasPrefix:@"valid-"];
-            BOOL result = ExtractIPSW(zip, destination, ^BOOL { return NO; }, ^(uint64_t done, uint64_t total) { assert(done <= total); }, &error);
+            __block uint64_t previous = 0, expectedTotal = 0; __block unsigned updates = 0;
+            BOOL result = ExtractIPSW(zip, destination, ^BOOL { return NO; }, ^(uint64_t done, uint64_t total) {
+                assert(done <= total && done >= previous);
+                if (!updates) { assert(done == 0); expectedTotal = total; }
+                else assert(total == expectedTotal);
+                previous = done; updates++;
+            }, &error);
             if (result != expected) { fprintf(stderr, "ZIP contract failed: %s: %s\n", zip.lastPathComponent.UTF8String, error.description.UTF8String); return 1; }
             assert(result || ![NSFileManager.defaultManager fileExistsAtPath:destination.path]);
             if (!result) assert(error.localizedDescription.length > 0);
             if (result) {
+                assert(updates >= 2 && previous == expectedTotal);
                 assert([NSFileManager.defaultManager fileExistsAtPath:[destination URLByAppendingPathComponent:@"Firmware/test.bin"].path]);
                 [NSFileManager.defaultManager removeItemAtURL:destination error:nil];
             }
@@ -38,6 +45,25 @@ int main(int argc, char **argv) {
         assert(!ExtractIPSW([fixtures URLByAppendingPathComponent:@"valid-deflate.zip"], destination,
             ^BOOL { return canceled; }, ^(uint64_t done, uint64_t total) { if (done > 32768) canceled = YES; }, &error));
         assert(![NSFileManager.defaultManager fileExistsAtPath:destination.path]);
-        printf("Offline IPSW ZIP contracts passed: %u archives plus cancellation. No guest executed.\n", checked);
+        // Expiration after the last output chunk must not publish a completed extraction.
+        canceled = NO; error = nil;
+        assert(!ExtractIPSW([fixtures URLByAppendingPathComponent:@"valid-deflate.zip"], destination,
+            ^BOOL { return canceled; }, ^(uint64_t done, uint64_t total) { if (done && done == total) canceled = YES; }, &error));
+        assert(![NSFileManager.defaultManager fileExistsAtPath:destination.path]);
+        NSURL *copy = [output URLByAppendingPathComponent:@"copy.ipsw"];
+        NSURL *source = [fixtures URLByAppendingPathComponent:@"valid-deflate.zip"];
+        error = nil;
+        assert(CopyIPSWFile(source,copy,^BOOL { return NO; },^(uint64_t done,uint64_t total) { assert(done <= total); },&error));
+        NSData *original = [NSData dataWithContentsOfURL:source];
+        assert([original isEqual:[NSData dataWithContentsOfURL:copy]]);
+        // A failed retry cannot overwrite or delete a previously completed copy.
+        error = nil;
+        assert(!CopyIPSWFile(source,copy,^BOOL { return NO; },^(uint64_t done,uint64_t total) {},&error));
+        assert([original isEqual:[NSData dataWithContentsOfURL:copy]]);
+        [NSFileManager.defaultManager removeItemAtURL:copy error:nil];
+        error = nil; canceled = NO;
+        assert(!CopyIPSWFile(source,copy,^BOOL { return canceled; },^(uint64_t done,uint64_t total) { canceled = YES; },&error));
+        assert(![NSFileManager.defaultManager fileExistsAtPath:copy.path]);
+        printf("Offline IPSW ZIP contracts passed: %u archives plus cancellation. Progress boundaries, expiration and atomic import checks pass. No guest executed.\n", checked);
     }
 }

@@ -3,6 +3,32 @@
 #import "ZIPPath.h"
 #import <fcntl.h>
 
+static BOOL CopyIPSWFile(NSURL *source, NSURL *destination, BOOL (^canceled)(void),
+                         void (^progress)(uint64_t,uint64_t), NSError **error) {
+    uint64_t total = [[NSFileManager.defaultManager attributesOfItemAtPath:source.path error:error] fileSize];
+    if (*error) return NO;
+    FILE *input = fopen(source.fileSystemRepresentation,"rb");
+    int fd = input ? open(destination.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600) : -1;
+    FILE *output = fd < 0 ? NULL : fdopen(fd,"wb");
+    if (!output && fd >= 0) close(fd);
+    uint8_t *buffer = malloc(1024*1024); uint64_t done = 0;
+    BOOL ok = input && output && buffer;
+    if (ok) progress(0,total);
+    while (ok && !canceled()) {
+        size_t size = fread(buffer,1,1024*1024,input);
+        if (!size) { ok = !ferror(input); break; }
+        if (fwrite(buffer,1,size,output) != size) { ok = NO; break; }
+        done += size; progress(done,total);
+    }
+    if (input) fclose(input); if (output && fclose(output)) ok = NO; free(buffer);
+    ok = ok && !canceled() && done == total;
+    if (!ok) {
+        if (fd >= 0) [NSFileManager.defaultManager removeItemAtURL:destination error:nil];
+        *error = Failure(canceled() ? @"已停止导入 IPSW" : @"复制 IPSW 失败");
+    }
+    return ok;
+}
+
 @interface IPSWExtractSink : NSObject
 @property(nonatomic) FILE *file;
 @property(nonatomic) uint64_t written;
@@ -57,6 +83,7 @@ static BOOL ExtractIPSW(NSURL *archive, NSURL *destination, BOOL (^canceled)(voi
         *error = Failure(@"剩余空间不足，无法解压 IPSW"); ok = NO;
     }
     if (ok) ok = [NSFileManager.defaultManager createDirectoryAtURL:destination withIntermediateDirectories:NO attributes:nil error:error];
+    if (ok) progress(0, total);
     // Keep errors strongly owned across the per-entry autorelease pools.
     // The caller's autoreleasing NSError** is written only outside those pools.
     NSError *entryError = nil;
@@ -82,6 +109,7 @@ static BOOL ExtractIPSW(NSURL *archive, NSURL *destination, BOOL (^canceled)(voi
         }
     }
     mz_zip_reader_end(&zip);
+    if (ok && canceled()) ok = NO;
     if (ok) {
         id manifest = nil;
         for (NSString *name in @[@"BuildManifest.plist", @"Restore.plist"]) {
@@ -101,6 +129,7 @@ static BOOL ExtractIPSW(NSURL *archive, NSURL *destination, BOOL (^canceled)(voi
         [NSFileManager.defaultManager removeItemAtURL:destination error:nil];
         if (!*error) *error = entryError ?: Failure(canceled() ? @"已取消解压，下载的 IPSW 已保留" : @"IPSW 解压或 CRC 校验失败");
     }
+    if (ok) progress(completed, total);
     return ok;
 }
 
