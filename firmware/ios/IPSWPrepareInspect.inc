@@ -35,7 +35,12 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
         id deviceClass = info[@"DeviceClass"] ?: @"", boardConfig = info[@"BoardConfig"] ?: @"";
         for (id value in @[deviceClass, boardConfig])
             if ([value isKindOfClass:NSString.class] && [value length]) [boards addObject:value];
-        if ([boardConfig isKindOfClass:NSString.class] && [boardConfig length]) [boardConfigs addObject:boardConfig];
+        NSString *resolvedBoard = ([boardConfig isKindOfClass:NSString.class] && [boardConfig length]) ? boardConfig :
+            (([deviceClass isKindOfClass:NSString.class] && [deviceClass length]) ? deviceClass : nil);
+        if (resolvedBoard.length) {
+            NSString *normalized = [[resolvedBoard stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+            if (normalized.length) [boardConfigs addObject:normalized];
+        }
     }
     NSMutableArray *products = [NSMutableArray array];
     for (NSDictionary *manifest in @[build ?: @{}, restore ?: @{}]) {
@@ -63,17 +68,29 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
         [NSPredicate predicateWithBlock:^BOOL(id value, NSDictionary *bindings) {
             if (![value isKindOfClass:NSDictionary.class]) return NO;
             NSDictionary *info = [value[@"Info"] isKindOfClass:NSDictionary.class] ? value[@"Info"] : @{};
-            return [info[@"DeviceClass"] isEqual:@"n42ap"] && [info[@"RestoreBehavior"] isEqual:@"Erase"];
+            id deviceClass = info[@"DeviceClass"];
+            NSString *normalizedClass = [deviceClass isKindOfClass:NSString.class] ? [deviceClass lowercaseString] : @"";
+            return [normalizedClass isEqual:@"n42ap"] && [info[@"RestoreBehavior"] isEqual:@"Erase"];
         }]] : @[];
-    NSURL *keyURL = [NSBundle.mainBundle URLForResource:@"FirmwareKeysN42" withExtension:@"json"];
-    NSData *keyData = keyURL ? [NSData dataWithContentsOfURL:keyURL] : nil;
-    NSDictionary *keyRoot = keyData ? [NSJSONSerialization JSONObjectWithData:keyData options:0 error:nil] : nil;
-    NSString *keyEntryName = [NSString stringWithFormat:@"%@ %@", product, buildNumber];
-    NSDictionary *keyRecord = [keyRoot[@"entries"] isKindOfClass:NSDictionary.class] ? keyRoot[@"entries"][keyEntryName] : nil;
-    NSDictionary *publicKeys = [keyRecord[@"keys"] isKindOfClass:NSDictionary.class] ? keyRecord[@"keys"] : nil;
-    NSDictionary *keyCoverage = IPSWN42KeyCoverage(eraseIdentities.firstObject, buildNumber, publicKeys);
-    NSString *keySummary = [NSString stringWithFormat:@"%@；AP %@/%@；RootFS %@；Baseband %@",
-        keyCoverage[@"status"], keyCoverage[@"apCovered"], keyCoverage[@"apRequired"], keyCoverage[@"rootfs"], keyCoverage[@"baseband"]];
+    NSDictionary *keyCoverage = nil;
+    NSString *keySummary = nil;
+    if ([boardConfigs containsObject:@"n42ap"]) {
+        NSURL *keyURL = [NSBundle.mainBundle URLForResource:@"FirmwareKeysN42" withExtension:@"json"];
+        NSData *keyData = keyURL ? [NSData dataWithContentsOfURL:keyURL] : nil;
+        NSDictionary *keyRoot = keyData ? [NSJSONSerialization JSONObjectWithData:keyData options:0 error:nil] : nil;
+        NSString *keyEntryName = [NSString stringWithFormat:@"%@ %@", product, buildNumber];
+        NSDictionary *keyRecord = [keyRoot[@"entries"] isKindOfClass:NSDictionary.class] ? keyRoot[@"entries"][keyEntryName] : nil;
+        NSDictionary *publicKeys = [keyRecord[@"keys"] isKindOfClass:NSDictionary.class] ? keyRecord[@"keys"] : nil;
+        keyCoverage = IPSWN42KeyCoverage(eraseIdentities.firstObject, buildNumber, publicKeys);
+        keySummary = [NSString stringWithFormat:@"%@；AP %@/%@；RootFS %@；Baseband %@",
+            keyCoverage[@"status"], keyCoverage[@"apCovered"], keyCoverage[@"apRequired"], keyCoverage[@"rootfs"], keyCoverage[@"baseband"]];
+    } else {
+        NSString *boardText = boardConfigs.count ? [[boardConfigs.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"、"] : @"未知板号";
+        NSString *status = [NSString stringWithFormat:@"仅 n42ap 提供内置公开密钥覆盖检查（当前板号：%@）", boardText];
+        keyCoverage = @{ @"status":status, @"apCovered":@0, @"apRequired":@0,
+            @"rootfs":@"不适用", @"baseband":@"不适用", @"matchedComponents":@[], @"missingComponents":@[], @"duplicateAliases":@[] };
+        keySummary = status;
+    }
     return @{ @"version":version, @"build":buildNumber,
         @"product":products.count ? [products componentsJoinedByString:@"、"] : product,
         @"boards":boards.count ? [[boards.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"、"] : @"清单未声明",

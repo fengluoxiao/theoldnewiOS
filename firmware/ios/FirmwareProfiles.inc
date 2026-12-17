@@ -20,7 +20,9 @@ static NSDictionary *FirmwareBoardProfileForBoardConfig(NSString *board) {
                 @"allowedFiles": @[@"kboot", @"nand"]}
         };
     });
-    return [board isKindOfClass:NSString.class] ? profiles[board] : nil;
+    if (![board isKindOfClass:NSString.class]) return nil;
+    NSString *normalized = [[board stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
+    return normalized.length ? profiles[normalized] : nil;
 }
 
 static NSDictionary *FirmwareTargetProfile(NSDictionary *manifest, NSError **error) {

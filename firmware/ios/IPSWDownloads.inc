@@ -14,7 +14,12 @@
     }
     return self;
 }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"设备准备"; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"设备准备";
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 64.0;
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 7 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
@@ -24,22 +29,57 @@
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    NSString *titleText = nil;
+    NSString *detailText = nil;
     if (indexPath.section == 0) {
         NSArray *keys = @[@"version", @"build", @"product", @"boards", @"target", @"publicKeys", @"nandEpoch"];
         NSArray *titles = @[@"iOS 版本", @"Build", @"IPSW 产品类型", @"设备板号", @"QEMU 目标配方", @"公开密钥覆盖", @"NAND epoch (SCEP)"];
         id value = self.summary[keys[indexPath.row]] ?: self.summary[@"error"] ?: @"未知";
-        cell.textLabel.text = titles[indexPath.row];
-        cell.detailTextLabel.text = [value isKindOfClass:NSString.class] ? value : [value description];
-        cell.detailTextLabel.numberOfLines = 0;
+        titleText = titles[indexPath.row];
+        detailText = [value isKindOfClass:NSString.class] ? value : [value description];
     } else if (indexPath.section == 1) {
-        cell.textLabel.text = self.summary[@"error"] ? @"无法读取清单" : @"未生成设备镜像";
-        cell.detailTextLabel.text = self.summary[@"error"] ?: [NSString stringWithFormat:@"已检查 %lu 个恢复身份并识别目标 %@；IPSW → 可启动设备镜像流程仍未接入。", (unsigned long)[self.summary[@"identityCount"] unsignedIntegerValue], self.summary[@"target"] ?: @"未知"];
-        cell.detailTextLabel.numberOfLines = 0; cell.accessoryType = UITableViewCellAccessoryNone;
+        titleText = self.summary[@"error"] ? @"无法读取清单" : @"未生成设备镜像";
+        detailText = self.summary[@"error"] ?: [NSString stringWithFormat:@"已检查 %lu 个恢复身份并识别目标 %@；IPSW → 可启动设备镜像流程仍未接入。", (unsigned long)[self.summary[@"identityCount"] unsignedIntegerValue], self.summary[@"target"] ?: @"未知"];
+        cell.accessoryType = UITableViewCellAccessoryNone;
     } else {
-        cell.textLabel.text = @"导入已准备镜像"; cell.detailTextLabel.text = @"选择包含 firmware.json / index.json 的目录";
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; cell.imageView.image = [UIImage systemImageNamed:@"folder.badge.plus"];
+        titleText = @"导入已准备镜像";
+        detailText = @"选择包含 firmware.json / index.json 的目录";
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
+    UILabel *titleLabel = [UILabel new];
+    titleLabel.text = titleText;
+    titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+    titleLabel.numberOfLines = 0;
+    UILabel *detailLabel = [UILabel new];
+    detailLabel.text = detailText;
+    detailLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    detailLabel.textColor = UIColor.secondaryLabelColor;
+    detailLabel.numberOfLines = 0;
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[titleLabel, detailLabel]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 4.0;
+    UIView *container = stack;
+    if (indexPath.section == 2) {
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"folder.badge.plus"]];
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [icon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[icon, stack]];
+        row.axis = UILayoutConstraintAxisHorizontal;
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 12.0;
+        container = row;
+    }
+    container.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:container];
+    UILayoutGuide *guide = cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [container.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
+        [container.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
+        [container.topAnchor constraintEqualToAnchor:guide.topAnchor constant:8.0],
+        [container.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-8.0]
+    ]];
     cell.selectionStyle = indexPath.section == 2 ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     return cell;
 }

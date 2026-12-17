@@ -14,6 +14,7 @@ static NSError *Failure(NSString *reason) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         assert([FirmwareBoardProfileForBoardConfig(@"n72ap")[@"machine"] isEqual:@"iPod-Touch"]);
+        assert([FirmwareBoardProfileForBoardConfig(@" N72AP ")[@"machine"] isEqual:@"iPod-Touch"]);
         assert([FirmwareBoardProfileForBoardConfig(@"n88ap")[@"machine"] isEqual:@"n88"]);
         assert([FirmwareBoardProfileForBoardConfig(@"n42ap")[@"machine"] isEqual:@"iPhone-5"]);
         assert(!FirmwareBoardProfileForBoardConfig(@"n90ap"));
@@ -85,6 +86,27 @@ int main(int argc, char **argv) {
         error = nil; canceled = NO;
         assert(!CopyIPSWFile(source,copy,^BOOL { return canceled; },^(uint64_t done,uint64_t total) { canceled = YES; },&error));
         assert(![NSFileManager.defaultManager fileExistsAtPath:copy.path]);
+        // DeviceClass-only legacy manifests (no BoardConfig) must still resolve board target and avoid n42ap key errors.
+        NSURL *legacyFolder = [output URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        NSURL *legacyExtracted = [legacyFolder URLByAppendingPathComponent:@"extracted" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:legacyExtracted withIntermediateDirectories:YES attributes:nil error:nil]);
+        NSDictionary *legacyManifest = @{
+            @"ProductVersion": @"4.2.1",
+            @"ProductBuildVersion": @"8C148",
+            @"SupportedProductTypes": @[@"iPod2,1"],
+            @"BuildIdentities": @[@{
+                @"Info": @{@"DeviceClass": @"N72AP", @"RestoreBehavior": @"Erase"},
+                @"Manifest": @{}
+            }]
+        };
+        NSData *legacyData = [NSPropertyListSerialization dataWithPropertyList:legacyManifest format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+        assert(legacyData && [legacyData writeToURL:[legacyExtracted URLByAppendingPathComponent:@"BuildManifest.plist"] atomically:YES]);
+        NSError *legacyError = nil;
+        NSDictionary *legacySummary = IPSWPreparationSummary(@{@"folder": legacyFolder}, &legacyError);
+        assert(legacySummary && !legacyError);
+        assert([legacySummary[@"target"] isEqual:@"iPod touch 2G · iPod-Touch (n72)"]);
+        assert([legacySummary[@"publicKeys"] containsString:@"仅 n42ap"]);
+        [NSFileManager.defaultManager removeItemAtURL:legacyFolder error:nil];
         printf("Offline IPSW ZIP contracts passed: %u archives plus cancellation. Progress boundaries, expiration and atomic import checks pass. No guest executed.\n", checked);
     }
 }
