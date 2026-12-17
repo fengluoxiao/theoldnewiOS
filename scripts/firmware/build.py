@@ -452,9 +452,11 @@ def main():
     exports = build / 'exports.txt'
     api = ['qemu_ios_main', 'onios_run', 'onios_codec_mask', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
            'qemu_ios_ui_button', 'qemu_ios_ui_ready', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
-           'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_frame_changed',
+           'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'qemu_ios_ui_input_later',
+           'qemu_ios_ui_cancel_input', 'qemu_ios_ui_storage_failed', 'onios_copy_frame', 'onios_frame_changed',
            'onios_interpreter', 'onios_report_progress', 'qemu_ios_ui_frame_size',
-           'qemu_ios_device_info', 'qemu_ios_ui_paused', 'qemu_ios_ui_shutdown', 'qemu_ios_ui_guest_shutdown_confirmed']
+           'qemu_ios_device_info', 'qemu_ios_ui_paused', 'qemu_ios_ui_shutdown', 'qemu_ios_ui_guest_shutdown_confirmed',
+           'qemu_ios_ui_powerdown', 'qemu_ios_ui_quit']
     api += ['qemu_ios_agent_request','qemu_ios_agent_cancel','qemu_ios_agent_result','qemu_ios_agent_free_result','qemu_ios_agent_status']
     api += ['onios_power_on','onios_power_on_status','onios_set_host_foreground']
     api += ['qemu_ios_device_info_at', 'onios_preparation_request', 'onios_preparation_status']
