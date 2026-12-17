@@ -24,9 +24,14 @@ int main(void) {
         assert([fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]);
         NSURL *baseNOR = [folder URLByAppendingPathComponent:@"nor.bin"];
         assert([[NSMutableData dataWithLength:1048576] writeToURL:baseNOR atomically:YES]);
-        NSMutableDictionary *manifest = [@{@"files": @{@"bootrom": @"bootrom.bin", @"nor": @"nor.bin",
+        NSMutableDictionary *manifest = [@{@"format": @1, @"board": @"n72ap", @"machine": @"iPod-Touch",
+            @"files": @{@"bootrom": @"bootrom.bin", @"nor": @"nor.bin",
             @"nand": @"nand", @"iboot": @"iBoot.bin", @"gidBlobs": @"gid-blobs.bin"},
             @"aesUID": @"hardware", @"ecid": @"0x1234"} mutableCopy];
+        assert([FirmwareBoardProfileForBoardConfig(@"n72ap")[@"machine"] isEqual:@"iPod-Touch"]);
+        assert([FirmwareBoardProfileForBoardConfig(@"n88ap")[@"machine"] isEqual:@"n88"]);
+        assert([FirmwareBoardProfileForBoardConfig(@"n42ap")[@"machine"] isEqual:@"iPhone-5"]);
+        assert(!FirmwareBoardProfileForBoardConfig(@"n90ap"));
         NSError *error = nil;
         NSDictionary *profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && !error && [profile[@"arguments"] isEqual:@"serial=3 debug=0x8"]);
@@ -71,8 +76,55 @@ int main(void) {
         writeLock(folder, @{@"guest_package": @{@"jobs": @[@"com.example.helper"]}});
         error = nil; profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && !error && [profile[@"source"] isEqual:@"prepared-helpers"]);
+
+        NSURL *n88 = [folder URLByAppendingPathComponent:@"n88" isDirectory:YES];
+        assert([fm createDirectoryAtURL:n88 withIntermediateDirectories:YES attributes:nil error:nil]);
+        assert([[NSData data] writeToURL:[n88 URLByAppendingPathComponent:@"kboot.bin"] atomically:YES]);
+        assert([[NSMutableData dataWithLength:1048576] writeToURL:[n88 URLByAppendingPathComponent:@"nor.bin"] atomically:YES]);
+        NSURL *n88Nand = [n88 URLByAppendingPathComponent:@"nand" isDirectory:YES];
+        assert([fm createDirectoryAtURL:n88Nand withIntermediateDirectories:YES attributes:nil error:nil]);
+        assert([[NSData data] writeToURL:[n88Nand URLByAppendingPathComponent:@"geometry.json"] atomically:YES]);
+        NSDictionary *n88Manifest = @{@"format": @1, @"board": @"n88ap", @"machine": @"n88",
+            @"files": @{@"kboot": @"kboot.bin", @"nor": @"nor.bin", @"nand": @"nand"},
+            @"machineOptions": @{@"imei": @"123456789012345", @"rtc-epoch": @"1262304000"}};
+        error = nil;
+        NSDictionary *n88Profile = FirmwareTargetProfile(n88Manifest, &error);
+        assert(n88Profile && [n88Profile[@"recipe"] isEqual:@"k48"]);
+        NSDictionary *n88Boot = FirmwareBootProfile(n88, n88Manifest, &error);
+        assert(n88Boot && !error && [n88Boot[@"source"] isEqual:@"kboot"]);
+        NSString *n88Machine = FirmwareMachine(n88, n88Manifest, n88Boot);
+        assert([n88Machine hasPrefix:@"n88,kboot="] && [n88Machine containsString:@",nand="] &&
+            [n88Machine containsString:@",nor-rw="] && [n88Machine containsString:@",nand-overlay="] &&
+            [n88Machine containsString:@",baseband=on"] && [n88Machine containsString:@",imei=123456789012345"] &&
+            [n88Machine containsString:@",rtc-epoch=1262304000"]);
+
+        NSURL *n42 = [folder URLByAppendingPathComponent:@"n42" isDirectory:YES];
+        assert([fm createDirectoryAtURL:n42 withIntermediateDirectories:YES attributes:nil error:nil]);
+        assert([[NSData data] writeToURL:[n42 URLByAppendingPathComponent:@"kboot.bin"] atomically:YES]);
+        NSURL *n42Nand = [n42 URLByAppendingPathComponent:@"nand" isDirectory:YES];
+        assert([fm createDirectoryAtURL:n42Nand withIntermediateDirectories:YES attributes:nil error:nil]);
+        assert([[NSData data] writeToURL:[n42Nand URLByAppendingPathComponent:@"geometry.json"] atomically:YES]);
+        NSDictionary *n42Manifest = @{@"format": @1, @"board": @"n42ap", @"machine": @"iPhone-5",
+            @"files": @{@"kboot": @"kboot.bin", @"nand": @"nand"},
+            @"machineOptions": @{@"ppn": @"on", @"camera": @"on", @"quiet-boot": @"on",
+                @"imei": @"987654321012345"}};
+        error = nil;
+        NSDictionary *n42Profile = FirmwareTargetProfile(n42Manifest, &error);
+        assert(n42Profile && [n42Profile[@"recipe"] isEqual:@"n42"]);
+        NSDictionary *n42Boot = FirmwareBootProfile(n42, n42Manifest, &error);
+        assert(n42Boot && !error && [n42Boot[@"source"] isEqual:@"kboot"]);
+        assert([n42Boot[@"globals"] isEqual:@[@"ios-baseband.imei=987654321012345"]]);
+        NSString *n42Machine = FirmwareMachine(n42, n42Manifest, n42Boot);
+        assert([n42Machine hasPrefix:@"iPhone-5,kboot="] && [n42Machine containsString:@",nand="] &&
+            [n42Machine containsString:@",baseband=on"] && [n42Machine containsString:@",ppn=on"] &&
+            [n42Machine containsString:@",camera=on"] &&
+            [n42Machine containsString:@",quiet-boot=on"] && ![n42Machine containsString:@",imei="]);
+        error = nil;
+        assert(!FirmwareTargetProfile(@{@"board": @"n42ap", @"machine": @"n88"}, &error) && error);
+        error = nil;
+        assert(!ValidMachineOptions(@{@"ppn": @"off"}, n42Profile, &error) && error);
         [fm removeItemAtURL:folder error:nil];
-        puts("Offline prepared boot profile contracts passed: existing-instance metadata, explicit arguments, identity and bounds. No guest executed.");
+        puts("Offline prepared boot profile contracts passed: n72 compatibility, n88 KBoot, n42 KBoot and typed machine options. No guest executed.");
     }
     return 0;
 }

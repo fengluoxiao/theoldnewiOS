@@ -245,6 +245,24 @@ def main():
     # Only host frame ownership changes. Guest instructions/devices stay pinned.
     ui = source / 'contrib/ios-app/qemu-ios-ui.c'
     upstream_ui = run(['git', '-C', source, 'show', 'HEAD:contrib/ios-app/qemu-ios-ui.c'], capture=True)
+    firmware_models = DEVICES.get('firmware_machines', [])
+    catalog = json.loads((ROOT/'firmware/ios/FirmwareCatalog.json').read_text(encoding='utf-8'))['firmwares']
+    product_routes = {}
+    for model in firmware_models:
+        if model['config'] not in DEVICES['boards']:
+            raise RuntimeError('Firmware board profile uses an unbuilt QEMU config: ' + model['board'])
+        pattern = r'\{\s*"' + re.escape(model['machine']) + r'"\s*,\s*"' + re.escape(model['board']) + r'"\s*,'
+        if not re.search(pattern, upstream_ui):
+            raise RuntimeError('Pinned QEMU has no iOS device-info route for ' + model['board'])
+        for product in model['products']:
+            if product in product_routes:
+                raise RuntimeError('Duplicate firmware product route: ' + product)
+            product_routes[product] = model['board']
+    missing_routes = sorted({item['device'] for item in catalog} - set(product_routes))
+    if missing_routes:
+        raise RuntimeError('Download catalog contains firmware without a board profile: ' + ', '.join(missing_routes))
+    print('Firmware board profiles verified against the pinned QEMU device table and catalog:',
+          json.dumps(firmware_models, ensure_ascii=False), flush=True)
     ui.write_text(upstream_ui + '\n' + (ROOT/'firmware/engine/frame-copy.inc').read_text())
     # Select actual Apple boards; avoid unrelated default ARM platforms.
     (source / 'configs/devices/arm-softmmu/oldnewios.mak').write_text(
@@ -413,7 +431,7 @@ def main():
                      ROOT/'firmware/guest/install.c', ROOT/'scripts/firmware/guest_installer.py',
                      ROOT/'tests/firmware-ipa.m', ROOT/'tests/firmware-ipa-fixtures.py',
                      ROOT/'tests/firmware-zip.m', ROOT/'tests/firmware-zip-fixtures.py',
-                     ROOT/'firmware/ios/BootProfile.inc', ROOT/'tests/firmware-boot-profile.m',
+                     ROOT/'firmware/ios/FirmwareProfiles.inc', ROOT/'firmware/ios/BootProfile.inc', ROOT/'tests/firmware-boot-profile.m',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')

@@ -16,28 +16,28 @@
 }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"设备准备"; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 5 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 6 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"目前应用只接收已准备的 LightTouch format-2 设备目录；IPSW 下载与解压没有生成可启动 NAND 的准备器。准备器还需处理匹配的启动组件、系统卷/NAND、设备身份与该版本所需的 keybag。";
+    if (section == 1) return @"清单按 n72ap、n88ap、n42ap 识别 iBoot/KBoot 目标。当前仍没有把原始 IPSW 制作成可启动设备镜像的准备器；清单检查不代表系统镜像已生成。";
     if (section == 2) return @"如果已有同一设备和固件版本的完整准备目录，可以导入；不能用另一台设备的 NAND、GID 数据或身份材料替代。";
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     if (indexPath.section == 0) {
-        NSArray *keys = @[@"version", @"build", @"product", @"boards", @"nandEpoch"];
-        NSArray *titles = @[@"iOS 版本", @"Build", @"支持产品", @"设备板号", @"NAND epoch (SCEP)"];
+        NSArray *keys = @[@"version", @"build", @"product", @"boards", @"target", @"nandEpoch"];
+        NSArray *titles = @[@"iOS 版本", @"Build", @"IPSW 产品类型", @"设备板号", @"QEMU 目标配方", @"NAND epoch (SCEP)"];
         id value = self.summary[keys[indexPath.row]] ?: self.summary[@"error"] ?: @"未知";
         cell.textLabel.text = titles[indexPath.row];
         cell.detailTextLabel.text = [value isKindOfClass:NSString.class] ? value : [value description];
         cell.detailTextLabel.numberOfLines = 0;
     } else if (indexPath.section == 1) {
         cell.textLabel.text = self.summary[@"error"] ? @"无法读取清单" : @"未生成设备镜像";
-        cell.detailTextLabel.text = self.summary[@"error"] ?: [NSString stringWithFormat:@"已检查 %lu 个恢复身份；当前版本尚未接入 IPSW → 可启动设备准备流程。", (unsigned long)[self.summary[@"identityCount"] unsignedIntegerValue]];
+        cell.detailTextLabel.text = self.summary[@"error"] ?: [NSString stringWithFormat:@"已检查 %lu 个恢复身份并识别目标 %@；IPSW → 可启动设备镜像流程仍未接入。", (unsigned long)[self.summary[@"identityCount"] unsignedIntegerValue], self.summary[@"target"] ?: @"未知"];
         cell.detailTextLabel.numberOfLines = 0; cell.accessoryType = UITableViewCellAccessoryNone;
     } else {
-        cell.textLabel.text = @"导入已准备设备目录"; cell.detailTextLabel.text = @"选择包含 firmware.json / index.json 的目录";
+        cell.textLabel.text = @"导入已准备镜像"; cell.detailTextLabel.text = @"选择包含 firmware.json / index.json 的目录";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; cell.imageView.image = [UIImage systemImageNamed:@"folder.badge.plus"];
     }
     cell.selectionStyle = indexPath.section == 2 ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;

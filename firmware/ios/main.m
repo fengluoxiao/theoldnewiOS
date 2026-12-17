@@ -78,29 +78,46 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
         if (object) *error = Failure(@"firmware.json 必须为对象"); return nil;
     }
     NSDictionary *manifest = object;
-    if (![manifest[@"format"] isEqual:@1] || ![manifest[@"machine"] isEqual:@"iPod-Touch"]) {
-        *error = Failure(@"本批仅接入 iPod touch 2G 已准备固件，其他设备尚未验证"); return nil;
+    if (![manifest[@"format"] isEqual:@1]) {
+        *error = Failure(@"不支持的 firmware.json 格式"); return nil;
     }
+    NSDictionary *target = FirmwareTargetProfile(manifest, error);
+    if (!target) return nil;
     NSDictionary *files = manifest[@"files"];
     if (![files isKindOfClass:NSDictionary.class]) {
         *error = Failure(@"缺少 files 组件清单"); return nil;
     }
-    for (NSString *key in @[@"bootrom", @"nor", @"nand"]) {
+    NSSet *allowedFiles = [NSSet setWithArray:target[@"allowedFiles"]];
+    for (id key in files) {
+        if (![key isKindOfClass:NSString.class] || ![allowedFiles containsObject:key]) {
+            *error = Failure(@"固件 files 清单含当前设备配方不支持的组件"); return nil;
+        }
+    }
+    for (NSString *key in target[@"requiredFiles"]) {
         NSURL *file = Component(root, files[key], [key isEqual:@"nand"], error);
         if (!file) return nil;
         if ([key isEqual:@"nand"]) {
-            for (NSString *chip in @[@"cs0", @"cs1", @"cs2", @"cs3"]) {
-                NSString *pages = [files[key] stringByAppendingPathComponent:[chip stringByAppendingString:@".pages"]];
-                if ([[NSFileManager defaultManager] fileExistsAtPath:[root URLByAppendingPathComponent:pages].path]) {
-                    if (!Component(root, pages, NO, error)) return nil;
-                } else if (!Component(root, [files[key] stringByAppendingPathComponent:chip], YES, error)) return nil;
+            if ([target[@"board"] isEqual:@"n72ap"]) {
+                for (NSString *chip in @[@"cs0", @"cs1", @"cs2", @"cs3"]) {
+                    NSString *pages = [files[key] stringByAppendingPathComponent:[chip stringByAppendingString:@".pages"]];
+                    if ([[NSFileManager defaultManager] fileExistsAtPath:[root URLByAppendingPathComponent:pages].path]) {
+                        if (!Component(root, pages, NO, error)) return nil;
+                    } else if (!Component(root, [files[key] stringByAppendingPathComponent:chip], YES, error)) return nil;
+                }
+            } else if (!Component(root, [files[key] stringByAppendingPathComponent:@"geometry.json"], NO, error)) {
+                return nil;
             }
         }
     }
-    for (NSString *key in @[@"iboot", @"gidBlobs"]) {
+    for (NSString *key in allowedFiles) {
+        if ([target[@"requiredFiles"] containsObject:key] || [key isEqual:@"nand"]) continue;
         if (files[key] && !Component(root, files[key], NO, error)) return nil;
     }
+    if (!ValidMachineOptions(manifest[@"machineOptions"] ?: @{}, target, error)) return nil;
     id aes = manifest[@"aesUID"];
+    if (![target[@"board"] isEqual:@"n72ap"] && (aes || manifest[@"ecid"])) {
+        *error = Failure(@"AES UID 与 ECID 选项仅适用于 n72ap 的直接 iBoot 配方"); return nil;
+    }
     if (aes && ![@[@"legacy", @"engine", @"hardware"] containsObject:aes]) {
         *error = Failure(@"无效的 AES 模式"); return nil;
     }
@@ -469,9 +486,13 @@ static void *RunVM(void *opaque) {
     fprintf(stderr, "[FIRMWARE-BOOT-PROFILE] source=%s arguments=%s nor=persistent-instance\n",
             [profile[@"source"] UTF8String], [profile[@"arguments"] UTF8String]);
     // One engine invocation; no external executable, shell, JIT or host jailbreak.
-    NSArray *arguments = @[@"OldNewFirmware", @"-M", machine, @"-accel", @"tcg,thread=single,tb-size=64",
-                          @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
-                          @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown"];
+    NSMutableArray<NSString *> *arguments = [NSMutableArray arrayWithObject:@"OldNewFirmware"];
+    for (NSString *property in profile[@"globals"] ?: @[]) {
+        [arguments addObjectsFromArray:@[@"-global", property]];
+    }
+    [arguments addObjectsFromArray:@[@"-M", machine, @"-accel", @"tcg,thread=single,tb-size=64",
+        @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
+        @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown"]];
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
     fprintf(stderr, "[FIRMWARE-ARGS]\n%s\n", [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
     NSLog(@"Starting firmware: %@; interpreter=1", manifest[@"name"]);

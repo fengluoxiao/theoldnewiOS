@@ -1,4 +1,5 @@
 // GPL-2.0-or-later. Read only the extracted restore identity; this does not prepare or boot a guest.
+#import "FirmwareProfiles.inc"
 static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **error) {
     NSURL *extracted = [record[@"folder"] URLByAppendingPathComponent:@"extracted" isDirectory:YES];
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
@@ -23,14 +24,16 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
             @{NSLocalizedDescriptionKey:@"解压目录中找不到可读取的 BuildManifest.plist 或 Restore.plist"}];
         return nil;
     }
-    NSMutableSet *boards = [NSMutableSet set];
+    NSMutableSet *boards = [NSMutableSet set], *boardConfigs = [NSMutableSet set];
     id identities = build[@"BuildIdentities"];
     for (id candidate in [identities isKindOfClass:NSArray.class] ? identities : @[]) {
         if (![candidate isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *identity = candidate;
         NSDictionary *info = [identity[@"Info"] isKindOfClass:NSDictionary.class] ? identity[@"Info"] : @{};
-        for (id value in @[info[@"DeviceClass"] ?: @"", info[@"BoardConfig"] ?: @""])
+        id deviceClass = info[@"DeviceClass"] ?: @"", boardConfig = info[@"BoardConfig"] ?: @"";
+        for (id value in @[deviceClass, boardConfig])
             if ([value isKindOfClass:NSString.class] && [value length]) [boards addObject:value];
+        if ([boardConfig isKindOfClass:NSString.class] && [boardConfig length]) [boardConfigs addObject:boardConfig];
     }
     NSMutableArray *products = [NSMutableArray array];
     for (NSDictionary *manifest in @[build ?: @{}, restore ?: @{}]) {
@@ -47,9 +50,16 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
     NSString *buildNumber = [buildValue isKindOfClass:NSString.class] ? buildValue : @"未知";
     id fallbackProduct = [record[@"device"] isKindOfClass:NSString.class] ? record[@"device"] : @"清单未声明";
     NSString *epochText = [epoch isKindOfClass:NSNumber.class] ? epoch.stringValue : @"清单未声明";
+    NSMutableArray<NSString *> *targets = [NSMutableArray array];
+    for (NSString *board in [boardConfigs.allObjects sortedArrayUsingSelector:@selector(compare:)]) {
+        NSDictionary *profile = FirmwareBoardProfileForBoardConfig(board);
+        if (profile) [targets addObject:[NSString stringWithFormat:@"%@ · %@ (%@)", profile[@"name"], profile[@"machine"], profile[@"recipe"]]];
+        else [targets addObject:[NSString stringWithFormat:@"%@ · 未接入机型", board]];
+    }
     return @{ @"version":version, @"build":buildNumber,
         @"product":products.count ? [products componentsJoinedByString:@"、"] : fallbackProduct,
         @"boards":boards.count ? [[boards.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"、"] : @"清单未声明",
+        @"target":targets.count ? [targets componentsJoinedByString:@"、"] : @"未识别板号",
         @"identityCount":@([identities isKindOfClass:NSArray.class] ? [identities count] : 0),
         @"nandEpoch":epochText };
 }

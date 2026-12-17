@@ -13,6 +13,10 @@ static NSError *Failure(NSString *reason) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        assert([FirmwareBoardProfileForBoardConfig(@"n72ap")[@"machine"] isEqual:@"iPod-Touch"]);
+        assert([FirmwareBoardProfileForBoardConfig(@"n88ap")[@"machine"] isEqual:@"n88"]);
+        assert([FirmwareBoardProfileForBoardConfig(@"n42ap")[@"machine"] isEqual:@"iPhone-5"]);
+        assert(!FirmwareBoardProfileForBoardConfig(@"n90ap"));
         assert(argc == 3);
         NSURL *fixtures = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
         NSURL *output = [NSURL fileURLWithPath:@(argv[2]) isDirectory:YES];
@@ -42,7 +46,8 @@ int main(int argc, char **argv) {
                 NSDictionary *summary = IPSWPreparationSummary(@{@"folder":recordFolder}, &inspectError);
                 assert(summary && !inspectError && [summary[@"version"] isEqual:@"4.2.1"] &&
                     [summary[@"build"] isEqual:@"8C148"] && [summary[@"product"] isEqual:@"iPod2,1"] &&
-                    [summary[@"boards"] isEqual:@"n72ap"] && [summary[@"identityCount"] unsignedIntegerValue] == 1 &&
+                    [summary[@"boards"] isEqual:@"n72ap"] && [summary[@"target"] isEqual:@"iPod touch 2G · iPod-Touch (n72)"] &&
+                    [summary[@"identityCount"] unsignedIntegerValue] == 1 &&
                     [summary[@"nandEpoch"] isKindOfClass:NSString.class] && [summary[@"nandEpoch"] isEqual:@"2"]);
                 [NSFileManager.defaultManager removeItemAtURL:recordFolder error:nil];
             } else {

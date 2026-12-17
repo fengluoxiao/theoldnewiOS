@@ -1,5 +1,10 @@
 {
   "boards": ["CONFIG_IPOD_TOUCH_2G", "CONFIG_IPOD_TOUCH_1G", "CONFIG_IPAD1"],
+  "firmware_machines": [
+    {"board": "n72ap", "machine": "iPod-Touch", "config": "CONFIG_IPOD_TOUCH_2G", "products": ["iPod2,1"]},
+    {"board": "n88ap", "machine": "n88", "config": "CONFIG_IPAD1", "products": ["iPhone2,1"]},
+    {"board": "n42ap", "machine": "iPhone-5", "config": "CONFIG_IPAD1", "products": ["iPhone5,1"]}
+  ],
   "shared": [
     {"config": "CONFIG_FRAMEBUFFER", "source": "hw/display/framebuffer.c"},
     {"config": "CONFIG_SSI", "source": "hw/ssi/ssi.c"},

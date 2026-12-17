@@ -56,15 +56,24 @@ Kconfig 与实际 Ninja 链接输入，正常 QOM 注册后、创建机器前批
 用户可在 LiveContainer 查看。初始化失败后需要完全重新启动宿主进程，不能在同一
 进程重试 QEMU；不会删除固件或存档。
 
-当前只接入 iPod touch 2G 的已准备固件目录。用户已确认 04b5e89 在 iOS27 真机
-显示系统，但运行很卡；日志确认客体助手和三个真实 GPU 上下文已运行。不能视为
-已经支持整个 iOS3–9 范围；N88、N42 及 iOS6–9 尚待接入。
-本阶段尚未接音频、网络、传感器、快照与 IPSW 准备；触摸暂用上游两触点接口。
-支持导入带 bootrom.bin 的 LightTouch format-2 稀疏目录（n72ap/直接 iBoot）；
-逐组件/解压块验证 SHA256，在宿主后台恢复稀疏 NAND，不把 8GB 逻辑镜像读入内存。
+当前已在源码中按板号建立三条目标路由：n72ap → iPod touch 2G / `iPod-Touch` / N72，
+n88ap → iPhone 3GS / `n88` / K48，n42ap → iPhone 5 / `iPhone-5` / N42。
+这覆盖下载目录八个条目的硬件族（1 个 n72、4 个 n88、3 个 n42）；版本仍从各自
+BuildManifest/Restore 清单选组件，不按某个版本号跳过流程。QEMU 源码已含这三个机器入口，
+本批源码也为 KBoot 设备增加独立清单校验和参数路由。
 
-导入文件夹需包含 `firmware.json`、匹配的 bootrom/NOR 和可写 NAND 存储。
-导入会复制目录，不覆盖已有实例。固件不得加入公开仓库或公开 Actions artifact。
+这只是已准备镜像的运行入口，不是原始 IPSW 准备器。下载/解压仍不会生成 KBoot、NAND、
+系统卷或恢复阶段所需材料；n88/n42 的新路由尚未经过 Xcode 27 构建或真机启动。当前
+已交付 IPA 仍只接收 n72ap，不能把这份源码检查当成 iOS 3–9 全部可启动。用户已确认
+04b5e89 在 iOS27 真机显示系统但运行很卡；该结果也不能替代 n88/n42 启动验证。
+本阶段尚未接音频、网络、传感器、快照与 IPSW 准备；触摸暂用上游两触点接口。
+LightTouch format-2 `index.json` 稀疏归档导入仍只支持带 bootrom.bin 的 n72ap/直接 iBoot。
+本批源代码另外加入 n88ap 与 n42ap 的 KBoot `firmware.json` 运行描述校验/参数路由；
+它不生成这些文件，也没有新的 Xcode/真机启动验证。
+
+直接导入的 n72 文件夹需包含 `firmware.json`、匹配的 bootrom/NOR 与 NAND；n88 需 KBoot、NOR、
+带 geometry 的 NAND；n42 需 KBoot 与带 geometry 的 PPN NAND。导入会复制目录，不覆盖已有实例。
+固件不得加入公开仓库或公开 Actions artifact。
 每次应用进程只能启动一次 QEMU；停止后重新打开应用。切后台在 willResignActive 暂停图形。
 
 示例清单（路径必须相对，不能包含符号链接或逗号）：

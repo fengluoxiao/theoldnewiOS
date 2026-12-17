@@ -12,7 +12,7 @@ manifest = plistlib.dumps({'ProductVersion': '4.2.1', 'ProductBuildVersion': '8C
                            'SupportedProductTypes': ['iPod2,1'], 'DeviceMap': [{'SCEP': 2}]})
 build_manifest = plistlib.dumps({'ProductVersion': '4.2.1', 'ProductBuildVersion': '8C148',
                                  'SupportedProductTypes': ['iPod2,1'],
-                                 'BuildIdentities': [{'Info': {'DeviceClass': 'n72ap'}}]})
+                                 'BuildIdentities': [{'Info': {'DeviceClass': 'n72ap', 'BoardConfig': 'n72ap'}}]})
 
 
 def package(name, entries, mode=zipfile.ZIP_DEFLATED):
