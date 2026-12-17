@@ -91,8 +91,15 @@
             NSArray *ops=[text componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             BOOL chunked=[ops containsObject:@"putpart"];
             if(!error && ![ops containsObject:@"spawn"])error=Failure(@"客体助手缺少安装所需的 spawn 服务");
-            NSURL *helper=[NSBundle.mainBundle URLForResource:@"GuestInstaller-armv6" withExtension:@"bin"];
-            if(!error && !helper)error=Failure(@"安装辅助程序缺失");
+            NSURL *resource=[NSBundle.mainBundle URLForResource:@"GuestInstaller-armv6.bin" withExtension:@"zlib"];
+            NSURL *helper=[directory URLByAppendingPathComponent:@"Installer.bin"];
+            if(!error) {
+                NSData *packed=[NSData dataWithContentsOfURL:resource];
+                NSMutableData *bytes=[NSMutableData dataWithLength:512*1024];uLongf length=bytes.length;
+                if(!packed || uncompress(bytes.mutableBytes,&length,packed.bytes,packed.length)!=Z_OK)
+                    error=Failure(@"安装辅助程序缺失或损坏");
+                else { bytes.length=length;[bytes writeToURL:helper options:NSDataWritingAtomic error:&error]; }
+            }
             if(!error) { wroteGuest=YES;[self upload:helper path:remote chunked:chunked report:NO error:&error]; }
             if(!error) [self upload:local path:archive chunked:chunked report:YES error:&error];
             if(!error) {

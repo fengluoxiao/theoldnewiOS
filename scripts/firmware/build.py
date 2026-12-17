@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import urllib.request
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / 'build/firmware'
@@ -322,7 +323,7 @@ def main():
     app = out / 'Payload/OldNewFirmware.app'
     (app / 'Frameworks').mkdir(parents=True, exist_ok=True)
     shutil.copy2(library, app / 'Frameworks'/engine_name)
-    shutil.copy2(guest_installer, app/'GuestInstaller-armv6.bin')
+    (app/'GuestInstaller-armv6.bin.zlib').write_bytes(zlib.compress(guest_installer.read_bytes(),9))
     run([cc, *flags, host_object, *zip_objects, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
          '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
@@ -344,7 +345,8 @@ def main():
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
                    guest_installer={'architecture':'armv6', 'execution':'TCI; self-authored MobileInstallation client',
-                                    'sha256':hashlib.sha256(guest_installer.read_bytes()).hexdigest(), 'guest_install_tested':False},
+                                    'sha256':hashlib.sha256(guest_installer.read_bytes()).hexdigest(),
+                                    'resource':'GuestInstaller-armv6.bin.zlib','guest_install_tested':False},
                    engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
@@ -420,7 +422,7 @@ def main():
         if path.is_file():
             shutil.copy2(path, licenses/('proxy-libintl-' + filename))
     # Ad-hoc signing requests no JIT, platform, debugger or memory entitlements.
-    run(['codesign', '--force', '--sign', '-', app/'Frameworks/libOldFirmware.dylib'])
+    run(['codesign', '--force', '--sign', '-', app/'Frameworks'/engine_name])
     run(['codesign', '--force', '--sign', '-', app])
     run(['codesign', '--verify', '--deep', '--strict', app])
     run(['ditto', '-c', '-k', '--keepParent', 'Payload', 'OldNewFirmware.ipa'], cwd=out)

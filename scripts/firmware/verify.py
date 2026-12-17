@@ -8,6 +8,7 @@ import re
 import struct
 import sys
 import zipfile
+import zlib
 
 
 def inspect_macho(data):
@@ -77,7 +78,11 @@ def verify(path, expected_commit=None):
         if classes.get('FirmwareScene') != 'ONFW_'+receipt['source_commit'][:7]+'_FirmwareScene' or \
                 info['UIApplicationSceneManifest']['UISceneConfigurations']['UIWindowSceneSessionRoleApplication'][0]['UISceneDelegateClassName'] != classes['FirmwareScene']:
             raise ValueError('The scene must use the exact packaged host class namespace')
-        helper = package.read(root+'GuestInstaller-armv6.bin')
+        packed_helper = package.read(root+'GuestInstaller-armv6.bin.zlib')
+        inflater=zlib.decompressobj()
+        helper=inflater.decompress(packed_helper,512*1024+1)
+        if len(helper)>512*1024 or not inflater.eof or inflater.unused_data:
+            raise ValueError('Invalid bounded guest helper resource')
         if struct.unpack_from('<4I',helper) != (0xfeedface,12,6,2) or \
                 hashlib.sha256(helper).hexdigest() != receipt.get('guest_installer', {}).get('sha256'):
             raise ValueError('Missing or mismatched ARMv6 guest-side installer helper')
