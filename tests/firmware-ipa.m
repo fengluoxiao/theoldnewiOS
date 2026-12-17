@@ -23,7 +23,13 @@ static void CheckSeal(NSData *data,NSData *resources){
         for(unsigned i=0;i<n;i++)if(IPAWord(sig+12+i*8,YES)==special){
             unsigned off=IPAWord(sig+16+i*8,YES),len=IPAWord(sig+off+4,YES);CC_SHA1(sig+off,len,digest);
             assert(!memcmp(digest,cd+hashes-special*20,20));found=YES;
-        }assert(found);
+        }
+        if(!found){
+            fprintf(stderr,"Missing preserved superblob slot=%u count=%u indexed=",special,n);
+            for(unsigned i=0;i<n;i++)fprintf(stderr,"%s%u",i?",":"",IPAWord(sig+12+i*8,YES));
+            fputc('\n',stderr);
+        }
+        assert(found);
     }
     for(unsigned i=0;i<slots;i++){CC_SHA1(b+i*4096,MIN(4096u,limit-i*4096),digest);assert(!memcmp(digest,cd+hashes+i*20,20));}
 }
