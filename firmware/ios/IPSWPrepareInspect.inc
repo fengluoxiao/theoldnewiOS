@@ -46,9 +46,10 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
     NSString *version = [versionValue isKindOfClass:NSString.class] ? versionValue : @"未知";
     NSString *buildNumber = [buildValue isKindOfClass:NSString.class] ? buildValue : @"未知";
     id fallbackProduct = [record[@"device"] isKindOfClass:NSString.class] ? record[@"device"] : @"清单未声明";
+    NSString *epochText = [epoch isKindOfClass:NSNumber.class] ? epoch.stringValue : @"清单未声明";
     return @{ @"version":version, @"build":buildNumber,
         @"product":products.count ? [products componentsJoinedByString:@"、"] : fallbackProduct,
         @"boards":boards.count ? [[boards.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"、"] : @"清单未声明",
         @"identityCount":@([identities isKindOfClass:NSArray.class] ? [identities count] : 0),
-        @"nandEpoch":epoch ?: @"清单未声明" };
+        @"nandEpoch":epochText };
 }

@@ -28,7 +28,9 @@
     if (indexPath.section == 0) {
         NSArray *keys = @[@"version", @"build", @"product", @"boards", @"nandEpoch"];
         NSArray *titles = @[@"iOS 版本", @"Build", @"支持产品", @"设备板号", @"NAND epoch (SCEP)"];
-        cell.textLabel.text = titles[indexPath.row]; cell.detailTextLabel.text = self.summary[keys[indexPath.row]] ?: self.summary[@"error"] ?: @"未知";
+        id value = self.summary[keys[indexPath.row]] ?: self.summary[@"error"] ?: @"未知";
+        cell.textLabel.text = titles[indexPath.row];
+        cell.detailTextLabel.text = [value isKindOfClass:NSString.class] ? value : [value description];
         cell.detailTextLabel.numberOfLines = 0;
     } else if (indexPath.section == 1) {
         cell.textLabel.text = self.summary[@"error"] ? @"无法读取清单" : @"未生成设备镜像";

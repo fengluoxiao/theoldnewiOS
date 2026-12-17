@@ -43,7 +43,7 @@ int main(int argc, char **argv) {
                 assert(summary && !inspectError && [summary[@"version"] isEqual:@"4.2.1"] &&
                     [summary[@"build"] isEqual:@"8C148"] && [summary[@"product"] isEqual:@"iPod2,1"] &&
                     [summary[@"boards"] isEqual:@"n72ap"] && [summary[@"identityCount"] unsignedIntegerValue] == 1 &&
-                    [summary[@"nandEpoch"] isEqual:@2]);
+                    [summary[@"nandEpoch"] isKindOfClass:NSString.class] && [summary[@"nandEpoch"] isEqual:@"2"]);
                 [NSFileManager.defaultManager removeItemAtURL:recordFolder error:nil];
             } else {
                 [NSFileManager.defaultManager removeItemAtURL:recordFolder error:nil];
