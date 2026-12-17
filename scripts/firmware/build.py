@@ -106,7 +106,7 @@ def main():
          '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
          '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
     zip_objects = []
-    for filename in ('miniz.c', 'miniz_tinfl.c', 'miniz_zip.c'):
+    for filename in ('miniz.c', 'miniz_tdef.c', 'miniz_tinfl.c', 'miniz_zip.c'):
         obj = WORK/(filename + '.o')
         run([cc, *flags, *zip_flags, '-c', miniz/filename, '-o', obj], env=env)
         zip_objects.append(obj)
@@ -123,7 +123,7 @@ def main():
     ipa_fixtures = WORK/'ipa-fixtures'
     run([sys.executable,ROOT/'tests/firmware-ipa-fixtures.py',ipa_fixtures,guest_installer],env=native_env)
     run(['xcrun','--sdk','macosx','clang','-fobjc-arc','-fsanitize=address,undefined',*zip_flags,
-         ROOT/'tests/firmware-ipa.m',miniz/'miniz.c',miniz/'miniz_tinfl.c',miniz/'miniz_zip.c',
+         ROOT/'tests/firmware-ipa.m',miniz/'miniz.c',miniz/'miniz_tdef.c',miniz/'miniz_tinfl.c',miniz/'miniz_zip.c',
          '-framework','Foundation','-o',WORK/'ipa-check'],env=native_env)
     run([WORK/'ipa-check',ipa_fixtures],env=native_env)
     run(['xcrun','--sdk','macosx','clang','-std=c11','-fsanitize=address,undefined',
@@ -147,7 +147,7 @@ def main():
     run([sys.executable, ROOT/'tests/firmware-zip-fixtures.py', fixtures], env=native_env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', '-g', '-O1',
          '-fsanitize=address', '-fno-omit-frame-pointer', *zip_flags,
-         ROOT/'tests/firmware-zip.m', miniz/'miniz.c', miniz/'miniz_tinfl.c', miniz/'miniz_zip.c',
+         ROOT/'tests/firmware-zip.m', miniz/'miniz.c', miniz/'miniz_tdef.c', miniz/'miniz_tinfl.c', miniz/'miniz_zip.c',
          '-framework', 'Foundation', '-o', WORK/'zip-check'], env=native_env)
     run([WORK/'zip-check', fixtures, WORK/'zip-contract-output'], env=native_env)
     for name in ['libffi', 'pcre2', 'pixman', 'glib', 'openssl', 'ffmpeg']:
