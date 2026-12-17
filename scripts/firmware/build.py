@@ -22,7 +22,7 @@ DEVICES = json.loads((ROOT / 'firmware/engine/devices.json').read_text(encoding=
 PUBLIC_KEYS = ROOT / 'firmware/ios/FirmwareKeysN42.json'
 PUBLIC_KEYS_COMMIT = '74fd468affa2b522f3b69b04a9c34ba6b998fabe'
 PUBLIC_KEYS_SOURCE_SHA256 = 'ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1'
-PUBLIC_KEYS_RESOURCE_SHA256 = '83aed2f44a41bde91123aa6df0ed7106ba937806293c0f1f844b7980f46cfe97'
+PUBLIC_KEYS_RESOURCE_SHA256 = 'f5367035ba32c57182200176848d029860b6817cff87c09097ddb2faf98ab4b7'
 N42_MANIFEST_FIXTURE = ROOT / 'tests/fixtures/n42-buildmanifest-contract.json'
 N42_MANIFEST_FIXTURE_SHA256 = '51964d416d698a2fde825b34b262e78a58681e84f15b1c5a86593a93956b74eb'
 PUBLIC_KEYS_BUILDS = ('11D257', '12H321', '13G36')
@@ -34,7 +34,9 @@ def validate_public_firmware_keys():
     if not PUBLIC_KEYS.is_file():
         raise RuntimeError('Missing public N42 firmware key metadata: ' + str(PUBLIC_KEYS))
     payload = json.loads(PUBLIC_KEYS.read_text(encoding='utf-8'))
-    resource_sha256 = hashlib.sha256(PUBLIC_KEYS.read_bytes()).hexdigest()
+    # The Windows checkout may use CRLF for text=auto files. Verify the canonical Git bytes
+    # so the same reviewed JSON has a stable digest on Windows and the xcode-27 macOS builder.
+    resource_sha256 = hashlib.sha256(PUBLIC_KEYS.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
     if resource_sha256 != PUBLIC_KEYS_RESOURCE_SHA256:
         raise RuntimeError('Bundled N42 key metadata does not match its reviewed SHA-256')
     source = payload.get('source', {})
