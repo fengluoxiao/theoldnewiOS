@@ -1,15 +1,17 @@
 // GPL-2.0-or-later. Observes app-owned downloads; leaving this page is harmless.
 #import "IPSWTasks.inc"
 #import "IPSWPrepareInspect.inc"
+#import "IPSWGeneration.inc"
 @interface IPSWPreparationController : UITableViewController
 @property(nonatomic) NSDictionary *summary;
+@property(nonatomic) NSDictionary *record;
 @property(nonatomic,copy) void (^onImportPreparedDevice)(void);
 - (instancetype)initWithRecord:(NSDictionary *)record;
 @end
 @implementation IPSWPreparationController
 - (instancetype)initWithRecord:(NSDictionary *)record {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        NSError *error = nil; _summary = IPSWPreparationSummary(record, &error);
+        _record=record;NSError *error = nil; _summary = IPSWPreparationSummary(record, &error);
         if (!_summary) _summary = @{ @"error":error.localizedDescription ?: @"无法读取 IPSW 恢复清单" };
     }
     return self;
@@ -19,13 +21,15 @@
     self.title = @"设备准备";
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 64.0;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(generationChanged:) name:IPSWChanged object:nil];
 }
+- (void)generationChanged:(NSNotification *)notification { [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 7 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"清单按 n72ap、n88ap、n42ap 识别 iBoot/KBoot 目标。当前仍没有把原始 IPSW 制作成可启动设备镜像的准备器；清单检查不代表系统镜像已生成。";
-    if (section == 2) return @"如果已有同一设备和固件版本的完整准备目录，可以导入；不能用另一台设备的 NAND、GID 数据或身份材料替代。";
+    if (section == 1) return @"手机内完成 IPSW 校验、解密、HFS 卷编辑和 NAND 生成；需要时通过解释器运行钥匙包和首次初始化。iPhoneOS 3–iOS 7 按机型配方处理，实际启动结果单独验证。";
+    if (section == 2) return @"生成成功后设备会出现在主页，不需要电脑或手动组装目录。可取消时保留原始 IPSW 和未完成文件。";
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -39,12 +43,13 @@
         titleText = titles[indexPath.row];
         detailText = [value isKindOfClass:NSString.class] ? value : [value description];
     } else if (indexPath.section == 1) {
-        titleText = self.summary[@"error"] ? @"无法读取清单" : @"未生成设备镜像";
-        detailText = self.summary[@"error"] ?: [NSString stringWithFormat:@"已检查 %lu 个恢复身份并识别目标 %@；IPSW → 可启动设备镜像流程仍未接入。", (unsigned long)[self.summary[@"identityCount"] unsignedIntegerValue], self.summary[@"target"] ?: @"未知"];
+        IPSWGenerationManager *manager=IPSWGenerationManager.shared;
+        titleText = self.summary[@"error"] ? @"无法读取清单" : manager.busy ? @"正在生成设备" : @"手机端设备准备";
+        detailText = self.summary[@"error"] ?: manager.message ?: @"点击下方生成设备，完成后返回主页启动。";
         cell.accessoryType = UITableViewCellAccessoryNone;
     } else {
-        titleText = @"导入已准备镜像";
-        detailText = @"选择包含 firmware.json / index.json 的目录";
+        titleText = IPSWGenerationManager.shared.busy ? @"取消生成" : @"在手机上生成设备";
+        detailText = IPSWGenerationManager.shared.busy ? @"保留 IPSW 和未完成的设备文件" : @"解密、初始化并写入本机固件库";
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     }
     UILabel *titleLabel = [UILabel new];
@@ -85,7 +90,10 @@
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section == 2 && self.onImportPreparedDevice) self.onImportPreparedDevice();
+    if (indexPath.section == 2) {
+        if(IPSWGenerationManager.shared.busy)atomic_store(&PreparationCanceled,true);
+        else [IPSWGenerationManager.shared generate:self.record];
+    }
 }
 @end
 
@@ -126,7 +134,9 @@
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self taskChanged:nil]; }
 - (void)taskChanged:(NSNotification *)notification {
     IPSWTaskManager *manager = IPSWTaskManager.shared;
-    self.progressLabel.text = manager.message; self.progressBar.progress = manager.fraction;
+    IPSWGenerationManager *generation=IPSWGenerationManager.shared;
+    self.progressLabel.text = generation.busy || generation.message ? generation.message : manager.message;
+    self.progressBar.progress = generation.busy || generation.message ? generation.fraction : manager.fraction;
     self.navigationItem.rightBarButtonItem = manager.busy && !manager.restoring ? [[UIBarButtonItem alloc] initWithTitle:@"取消"
         style:UIBarButtonItemStylePlain target:self action:@selector(cancelWork)] : nil;
     NSArray *records = IPSWRecords();
@@ -136,7 +146,9 @@
         if ([NSFileManager.defaultManager fileExistsAtPath:[record[@"folder"] URLByAppendingPathComponent:@"extracted"].path]) { hasExtracted = YES; break; }
     self.prepareButton.hidden = !hasExtracted;
 }
-- (void)cancelWork { [IPSWTaskManager.shared cancel]; }
+- (void)cancelWork {
+    if(IPSWGenerationManager.shared.busy)atomic_store(&PreparationCanceled,true);else [IPSWTaskManager.shared cancel];
+}
 - (void)continuePreparation {
     NSMutableArray *ready = [NSMutableArray array];
     for (NSDictionary *record in self.records)

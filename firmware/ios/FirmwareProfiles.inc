@@ -11,8 +11,12 @@ static NSDictionary *FirmwareBoardProfileForBoardConfig(NSString *board) {
         profiles = @{
             @"n72ap": @{@"board": @"n72ap", @"machine": @"iPod-Touch", @"name": @"iPod touch 2G",
                 @"recipe": @"n72", @"boot": @"iboot", @"requiredFiles": @[@"bootrom", @"nor", @"nand"],
-                @"allowedFiles": @[@"bootrom", @"nor", @"nand", @"iboot", @"gidBlobs"]},
+                @"allowedFiles": @[@"bootrom", @"nor", @"nand", @"iboot", @"gidBlobs"], @"mutableNAND": @YES,
+                @"bootArgs": @"serial=3 debug=0x8 amfi_allow_any_signature=1 cs_enforcement_disable=1"},
             @"n88ap": @{@"board": @"n88ap", @"machine": @"n88", @"name": @"iPhone 3GS",
+                @"recipe": @"k48", @"boot": @"kboot", @"requiredFiles": @[@"kboot", @"nor", @"nand"],
+                @"allowedFiles": @[@"kboot", @"nor", @"nand"]},
+            @"n90ap": @{@"board": @"n90ap", @"machine": @"iPhone-4", @"name": @"iPhone 4",
                 @"recipe": @"k48", @"boot": @"kboot", @"requiredFiles": @[@"kboot", @"nor", @"nand"],
                 @"allowedFiles": @[@"kboot", @"nor", @"nand"]},
             @"n42ap": @{@"board": @"n42ap", @"machine": @"iPhone-5", @"name": @"iPhone 5",

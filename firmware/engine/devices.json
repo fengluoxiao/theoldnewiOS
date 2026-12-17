@@ -3,6 +3,7 @@
   "firmware_machines": [
     {"board": "n72ap", "machine": "iPod-Touch", "config": "CONFIG_IPOD_TOUCH_2G", "products": ["iPod2,1"]},
     {"board": "n88ap", "machine": "n88", "config": "CONFIG_IPAD1", "products": ["iPhone2,1"]},
+    {"board": "n90ap", "machine": "iPhone-4", "config": "CONFIG_IPAD1", "products": ["iPhone3,1"]},
     {"board": "n42ap", "machine": "iPhone-5", "config": "CONFIG_IPAD1", "products": ["iPhone5,2"]}
   ],
   "shared": [

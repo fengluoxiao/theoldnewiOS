@@ -458,6 +458,7 @@ static void *RunVM(void *opaque) {
     });
 }
 - (void)start:(NSURL *)folder {
+    if(IPSWGenerationManager.shared.busy) { [self error:Failure(@"正在准备设备，请等待生成结束")];return; }
     if (self.started) {
         if (self.poweredOff && !self.engineEnded && [folder isEqual:self.activeFolder]) {
             onios_set_host_foreground(true);
@@ -479,6 +480,8 @@ static void *RunVM(void *opaque) {
     NSError *error = nil;
     NSDictionary *manifest = Validate(folder, &error);
     if (!manifest) { [self error:error]; return; }
+    BOOL prepared=PreparationOwnsDevice(folder);
+    if(!prepared && atomic_load(&FirmwareEngineClaimed)) { [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")];return; }
     if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
     unsigned codecs = onios_codec_mask();
     fprintf(stderr, "[FIRMWARE-PREFLIGHT] interpreter=1 codecs=%u required-codecs=31 tb-size-mib=64\n", codecs);
@@ -499,6 +502,11 @@ static void *RunVM(void *opaque) {
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
     fprintf(stderr, "[FIRMWARE-ARGS]\n%s\n", [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
     NSLog(@"Starting firmware: %@; interpreter=1", manifest[@"name"]);
+    if(prepared) {
+        onios_set_host_foreground(true);
+        if(!PreparationLaunch(folder,manifest)){[self error:Failure(@"生成设备未处于已确认停机状态，详情见运行日志")];return;}
+    } else {
+    if(atomic_exchange(&FirmwareEngineClaimed,true)){[self error:Failure(@"解释器已被另一台设备占用")];return;}
     pthread_attr_t attr; pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
@@ -507,6 +515,7 @@ static void *RunVM(void *opaque) {
     int result = pthread_create(&thread, &attr, RunVM, context);
     pthread_attr_destroy(&attr);
     if (result) { CFBridgingRelease(context); [self error:Failure(@"无法创建解释执行线程")]; return; }
+    }
     self.started = YES;
     self.activeFolder=folder;
     self.guestVersion = [manifest[@"osVersion"] isKindOfClass:NSString.class] ? manifest[@"osVersion"] : nil;
@@ -671,7 +680,7 @@ static void *RunVM(void *opaque) {
 }
 - (void)foreground {
     onios_set_host_foreground(true);
-    if (!self.poweredOff && !self.restarting) {
+    if (!IPSWGenerationManager.shared.busy && !self.poweredOff && !self.restarting) {
         qemu_ios_set_foreground(true);
         if (self.paused && qemu_ios_ui_ready()) qemu_ios_ui_pause();
     }

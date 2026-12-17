@@ -13,6 +13,7 @@ import sys
 import tarfile
 import urllib.request
 import zlib
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / 'build/firmware'
@@ -167,6 +168,19 @@ def main():
         run(['git', '-C', source, 'remote', 'set-url', 'origin', LOCK['qemu']['repository']])
     run(['git', '-C', source, 'fetch', '--depth=1', 'origin', LOCK['qemu']['commit']])
     run(['git', '-C', source, 'checkout', '--detach', LOCK['qemu']['commit']])
+    # Guest-tools ABI is tied to exact QEMU inputs. Fetch only the public source
+    # files the release manifest fingerprints; fail closed on any mismatch.
+    from preparer import LOCK as PREPARER_LOCK, ensure_guest_inputs
+    guest_archive=WORK/'downloads'/PREPARER_LOCK['guest_tools']['archive']
+    guest_archive.parent.mkdir(parents=True,exist_ok=True)
+    if not guest_archive.exists():
+        with urllib.request.urlopen(PREPARER_LOCK['guest_tools']['url'],timeout=90) as response, guest_archive.open('wb') as out:
+            shutil.copyfileobj(response,out)
+    if hashlib.file_digest(guest_archive.open('rb'),'sha256').hexdigest()!=PREPARER_LOCK['guest_tools']['sha256']:
+        raise RuntimeError('Guest-tools archive digest mismatch')
+    with zipfile.ZipFile(guest_archive) as package:
+        guest_manifest=json.loads(package.read(PREPARER_LOCK['guest_tools']['directory']+'manifest.json'))
+    ensure_guest_inputs(source, guest_manifest, LOCK['qemu'])
     # Check the whole host source against the real device SDK before spending
     # time compiling the engine. Linking later reuses this exact object.
     host_object = WORK / 'host.o'
@@ -186,6 +200,23 @@ def main():
         native_env.pop(key, None)
     from guest_installer import build as build_guest_installer
     guest_installer = build_guest_installer(ROOT, source, WORK, run, native_env)
+    # Build the in-process IPSW preparer for the same arm64 iOS target. Its
+    # FFI enters the already-linked interpreter; it never launches a CLI.
+    from preparer import stage as stage_preparer, guest_tools as stage_guest_tools, build_catalog as build_preparation_catalog
+    preparer_work = WORK/'phone-preparer'
+    preparer_downloads = WORK/'downloads'
+    preparer_source = stage_preparer(preparer_work, preparer_downloads)
+    guest_tools_dir, guest_tools_receipt = stage_guest_tools(preparer_work, preparer_downloads, source)
+    preparer_source.joinpath('PreparationCatalog.json').write_text(
+        json.dumps(build_preparation_catalog(preparer_source), separators=(',', ':'), ensure_ascii=False)+'\n', encoding='utf-8')
+    run(['rustup','target','add','aarch64-apple-ios'], env=native_env)
+    run(['cargo','build','--locked','--release','--lib','-p','oldnew-preparer','--target','aarch64-apple-ios'],
+        cwd=preparer_source, env=dict(env, CARGO_TARGET_DIR=str(preparer_source/'target')))
+    preparer_lib=preparer_source/'target/aarch64-apple-ios/release/liboldnew_preparer.a'
+    if not preparer_lib.is_file(): raise RuntimeError('Embedded IPSW preparer library was not built')
+    preparer_resource=WORK/'preparer-resources'; preparer_resource.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(preparer_source/'PreparationCatalog.json', preparer_resource/'PreparationCatalog.json')
+    for path in guest_tools_dir.iterdir(): shutil.copy2(path, preparer_resource/path.name)
     run(['xcrun','--sdk','macosx','clang','-fobjc-arc','-fsanitize=address,undefined',
          ROOT/'tests/firmware-scheduler.m','-framework','Foundation','-o',WORK/'scheduler-check'],env=native_env)
     run([WORK/'scheduler-check'],env=native_env)
@@ -195,6 +226,8 @@ def main():
          ROOT/'tests/firmware-ipa.m',miniz/'miniz.c',miniz/'miniz_tdef.c',miniz/'miniz_tinfl.c',miniz/'miniz_zip.c',
          '-framework','Foundation','-o',WORK/'ipa-check'],env=native_env)
     run([WORK/'ipa-check',ipa_fixtures],env=native_env)
+    if not preparer_lib.is_file() or not (preparer_resource/'PreparationCatalog.json').exists():
+        raise RuntimeError('Phone preparer was not staged before IPA assembly')
     run(['xcrun','--sdk','macosx','clang','-std=c11','-fsanitize=address,undefined',
          ROOT/'tests/firmware-power-cycle.c','-o',WORK/'power-cycle-check'],env=native_env)
     run([WORK/'power-cycle-check'],env=native_env)
@@ -413,6 +446,8 @@ def main():
             continue
         else:
             args.append(arg)
+    # File preparation and its callbacks belong to the host executable. Only
+    # the interpreter operations cross the dylib boundary; no circular imports.
     library = build / 'libOldFirmware.dylib'
     exports = build / 'exports.txt'
     api = ['qemu_ios_main', 'onios_run', 'onios_codec_mask', 'qemu_ios_ui_frame', 'qemu_ios_ui_touch', 'qemu_ios_ui_touch2',
@@ -422,6 +457,7 @@ def main():
            'qemu_ios_device_info', 'qemu_ios_ui_paused', 'qemu_ios_ui_shutdown', 'qemu_ios_ui_guest_shutdown_confirmed']
     api += ['qemu_ios_agent_request','qemu_ios_agent_cancel','qemu_ios_agent_result','qemu_ios_agent_free_result','qemu_ios_agent_status']
     api += ['onios_power_on','onios_power_on_status','onios_set_host_foreground']
+    api += ['qemu_ios_device_info_at', 'onios_preparation_request', 'onios_preparation_status']
     exports.write_text(''.join('_' + a + '\n' for a in api))
     run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/'+engine_name,
          '-Wl,-exported_symbols_list,' + str(exports)], cwd=build, env=env)
@@ -429,9 +465,14 @@ def main():
     app = out / 'Payload/OldNewFirmware.app'
     (app / 'Frameworks').mkdir(parents=True, exist_ok=True)
     shutil.copy2(library, app / 'Frameworks'/engine_name)
+    shutil.copy2(preparer_resource/'PreparationCatalog.json', app/'PreparationCatalog.json')
+    (app/'GuestTools').mkdir(exist_ok=True)
+    for path in preparer_resource.iterdir():
+        if path.name != 'PreparationCatalog.json': shutil.copy2(path, app/'GuestTools'/path.name)
     (app/'GuestInstaller-armv6.bin.zlib').write_bytes(zlib.compress(guest_installer.read_bytes(),9))
-    run([cc, *flags, host_object, *zip_objects, '-L', build, '-lOldFirmware',
+    run([cc, *flags, host_object, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
+         '-framework', 'Security', '-framework', 'CFNetwork', '-liconv', '-lresolv',
          '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
          '-o', app/'OldNewFirmware'], env=env)
     import plistlib
@@ -450,6 +491,9 @@ def main():
             'UILaunchScreen': {}, 'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait']}
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
+                   preparer={'library':'linked:oldnew-preparer','catalog':'PreparationCatalog.json',
+                             'guest_tools':'GuestTools/','entries':len(build_preparation_catalog(preparer_source)['entries']),
+                             'guest_boot_verified':False},
                    guest_installer={'architecture':'armv6', 'execution':'TCI; self-authored MobileInstallation client',
                                     'sha256':hashlib.sha256(guest_installer.read_bytes()).hexdigest(),
                                     'resource':'GuestInstaller-armv6.bin.zlib','guest_install_tested':False},
@@ -480,7 +524,7 @@ def main():
                                 'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'},
                    host_workflows={'ipsw_downloads': 'app-owned background NSURLSession with task restoration',
                                    'ipsw_processing': 'continued processing + scheduled recovery; explicit hash/extract progress',
-                                   'ipsw_next_step': 'read-only BuildManifest/Restore identity report; import an existing prepared format-2 directory; raw IPSW preparation is not integrated',
+                                   'ipsw_next_step': 'embedded Rust IPSW decryption, HFS and raw NAND generation; board recipes n72/n88/n90; guest boot unverified',
                                    'background_admission': 'exact identifiers; registration/refusal/exception gate; offline failure contracts',
                                    'guest_ipa': 'bounded original archive upload and guest MobileInstallation; no host app execution',
                                    'ipa_diagnostics': 'separate fopen/ZIP/init errors, original filename/size/header; guest callback and bounded installd ASL on failure',
@@ -492,7 +536,7 @@ def main():
                    limitations=['No audio/network/sensors yet', 'ES3 guest executor is not implemented',
                                 'TV-out ready gates use upstream compatibility behavior, not a complete hardware model',
                                 'Two touch contacts in initial engine API',
-                                'Prepared n72 runtime admission only; raw IPSW-to-device preparation is not integrated'])
+                                'Phone IPSW preparation and n88/n90 boot paths await iOS27 device validation'])
     receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
                      ROOT/'firmware/engine/eagl-context.c', ROOT/'firmware/engine/eagl-platform.h',

@@ -27,8 +27,31 @@ static BOOL ValidateNANDStoreShape(NSURL *root, NSString *relative, NSString *bo
         return NO;
     }
     NSDictionary *g = parsed;
+    if ([board isEqual:@"n72ap"]) {
+        uint64_t blocks=[g[@"blocks_per_ce"] unsignedLongLongValue];
+        uint64_t chips=[g[@"chip_selects"] unsignedLongLongValue];
+        uint64_t page=[g[@"page_bytes"] unsignedLongLongValue];
+        uint64_t spare=[g[@"spare_bytes"] unsignedLongLongValue];
+        uint64_t ppb=[g[@"pages_per_block"] unsignedLongLongValue];
+        NSString *layout=g[@"layout"], *format=g[@"storage_format"], *blank=g[@"blank"];
+        if (![g[@"board"] isEqual:@"n72ap"] || blocks!=4096 || chips!=4 || page!=4096 || spare!=64 || ppb!=128 ||
+            ![layout isEqual:@"n72-generated-v1"] || ![format isEqual:@"nand-xor-blank-v2"] || ![blank isEqual:@"n72-generated"]) {
+            if(error)*error=Failure(@"n72 NAND 必须匹配 4×4096/128/4096+64 的 generated-v1 原始页面镜像");
+            return NO;
+        }
+        uint64_t chipBytes=blocks*ppb*(page+spare);
+        for(NSUInteger cs=0;cs<4;cs++) {
+            NSString *name=[NSString stringWithFormat:@"cs%lu.pages",(unsigned long)cs];
+            NSDictionary *attrs=[NSFileManager.defaultManager attributesOfItemAtPath:[nand URLByAppendingPathComponent:name].path error:error];
+            if(!attrs || [attrs[NSFileSize] unsignedLongLongValue]!=chipBytes) {
+                if(error && !*error)*error=Failure(@"n72 NAND 芯片页文件缺失或与几何不符");
+                return NO;
+            }
+        }
+        return YES;
+    }
     uint64_t buses, cePerBus, blocks, pagesPerBlock, pageBytes, spareBytes, chipBytes;
-    if ([board isEqual:@"n88ap"]) {
+    if ([board isEqual:@"n88ap"] || [board isEqual:@"n90ap"]) {
         buses = 2; cePerBus = 4; blocks = 4096; pagesPerBlock = 128; pageBytes = 4096; spareBytes = 128;
         chipBytes = blocks * pagesPerBlock * (pageBytes + spareBytes);
         if (!NANDGeometryNumber(g, @"buses", buses) || !NANDGeometryNumber(g, @"ce_per_bus", cePerBus) ||

@@ -15,7 +15,7 @@ static BOOL ValidMachineOptions(id value, NSDictionary *profile, NSError **error
         return NO;
     }
     NSString *board = profile[@"board"];
-    NSSet *allowed = [board isEqual:@"n88ap"] ? [NSSet setWithArray:@[@"imei", @"rtc-epoch", @"die-id"]] :
+    NSSet *allowed = ([board isEqual:@"n88ap"] || [board isEqual:@"n90ap"]) ? [NSSet setWithArray:@[@"imei", @"rtc-epoch", @"die-id", @"wifi-mac", @"imsi", @"iccid"]] :
         [board isEqual:@"n42ap"] ? [NSSet setWithArray:@[@"imei", @"ppn", @"camera", @"quiet-boot"]] :
         [NSSet set];
     for (id key in value) {
@@ -34,6 +34,12 @@ static BOOL ValidMachineOptions(id value, NSDictionary *profile, NSError **error
                 valid = [scanner scanHexLongLong:&word2] && [scanner scanString:@":" intoString:nil] &&
                     [scanner scanHexLongLong:&word3] && scanner.isAtEnd && (word2 || word3);
             }
+        } else if (valid && [key isEqual:@"wifi-mac"]) {
+            NSRegularExpression *mac = [NSRegularExpression regularExpressionWithPattern:@"^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$" options:0 error:nil];
+            valid = [mac numberOfMatchesInString:item options:0 range:NSMakeRange(0,[item length])] == 1;
+        } else if (valid && ([key isEqual:@"imsi"] || [key isEqual:@"iccid"])) {
+            NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:@"0123456789"];
+            valid = [item length] >= 14 && [item length] <= 22 && [item rangeOfCharacterFromSet:digits.invertedSet].location == NSNotFound;
         } else if (valid && ([key isEqual:@"ppn"] || [key isEqual:@"camera"] || [key isEqual:@"quiet-boot"])) {
             valid = [@[@"on", @"off"] containsObject:item];
         }
@@ -82,6 +88,18 @@ static NSURL *FirmwareWritableNOR(NSURL *folder, NSDictionary *manifest, NSError
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *base = Component(folder, manifest[@"files"][@"nor"], NO, error);
     if (!base) return nil;
+    // A generated n72 device's keybag phase mutates its live NOR directly.
+    // It already has its own durable device copy; do not clone over it on relaunch.
+    NSDictionary *target=FirmwareTargetProfile(manifest,error);
+    if(!target)return nil;
+    if([target[@"mutableNAND"] boolValue]) {
+        NSDictionary *attrs=[fm attributesOfItemAtPath:base.path error:error];
+        if(!attrs || [attrs[NSFileSize] unsignedLongLongValue]!=1048576) {
+            if(error && !*error)*error=Failure(@"n72 NOR 必须为 1 MiB");
+            return nil;
+        }
+        return base;
+    }
     NSString *directory = @".firmware-runtime";
     NSURL *state = [folder URLByAppendingPathComponent:directory isDirectory:YES];
     if (![fm fileExistsAtPath:state.path] &&
@@ -141,16 +159,61 @@ static NSDictionary *FirmwareBootProfile(NSURL *folder, NSDictionary *manifest, 
             if (!writableNOR) return nil;
         }
         NSURL *nandOverlay = nil;
-        if ([target[@"board"] isEqual:@"n88ap"]) {
+        // Raw generated stores are writable in place. They reject overlays;
+        // overlays belong only to old directory-backed NAND representations.
+        NSURL *geometryURL = [folder URLByAppendingPathComponent:[manifest[@"files"][@"nand"] stringByAppendingPathComponent:@"geometry.json"]];
+        NSDictionary *geometry = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:geometryURL] ?: [NSData data] options:0 error:nil];
+        BOOL rawStore = [geometry[@"storage_format"] isKindOfClass:NSString.class];
+        if ([target[@"mutableNAND"] boolValue]) {
+            if(!ValidateNANDStoreShape(folder, manifest[@"files"][@"nand"], target[@"board"], error)) return nil;
+        } else if (([target[@"board"] isEqual:@"n88ap"] || [target[@"board"] isEqual:@"n90ap"]) && !rawStore) {
             nandOverlay = FirmwareWritableNANDOverlay(folder, error);
             if (!nandOverlay) return nil;
         }
         NSMutableArray<NSString *> *globals = [NSMutableArray array];
         if ([target[@"board"] isEqual:@"n42ap"] && options[@"imei"])
             [globals addObject:[@"ios-baseband.imei=" stringByAppendingString:options[@"imei"]]];
+        for (NSString *key in @[@"imsi", @"iccid"]) if (options[key]) {
+            [globals addObject:[NSString stringWithFormat:@"ios-baseband.%@=%@",key,options[key]]];
+            [options removeObjectForKey:key];
+        }
         return @{ @"target": target, @"source": @"kboot", @"arguments": @"",
             @"options": options, @"globals": globals, @"writableNOR": writableNOR.path ?: @"",
             @"nandOverlay": nandOverlay.path ?: @"" };
+    }
+    if([target[@"board"] isEqual:@"n72ap"]) {
+        NSURL *writable=FirmwareWritableNOR(folder, manifest, error);
+        if(!writable)return nil;
+        NSMutableDictionary *options=[NSMutableDictionary dictionary];
+        NSDictionary *lockForN72=@{};
+        NSURL *lockURL=[folder URLByAppendingPathComponent:@"device.lock.json"];
+        if([NSFileManager.defaultManager fileExistsAtPath:lockURL.path]) {
+            NSData *lockData=[NSData dataWithContentsOfURL:lockURL options:0 error:error];
+            id lockObject=lockData ? [NSJSONSerialization JSONObjectWithData:lockData options:0 error:error] : nil;
+            if(![lockObject isKindOfClass:NSDictionary.class])return nil;
+            lockForN72=lockObject;
+        }
+        NSDictionary *machineForN72=[lockForN72[@"machine"] isKindOfClass:NSDictionary.class] ? lockForN72[@"machine"] : @{};
+        for(NSString *key in @[@"wifi-mac",@"bt-mac",@"ecid"]) if(machineForN72[key]) options[key]=machineForN72[key];
+        NSMutableArray *arguments=[NSMutableArray arrayWithArray:@[@"serial=3",@"debug=0x8"]];
+        id declared=manifest[@"bootArguments"];
+        if([declared isKindOfClass:NSArray.class]) for(id arg in declared) {
+            if(![arg isKindOfClass:NSString.class] || ![(NSString *)arg length] ||
+               [arg rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound) {
+                *error=Failure(@"n72 启动参数清单无效");return nil;
+            }
+            if(![arguments containsObject:arg])[arguments addObject:arg];
+        }
+        id extra=target[@"bootArgs"];
+        if([extra isKindOfClass:NSString.class] && [(NSString *)extra length]) {
+            NSMutableSet *seen=[NSMutableSet setWithArray:arguments];
+            for(NSString *value in [(NSString *)extra componentsSeparatedByString:@" "])
+                if(value.length && ![seen containsObject:value]) {[arguments addObject:value];[seen addObject:value];}
+        }
+        NSString *bootArguments=[arguments componentsJoinedByString:@" "];
+        if(!ValidBootArguments(bootArguments)) {*error=Failure(@"n72 启动参数超出 iBoot 容量限制");return nil;}
+        return @{@"target":target,@"source":@"prepared-helpers",@"arguments":bootArguments,
+                 @"options":options,@"globals":@[],@"writableNOR":writable.path};
     }
     NSDictionary *lock = @{};
     if ([NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"device.lock.json"].path]) {
@@ -205,6 +268,22 @@ static NSDictionary *FirmwareBootProfile(NSURL *folder, NSDictionary *manifest, 
 static NSString *FirmwareMachine(NSURL *folder, NSDictionary *manifest, NSDictionary *profile) {
     NSDictionary *files = manifest[@"files"];
     NSDictionary *target = profile[@"target"] ?: FirmwareTargetProfile(manifest, nil);
+    if ([target[@"board"] isEqual:@"n72ap"]) {
+        NSMutableString *machine=[[NSString stringWithFormat:@"%@,bootrom=%@,nor=%@,nand=%@,nor-rw=%@,boot-args=%@",
+            target[@"machine"],MachineEscape([folder URLByAppendingPathComponent:files[@"bootrom"]].path),
+            MachineEscape([folder URLByAppendingPathComponent:files[@"nor"]].path),
+            MachineEscape([folder URLByAppendingPathComponent:files[@"nand"]].path),
+            MachineEscape(profile[@"writableNOR"]),MachineEscape(profile[@"arguments"])] mutableCopy];
+        for(NSString *key in @[@"iboot",@"gidBlobs"]) if(files[key])
+            [machine appendFormat:@",%@=%@",[key isEqual:@"iboot"] ? @"direct-iboot" : @"gid-blobs",
+                MachineEscape([folder URLByAppendingPathComponent:files[key]].path)];
+        NSDictionary *options=[profile[@"options"] isKindOfClass:NSDictionary.class] ? profile[@"options"] : @{};
+        for(NSString *key in [[options allKeys] sortedArrayUsingSelector:@selector(compare:)])
+            [machine appendFormat:@",%@=%@",key,MachineEscape(options[key])];
+        if(manifest[@"aesUID"]) [machine appendFormat:@",aes-uid=%@",manifest[@"aesUID"]];
+        if(manifest[@"ecid"]) [machine appendFormat:@",ecid=%@",manifest[@"ecid"]];
+        return machine;
+    }
     if ([target[@"boot"] isEqual:@"kboot"]) {
         NSMutableString *machine = [[NSString stringWithFormat:@"%@,kboot=%@,nand=%@",
             target[@"machine"], MachineEscape([folder URLByAppendingPathComponent:files[@"kboot"]].path),
@@ -213,11 +292,11 @@ static NSString *FirmwareMachine(NSURL *folder, NSDictionary *manifest, NSDictio
             [machine appendFormat:@",nor=%@,nor-rw=%@", MachineEscape([folder URLByAppendingPathComponent:files[@"nor"]].path),
                 MachineEscape(profile[@"writableNOR"])];
         }
-        if ([target[@"board"] isEqual:@"n88ap"])
+        if ([profile[@"nandOverlay"] length])
             [machine appendFormat:@",nand-overlay=%@", MachineEscape(profile[@"nandOverlay"])];
         [machine appendString:@",baseband=on"];
         for (NSString *key in [[profile[@"options"] allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            if ([target[@"board"] isEqual:@"n42ap"] && [key isEqual:@"imei"]) continue;
+        if ([target[@"board"] isEqual:@"n42ap"] && [key isEqual:@"imei"]) continue;
             [machine appendFormat:@",%@=%@", key, MachineEscape(profile[@"options"][key])];
         }
         return machine;

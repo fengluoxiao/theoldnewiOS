@@ -49,6 +49,13 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
             if ([value isKindOfClass:NSString.class] && ![products containsObject:value]) [products addObject:value];
     }
     id deviceMap = restore[@"DeviceMap"];
+    for (id map in [deviceMap isKindOfClass:NSArray.class] ? deviceMap : @[]) {
+        if (![map isKindOfClass:NSDictionary.class]) continue;
+        id config=map[@"BoardConfig"];
+        if ([config isKindOfClass:NSString.class] && [config length]) {
+            [boards addObject:[config lowercaseString]];[boardConfigs addObject:[config lowercaseString]];
+        }
+    }
     id firstMap = [deviceMap isKindOfClass:NSArray.class] ? [deviceMap firstObject] : nil;
     NSNumber *epoch = [firstMap isKindOfClass:NSDictionary.class] ? firstMap[@"SCEP"] : nil;
     id versionValue = build[@"ProductVersion"] ?: restore[@"ProductVersion"] ?: record[@"version"];

@@ -54,6 +54,11 @@ def verify(path, expected_commit=None):
                 'com.fengluoxiao.oldnewios.firmware.ipsw-processing', 'com.fengluoxiao.oldnewios.firmware.ipsw-continued'}:
             raise ValueError('Missing IPSW background processing declarations')
         receipt = json.loads(package.read(root + 'build.json'))
+        preparer=receipt.get('preparer',{})
+        if preparer.get('library') != 'linked:oldnew-preparer' or preparer.get('catalog') != 'PreparationCatalog.json' or \
+                not isinstance(preparer.get('entries'),int) or preparer.get('entries',0) <= 0 or \
+                root+'PreparationCatalog.json' not in names or not any(n.startswith(root+'GuestTools/') for n in names):
+            raise ValueError('Missing embedded phone IPSW preparer and catalog')
         if expected_commit and receipt['source_commit'] != expected_commit:
             raise ValueError('The IPA does not match the requested source commit')
         if not receipt['interpreter'] or receipt['guest_boot_tested'] or receipt['guest_firmware_bundled']:

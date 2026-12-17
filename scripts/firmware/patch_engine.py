@@ -214,6 +214,17 @@ void onios_progress_start(void);
 void onios_progress_stop(void);''')
     text = replace(text, '    qemu_ios_ui_vm_started();', '    qemu_ios_ui_vm_started();\n    onios_progress_start();')
     text = replace(text, '    qemu_ios_ui_vm_stopped();', '    onios_progress_stop();\n    qemu_ios_ui_vm_stopped();')
+    text = replace(text, '    autostart = 1;', '''    bool preparation_start_paused = false;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-S")) {
+            preparation_start_paused = true;
+            break;
+        }
+    }
+    if (!preparation_start_paused) {
+        autostart = 1;
+    }
+    fprintf(stderr, "[FIRMWARE-START-MODE] paused=%d\\n", preparation_start_paused);''')
     path.write_text(text, encoding='utf-8')
     path = Path(source)/'accel/tcg/tcg-accel-ops-rr.c'
     text = path.read_text(encoding='utf-8')

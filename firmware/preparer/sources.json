@@ -1,0 +1,22 @@
+{
+  "source": {
+    "repository": "https://github.com/blake-lucas/Chestnut",
+    "commit": "e9b8d8e2e00014c8911d6c64c9c5c1d081d5a1f0",
+    "archive": "chestnut-e9b8d8e.tar.gz",
+    "url": "https://codeload.github.com/blake-lucas/Chestnut/tar.gz/e9b8d8e2e00014c8911d6c64c9c5c1d081d5a1f0",
+    "sha256": "4c698a1ab4a22f0ba859c7ea814fa26de00c279730af706e7da89e0c1860bd58",
+    "license": "GPL-2.0-or-later"
+  },
+  "guest_tools": {
+    "archive": "Chestnut-v0.0.16-macOS-arm64.zip",
+    "url": "https://github.com/blake-lucas/Chestnut/releases/download/v0.0.16/Chestnut-v0.0.16-macOS-arm64.zip",
+    "sha256": "5e8a867ccce0e6200ff6ce45d2cd175ce47cbfe4659bd5b9a5dfe84fe7ea096c",
+    "engine_commit": "2de398ebc757407e3e37c8d3f83dc7e2d8ec3916",
+    "directory": "Chestnut.app/Contents/Resources/guest-tools/",
+    "execution": "Only ARM32 guest helper data, interpreted by TCI; no host executable from this archive is used"
+  },
+  "preparer": {
+    "guest_tools_archive": "Chestnut-v0.0.16-macOS-arm64.zip",
+    "guest_tools_prefix": "Chestnut.app/Contents/Resources/guest-tools/"
+  }
+}

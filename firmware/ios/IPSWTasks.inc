@@ -5,6 +5,7 @@
 
 static NSString * const IPSWChanged = @"IPSWTaskChanged";
 static NSString * const IPSWSessionID = @"com.fengluoxiao.oldnewios.firmware.downloads";
+static void IPSWPrepareAfterExtraction(NSDictionary *record);
 static NSURL *IPSWLibrary(void) {
     NSURL *root = [DiagnosticDocuments() URLByAppendingPathComponent:@"FirmwareDownloads" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:
@@ -345,6 +346,7 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!error) { self.record[@"resumeAutomatically"] = @NO; [self saveState:@"extracted"]; }
             [self finish:error];
+            if(!error) {NSMutableDictionary *ready=self.record.mutableCopy;ready[@"folder"]=self.folder;IPSWPrepareAfterExtraction(ready);}
         });
     });
 }
