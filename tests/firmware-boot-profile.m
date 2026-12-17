@@ -84,6 +84,8 @@ int main(void) {
         NSURL *n88Nand = [n88 URLByAppendingPathComponent:@"nand" isDirectory:YES];
         assert([fm createDirectoryAtURL:n88Nand withIntermediateDirectories:YES attributes:nil error:nil]);
         assert([[NSData data] writeToURL:[n88Nand URLByAppendingPathComponent:@"geometry.json"] atomically:YES]);
+        for (NSUInteger bus = 0; bus < 2; bus++) for (NSUInteger ce = 0; ce < 4; ce++)
+            assert([[NSData data] writeToURL:[n88Nand URLByAppendingPathComponent:[NSString stringWithFormat:@"bus%lu-ce%lu.pages", (unsigned long)bus, (unsigned long)ce]] atomically:YES]);
         NSDictionary *n88Manifest = @{@"format": @1, @"board": @"n88ap", @"machine": @"n88",
             @"files": @{@"kboot": @"kboot.bin", @"nor": @"nor.bin", @"nand": @"nand"},
             @"machineOptions": @{@"imei": @"123456789012345", @"rtc-epoch": @"1262304000"}};
@@ -104,6 +106,8 @@ int main(void) {
         NSURL *n42Nand = [n42 URLByAppendingPathComponent:@"nand" isDirectory:YES];
         assert([fm createDirectoryAtURL:n42Nand withIntermediateDirectories:YES attributes:nil error:nil]);
         assert([[NSData data] writeToURL:[n42Nand URLByAppendingPathComponent:@"geometry.json"] atomically:YES]);
+        for (NSUInteger bus = 0; bus < 2; bus++)
+            assert([[NSData data] writeToURL:[n42Nand URLByAppendingPathComponent:[NSString stringWithFormat:@"bus%lu-ce0.pages", (unsigned long)bus]] atomically:YES]);
         NSDictionary *n42Manifest = @{@"format": @1, @"board": @"n42ap", @"machine": @"iPhone-5",
             @"files": @{@"kboot": @"kboot.bin", @"nand": @"nand"},
             @"machineOptions": @{@"ppn": @"on", @"camera": @"on", @"quiet-boot": @"on",
