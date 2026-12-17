@@ -1,11 +1,10 @@
 // GPL-2.0-or-later. App-owned transfers; a view is only an observer.
 #import <BackgroundTasks/BackgroundTasks.h>
 #import "IPSWArchive.inc"
+#import "IPSWTaskScheduler.inc"
 
 static NSString * const IPSWChanged = @"IPSWTaskChanged";
 static NSString * const IPSWSessionID = @"com.fengluoxiao.oldnewios.firmware.downloads";
-static NSString * const IPSWProcessingID = @"com.fengluoxiao.oldnewios.firmware.ipsw-processing";
-static NSString * const IPSWContinuedPattern = @"com.fengluoxiao.oldnewios.firmware.ipsw.*";
 static NSURL *IPSWLibrary(void) {
     NSURL *root = [DiagnosticDocuments() URLByAppendingPathComponent:@"FirmwareDownloads" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:
@@ -56,6 +55,8 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
 @property(atomic) BOOL interrupted;
 @property(nonatomic) NSString *generation;
 @property(nonatomic) NSString *continuedID;
+@property(nonatomic) BOOL continuedRegistered;
+@property(nonatomic) BOOL processingRegistered;
 @property(nonatomic) BGTask *permission;
 @property(nonatomic) UIBackgroundTaskIdentifier bridge;
 @property(nonatomic, copy) void (^sessionCompletion)(void);
@@ -78,9 +79,9 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
     _bridge = UIBackgroundTaskInvalid; _busy = _restoring = YES;
     _message = @"正在恢复下载任务…";
     __weak typeof(self) weak = self;
-    for (NSString *identifier in @[IPSWProcessingID, IPSWContinuedPattern]) {
-        BOOL registered = [BGTaskScheduler.sharedScheduler registerForTaskWithIdentifier:identifier usingQueue:dispatch_get_main_queue()
-            launchHandler:^(BGTask *task) { [weak receivePermission:task]; }];
+    for (NSString *identifier in @[IPSWProcessingID, IPSWContinuedID]) {
+        BOOL registered = IPSWRegister((id<IPSWScheduling>)BGTaskScheduler.sharedScheduler, identifier, ^(BGTask *task) { [weak receivePermission:task]; });
+        if ([identifier isEqual:IPSWContinuedID]) self.continuedRegistered = registered; else self.processingRegistered = registered;
         fprintf(stderr, "[IPSW-BACKGROUND] registration=%s accepted=%d\n", identifier.UTF8String, registered);
     }
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(foreground)
@@ -135,7 +136,7 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
     BGProcessingTaskRequest *request = [[BGProcessingTaskRequest alloc] initWithIdentifier:IPSWProcessingID];
     request.requiresExternalPower = NO; request.requiresNetworkConnectivity = NO;
     NSError *error = nil;
-    if (![BGTaskScheduler.sharedScheduler submitTaskRequest:request error:&error])
+    if (!IPSWSubmit((id<IPSWScheduling>)BGTaskScheduler.sharedScheduler,request,IPSWProcessingID,self.processingRegistered,&error))
         fprintf(stderr, "[IPSW-BACKGROUND] recovery=%s\n", error.description.UTF8String);
 }
 - (void)beginPermission {
@@ -146,13 +147,13 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
         [weak endBridge];
     }];
     [self scheduleRecovery];
-    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-        self.continuedID = [@"com.fengluoxiao.oldnewios.firmware.ipsw." stringByAppendingString:self.generation];
+    if (self.continuedRegistered && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        self.continuedID = IPSWContinuedID;
         BGContinuedProcessingTaskRequest *request = [[BGContinuedProcessingTaskRequest alloc]
             initWithIdentifier:self.continuedID title:@"处理 IPSW" subtitle:@"校验并解压固件"];
         request.strategy = BGContinuedProcessingTaskRequestSubmissionStrategyQueue;
         NSError *error = nil;
-        if (![BGTaskScheduler.sharedScheduler submitTaskRequest:request error:&error])
+        if (!IPSWSubmit((id<IPSWScheduling>)BGTaskScheduler.sharedScheduler,request,IPSWContinuedID,self.continuedRegistered,&error))
             fprintf(stderr, "[IPSW-BACKGROUND] continued=%s\n", error.description.UTF8String);
     }
 }
@@ -295,8 +296,9 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
 }
 - (void)processArchive {
     if (self.processing) return;
-    self.processing = YES; [self beginPermission]; [self saveState:@"verifying"];
+    self.processing = YES; [self saveState:@"verifying"];
     [self publish:@"正在校验 IPSW 0%…" fraction:0];
+    [self beginPermission];
     NSURL *folder = self.folder; NSDictionary *metadata = self.record.copy; NSString *generation = self.generation;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSURL *archive = [folder URLByAppendingPathComponent:@"firmware.ipsw"]; NSError *error = nil;

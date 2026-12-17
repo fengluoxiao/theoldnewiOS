@@ -51,6 +51,15 @@ def main():
     if not xcode.startswith('Xcode 27.') or not sdk_version.startswith('27.'):
         raise SystemExit('Xcode27 and iPhoneOS27 SDK required')
     WORK.mkdir(parents=True, exist_ok=True)
+    commit = run(['git', 'rev-parse', 'HEAD'], capture=True).strip()
+    engine_name = 'libOldFirmware-' + commit[:7] + '.dylib'
+    class_namespace = 'ONFW_' + commit[:7] + '_'
+    host_classes = {}
+    for leaf in (ROOT/'firmware/ios').iterdir():
+        if leaf.suffix in ('.m', '.inc', '.h'):
+            for name in re.findall(r'@interface\s+(\w+)', leaf.read_text(encoding='utf-8')):
+                host_classes[name] = class_namespace + name
+    class_flags = ['-D'+name+'='+mapped for name,mapped in sorted(host_classes.items())]
     sdk = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], capture=True).strip()
     cc = run(['xcrun', '--sdk', 'iphoneos', '-f', 'clang'], capture=True).strip()
     cxx = run(['xcrun', '--sdk', 'iphoneos', '-f', 'clang++'], capture=True).strip()
@@ -89,7 +98,7 @@ def main():
     # Check the whole host source against the real device SDK before spending
     # time compiling the engine. Linking later reuses this exact object.
     host_object = WORK / 'host.o'
-    run([cc, *flags, '-fobjc-arc', '-fmodules', '-Werror=implicit-function-declaration',
+    run([cc, *flags, *class_flags, '-fobjc-arc', '-fmodules', '-ferror-limit=0', '-Werror=implicit-function-declaration',
          *zip_flags,
          '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
          '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
@@ -103,6 +112,17 @@ def main():
     native_env = dict(os.environ)
     for key in ('IPHONEOS_DEPLOYMENT_TARGET', 'MACOSX_DEPLOYMENT_TARGET', 'SDKROOT'):
         native_env.pop(key, None)
+    from guest_installer import build as build_guest_installer
+    guest_installer = build_guest_installer(ROOT, source, WORK, run, native_env)
+    run(['xcrun','--sdk','macosx','clang','-fobjc-arc','-fsanitize=address,undefined',
+         ROOT/'tests/firmware-scheduler.m','-framework','Foundation','-o',WORK/'scheduler-check'],env=native_env)
+    run([WORK/'scheduler-check'],env=native_env)
+    ipa_fixtures = WORK/'ipa-fixtures'
+    run([sys.executable,ROOT/'tests/firmware-ipa-fixtures.py',ipa_fixtures],env=native_env)
+    run(['xcrun','--sdk','macosx','clang','-fobjc-arc','-fsanitize=address,undefined',*zip_flags,
+         ROOT/'tests/firmware-ipa.m',miniz/'miniz.c',miniz/'miniz_tinfl.c',miniz/'miniz_zip.c',
+         '-framework','Foundation','-o',WORK/'ipa-check'],env=native_env)
+    run([WORK/'ipa-check',ipa_fixtures],env=native_env)
     from tci_contract import definition
     paths_contract = WORK/'firmware-component-contract.inc'
     paths_contract.write_text(definition((ROOT/'firmware/ios/main.m').read_text(),
@@ -294,13 +314,15 @@ def main():
            'qemu_ios_ui_quit', 'qemu_ios_set_foreground', 'onios_copy_frame', 'onios_frame_changed',
            'onios_interpreter', 'onios_report_progress', 'qemu_ios_ui_frame_size',
            'qemu_ios_device_info', 'qemu_ios_ui_paused', 'qemu_ios_ui_shutdown', 'qemu_ios_ui_guest_shutdown_confirmed']
+    api += ['qemu_ios_agent_request','qemu_ios_agent_cancel','qemu_ios_agent_result','qemu_ios_agent_free_result','qemu_ios_agent_status']
     exports.write_text(''.join('_' + a + '\n' for a in api))
-    run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/libOldFirmware.dylib',
+    run([*args, '-dynamiclib', '-o', library, '-install_name', '@rpath/'+engine_name,
          '-Wl,-exported_symbols_list,' + str(exports)], cwd=build, env=env)
     out = ROOT / 'dist/firmware'
     app = out / 'Payload/OldNewFirmware.app'
     (app / 'Frameworks').mkdir(parents=True, exist_ok=True)
-    shutil.copy2(library, app / 'Frameworks/libOldFirmware.dylib')
+    shutil.copy2(library, app / 'Frameworks'/engine_name)
+    shutil.copy2(guest_installer, app/'GuestInstaller-armv6.bin')
     run([cc, *flags, host_object, *zip_objects, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
          '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
@@ -308,19 +330,21 @@ def main():
     import plistlib
     info = {'CFBundleIdentifier': 'com.fengluoxiao.oldnewios.firmware',
             'CFBundleExecutable': 'OldNewFirmware', 'CFBundleName': 'OldNewFirmware',
-            'CFBundleDisplayName': 'OldNew 固件', 'CFBundlePackageType': 'APPL',
-            'CFBundleShortVersionString': '0.1', 'CFBundleVersion': os.environ.get('GITHUB_RUN_NUMBER', '1'),
+            'CFBundleDisplayName': 'OldNew 固件 ' + os.environ.get('GITHUB_RUN_NUMBER', 'dev'), 'CFBundlePackageType': 'APPL',
+            'CFBundleShortVersionString': '0.2.1', 'CFBundleVersion': os.environ.get('GITHUB_RUN_NUMBER', '1'),
             'MinimumOSVersion': '27.0', 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
             'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
             'UIBackgroundModes': ['processing'],
             'BGTaskSchedulerPermittedIdentifiers': ['com.fengluoxiao.oldnewios.firmware.ipsw-processing',
-                                                    'com.fengluoxiao.oldnewios.firmware.ipsw.*'],
+                                                    'com.fengluoxiao.oldnewios.firmware.ipsw-continued'],
             'UIApplicationSceneManifest': {'UIApplicationSupportsMultipleScenes': False,
                 'UISceneConfigurations': {'UIWindowSceneSessionRoleApplication': [
-                    {'UISceneConfigurationName': 'Firmware', 'UISceneDelegateClassName': 'FirmwareScene'}]}},
+                    {'UISceneConfigurationName': 'Firmware', 'UISceneDelegateClassName': host_classes['FirmwareScene']}]}},
             'UILaunchScreen': {}, 'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait']}
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
-    receipt = dict(source_commit=run(['git', 'rev-parse', 'HEAD'], capture=True).strip(),
+    receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
+                   guest_installer={'architecture':'armv6', 'execution':'TCI; self-authored MobileInstallation client',
+                                    'sha256':hashlib.sha256(guest_installer.read_bytes()).hexdigest(), 'guest_install_tested':False},
                    engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
@@ -348,6 +372,8 @@ def main():
                                 'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'},
                    host_workflows={'ipsw_downloads': 'app-owned background NSURLSession with task restoration',
                                    'ipsw_processing': 'continued processing + scheduled recovery; explicit hash/extract progress',
+                                   'background_admission': 'exact identifiers; registration/refusal/exception gate; offline failure contracts',
+                                   'guest_ipa': 'bounded original archive upload and guest MobileInstallation; no host app execution',
                                    'hardware_controls': 'guest button down/up; shutdown waits for guest PMU confirmation',
                                    'device_skin': 'vector enclosure chosen by guest device; original framebuffer retained',
                                    'ios_ui_background_behavior_tested': False},
@@ -368,6 +394,10 @@ def main():
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',
                      ROOT/'firmware/ios/IPSWTasks.inc', ROOT/'firmware/ios/DeviceSkin.inc',
+                     ROOT/'firmware/ios/IPSWTaskScheduler.inc', ROOT/'tests/firmware-scheduler.m',
+                     ROOT/'firmware/ios/GuestIPAInstaller.inc', ROOT/'firmware/ios/GuestIPAArchive.inc',
+                     ROOT/'firmware/guest/install.c', ROOT/'scripts/firmware/guest_installer.py',
+                     ROOT/'tests/firmware-ipa.m', ROOT/'tests/firmware-ipa-fixtures.py',
                      ROOT/'tests/firmware-zip.m',
                      ROOT/'firmware/ios/BootProfile.inc', ROOT/'tests/firmware-boot-profile.m',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',

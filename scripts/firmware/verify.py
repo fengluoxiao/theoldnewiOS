@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 import plistlib
+import re
 import struct
 import sys
 import zipfile
@@ -30,7 +31,7 @@ def inspect_macho(data):
         if command in (0xc, 0x80000018, 0x8000001f, 0x80000023):
             offset = struct.unpack_from('<I', data, position + 8)[0]
             name = data[position + offset:position + length].split(b'\0')[0].decode()
-            if not name.startswith(('/usr/lib/', '/System/Library/', '@rpath/libOldFirmware.dylib')):
+            if not name.startswith(('/usr/lib/', '/System/Library/')) and not re.fullmatch(r'@rpath/libOldFirmware-[0-9a-f]{7}\.dylib',name):
                 raise ValueError('Unexpected device dependency: ' + name)
             imports.append(name)
         position += length
@@ -49,7 +50,7 @@ def verify(path, expected_commit=None):
         if info['CFBundleIdentifier'] != 'com.fengluoxiao.oldnewios.firmware' or info['MinimumOSVersion'] != '27.0':
             raise ValueError('Invalid firmware host identity')
         if info.get('UIBackgroundModes') != ['processing'] or set(info.get('BGTaskSchedulerPermittedIdentifiers', [])) != {
-                'com.fengluoxiao.oldnewios.firmware.ipsw-processing', 'com.fengluoxiao.oldnewios.firmware.ipsw.*'}:
+                'com.fengluoxiao.oldnewios.firmware.ipsw-processing', 'com.fengluoxiao.oldnewios.firmware.ipsw-continued'}:
             raise ValueError('Missing IPSW background processing declarations')
         receipt = json.loads(package.read(root + 'build.json'))
         if expected_commit and receipt['source_commit'] != expected_commit:
@@ -72,11 +73,23 @@ def verify(path, expected_commit=None):
             raise ValueError('Missing TCI dispatch differential contract')
         if not receipt.get('host_workflows', {}).get('ipsw_downloads'):
             raise ValueError('Missing app-owned IPSW transfer receipt')
+        classes = receipt.get('objc_host_classes', {})
+        if classes.get('FirmwareScene') != 'ONFW_'+receipt['source_commit'][:7]+'_FirmwareScene' or \
+                info['UIApplicationSceneManifest']['UISceneConfigurations']['UIWindowSceneSessionRoleApplication'][0]['UISceneDelegateClassName'] != classes['FirmwareScene']:
+            raise ValueError('The scene must use the exact packaged host class namespace')
+        helper = package.read(root+'GuestInstaller-armv6.bin')
+        if struct.unpack_from('<4I',helper) != (0xfeedface,12,6,2) or \
+                hashlib.sha256(helper).hexdigest() != receipt.get('guest_installer', {}).get('sha256'):
+            raise ValueError('Missing or mismatched ARMv6 guest-side installer helper')
         dependencies = json.loads((Path(__file__).resolve().parents[2]/'firmware/engine/devices.json').read_text(encoding='utf-8'))
         if receipt.get('shared_device_dependencies') != dependencies:
             raise ValueError('Missing or mismatched shared device dependency audit')
-        images = {name: inspect_macho(package.read(root + name)) for name in
-                  ['OldNewFirmware', 'Frameworks/libOldFirmware.dylib']}
+        engine_resource = 'Frameworks/libOldFirmware-'+receipt['source_commit'][:7]+'.dylib'
+        if receipt.get('engine_resource') != engine_resource:
+            raise ValueError('The embedded engine identity must match the exact source')
+        images = {name: inspect_macho(package.read(root + name)) for name in ['OldNewFirmware',engine_resource]}
+        if '@rpath/'+engine_resource.split('/')[-1] not in images['OldNewFirmware']['imports']:
+            raise ValueError('Host is linked to a different engine version')
         if any(n.lower().endswith(('.ipsw', '.itbase', '.pages', '.itpack')) for n in names):
             raise ValueError('Guest firmware must remain private')
     return dict(sha256=hashlib.file_digest(Path(path).open('rb'), 'sha256').hexdigest(),

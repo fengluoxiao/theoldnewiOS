@@ -9,6 +9,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
 #import <stdatomic.h>
+#import <objc/runtime.h>
 #import "FramePool.h"
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
@@ -115,6 +116,7 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
 #import "IPSWDownloads.inc"
 #import "FirmwareHome.inc"
 #import "DeviceSkin.inc"
+#import "GuestIPAInstaller.inc"
 
 static void *RunVM(void *opaque) {
     @autoreleasepool {
@@ -222,6 +224,10 @@ static void *RunVM(void *opaque) {
 @property(nonatomic, strong) UIBarButtonItem *pauseButton;
 @property(nonatomic, strong) UIBarButtonItem *shutdownButton;
 @property(nonatomic) BOOL shuttingDown;
+@property(nonatomic) BOOL engineEnded;
+@property(nonatomic) BOOL ipaPicker;
+@property(nonatomic) NSString *guestVersion;
+@property(nonatomic) GuestIPAInstaller *installer;
 @property(nonatomic, strong) UIBarButtonItem *logButton;
 @property(nonatomic, strong) UIBarButtonItem *importButton;
 @property(nonatomic) uint64_t frameCount;
@@ -232,6 +238,31 @@ static void *RunVM(void *opaque) {
 @end
 
 @implementation FirmwareController
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (self.started && !self.engineEnded) [self runtimeChrome];
+}
+- (void)runtimeChrome {
+    self.title = @""; self.navigationItem.title = @"";
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    self.navigationItem.titleView = [[UIView alloc] initWithFrame:CGRectMake(0,0,1,1)];
+    self.pauseButton.image = [UIImage systemImageNamed:self.paused ? @"play.fill" : @"pause.fill"];
+    self.pauseButton.accessibilityLabel = self.paused ? @"继续" : @"暂停";
+    self.logButton.image = [UIImage systemImageNamed:@"doc.text.magnifyingglass"]; self.logButton.accessibilityLabel = @"运行日志";
+    self.shutdownButton.image = [UIImage systemImageNamed:@"power"]; self.shutdownButton.accessibilityLabel = @"关机";
+    self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton];
+    UIBarButtonItem *home = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"]
+        style:UIBarButtonItemStylePlain target:self action:@selector(home)]; home.accessibilityLabel = @"Home";
+    UIBarButtonItem *install = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.down"]
+        style:UIBarButtonItemStylePlain target:self action:@selector(importIPA)]; install.accessibilityLabel = @"导入 IPA 并安装";
+    self.navigationItem.leftBarButtonItems = @[home,install];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.started && !self.engineEnded) fprintf(stderr,"[HOST-RUNTIME-UI] controller=%s skin=%s screen-in-skin=%d title-length=%lu buttons=%lu\n",
+        class_getName(self.class),class_getName(self.skin.class),self.guest.superview==self.skin,
+        (unsigned long)self.navigationItem.title.length,(unsigned long)self.navigationItem.rightBarButtonItems.count);
+}
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"OldNew 固件";
@@ -288,9 +319,10 @@ static void *RunVM(void *opaque) {
 - (void)showDownloads { [self.navigationController pushViewController:[IPSWDownloadsController new] animated:YES]; }
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
 - (void)engineStopped:(NSNotification *)notification {
+    self.engineEnded = YES; self.installer.canceled = YES;
     [self.displayLink invalidate]; self.displayLink = nil;
     [self.skin releaseButtons]; [self.guest releaseTouches];
-    self.skin.hidden = YES; self.homeScroll.hidden = NO; self.title = @"OldNew 固件";
+    self.skin.hidden = YES; self.homeScroll.hidden = NO; self.navigationItem.titleView = nil; self.title = @"OldNew 固件";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
     self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。", notification.object];
     self.navigationItem.rightBarButtonItems = @[self.logButton];
@@ -329,6 +361,15 @@ static void *RunVM(void *opaque) {
         @"arrow.down.circle.fill", UIColor.systemTealColor, ^{ [weakSelf showDownloads]; })];
     [self.list addArrangedSubview:FirmwareCard(@"运行日志", @"实时查看 · 导出完整日志", @"doc.text.magnifyingglass", UIColor.systemPurpleColor,
         ^{ [weakSelf showLogs]; })];
+    NSData *buildData = [NSData dataWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"build" withExtension:@"json"]];
+    id receipt = buildData ? [NSJSONSerialization JSONObjectWithData:buildData options:0 error:nil] : nil;
+    if (![receipt isKindOfClass:NSDictionary.class]) receipt = @{};
+    NSString *source = receipt[@"source_commit"] ?: @"unknown";
+    UILabel *version = [UILabel new]; version.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+    version.textColor = UIColor.secondaryLabelColor;
+    version.text = [NSString stringWithFormat:@"构建 %@ · %@",[NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"],
+        [source substringToIndex:MIN((NSUInteger)7,source.length)]];
+    [self.list addArrangedSubview:version];
 }
 - (void)importFolder {
     if (self.started) return;
@@ -339,6 +380,7 @@ static void *RunVM(void *opaque) {
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *source = urls.firstObject;
+    if (self.ipaPicker) { self.ipaPicker = NO; if (source) [self installIPA:source]; return; }
     if (!source || self.started) return;
     self.status.text = @"正在复制固件，请保持应用打开…";
     self.importButton.enabled = NO;
@@ -409,17 +451,14 @@ static void *RunVM(void *opaque) {
     pthread_attr_destroy(&attr);
     if (result) { CFBridgingRelease(context); [self error:Failure(@"无法创建解释执行线程")]; return; }
     self.started = YES;
+    self.guestVersion = [manifest[@"osVersion"] isKindOfClass:NSString.class] ? manifest[@"osVersion"] : nil;
     UIApplication.sharedApplication.idleTimerDisabled = YES;
     self.homeScroll.hidden = YES;
-    self.title = nil; self.navigationItem.title = nil;
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     self.pauseButton = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
         style:UIBarButtonItemStylePlain target:self action:@selector(togglePause)];
     self.shutdownButton = [[UIBarButtonItem alloc] initWithTitle:@"关机"
         style:UIBarButtonItemStylePlain target:self action:@selector(shutdown)];
-    self.navigationItem.rightBarButtonItems = @[self.shutdownButton, self.pauseButton, self.logButton];
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Home"
-        style:UIBarButtonItemStylePlain target:self action:@selector(home)];
+    [self runtimeChrome];
     self.guest = [GuestView new];
     self.skin = [[FirmwareDeviceSkin alloc] initWithScreen:self.guest machine:manifest[@"machine"]];
     self.skin.translatesAutoresizingMaskIntoConstraints = NO;
@@ -431,6 +470,11 @@ static void *RunVM(void *opaque) {
         [self.skin.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]]];
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    dispatch_async(dispatch_get_main_queue(),^{ [self.view layoutIfNeeded];
+        fprintf(stderr,"[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f\n",
+            class_getName(self.class),self.guest.superview==self.skin,(unsigned long)self.navigationItem.title.length,
+            (unsigned long)self.navigationItem.rightBarButtonItems.count,self.skin.enclosure.size.width);
+    });
 }
 - (void)frame {
     if (self.shuttingDown && qemu_ios_ui_ready() && qemu_ios_ui_guest_shutdown_confirmed()) {
@@ -492,9 +536,41 @@ static void *RunVM(void *opaque) {
     self.paused = !self.paused;
     if (self.paused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
     self.pauseButton.title = self.paused ? @"继续" : @"暂停";
+    self.pauseButton.image = [UIImage systemImageNamed:self.paused ? @"play.fill" : @"pause.fill"];
+    self.pauseButton.accessibilityLabel = self.pauseButton.title;
+}
+- (void)importIPA {
+    if (!qemu_ios_ui_ready() || self.shuttingDown || self.installer.busy) return;
+    self.ipaPicker = YES;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:
+        @[[UTType typeWithFilenameExtension:@"ipa"] ?: UTTypeZIP] asCopy:NO];
+    picker.delegate = self; [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { self.ipaPicker = NO; }
+- (void)installIPA:(NSURL *)url {
+    if (!qemu_ios_ui_ready() || self.shuttingDown || self.installer.busy) return;
+    if (self.paused) { self.paused = NO; qemu_ios_ui_resume(); [self runtimeChrome]; }
+    self.installer = [GuestIPAInstaller new]; self.shutdownButton.enabled = NO; self.pauseButton.enabled = NO;
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"安装 IPA" message:@"正在准备…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [progress addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){ self.installer.canceled = YES; }]];
+    __weak typeof(self) weak = self; __weak UIAlertController *weakProgress = progress;
+    self.installer.progress = ^(NSString *message,double fraction){ weakProgress.message = message; };
+    self.installer.completion = ^(NSError *error){
+        weak.shutdownButton.enabled = weak.pauseButton.enabled = !weak.shuttingDown;
+        void (^show)(void) = ^{
+            if (!weak.view.window) return;
+            UIAlertController *result = [UIAlertController alertControllerWithTitle:error ? @"安装未完成" : @"安装完成"
+                message:error.localizedDescription ?: @"可以在客体系统桌面打开应用。" preferredStyle:UIAlertControllerStyleAlert];
+            [result addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [weak presentViewController:result animated:YES completion:nil];
+        };
+        if (weak.presentedViewController == weakProgress) [weak dismissViewControllerAnimated:YES completion:show]; else show();
+    };
+    [self presentViewController:progress animated:YES completion:^{ [self.installer installURL:url guestVersion:self.guestVersion]; }];
 }
 - (void)shutdown {
-    if (!qemu_ios_ui_ready() || self.shuttingDown) return;
+    if (!qemu_ios_ui_ready() || self.shuttingDown || self.installer.busy) return;
     [self.guest releaseTouches]; [self.skin releaseButtons];
     if (self.paused) { qemu_ios_ui_resume(); self.paused = NO; self.pauseButton.title = @"暂停"; }
     int mode = qemu_ios_ui_shutdown();
