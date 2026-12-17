@@ -261,6 +261,13 @@ def main():
     missing_routes = sorted({item['device'] for item in catalog} - set(product_routes))
     if missing_routes:
         raise RuntimeError('Download catalog contains firmware without a board profile: ' + ', '.join(missing_routes))
+    mismatched_boards = sorted(
+        f"{item.get('device')} {item.get('version')}: catalog says {item.get('board')}, route says {product_routes.get(item.get('device'))}"
+        for item in catalog
+        if item.get('board') != product_routes.get(item.get('device'))
+    )
+    if mismatched_boards:
+        raise RuntimeError('Download catalog board identities do not match QEMU routes: ' + '; '.join(mismatched_boards))
     print('Firmware board profiles verified against the pinned QEMU device table and catalog:',
           json.dumps(firmware_models, ensure_ascii=False), flush=True)
     ui.write_text(upstream_ui + '\n' + (ROOT/'firmware/engine/frame-copy.inc').read_text())
@@ -431,7 +438,8 @@ def main():
                      ROOT/'firmware/guest/install.c', ROOT/'scripts/firmware/guest_installer.py',
                      ROOT/'tests/firmware-ipa.m', ROOT/'tests/firmware-ipa-fixtures.py',
                      ROOT/'tests/firmware-zip.m', ROOT/'tests/firmware-zip-fixtures.py',
-                     ROOT/'firmware/ios/FirmwareProfiles.inc', ROOT/'firmware/ios/BootProfile.inc', ROOT/'tests/firmware-boot-profile.m',
+                     ROOT/'firmware/ios/FirmwareProfiles.inc', ROOT/'firmware/ios/BootProfile.inc',
+                     ROOT/'firmware/ios/FirmwareNANDValidation.inc', ROOT/'tests/firmware-boot-profile.m',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')

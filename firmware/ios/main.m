@@ -39,27 +39,7 @@ static NSError *Failure(NSString *reason) {
     return [NSError errorWithDomain:VMError code:1 userInfo:@{NSLocalizedDescriptionKey: reason}];
 }
 
-static BOOL ValidateNANDStoreShape(NSURL *root, NSString *relative, NSString *board, NSError **error) {
-    NSURL *nand = [root URLByAppendingPathComponent:relative isDirectory:YES];
-    if ([board isEqual:@"n88ap"]) {
-        for (NSUInteger bus = 0; bus < 2; bus++) for (NSUInteger ce = 0; ce < 4; ce++) {
-            NSString *name = [NSString stringWithFormat:@"bus%lu-ce%lu.pages", (unsigned long)bus, (unsigned long)ce];
-            if (![[NSFileManager defaultManager] fileExistsAtPath:[nand URLByAppendingPathComponent:name].path]) {
-                if (error) *error = Failure(@"n88 NAND 缺少完整的 2×4 K48 页面存储");
-                return NO;
-            }
-        }
-    } else if ([board isEqual:@"n42ap"]) {
-        for (NSUInteger bus = 0; bus < 2; bus++) {
-            NSString *name = [NSString stringWithFormat:@"bus%lu-ce0.pages", (unsigned long)bus];
-            if (![[NSFileManager defaultManager] fileExistsAtPath:[nand URLByAppendingPathComponent:name].path]) {
-                if (error) *error = Failure(@"n42 NAND 缺少 PPN 双总线页面存储");
-                return NO;
-            }
-        }
-    }
-    return YES;
-}
+#import "FirmwareNANDValidation.inc"
 
 // QEMU -M values use comma-separated properties; keep all imported paths relative
 // and reject symlinks and option delimiters before constructing that argument.

@@ -57,9 +57,11 @@ Kconfig 与实际 Ninja 链接输入，正常 QOM 注册后、创建机器前批
 进程重试 QEMU；不会删除固件或存档。
 
 当前已在源码中按板号建立三条目标路由：n72ap → iPod touch 2G / `iPod-Touch` / N72，
-n88ap → iPhone 3GS / `n88` / K48，n42ap → iPhone 5 / `iPhone-5` / N42。
-这覆盖下载目录八个条目的硬件族（1 个 n72、4 个 n88、3 个 n42）；版本仍从各自
-BuildManifest/Restore 清单选组件，不按某个版本号跳过流程。QEMU 源码已含这三个机器入口，
+n88ap → iPhone 3GS / `n88` / K48，n42ap → iPhone 5,2 / `iPhone-5` / N42。
+Apple BuildManifest 确认 iPhone5,1 属于 n41ap、iPhone5,2 属于 n42ap，因此目录不再把
+iPhone5,1 的 iOS 7/8/9 IPSW 错配到 n42。当前目录含 3 个同一 n42ap 目标样本：iOS 7.1.2、
+8.4.1 与 9.3.5；BuildManifest/Restore 清单仍按各自版本选择组件，不按某个版本号跳过流程。
+QEMU 源码已含这三个机器入口，
 本批源码也为 KBoot 设备增加独立清单校验和参数路由。
 
 这只是已准备镜像的运行入口，不是原始 IPSW 准备器。下载/解压仍不会生成 KBoot、NAND、

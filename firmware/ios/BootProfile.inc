@@ -28,6 +28,12 @@ static BOOL ValidMachineOptions(id value, NSDictionary *profile, NSError **error
         } else if (valid && [key isEqual:@"die-id"]) {
             NSRegularExpression *expression = [NSRegularExpression regularExpressionWithPattern:@"^0x[0-9a-fA-F]{8}:0x[0-9a-fA-F]{8}$" options:0 error:nil];
             valid = [expression numberOfMatchesInString:item options:0 range:NSMakeRange(0, [item length])] == 1;
+            if (valid) {
+                NSScanner *scanner = [NSScanner scannerWithString:item];
+                unsigned long long word2 = 0, word3 = 0;
+                valid = [scanner scanHexLongLong:&word2] && [scanner scanString:@":" intoString:nil] &&
+                    [scanner scanHexLongLong:&word3] && scanner.isAtEnd && (word2 || word3);
+            }
         } else if (valid && ([key isEqual:@"ppn"] || [key isEqual:@"camera"] || [key isEqual:@"quiet-boot"])) {
             valid = [@[@"on", @"off"] containsObject:item];
         }

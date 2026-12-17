@@ -1,7 +1,10 @@
 /* Offline Foundation/argv contract on Xcode host. No guest or iOS app runs. */
 #import <Foundation/Foundation.h>
 #import <assert.h>
+#import <fcntl.h>
+#import <stdint.h>
 #import <stdio.h>
+#import <unistd.h>
 static NSError *Failure(NSString *reason) {
     return [NSError errorWithDomain:@"BootProfileContract" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];
 }
@@ -11,10 +14,23 @@ static NSError *Failure(NSString *reason) {
 #define Component FirmwareFixtureComponent
 #include FIRMWARE_COMPONENT_CONTRACT
 #import "../firmware/ios/BootProfile.inc"
+#import "../firmware/ios/FirmwareNANDValidation.inc"
 
 static void writeLock(NSURL *folder, id value) {
     NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
     assert([data writeToURL:[folder URLByAppendingPathComponent:@"device.lock.json"] atomically:YES]);
+}
+
+static void writeJSON(NSURL *url, NSDictionary *value) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    assert(data && [data writeToURL:url atomically:YES]);
+}
+
+static void createSparseFile(NSURL *url, uint64_t size) {
+    int fd = open(url.fileSystemRepresentation, O_CREAT | O_RDWR | O_TRUNC, 0600);
+    assert(fd >= 0);
+    assert(ftruncate(fd, (off_t)size) == 0);
+    assert(close(fd) == 0);
 }
 int main(void) {
     @autoreleasepool {
@@ -83,9 +99,29 @@ int main(void) {
         assert([[NSMutableData dataWithLength:1048576] writeToURL:[n88 URLByAppendingPathComponent:@"nor.bin"] atomically:YES]);
         NSURL *n88Nand = [n88 URLByAppendingPathComponent:@"nand" isDirectory:YES];
         assert([fm createDirectoryAtURL:n88Nand withIntermediateDirectories:YES attributes:nil error:nil]);
-        assert([[NSData data] writeToURL:[n88Nand URLByAppendingPathComponent:@"geometry.json"] atomically:YES]);
+        writeJSON([n88Nand URLByAppendingPathComponent:@"geometry.json"], @{
+            @"buses":@2, @"ce_per_bus":@4, @"blocks_per_ce":@4096, @"pages_per_block":@128,
+            @"page_bytes":@4096, @"spare_bytes":@128, @"chip_id":@"0xb614d5ad",
+            @"storage_format":@"nand-xor-ff-v2", @"layout":@"generated" });
+        uint64_t k48Bytes = UINT64_C(4096) * 128 * (4096 + 128);
         for (NSUInteger bus = 0; bus < 2; bus++) for (NSUInteger ce = 0; ce < 4; ce++)
-            assert([[NSData data] writeToURL:[n88Nand URLByAppendingPathComponent:[NSString stringWithFormat:@"bus%lu-ce%lu.pages", (unsigned long)bus, (unsigned long)ce]] atomically:YES]);
+            createSparseFile([n88Nand URLByAppendingPathComponent:[NSString stringWithFormat:@"bus%lu-ce%lu.pages", (unsigned long)bus, (unsigned long)ce]], k48Bytes);
+        error = nil;
+        assert(ValidateNANDStoreShape(n88, @"nand", @"n88ap", &error) && !error);
+        writeJSON([n88Nand URLByAppendingPathComponent:@"geometry.json"], @{
+            @"buses":@2, @"ce_per_bus":@4, @"blocks_per_ce":@4096, @"pages_per_block":@128,
+            @"page_bytes":@4096, @"spare_bytes":@128, @"chip_id":@42,
+            @"storage_format":@"nand-xor-ff-v2", @"layout":@"generated" });
+        error = nil;
+        assert(!ValidateNANDStoreShape(n88, @"nand", @"n88ap", &error) && error);
+        writeJSON([n88Nand URLByAppendingPathComponent:@"geometry.json"], @{
+            @"buses":@2, @"ce_per_bus":@4, @"blocks_per_ce":@4096, @"pages_per_block":@128,
+            @"page_bytes":@4096, @"spare_bytes":@128, @"chip_id":@"0xb614d5ad",
+            @"storage_format":@"nand-xor-ff-v2", @"layout":@"generated" });
+        createSparseFile([n88Nand URLByAppendingPathComponent:@"bus0-ce0.pages"], k48Bytes - 1);
+        error = nil;
+        assert(!ValidateNANDStoreShape(n88, @"nand", @"n88ap", &error) && error);
+        createSparseFile([n88Nand URLByAppendingPathComponent:@"bus0-ce0.pages"], k48Bytes);
         NSDictionary *n88Manifest = @{@"format": @1, @"board": @"n88ap", @"machine": @"n88",
             @"files": @{@"kboot": @"kboot.bin", @"nor": @"nor.bin", @"nand": @"nand"},
             @"machineOptions": @{@"imei": @"123456789012345", @"rtc-epoch": @"1262304000"}};
@@ -105,9 +141,15 @@ int main(void) {
         assert([[NSData data] writeToURL:[n42 URLByAppendingPathComponent:@"kboot.bin"] atomically:YES]);
         NSURL *n42Nand = [n42 URLByAppendingPathComponent:@"nand" isDirectory:YES];
         assert([fm createDirectoryAtURL:n42Nand withIntermediateDirectories:YES attributes:nil error:nil]);
-        assert([[NSData data] writeToURL:[n42Nand URLByAppendingPathComponent:@"geometry.json"] atomically:YES]);
+        writeJSON([n42Nand URLByAppendingPathComponent:@"geometry.json"], @{
+            @"buses":@2, @"ce_per_bus":@1, @"blocks_per_ce":@2128, @"pages_per_block":@256,
+            @"page_bytes":@16384, @"spare_bytes":@64, @"chip_id":@"0x014e5050",
+            @"storage_format":@"nand-xor-ff-v2", @"layout":@"ppn-factory" });
+        uint64_t n42Bytes = UINT64_C(2128) * 256 * (16384 + 64);
         for (NSUInteger bus = 0; bus < 2; bus++)
-            assert([[NSData data] writeToURL:[n42Nand URLByAppendingPathComponent:[NSString stringWithFormat:@"bus%lu-ce0.pages", (unsigned long)bus]] atomically:YES]);
+            createSparseFile([n42Nand URLByAppendingPathComponent:[NSString stringWithFormat:@"bus%lu-ce0.pages", (unsigned long)bus]], n42Bytes);
+        error = nil;
+        assert(ValidateNANDStoreShape(n42, @"nand", @"n42ap", &error) && !error);
         NSDictionary *n42Manifest = @{@"format": @1, @"board": @"n42ap", @"machine": @"iPhone-5",
             @"files": @{@"kboot": @"kboot.bin", @"nand": @"nand"},
             @"machineOptions": @{@"ppn": @"on", @"camera": @"on", @"quiet-boot": @"on",

@@ -5,6 +5,7 @@
     {
       "device": "iPod2,1",
       "name": "iPod touch 2G",
+      "board": "n72ap",
       "version": "4.2.1",
       "build": "8C148",
       "url": "https://secure-appldnld.apple.com/iPhone4/061-9855.20101122.Lrft6/iPod2,1_4.2.1_8C148_Restore.ipsw",
@@ -14,6 +15,7 @@
     {
       "device": "iPhone2,1",
       "name": "iPhone 3GS",
+      "board": "n88ap",
       "version": "3.1.3",
       "build": "7E18",
       "url": "https://secure-appldnld.apple.com/iPhone/061-7472.20100202.8tugj/iPhone2,1_3.1.3_7E18_Restore.ipsw",
@@ -23,6 +25,7 @@
     {
       "device": "iPhone2,1",
       "name": "iPhone 3GS",
+      "board": "n88ap",
       "version": "4.3.5",
       "build": "8L1",
       "url": "https://secure-appldnld.apple.com/iPhone4/041-1965.20110721.gxUB5/iPhone2,1_4.3.5_8L1_Restore.ipsw",
@@ -32,6 +35,7 @@
     {
       "device": "iPhone2,1",
       "name": "iPhone 3GS",
+      "board": "n88ap",
       "version": "5.1.1",
       "build": "9B206",
       "url": "https://secure-appldnld.apple.com/iOS5.1.1/041-4347.20120427.o2yov/iPhone2,1_5.1.1_9B206_Restore.ipsw",
@@ -41,6 +45,7 @@
     {
       "device": "iPhone2,1",
       "name": "iPhone 3GS",
+      "board": "n88ap",
       "version": "6.1.6",
       "build": "10B500",
       "url": "https://secure-appldnld.apple.com/iOS6.1/091-3457.20140221.Btt3e/iPhone2,1_6.1.6_10B500_Restore.ipsw",
@@ -48,31 +53,34 @@
       "sha256": "37a4b3bb0cbc0cc4c94f4ec2987f23c9207644c2669084084c4a78e8325e6b91"
     },
     {
-      "device": "iPhone5,1",
-      "name": "iPhone 5 (GSM)",
+      "device": "iPhone5,2",
+      "name": "iPhone 5 (n42ap)",
+      "board": "n42ap",
       "version": "7.1.2",
       "build": "11D257",
-      "url": "https://secure-appldnld.apple.com/iOS7.1/031-4773.20140627.undN4/iPhone5,1_7.1.2_11D257_Restore.ipsw",
-      "size": 1363433485,
-      "sha256": "13030a9527d658e17b5da647304cae80338ebc9bde4962587869bc03108cb207"
+      "url": "https://secure-appldnld.apple.com/iOS7.1/031-4798.20140627.fpeqS/iPhone5,2_7.1.2_11D257_Restore.ipsw",
+      "size": 1363767072,
+      "sha256": "aacf7b64562726a1f09a5153ac124e7f9b2e4039e8c0ac188824584ea7c17094"
     },
     {
-      "device": "iPhone5,1",
-      "name": "iPhone 5 (GSM)",
+      "device": "iPhone5,2",
+      "name": "iPhone 5 (n42ap)",
+      "board": "n42ap",
       "version": "8.4.1",
       "build": "12H321",
-      "url": "https://secure-appldnld.apple.com/ios8.4.1/031-31186-20150812-751D243C-3C8F-11E5-8E4F-B51A3A53DB92/iPhone5,1_8.4.1_12H321_Restore.ipsw",
-      "size": 1657778104,
-      "sha256": "53cc890ff485b8f3775afe76764512d98d77d9ef990df3552df0d35ff2bfb5a1"
+      "url": "https://secure-appldnld.apple.com/ios8.4.1/031-31065-20150812-7518F132-3C8F-11E5-A96A-A11A3A53DB92/iPhone5,2_8.4.1_12H321_Restore.ipsw",
+      "size": 1656563298,
+      "sha256": "9757457a242e9e3ce613a10a671e464631777b7d347c7b47c281c8ec1f1d0668"
     },
     {
-      "device": "iPhone5,1",
-      "name": "iPhone 5 (GSM)",
+      "device": "iPhone5,2",
+      "name": "iPhone 5 (n42ap)",
+      "board": "n42ap",
       "version": "9.3.5",
       "build": "13G36",
-      "url": "https://secure-appldnld.apple.com/iOS9.3.5/031-73092-20160825-6A2CE0C8-6711-11E6-8CBD-153834D2D062/iPhone5,1_9.3.5_13G36_Restore.ipsw",
-      "size": 1697397152,
-      "sha256": "081d6693cff70350a0955a7e92dd41eeb239f092dc77b5383940dce280ae7a0b"
+      "url": "https://secure-appldnld.apple.com/iOS9.3.5/031-73646-20160825-6A30DE4E-6711-11E6-9738-343834D2D062/iPhone5,2_9.3.5_13G36_Restore.ipsw",
+      "size": 1697843650,
+      "sha256": "c190b7b80508f425bf17957afea92a8bfc12d9aca3bfe57e3ecc431681f7b868"
     }
   ]
 }
