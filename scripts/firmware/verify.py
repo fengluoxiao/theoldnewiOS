@@ -81,6 +81,8 @@ def verify(path, expected_commit=None):
         if struct.unpack_from('<4I',helper) != (0xfeedface,12,6,2) or \
                 hashlib.sha256(helper).hexdigest() != receipt.get('guest_installer', {}).get('sha256'):
             raise ValueError('Missing or mismatched ARMv6 guest-side installer helper')
+        from guest_installer import verify_legacy_seal
+        verify_legacy_seal(helper)
         dependencies = json.loads((Path(__file__).resolve().parents[2]/'firmware/engine/devices.json').read_text(encoding='utf-8'))
         if receipt.get('shared_device_dependencies') != dependencies:
             raise ValueError('Missing or mismatched shared device dependency audit')
