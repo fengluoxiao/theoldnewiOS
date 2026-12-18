@@ -342,11 +342,8 @@ def main():
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
     from patch_engine import patch_renderer, patch_initialization, patch_interpreter, patch_tcti
-    from tci_contract import prepare as prepare_tci_contract
-    from tci_dispatch import prepare_contract as prepare_dispatch_contract
-    dispatch_contract = prepare_dispatch_contract(source, WORK)
-    baseline_contract = prepare_tci_contract(source, WORK, 'baseline')
     tcti_report = None
+    baseline_contract = fixed_contract = dispatch_contract = None
     if tcg_backend == 'tcti':
         vendor = ROOT / 'firmware/engine/tcti/aarch64-tcti'
         expected_vendor_files = LOCK['tcti'].get('files_sha256', {})
@@ -361,21 +358,28 @@ def main():
                 raise RuntimeError('Pinned TCTI source digest mismatch: ' + name)
         tcti_report = patch_tcti(source, ROOT)
     else:
+        from tci_contract import prepare as prepare_tci_contract
+        from tci_dispatch import prepare_contract as prepare_dispatch_contract
+        dispatch_contract = prepare_dispatch_contract(source, WORK)
+        baseline_contract = prepare_tci_contract(source, WORK, 'baseline')
         patch_interpreter(source)
-    fixed_contract = prepare_tci_contract(source, WORK, 'adjacent')
+        fixed_contract = prepare_tci_contract(source, WORK, 'adjacent')
     patch_renderer(source, ROOT)
     patch_initialization(source, ROOT)
-    run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-O2',
-         '-Wno-initializer-overrides', '-ferror-limit=0', '-fsanitize=address,undefined',
-         '-DTCI_DISPATCH_CONTRACT="' + str(dispatch_contract) + '"',
-         ROOT/'tests/firmware-tci-dispatch.c', '-lffi', '-o', WORK/'tci-dispatch-check'], env=native_env)
-    run([WORK/'tci-dispatch-check'], env=native_env)
-    for name, contract in [('baseline', baseline_contract), ('adjacent', fixed_contract)]:
-        probe = WORK / ('tci-layout-' + name)
-        run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-fsanitize=address,undefined',
-             '-DCONFIG_TCG_INTERPRETER=1', '-DTCI_CONTRACT="' + str(contract) + '"',
-             ROOT/'tests/firmware-tci-layout.c', '-o', probe], env=env)
-        run([probe, name], env=dict(env, LT_TB_META_APART='on'))
+    if tcg_backend == 'tci':
+        run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-O2',
+             '-Wno-initializer-overrides', '-ferror-limit=0', '-fsanitize=address,undefined',
+             '-DTCI_DISPATCH_CONTRACT="' + str(dispatch_contract) + '"',
+             ROOT/'tests/firmware-tci-dispatch.c', '-lffi', '-o', WORK/'tci-dispatch-check'], env=native_env)
+        run([WORK/'tci-dispatch-check'], env=native_env)
+        for name, contract in [('baseline', baseline_contract), ('adjacent', fixed_contract)]:
+            probe = WORK / ('tci-layout-' + name)
+            run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-fsanitize=address,undefined',
+                 '-DCONFIG_TCG_INTERPRETER=1', '-DTCI_CONTRACT="' + str(contract) + '"',
+                 ROOT/'tests/firmware-tci-layout.c', '-o', probe], env=env)
+            run([probe, name], env=dict(env, LT_TB_META_APART='on'))
+    else:
+        print('TCTI selected; skipping TCI-only dispatch and bytecode-layout contracts.', flush=True)
     run(['xcrun', '--sdk', 'macosx', 'clang', ROOT/'tests/firmware-unpack.c', '-o', WORK/'unpack-check'], env=env)
     run([WORK/'unpack-check'], env=env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11',
