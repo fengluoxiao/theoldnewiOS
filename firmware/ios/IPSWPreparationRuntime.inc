@@ -81,8 +81,17 @@ int onfw_preparation_start(int argc, const char *const *argv) {
             NSMutableDictionary *old=PreparationMachine.mutableCopy,*next=machine.mutableCopy;
             [old removeObjectForKey:@"kboot"]; [next removeObjectForKey:@"kboot"];
             if (![old isEqual:next] || ![PreparationFixedArguments isEqual:fixed]) return 0;
-            if (PreparationOperation(1,nil)!=2) return 0;
-            if (PreparationOperation(3,machine[@"kboot"])!=1) return 0;
+            int state=PreparationOperation(1,nil);
+            if(state==1 || state==4) state=PreparationOperation(2,nil);
+            if(state!=2 && state!=3) {
+                fprintf(stderr,"[IPSW-PREPARE-REUSE] checkpoint-refused state=%d\\n",state);
+                return 0;
+            }
+            int resumed=PreparationOperation(3,machine[@"kboot"]);
+            if(resumed!=1) {
+                fprintf(stderr,"[IPSW-PREPARE-REUSE] reset-resume-refused state=%d\\n",resumed);
+                return 0;
+            }
             PreparationMachine=machine; return 1;
         }
         if (atomic_exchange(&FirmwareEngineClaimed,true)) return 0;
@@ -119,6 +128,7 @@ static BOOL PreparationOwnsDevice(NSURL *folder) {
 static BOOL PreparationLaunch(NSURL *folder, NSDictionary *manifest) {
     if(!PreparationOwnsDevice(folder)) return NO;
     int checkpoint=PreparationOperation(1,nil);
+    if(checkpoint==1 || checkpoint==4) checkpoint=PreparationOperation(2,nil);
     if(checkpoint!=2 && checkpoint!=3) return NO;
     NSString *relative=manifest[@"files"][@"kboot"];
     NSString *kboot=relative ? [folder URLByAppendingPathComponent:relative].path : nil;

@@ -132,7 +132,8 @@ def verify(path, expected_commit=None):
         images = {name: inspect_macho(package.read(root + name)) for name in ['OldNewFirmware',engine_resource]}
         if '@rpath/'+engine_resource.split('/')[-1] not in images['OldNewFirmware']['imports']:
             raise ValueError('Host is linked to a different engine version')
-        if any(n.lower().endswith(('.ipsw', '.itbase', '.pages', '.itpack')) for n in names):
+        if any(n.lower().endswith(('.ipsw', '.itbase', '.pages')) for n in names) or \
+                any(n.lower().endswith('.itpack') and not n.startswith(root+'GuestTools/') for n in names):
             raise ValueError('Guest firmware must remain private')
     return dict(sha256=hashlib.file_digest(Path(path).open('rb'), 'sha256').hexdigest(),
                 source_commit=receipt['source_commit'], images=images,
