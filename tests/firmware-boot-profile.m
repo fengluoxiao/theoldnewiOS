@@ -140,7 +140,7 @@ int main(void) {
         assert(n88Boot && !error && [n88Boot[@"source"] isEqual:@"kboot"]);
         NSString *n88Machine = FirmwareMachine(n88, n88Manifest, n88Boot);
         assert([n88Machine hasPrefix:@"n88,kboot="] && [n88Machine containsString:@",nand="] &&
-            [n88Machine containsString:@",nor-rw="] && [n88Machine containsString:@",nand-overlay="] &&
+            [n88Machine containsString:@",nor-rw="] && ![n88Machine containsString:@",nand-overlay="] &&
             [n88Machine containsString:@",baseband=on"] && [n88Machine containsString:@",imei=123456789012345"] &&
             [n88Machine containsString:@",rtc-epoch=1262304000"]);
 
