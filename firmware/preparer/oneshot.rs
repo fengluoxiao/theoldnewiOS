@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn onfw_preparation_hardware() -> *const std::ffi::c_char;
     fn onfw_preparation_start(argc: i32, argv: *const *const std::ffi::c_char) -> i32;
+    fn onfw_preparation_start_failure() -> *const std::ffi::c_char;
     // 1 running, 2 confirmed guest halt and flushed, 3 host checkpoint,
     // 4 app suspended/paused; negative is a real engine/storage failure.
     fn onfw_preparation_poll() -> i32;
@@ -83,6 +84,7 @@ fn run_wait(_helper: &Helper, argv: &[String], serial: &Path, stop: Option<&str>
     let offset = std::fs::metadata(&stream).map(|m| m.len()).unwrap_or(0);
     let mut args = argv.to_vec();
     if let Some(i) = args.iter().position(|s| s == "-serial") {
+        if i + 1 >= args.len() { return Err(failed("preparation recipe has -serial without a value")); }
         args[i+1] = format!("file:{}", stream.display());
     } else { return Err(failed("preparation recipe has no serial backend")); }
     args.retain(|a| a != "-no-reboot" && a != "-no-shutdown");
@@ -90,7 +92,10 @@ fn run_wait(_helper: &Helper, argv: &[String], serial: &Path, stop: Option<&str>
     let strings: Vec<CString> = args.iter().map(|s| CString::new(s.as_str()).map_err(|_| failed("NUL in argv"))).collect::<Result<_>>()?;
     let pointers: Vec<_> = strings.iter().map(|s| s.as_ptr()).collect();
     if unsafe { onfw_preparation_start(pointers.len() as i32, pointers.as_ptr()) } != 1 {
-        return Err(failed("embedded machine refused preparation phase; device/log retained"));
+        let detail=unsafe { onfw_preparation_start_failure() };
+        let detail=if detail.is_null() { "unknown startup failure".into() }
+                   else { unsafe { CStr::from_ptr(detail) }.to_string_lossy().into_owned() };
+        return Err(failed(format!("embedded machine refused preparation phase: {detail}; device/log retained")));
     }
     let (tx, rx) = std::sync::mpsc::channel();
     let worker = during.map(|f| std::thread::spawn(move || { let _ = tx.send(f()); }));

@@ -233,6 +233,10 @@ def main():
     run([WORK/'ipa-check',ipa_fixtures],env=native_env)
     if not preparer_lib.is_file() or not (preparer_resource/'PreparationCatalog.json').exists():
         raise RuntimeError('Phone preparer was not staged before IPA assembly')
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fsanitize=address,undefined',
+         ROOT/'tests/firmware-preparation-arguments.m', '-framework', 'Foundation',
+         '-o', WORK/'preparation-arguments-check'], env=native_env)
+    run([WORK/'preparation-arguments-check'], env=native_env)
     run(['xcrun','--sdk','macosx','clang','-std=c11','-fsanitize=address,undefined',
          ROOT/'tests/firmware-power-cycle.c','-o',WORK/'power-cycle-check'],env=native_env)
     run([WORK/'power-cycle-check'],env=native_env)
@@ -570,7 +574,9 @@ def main():
                      ROOT/'tests/fixtures/n42-buildmanifest-contract.json',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
-                     ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/main.m']}
+                     ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/IPSWPreparationArguments.inc',
+                     ROOT/'firmware/ios/IPSWPreparationRuntime.inc',
+                     ROOT/'tests/firmware-preparation-arguments.m', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')

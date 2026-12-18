@@ -1,4 +1,5 @@
 // GPL-2.0-or-later. App-owned preparation; UI pages only observe it.
+#import "IPSWPreparationArguments.inc"
 #import "IPSWPreparationRuntime.inc"
 extern int onfw_prepare(const char *, void (*)(const char *, size_t));
 

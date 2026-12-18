@@ -10,7 +10,19 @@ static NSArray<NSString *> *PreparationArguments;
 static NSURL *PreparationDevice;
 static NSDictionary *PreparationMachine;
 static NSArray<NSString *> *PreparationFixedArguments;
+static char PreparationStartFailure[512];
 
+static int PreparationRefuse(NSString *reason) {
+    snprintf(PreparationStartFailure, sizeof(PreparationStartFailure), "%s", reason.UTF8String ?: "unspecified preparation error");
+    fprintf(stderr, "[IPSW-PREPARE-ADMISSION] refused: %s\n", PreparationStartFailure);
+    fflush(stderr);
+    return 0;
+}
+
+const char *onfw_preparation_start_failure(void) { return PreparationStartFailure; }
+
+// Ignore only phase-local outputs/handshake flags. Keep storage, TCI, device,
+// memory and remaining QEMU values invariant across the retained VM phases.
 const char *onfw_preparation_hardware(void) {
     static NSData *json; static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -69,45 +81,55 @@ static void *PreparationRunEngine(void *context) {
 }
 int onfw_preparation_start(int argc, const char *const *argv) {
     @autoreleasepool {
-        if (argc < 1 || onios_interpreter()!=1 || onios_codec_mask()!=31) return 0;
+        PreparationStartFailure[0]=0;
+        if(argc<1) return PreparationRefuse(@"empty interpreter argument list");
+        int interpreter=onios_interpreter();
+        if(interpreter!=1) return PreparationRefuse([NSString stringWithFormat:@"interpreter unavailable (state=%d)",interpreter]);
+        unsigned codecs=onios_codec_mask();
+        if(codecs!=31) return PreparationRefuse([NSString stringWithFormat:@"required media codec mask 31; engine reports %u",codecs]);
         NSMutableArray<NSString *> *args=[NSMutableArray array];
-        for(int i=0;i<argc;i++) { NSString *s=argv[i] ? @(argv[i]) : nil; if(!s) return 0; [args addObject:s]; }
+        for(int i=0;i<argc;i++) { NSString *s=argv[i] ? @(argv[i]) : nil; if(!s) return PreparationRefuse([NSString stringWithFormat:@"argument %d is not valid UTF-8",i]); [args addObject:s]; }
         NSUInteger index=[args indexOfObject:@"-M"];
-        if(index==NSNotFound || index+1>=args.count) return 0;
-        NSDictionary *machine=PreparationParseMachine(args[index+1]); if(!machine) return 0;
-        if (![args containsObject:@"tcg,thread=single,tb-size=64"] || ![args containsObject:@"-no-shutdown"]) return 0;
-        NSMutableArray *fixed=args.mutableCopy; [fixed removeObjectsInRange:NSMakeRange(index,2)];
+        if(index==NSNotFound || index+1>=args.count) return PreparationRefuse(@"missing -M machine argument");
+        NSDictionary *machine=PreparationParseMachine(args[index+1]); if(!machine) return PreparationRefuse(@"QEMU -M machine options could not be parsed");
+        if (![args containsObject:@"tcg,thread=single,tb-size=64"]) return PreparationRefuse(@"expected the no-JIT TCI interpreter settings");
+        if (![args containsObject:@"-no-shutdown"]) return PreparationRefuse(@"missing -no-shutdown; preparation cannot retain this VM");
+        NSMutableArray *withoutMachine=args.mutableCopy; [withoutMachine removeObjectsInRange:NSMakeRange(index,2)];
+        NSArray *fixed=PreparationNormalizeArguments(withoutMachine);
+        if(!fixed) return PreparationRefuse(@"a phase-specific -serial or -gdb option has no value");
         if (PreparationArguments) {
-            NSMutableDictionary *old=PreparationMachine.mutableCopy,*next=machine.mutableCopy;
-            [old removeObjectForKey:@"kboot"]; [next removeObjectForKey:@"kboot"];
-            if (![old isEqual:next] || ![PreparationFixedArguments isEqual:fixed]) return 0;
+            NSDictionary *old=PreparationMachineIdentity(PreparationMachine),*next=PreparationMachineIdentity(machine);
+            if (![old isEqual:next]) return PreparationRefuse(@"machine, storage, or hardware identity changed between preparation phases");
+            if (![PreparationFixedArguments isEqual:fixed]) return PreparationRefuse(@"fixed QEMU options changed between phases after ignoring serial, GDB, monitor and pause flags");
             int state=PreparationOperation(1,nil);
             if(state==1 || state==4) state=PreparationOperation(2,nil);
             if(state!=2 && state!=3) {
-                fprintf(stderr,"[IPSW-PREPARE-REUSE] checkpoint-refused state=%d\\n",state);
-                return 0;
+                return PreparationRefuse([NSString stringWithFormat:@"retained VM checkpoint refused (state=%d)",state]);
             }
             int resumed=PreparationOperation(3,machine[@"kboot"]);
             if(resumed!=1) {
-                fprintf(stderr,"[IPSW-PREPARE-REUSE] reset-resume-refused state=%d\\n",resumed);
-                return 0;
+                return PreparationRefuse([NSString stringWithFormat:@"retained VM reset/resume refused (state=%d)",resumed]);
             }
-            PreparationMachine=machine; return 1;
+            PreparationMachine=machine;
+            fprintf(stderr,"[IPSW-PREPARE-ADMISSION] phase=reused fixed-identity=match normalized-argv=%lu\n",(unsigned long)fixed.count);
+            return 1;
         }
-        if (atomic_exchange(&FirmwareEngineClaimed,true)) return 0;
+        if (atomic_exchange(&FirmwareEngineClaimed,true)) return PreparationRefuse(@"this app process already initialized another firmware engine");
         PreparationArguments=args.copy; PreparationMachine=machine; PreparationFixedArguments=fixed.copy;
+        fprintf(stderr,"[IPSW-PREPARE-ADMISSION] phase=initial fixed-identity=accepted normalized-argv=%lu\n",(unsigned long)fixed.count);
         pthread_attr_t attr;pthread_attr_init(&attr);pthread_attr_setstacksize(&attr,8*1024*1024);
         pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
         pthread_t thread;void *context=(__bridge_retained void *)args;
         int result=pthread_create(&thread,&attr,PreparationRunEngine,context);pthread_attr_destroy(&attr);
-        if(result) { CFBridgingRelease(context); return 0; }
+        if(result) { CFBridgingRelease(context); return PreparationRefuse([NSString stringWithFormat:@"could not create interpreter thread (pthread error %d)",result]); }
         // -S/GDB n72 preparation is allowed to start paused. The handoff
         // callback will continue it. Do not implicitly resume it here.
         for(NSUInteger i=0;i<2400;i++) {
             if(qemu_ios_ui_ready()) return 1;
-            if(atomic_load(&PreparationEngineExit)) return 0;
+            int exitCode=atomic_load(&PreparationEngineExit);
+            if(exitCode) return PreparationRefuse([NSString stringWithFormat:@"interpreter exited during initialization (status=%d)",exitCode]);
             usleep(50000);
-        } return 0;
+        } return PreparationRefuse(@"interpreter did not initialize QEMU before the 120-second startup limit");
     }
 }
 int onfw_preparation_poll(void) {
