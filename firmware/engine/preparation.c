@@ -1,6 +1,6 @@
 /* GPL-2.0-or-later. Preparation phases retain one initialized device. All
  * VM/property operations run on its event loop under the BQL. Never re-init. */
-#include "hw/boards.h"
+#include "hw/core/boards.h"
 #include "qapi/error.h"
 #include "qom/object.h"
 #include "system/cpus.h"
