@@ -359,6 +359,15 @@ def main():
             if actual_digest != expected_digest:
                 raise RuntimeError('Pinned TCTI source digest mismatch: ' + name)
         tcti_report = patch_tcti(source, ROOT)
+        target_contract = (source / 'tcg/aarch64-tcti/tcg-target.c.inc').read_text(encoding='utf-8')
+        for obsolete in ('INDEX_op_tci_', 'ffi_cif', 'tcg_out_op_rrr(s, INDEX_op_tci'):
+            if obsolete in target_contract:
+                raise RuntimeError('TCTI target still contains TCI-only code: ' + obsolete)
+        for required in ('TCGOutOp', 'tcg_out_tcti_qemu_ldst', 'tcg_qemu_tb_exec',
+                         'tcg_target_call_iarg_regs', 'patch_reloc'):
+            if required not in target_contract:
+                raise RuntimeError('QEMU 11 TCTI target contract is incomplete: ' + required)
+        print('QEMU 11 typed TCG target contract verified; no TCI bytecode or libffi backend selected.', flush=True)
     else:
         from tci_contract import prepare as prepare_tci_contract
         from tci_dispatch import prepare_contract as prepare_dispatch_contract

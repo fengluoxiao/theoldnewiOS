@@ -240,11 +240,12 @@ gadget 编进签名代码，TCG 翻译时只写 gadget 地址和立即数，运�
 不用生成可执行内存。上游生成器在当前固定操作集上给出 1,134,118 个 gadget、6,587,515
 条 ARM64 指令，名义指令体积约 26.35 MB；生成 C 源码约 320 MB，编译时间与 IPA 体积会增加。
 我们已将该后端和 generator 固定到上游 commit 671b3cef，并在 `firmware/sources.json`
-校验八个后端与 QEMU 11 接口输入的 SHA-256；开始将它的 QEMU 5.2.90
-接口移植到项目 QEMU 11.0.5；兼容层保留 TCI 可选回退。还需由 xcode-27 验证链接、
-TB 跳转、TLB/慢路径、helper 调用和真实 iOS27 启动。此源码移植阶段不表示 TCTI 已运行，
-更不能表示性能改善；通过构建后会立即单独交 IPA 真机测试。TCTI 的向量和部分操作仍有限，
-各客体版本须实际回归。
+其中八个上游输入的 SHA-256 已锁定。QEMU 11 重做了 TCG target ABI，因此移植使用锁定
+QEMU 11.0.5 的 typed TCGOutOp 接口作骨架，把支持的标量操作、TLB/慢路径和 helper 调用
+接到构建期预编译的 gadget 地址流；客体指令仍只由解释器执行。当前适配还未通过
+xcode-27 编译和 iOS27 启动，不能据此宣称 TCTI 已运行或性能已改善；设备 IPA 构建通过后
+立即交给真机验证。向量、部分多结果与位域操作没有专用 gadget，依赖 QEMU 通用 lowering，
+其覆盖面和各固件版本仍须实测。
 来源：UTM SE [README](https://github.com/utmapp/UTM#utm-se)、
 [ktemkin TCTI 后端文档](https://github.com/ktemkin/qemu/blob/with_tcti/tcg/aarch64-tcti/README.md)、
 [TCTI gadget 生成器](https://github.com/ktemkin/qemu/blob/with_tcti/tcg/aarch64-tcti/tcti-gadget-gen.py)。

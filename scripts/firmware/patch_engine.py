@@ -1,6 +1,7 @@
 """Auditable iOS API adjustments to the pinned upstream renderer; no guest patches."""
 from pathlib import Path
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,31 @@ def replace(text, old, new, count=1):
     if text.count(old) != count:
         raise RuntimeError('Pinned renderer patch no longer matches: ' + old[:100])
     return text.replace(old, new)
+
+
+def replace_c_body(text, name, body):
+    """Replace one pinned QEMU function whose outer closing brace is column zero."""
+    search = 0
+    start = -1
+    while True:
+        candidate = text.find(name + '(', search)
+        if candidate < 0:
+            break
+        line = text[text.rfind('\n', 0, candidate) + 1:candidate]
+        if 'static ' in line or line.lstrip().startswith(('void ', 'bool ', 'int ', 'uintptr_t ')):
+            opening = text.find('{', candidate)
+            semicolon = text.find(';', candidate)
+            if opening >= 0 and (semicolon < 0 or opening < semicolon):
+                start = candidate
+                break
+        search = candidate + len(name) + 1
+    if start < 0:
+        raise RuntimeError('Pinned QEMU target function not found: ' + name)
+    opening = text.find('{', start)
+    end = text.find('\n}', opening)
+    if opening < 0 or end < 0:
+        raise RuntimeError('Pinned QEMU function body not found: ' + name)
+    return text[:opening + 1] + '\n' + body.strip('\n') + text[end:]
 
 
 def patch_interpreter(source):
@@ -40,11 +66,17 @@ def patch_tcti(source, root):
     backend = source / 'tcg/aarch64-tcti'
     backend.mkdir(parents=True, exist_ok=True)
     vendor = root / 'firmware/engine/tcti/aarch64-tcti'
-    for name in ('tcg-target.c.inc', 'tcg-target.h', 'tcg-target-con-set.h',
+    for name in ('tcg-target.h', 'tcg-target-con-set.h',
                  'tcg-target-con-str.h', 'tcg-target-opc.h.inc',
                  'tcg-target-has.h', 'tcg-target-mo.h',
                  'tcti-gadget-gen.py'):
         shutil.copy2(vendor / name, backend / name)
+    # QEMU 11 replaced the legacy target-op and target-constraint ABI with
+    # typed TCGOutOp descriptors. Use the exact pinned QEMU 11 TCI target as
+    # the ABI skeleton, then replace its bytecode emission leaves with TCTI.
+    shutil.copy2(source / 'tcg/tci/tcg-target.c.inc', backend / 'tcg-target.c.inc')
+    shutil.copy2(source / 'tcg/tci/tcg-target-con-set.h', backend / 'tcg-target-con-set.h')
+    shutil.copy2(source / 'tcg/tci/tcg-target-con-str.h', backend / 'tcg-target-con-str.h')
     target_header = backend / 'tcg-target.h'
     header_text = target_header.read_text(encoding='utf-8')
     header_text = replace(header_text, '#define TCG_TARGET_HAS_direct_jump      1',
@@ -63,75 +95,7 @@ def patch_tcti(source, root):
     if len(gadget_sources) != 27:
         raise RuntimeError('Unexpected TCTI C source count: ' + str(len(gadget_sources)))
 
-    target = backend / 'tcg-target.c.inc'
-    code = target.read_text(encoding='utf-8')
-    old = nl.join(['static TCGConstraintSetIndex tcg_target_op_def(TCGOpcode op)', '{'])
-    new = nl.join(['static TCGConstraintSetIndex tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)',
-                   '{', '    (void)type;', '    (void)flags;'])
-    code = replace(code, old, new)
-    old = nl.join(['static inline void tcg_out_call(TCGContext *s, const tcg_insn_unit *arg)',
-                   '{', '    tcg_out_nullary_gadget(s, gadget_call);',
-                   '    tcg_out64(s, (uintptr_t)arg);', '}'])
-    new = nl.join(['static inline void tcg_out_call(TCGContext *s, const tcg_insn_unit *arg,',
-                   '                                    const TCGHelperInfo *info)',
-                   '{', '    (void)info;', '    tcg_out_nullary_gadget(s, gadget_call);',
-                   '    tcg_out64(s, (uintptr_t)arg);', '}'])
-    code = replace(code, old, new)
-    marker = 'static void tcg_target_init(TCGContext *s)'
-    nop_fill = nl.join(['static void tcg_out_nop_fill(tcg_insn_unit *p, int count)',
-                        '{', '    memset(p, 0, sizeof(*p) * count);', '}', '', marker])
-    code = replace(code, marker, nop_fill)
-    old = nl.join([
-        'void tb_target_set_jmp_target(uintptr_t tc_ptr, uintptr_t jmp_rx, uintptr_t jmp_rw, uintptr_t addr)',
-        '{',
-        '    /* Get a pointer to our immediate, which exists after a single pointer. */',
-        '    uintptr_t immediate_addr = jmp_rw;',
-        '',
-        '    /* Patch it to be match our target address. */',
-        '    qatomic_set((uint64_t *)immediate_addr, addr);',
-        '}'])
-    new = nl.join([
-        'void tb_target_set_jmp_target(const TranslationBlock *tb, int n,',
-        '                              uintptr_t jmp_rx, uintptr_t jmp_rw)',
-        '{',
-        '    /* TCTI follows the stable pointer to the mutable TB destination. */',
-        '    (void)tb; (void)n; (void)jmp_rx; (void)jmp_rw;',
-        '}'])
-    code = replace(code, old, new)
-    old = nl.join([
-        '    case INDEX_op_goto_tb:',
-        '',
-        "        // If we're using a direct jump, we'll emit a " + '"relocation"' + " that can be usd",
-        '        // to patch our gadget stream with the target address, later.',
-        '        if (s->tb_jmp_insn_offset) {',
-        '            // Emit our gadget.',
-        '            tcg_out_nullary_gadget(s, gadget_br);',
-        '',
-        '            // Place our current instruction into our "relocation table", so it can',
-        '            // be patched once we know where the branch will target...',
-        '            s->tb_jmp_insn_offset[args[0]] = tcg_current_code_size(s);',
-        '',
-        '            // ... and emit our relocation.',
-        '            tcg_out64(s, args[0]);',
-        '',
-        '',
-        '        } else {',
-        '            /* Indirect jump method. */',
-        '            TODO();',
-        '        }',
-        '        set_jmp_reset_offset(s, args[0]);',
-        '        break;'])
-    new = nl.join([
-        '    case INDEX_op_goto_tb:',
-        '        /* Follow the stable pointer to this TB mutable destination. */',
-        '        tcg_out_nullary_gadget(s, gadget_br);',
-        '        tcg_out64(s, get_jmp_target_addr(s, args[0]));',
-        '        set_jmp_reset_offset(s, args[0]);',
-        '        break;'])
-    code = replace(code, old, new)
-    marker = '#include "tcti_gadgets.h"'
-    code = replace(code, marker, marker + nl + '#define TLB_MASK_TABLE_OFS(mmuidx) tlb_mask_table_ofs(tcg_ctx, (mmuidx))')
-    target.write_text(code, encoding='utf-8')
+    patch_tcti_qemu11_target(source, backend, vendor)
 
     options = source / 'meson_options.txt'
     text = options.read_text(encoding='utf-8')
@@ -217,8 +181,540 @@ def patch_tcti(source, root):
                    '    s->info.print_insn = print_insn_tci;'])
     path.write_text(replace(text, old, new), encoding='utf-8')
 
-    return {'gadgets': 1134118, 'host_instructions': 6587515,
+    return {'backend': 'QEMU 11 typed TCGOutOp ABI with static AArch64 TCTI gadgets',
+            'guest_execution': 'interpreted TCG; no JIT or guest AOT',
+            'gadgets': 1134118, 'host_instructions': 6587515,
             'nominal_text_bytes': 26350060, 'compiled_units': len(gadget_sources)}
+
+
+def patch_tcti_qemu11_target(source, backend, vendor):
+    """Adapt the pinned static gadget stream to QEMU 11's typed target ABI."""
+    target = Path(backend) / 'tcg-target.c.inc'
+    code = target.read_text(encoding='utf-8')
+    legacy = (Path(vendor) / 'tcg-target.c.inc').read_text(encoding='utf-8')
+    macro_start = legacy.index('#define TCTI_GADGET_IMMEDIATE_ARRAY_LEN')
+    macro_end = legacy.index('static TCGConstraintSetIndex tcg_target_op_def')
+    memop_macros = legacy[macro_start:macro_end]
+    memop_macros = memop_macros.replace(
+        'case MO_LEQ:  variable = gadget_qemu_ld_leq_  ## suffix; break; \\',
+        'case MO_LEQ:  variable = gadget_qemu_ld_leq_  ## suffix; break; \\\n+        case MO_LESQ: variable = gadget_qemu_ld_leq_  ## suffix; break;')
+    memop_macros = memop_macros.replace(
+        'case MO_BEQ:  variable = gadget_qemu_ld_beq_  ## suffix; break; \\',
+        'case MO_BEQ:  variable = gadget_qemu_ld_beq_  ## suffix; break; \\\n+        case MO_BESQ: variable = gadget_qemu_ld_beq_  ## suffix; break;')
+    # TCTI's 64-bit signed load is bit-identical to unsigned; normalize it
+    # before selection instead of extending the pinned generator's macro set.
+    memop_macros = legacy[macro_start:macro_end]
+    helpers = r'''
+#include "tcti_gadgets.h"
+#define TLB_MASK_TABLE_OFS(mmuidx) tlb_mask_table_ofs(tcg_ctx, (mmuidx))
+#ifndef MO_LEQ
+#define MO_LEQ MO_LEUQ
+#endif
+#ifndef MO_BEQ
+#define MO_BEQ MO_BEUQ
+#endif
+''' + memop_macros + r'''
+static __thread TCGType tcti_current_type = TCG_TYPE_I64;
+static uint8_t tcti_last_brcond_i32;
+static uint8_t tcti_last_brcond_i64;
+
+static void tcg_out_nullary_gadget(TCGContext *s, const void *gadget)
+{
+    tcg_out64(s, (uintptr_t)gadget);
+}
+
+static void tcg_out_imm64_gadget(TCGContext *s, const void *gadget,
+                                 tcg_target_ulong immediate)
+{
+    tcg_out_nullary_gadget(s, gadget);
+    tcg_out64(s, immediate);
+}
+
+static void tcg_out_unary_gadget(TCGContext *s,
+                                  const void *gadget[TCG_TARGET_NB_REGS],
+                                  unsigned r0)
+{
+    tcg_out_nullary_gadget(s, gadget[r0]);
+}
+
+static void tcg_out_binary_gadget(TCGContext *s,
+        const void *gadget[TCG_TARGET_NB_REGS][TCG_TARGET_NB_REGS],
+        unsigned r0, unsigned r1)
+{
+    tcg_out_nullary_gadget(s, gadget[r0][r1]);
+}
+
+static void tcg_out_ternary_gadget(TCGContext *s,
+        const void *gadget[TCG_TARGET_NB_REGS][TCG_TARGET_NB_REGS][TCG_TARGET_NB_REGS],
+        unsigned r0, unsigned r1, unsigned r2)
+{
+    tcg_out_nullary_gadget(s, gadget[r0][r1][r2]);
+}
+
+static void tcg_out_ldst_gadget_inner(TCGContext *s,
+        const void *base[TCG_TARGET_NB_REGS][TCG_TARGET_NB_REGS],
+        const void *pos[TCG_TARGET_NB_REGS][TCG_TARGET_NB_REGS][TCTI_GADGET_IMMEDIATE_ARRAY_LEN],
+        const void *shift8[TCG_TARGET_NB_REGS][TCG_TARGET_NB_REGS][TCTI_GADGET_IMMEDIATE_ARRAY_LEN],
+        const void *neg[TCG_TARGET_NB_REGS][TCG_TARGET_NB_REGS][TCTI_GADGET_IMMEDIATE_ARRAY_LEN],
+        unsigned r0, unsigned r1, intptr_t offset)
+{
+    int64_t ext = (int32_t)offset;
+    if (ext >= 0 && ext < TCTI_GADGET_IMMEDIATE_ARRAY_LEN) {
+        tcg_out_nullary_gadget(s, pos[r0][r1][ext]);
+    } else if (ext >= 0 && !(ext & 7) && (ext >> 3) < TCTI_GADGET_IMMEDIATE_ARRAY_LEN) {
+        tcg_out_nullary_gadget(s, shift8[r0][r1][ext >> 3]);
+    } else if (ext < 0 && -ext < TCTI_GADGET_IMMEDIATE_ARRAY_LEN) {
+        tcg_out_nullary_gadget(s, neg[r0][r1][-ext]);
+    } else {
+        tcg_out_binary_gadget(s, base, r0, r1);
+        tcg_out64(s, (uint64_t)ext);
+    }
+}
+
+#define tcg_out_ldst_gadget(s, name, a, b, c) \
+    tcg_out_ldst_gadget_inner(s, name, name ## _imm, name ## _sh8_imm, name ## _neg_imm, a, b, c)
+
+static void tcti_out_label(TCGContext *s, TCGLabel *label)
+{
+    if (label->has_value) {
+        tcg_out64(s, label->u.value);
+        tcg_debug_assert(label->u.value);
+    } else {
+        tcg_out_reloc(s, s->code_ptr, sizeof(tcg_target_ulong), label, 0);
+        s->code_ptr += sizeof(tcg_target_ulong);
+    }
+}
+
+static void tcg_out_tcti_ldst(TCGContext *s, TCGOpcode op, TCGReg value,
+                              TCGReg base, intptr_t offset)
+{
+    switch (op) {
+    case INDEX_op_ld8u: tcg_out_ldst_gadget(s, gadget_ld8u, value, base, offset); break;
+    case INDEX_op_ld8s:
+        if (tcti_current_type == TCG_TYPE_I32) tcg_out_ldst_gadget(s, gadget_ld8s_i32, value, base, offset);
+        else tcg_out_ldst_gadget(s, gadget_ld8s_i64, value, base, offset);
+        break;
+    case INDEX_op_ld16u: tcg_out_ldst_gadget(s, gadget_ld16u, value, base, offset); break;
+    case INDEX_op_ld16s:
+        if (tcti_current_type == TCG_TYPE_I32) tcg_out_ldst_gadget(s, gadget_ld16s_i32, value, base, offset);
+        else tcg_out_ldst_gadget(s, gadget_ld16s_i64, value, base, offset);
+        break;
+    case INDEX_op_ld32u: tcg_out_ldst_gadget(s, gadget_ld32u, value, base, offset); break;
+    case INDEX_op_ld32s: tcg_out_ldst_gadget(s, gadget_ld32s_i64, value, base, offset); break;
+    case INDEX_op_ld:
+        if (tcti_current_type == TCG_TYPE_I32) tcg_out_ldst_gadget(s, gadget_ld32u, value, base, offset);
+        else tcg_out_ldst_gadget(s, gadget_ld_i64, value, base, offset);
+        break;
+    case INDEX_op_st8: tcg_out_ldst_gadget(s, gadget_st8, value, base, offset); break;
+    case INDEX_op_st16: tcg_out_ldst_gadget(s, gadget_st16, value, base, offset); break;
+    case INDEX_op_st32: tcg_out_ldst_gadget(s, gadget_st_i32, value, base, offset); break;
+    case INDEX_op_st:
+        if (tcti_current_type == TCG_TYPE_I32) tcg_out_ldst_gadget(s, gadget_st_i32, value, base, offset);
+        else tcg_out_ldst_gadget(s, gadget_st_i64, value, base, offset);
+        break;
+    default: g_assert_not_reached();
+    }
+}
+
+static void tcg_out_tcti_setcond(TCGContext *s, TCGType type, TCGCond cond,
+                                 TCGReg d, TCGReg a, TCGReg b)
+{
+    if (type == TCG_TYPE_I32) {
+        switch (cond) {
+        case TCG_COND_EQ: tcg_out_ternary_gadget(s, gadget_setcond_i32_eq, d, a, b); break;
+        case TCG_COND_NE: tcg_out_ternary_gadget(s, gadget_setcond_i32_ne, d, a, b); break;
+        case TCG_COND_LT: tcg_out_ternary_gadget(s, gadget_setcond_i32_lt, d, a, b); break;
+        case TCG_COND_GE: tcg_out_ternary_gadget(s, gadget_setcond_i32_ge, d, a, b); break;
+        case TCG_COND_LE: tcg_out_ternary_gadget(s, gadget_setcond_i32_le, d, a, b); break;
+        case TCG_COND_GT: tcg_out_ternary_gadget(s, gadget_setcond_i32_gt, d, a, b); break;
+        case TCG_COND_LTU: tcg_out_ternary_gadget(s, gadget_setcond_i32_lo, d, a, b); break;
+        case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_setcond_i32_hs, d, a, b); break;
+        case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_setcond_i32_ls, d, a, b); break;
+        case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_setcond_i32_hi, d, a, b); break;
+        default: g_assert_not_reached();
+        }
+    } else {
+        switch (cond) {
+        case TCG_COND_EQ: tcg_out_ternary_gadget(s, gadget_setcond_i64_eq, d, a, b); break;
+        case TCG_COND_NE: tcg_out_ternary_gadget(s, gadget_setcond_i64_ne, d, a, b); break;
+        case TCG_COND_LT: tcg_out_ternary_gadget(s, gadget_setcond_i64_lt, d, a, b); break;
+        case TCG_COND_GE: tcg_out_ternary_gadget(s, gadget_setcond_i64_ge, d, a, b); break;
+        case TCG_COND_LE: tcg_out_ternary_gadget(s, gadget_setcond_i64_le, d, a, b); break;
+        case TCG_COND_GT: tcg_out_ternary_gadget(s, gadget_setcond_i64_gt, d, a, b); break;
+        case TCG_COND_LTU: tcg_out_ternary_gadget(s, gadget_setcond_i64_lo, d, a, b); break;
+        case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_setcond_i64_hs, d, a, b); break;
+        case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_setcond_i64_ls, d, a, b); break;
+        case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_setcond_i64_hi, d, a, b); break;
+        default: g_assert_not_reached();
+        }
+    }
+}
+
+static void tcg_out_tcti_brcond(TCGContext *s, TCGType type, TCGCond cond,
+                                TCGReg a, TCGReg b, TCGLabel *label)
+{
+    if (type == TCG_TYPE_I32) {
+        uint8_t n = tcti_last_brcond_i32++ % TCG_TARGET_NB_REGS;
+        switch (cond) {
+        case TCG_COND_EQ: tcg_out_ternary_gadget(s, gadget_brcond_i32_eq, n, a, b); break;
+        case TCG_COND_NE: tcg_out_ternary_gadget(s, gadget_brcond_i32_ne, n, a, b); break;
+        case TCG_COND_LT: tcg_out_ternary_gadget(s, gadget_brcond_i32_lt, n, a, b); break;
+        case TCG_COND_GE: tcg_out_ternary_gadget(s, gadget_brcond_i32_ge, n, a, b); break;
+        case TCG_COND_LE: tcg_out_ternary_gadget(s, gadget_brcond_i32_le, n, a, b); break;
+        case TCG_COND_GT: tcg_out_ternary_gadget(s, gadget_brcond_i32_gt, n, a, b); break;
+        case TCG_COND_LTU: tcg_out_ternary_gadget(s, gadget_brcond_i32_lo, n, a, b); break;
+        case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_brcond_i32_hs, n, a, b); break;
+        case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_brcond_i32_ls, n, a, b); break;
+        case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_brcond_i32_hi, n, a, b); break;
+        default: g_assert_not_reached();
+        }
+    } else {
+        uint8_t n = tcti_last_brcond_i64++ % TCG_TARGET_NB_REGS;
+        switch (cond) {
+        case TCG_COND_EQ: tcg_out_ternary_gadget(s, gadget_brcond_i64_eq, n, a, b); break;
+        case TCG_COND_NE: tcg_out_ternary_gadget(s, gadget_brcond_i64_ne, n, a, b); break;
+        case TCG_COND_LT: tcg_out_ternary_gadget(s, gadget_brcond_i64_lt, n, a, b); break;
+        case TCG_COND_GE: tcg_out_ternary_gadget(s, gadget_brcond_i64_ge, n, a, b); break;
+        case TCG_COND_LE: tcg_out_ternary_gadget(s, gadget_brcond_i64_le, n, a, b); break;
+        case TCG_COND_GT: tcg_out_ternary_gadget(s, gadget_brcond_i64_gt, n, a, b); break;
+        case TCG_COND_LTU: tcg_out_ternary_gadget(s, gadget_brcond_i64_lo, n, a, b); break;
+        case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_brcond_i64_hs, n, a, b); break;
+        case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_brcond_i64_ls, n, a, b); break;
+        case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_brcond_i64_hi, n, a, b); break;
+        default: g_assert_not_reached();
+        }
+    }
+    tcti_out_label(s, label);
+}
+
+static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
+                                   TCGReg data, TCGReg addr, MemOpIdx oi)
+{
+    MemOp opc = get_memop(oi);
+    if (!store && (opc & MO_SIZE) == MO_64 && (opc & MO_SIGN)) {
+        opc &= ~MO_SIGN;
+        oi = make_memop_idx(opc, get_mmuidx(oi));
+    }
+    unsigned a_bits = memop_alignment_bits(opc);
+    unsigned s_bits = opc & MO_SIZE;
+    void *gadget = NULL;
+    if (!store && type == TCG_TYPE_I32) {
+        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
+        case -32: LD_MEMOP_HANDLER(gadget, oi, off32_i32, a_bits, s_bits); break;
+        case -48: LD_MEMOP_HANDLER(gadget, oi, off48_i32, a_bits, s_bits); break;
+        case -64: LD_MEMOP_HANDLER(gadget, oi, off64_i32, a_bits, s_bits); break;
+        case -96: LD_MEMOP_HANDLER(gadget, oi, off96_i32, a_bits, s_bits); break;
+        case -128: LD_MEMOP_HANDLER(gadget, oi, off128_i32, a_bits, s_bits); break;
+        default: LD_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i32); break;
+        }
+    } else if (!store) {
+        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
+        case -32: LD_MEMOP_HANDLER(gadget, oi, off32_i64, a_bits, s_bits); break;
+        case -48: LD_MEMOP_HANDLER(gadget, oi, off48_i64, a_bits, s_bits); break;
+        case -64: LD_MEMOP_HANDLER(gadget, oi, off64_i64, a_bits, s_bits); break;
+        case -96: LD_MEMOP_HANDLER(gadget, oi, off96_i64, a_bits, s_bits); break;
+        case -128: LD_MEMOP_HANDLER(gadget, oi, off128_i64, a_bits, s_bits); break;
+        default: LD_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i64); break;
+        }
+    } else if (type == TCG_TYPE_I32) {
+        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
+        case -32: ST_MEMOP_HANDLER(gadget, oi, off32_i32, a_bits, s_bits); break;
+        case -48: ST_MEMOP_HANDLER(gadget, oi, off48_i32, a_bits, s_bits); break;
+        case -64: ST_MEMOP_HANDLER(gadget, oi, off64_i32, a_bits, s_bits); break;
+        case -96: ST_MEMOP_HANDLER(gadget, oi, off96_i32, a_bits, s_bits); break;
+        case -128: ST_MEMOP_HANDLER(gadget, oi, off128_i32, a_bits, s_bits); break;
+        default: ST_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i32); break;
+        }
+    } else {
+        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
+        case -32: ST_MEMOP_HANDLER(gadget, oi, off32_i64, a_bits, s_bits); break;
+        case -48: ST_MEMOP_HANDLER(gadget, oi, off48_i64, a_bits, s_bits); break;
+        case -64: ST_MEMOP_HANDLER(gadget, oi, off64_i64, a_bits, s_bits); break;
+        case -96: ST_MEMOP_HANDLER(gadget, oi, off96_i64, a_bits, s_bits); break;
+        case -128: ST_MEMOP_HANDLER(gadget, oi, off128_i64, a_bits, s_bits); break;
+        default: ST_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i64); break;
+        }
+    }
+    tcg_out_binary_gadget(s, gadget, data, addr);
+    tcg_out64(s, (uint64_t)oi);
+}
+'''
+    marker = 'static void tcg_out_op_l('
+    if marker not in code:
+        raise RuntimeError('Pinned QEMU 11 TCI target opcode emitter moved')
+    code = code.replace(marker, helpers + '\n' + marker, 1)
+
+    # The generic typed TCI callbacks now emit precompiled TCTI gadget pointers.
+    bodies = {
+        'tcg_out_op_l': '''tcg_out_nullary_gadget(s, gadget_br); tcti_out_label(s, l0);''',
+        'tcg_out_op_p': '''
+    if (op == INDEX_op_exit_tb) tcg_out_imm64_gadget(s, gadget_exit_tb, (uintptr_t)p0);
+    else g_assert_not_reached();''',
+        'tcg_out_op_r': 'g_assert_not_reached();',
+        'tcg_out_op_v': 'tcg_out_nullary_gadget(s, gadget_mb_all);',
+        'tcg_out_op_ri': 'g_assert_not_reached();',
+        'tcg_out_op_rl': 'g_assert_not_reached();',
+        'tcg_out_op_rr': '''
+    if (op == INDEX_op_mov) tcg_out_binary_gadget(s, tcti_current_type == TCG_TYPE_I32 ? gadget_mov_i32 : gadget_mov_i64, r0, r1);
+    else if (op == INDEX_op_neg) tcg_out_binary_gadget(s, tcti_current_type == TCG_TYPE_I32 ? gadget_neg_i32 : gadget_neg_i64, r0, r1);
+    else if (op == INDEX_op_not) tcg_out_binary_gadget(s, tcti_current_type == TCG_TYPE_I32 ? gadget_not_i32 : gadget_not_i64, r0, r1);
+    else if (op == INDEX_op_bswap16) tcg_out_binary_gadget(s, gadget_bswap16, r0, r1);
+    else if (op == INDEX_op_bswap32) tcg_out_binary_gadget(s, gadget_bswap32, r0, r1);
+    else if (op == INDEX_op_bswap64) tcg_out_binary_gadget(s, gadget_bswap64, r0, r1);
+    else if (op == INDEX_op_extrl_i64_i32) tcg_out_binary_gadget(s, gadget_extrl, r0, r1);
+    else if (op == INDEX_op_extrh_i64_i32) tcg_out_binary_gadget(s, gadget_extrh, r0, r1);
+    else g_assert_not_reached();''',
+        'tcg_out_op_rrm': '''
+    tcg_out_tcti_qemu_ldst(s, op == INDEX_op_qemu_st, tcti_current_type, r0, r1, m2);''',
+        'tcg_out_op_rrr': '''
+    bool i32 = tcti_current_type == TCG_TYPE_I32;
+    switch (op) {
+    case INDEX_op_add: tcg_out_ternary_gadget(s, i32 ? gadget_add_i32 : gadget_add_i64, r0, r1, r2); break;
+    case INDEX_op_sub: tcg_out_ternary_gadget(s, i32 ? gadget_sub_i32 : gadget_sub_i64, r0, r1, r2); break;
+    case INDEX_op_mul: tcg_out_ternary_gadget(s, i32 ? gadget_mul_i32 : gadget_mul_i64, r0, r1, r2); break;
+    case INDEX_op_and: tcg_out_ternary_gadget(s, i32 ? gadget_and_i32 : gadget_and_i64, r0, r1, r2); break;
+    case INDEX_op_andc: tcg_out_ternary_gadget(s, i32 ? gadget_andc_i32 : gadget_andc_i64, r0, r1, r2); break;
+    case INDEX_op_or: tcg_out_ternary_gadget(s, i32 ? gadget_or_i32 : gadget_or_i64, r0, r1, r2); break;
+    case INDEX_op_orc: tcg_out_ternary_gadget(s, i32 ? gadget_orc_i32 : gadget_orc_i64, r0, r1, r2); break;
+    case INDEX_op_xor: tcg_out_ternary_gadget(s, i32 ? gadget_xor_i32 : gadget_xor_i64, r0, r1, r2); break;
+    case INDEX_op_eqv: tcg_out_ternary_gadget(s, i32 ? gadget_eqv_i32 : gadget_eqv_i64, r0, r1, r2); break;
+    case INDEX_op_nand: tcg_out_ternary_gadget(s, i32 ? gadget_nand_i32 : gadget_nand_i64, r0, r1, r2); break;
+    case INDEX_op_nor: tcg_out_ternary_gadget(s, i32 ? gadget_nor_i32 : gadget_nor_i64, r0, r1, r2); break;
+    case INDEX_op_shl: tcg_out_ternary_gadget(s, i32 ? gadget_shl_i32 : gadget_shl_i64, r0, r1, r2); break;
+    case INDEX_op_shr: tcg_out_ternary_gadget(s, i32 ? gadget_shr_i32 : gadget_shr_i64, r0, r1, r2); break;
+    case INDEX_op_sar: tcg_out_ternary_gadget(s, i32 ? gadget_sar_i32 : gadget_sar_i64, r0, r1, r2); break;
+    case INDEX_op_rotl: tcg_out_ternary_gadget(s, i32 ? gadget_rotl_i32 : gadget_rotl_i64, r0, r1, r2); break;
+    case INDEX_op_rotr: tcg_out_ternary_gadget(s, i32 ? gadget_rotr_i32 : gadget_rotr_i64, r0, r1, r2); break;
+    case INDEX_op_divs: tcg_out_ternary_gadget(s, i32 ? gadget_div_i32 : gadget_div_i64, r0, r1, r2); break;
+    case INDEX_op_divu: tcg_out_ternary_gadget(s, i32 ? gadget_divu_i32 : gadget_divu_i64, r0, r1, r2); break;
+    case INDEX_op_rems: tcg_out_ternary_gadget(s, i32 ? gadget_rem_i32 : gadget_rem_i64, r0, r1, r2); break;
+    case INDEX_op_remu: tcg_out_ternary_gadget(s, i32 ? gadget_remu_i32 : gadget_remu_i64, r0, r1, r2); break;
+    case INDEX_op_clz: tcg_out_ternary_gadget(s, i32 ? gadget_clz_i32 : gadget_clz_i64, r0, r1, r2); break;
+    case INDEX_op_ctz: tcg_out_ternary_gadget(s, i32 ? gadget_ctz_i32 : gadget_ctz_i64, r0, r1, r2); break;
+    default: g_assert_not_reached();
+    }''',
+        'tcg_out_op_rrs': '''
+    tcg_out_tcti_ldst(s, op, r0, r1, i2);''',
+        'tcg_out_op_rrbb': 'g_assert_not_reached();',
+        'tcg_out_op_rrrc': 'g_assert_not_reached();',
+        'tcg_out_op_rrrbb': 'g_assert_not_reached();',
+        'tcg_out_op_rrrr': 'g_assert_not_reached();',
+        'tcg_out_op_rrrrrc': 'g_assert_not_reached();',
+        'tcg_out_ldst': '''
+    stack_bounds_check(base, offset);
+    tcg_out_op_rrs(s, op, val, base, offset);''',
+        'tcg_out_mov': '''
+    tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_mov_i32 : gadget_mov_i64, ret, arg);
+    return true;''',
+        'tcg_out_movi': '''
+    if (type == TCG_TYPE_I32) {
+        tcg_out_unary_gadget(s, gadget_movi_i32, ret);
+        tcg_out64(s, (uint32_t)arg);
+    } else {
+        tcg_out_unary_gadget(s, gadget_movi_i64, ret);
+        tcg_out64(s, (uint64_t)arg);
+    }''',
+        'tcg_out_extract': '''
+    if (pos != 0) g_assert_not_reached();
+    if (len == 8) tcg_out_binary_gadget(s, gadget_ext8u, rd, rs);
+    else if (len == 16) tcg_out_binary_gadget(s, gadget_ext16u, rd, rs);
+    else if (len == 32 && type != TCG_TYPE_I32) tcg_out_binary_gadget(s, gadget_ext32u_i64, rd, rs);
+    else if (len != TCG_TARGET_REG_BITS) g_assert_not_reached();''',
+        'tcg_out_sextract': '''
+    if (pos != 0) g_assert_not_reached();
+    if (len == 8) tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_ext8s_i32 : gadget_ext8s_i64, rd, rs);
+    else if (len == 16) tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_ext16s_i32 : gadget_ext16s_i64, rd, rs);
+    else if (len == 32 && type != TCG_TYPE_I32) tcg_out_binary_gadget(s, gadget_ext32s_i64, rd, rs);
+    else if (len != TCG_TARGET_REG_BITS) g_assert_not_reached();''',
+        'tcg_out_extrl_i64_i32': '''tcg_out_binary_gadget(s, gadget_extrl, rd, rs);''',
+        'tcg_out_call': '''
+    (void)info;
+    tcg_out_nullary_gadget(s, gadget_call);
+    tcg_out64(s, (uintptr_t)func);''',
+        'tcg_out_exit_tb': '''tcg_out_imm64_gadget(s, gadget_exit_tb, arg);''',
+        'tcg_out_goto_tb': '''
+    tcg_out_nullary_gadget(s, gadget_br);
+    tcg_out64(s, get_jmp_target_addr(s, which));
+    set_jmp_reset_offset(s, which);''',
+        'tb_target_set_jmp_target': '''(void)tb; (void)n; (void)jmp_rx; (void)jmp_rw;''',
+        'tcg_out_goto_ptr': 'g_assert_not_reached();',
+        'tgen_setcond': '''tcg_out_tcti_setcond(s, type, cond, dest, arg1, arg2);''',
+        'tgen_brcond': '''tcg_out_tcti_brcond(s, type, cond, arg0, arg1, l);''',
+        'tcg_out_set_carry': 'g_assert_not_reached();',
+        'tcg_out_set_borrow': 'g_assert_not_reached();',
+        'tgen_clz': '''tcg_out_op_rrr(s, INDEX_op_clz, a0, a1, a2);''',
+        'tgen_ctz': '''tcg_out_op_rrr(s, INDEX_op_ctz, a0, a1, a2);''',
+        'tgen_divs': '''tcg_out_op_rrr(s, INDEX_op_divs, a0, a1, a2);''',
+        'tgen_divu': '''tcg_out_op_rrr(s, INDEX_op_divu, a0, a1, a2);''',
+        'tgen_rems': '''tcg_out_op_rrr(s, INDEX_op_rems, a0, a1, a2);''',
+        'tgen_remu': '''tcg_out_op_rrr(s, INDEX_op_remu, a0, a1, a2);''',
+        'tgen_rotl': '''tcg_out_op_rrr(s, INDEX_op_rotl, a0, a1, a2);''',
+        'tgen_rotr': '''tcg_out_op_rrr(s, INDEX_op_rotr, a0, a1, a2);''',
+        'tgen_movcond': 'g_assert_not_reached();',
+        'tgen_qemu_ld': '''tcg_out_tcti_qemu_ldst(s, false, type, data, addr, oi);''',
+        'tgen_qemu_st': '''tcg_out_tcti_qemu_ldst(s, true, type, data, addr, oi);''',
+        'tcg_out_mb': '''
+    static const void *const sync[] = {
+        [0 ... TCG_MO_ALL] = gadget_mb_all,
+        [TCG_MO_ST_ST] = gadget_mb_st,
+        [TCG_MO_LD_LD] = gadget_mb_ld,
+        [TCG_MO_LD_ST] = gadget_mb_ld,
+        [TCG_MO_LD_ST | TCG_MO_LD_LD] = gadget_mb_ld,
+    };
+    tcg_out_nullary_gadget(s, sync[a0 & TCG_MO_ALL]);''',
+        'tcg_target_init': '''
+    tcg_debug_assert(tcg_op_defs_max <= UINT8_MAX);
+    tcg_target_available_regs[TCG_TYPE_I32] = MAKE_64BIT_MASK(TCG_REG_R0, 13);
+    tcg_target_available_regs[TCG_TYPE_I64] = MAKE_64BIT_MASK(TCG_REG_R0, 13);
+    tcg_target_call_clobber_regs = MAKE_64BIT_MASK(TCG_REG_R0, 13);
+    s->reserved_regs = 0;
+    tcg_regset_set_reg(s->reserved_regs, TCG_REG_TMP);
+    tcg_regset_set_reg(s->reserved_regs, TCG_AREG0);
+    tcg_regset_set_reg(s->reserved_regs, TCG_REG_CALL_STACK);
+    tcg_set_frame(s, TCG_REG_CALL_STACK, TCG_STATIC_CALL_ARGS_SIZE,
+                  TCG_STATIC_FRAME_SIZE);''',
+        'tcg_out_qemu_ld_slow_path': 'g_assert_not_reached();',
+        'tcg_out_qemu_st_slow_path': 'g_assert_not_reached();',
+        'patch_reloc': '''
+    uint64_t absolute = (uint64_t)(value + addend);
+    if (type != sizeof(absolute)) return false;
+    memcpy(code_ptr, &absolute, sizeof(absolute));
+    return true;''',
+    }
+    for name, body in bodies.items():
+        code = replace_c_body(code, name, body)
+
+    # The original TCGOutOp callbacks receive the operand type explicitly.
+    # The compact low-level emission helpers consult this thread-local value.
+    names = re.findall(r'(?m)^static [^\n]*?\b([A-Za-z_]\w*)\s*\(', code)
+    for name in dict.fromkeys(names):
+        if not name.startswith('tgen_') and name not in ('tcg_out_ld', 'tcg_out_st'):
+            continue
+        search = 0
+        start = -1
+        while True:
+            candidate = code.find(name + '(', search)
+            if candidate < 0:
+                break
+            line_start = code.rfind('\n', 0, candidate) + 1
+            definition_line = code[line_start:candidate]
+            opening_candidate = code.find('{', candidate)
+            semicolon_candidate = code.find(';', candidate)
+            if ('static ' in definition_line or definition_line.lstrip().startswith(('void ', 'bool ', 'int ', 'uintptr_t '))) and opening_candidate >= 0 and (semicolon_candidate < 0 or opening_candidate < semicolon_candidate):
+                start = candidate
+                break
+            search = candidate + len(name) + 1
+        if start < 0:
+            continue
+        opening = code.find('{', start)
+        semicolon = code.find(';', start)
+        if opening < 0 or (semicolon >= 0 and semicolon < opening):
+            continue
+        end = code.find('\n}', opening)
+        signature = code[start:opening]
+        match = re.search(r'\bTCGType\s+(\w+)', signature)
+        if 'TCGContext *s' not in signature or not match or end < 0:
+            continue
+        variable = match.group(1)
+        old_body = code[opening + 1:end]
+        code = replace_c_body(code, name, '\n    tcti_current_type = ' + variable + ';' + old_body)
+
+    # Only six general call argument registers are consumed by the precompiled
+    # call gadget; the persistent guest-state and stack registers stay reserved.
+    code = replace(code, 'static const int tcg_target_call_iarg_regs[] = { };',
+                   '''static const int tcg_target_call_iarg_regs[] = {
+    TCG_REG_R0, TCG_REG_R1, TCG_REG_R2, TCG_REG_R3, TCG_REG_R4, TCG_REG_R5,
+};''')
+    code = replace(code, '#define TCG_TARGET_STACK_ALIGN          8',
+                   '#define TCG_TARGET_STACK_ALIGN          16')
+    old_order = '''static const int tcg_target_reg_alloc_order[] = {
+    TCG_REG_R4,
+    TCG_REG_R5,
+    TCG_REG_R6,
+    TCG_REG_R7,
+    TCG_REG_R8,
+    TCG_REG_R9,
+    TCG_REG_R10,
+    TCG_REG_R11,
+    TCG_REG_R12,
+    TCG_REG_R13,
+    TCG_REG_R14,
+    TCG_REG_R15,
+    /* Either 2 or 4 of these are call clobbered, so use them last. */
+    TCG_REG_R3,
+    TCG_REG_R2,
+    TCG_REG_R1,
+    TCG_REG_R0,
+};'''
+    new_order = '''static const int tcg_target_reg_alloc_order[] = {
+    TCG_REG_R0, TCG_REG_R1, TCG_REG_R2, TCG_REG_R3,
+    TCG_REG_R4, TCG_REG_R5, TCG_REG_R6, TCG_REG_R7,
+    TCG_REG_R8, TCG_REG_R9, TCG_REG_R10, TCG_REG_R11, TCG_REG_R12,
+};'''
+    code = replace(code, old_order, new_order)
+    code = code.replace('tcg_target_call_clobber_regs = MAKE_64BIT_MASK(TCG_REG_R0, 13);',
+                        'tcg_target_call_clobber_regs = MAKE_64BIT_MASK(TCG_REG_R0, 14);')
+
+    # TCTI has no carry-chain, multi-result, vector, or generic bitfield gadget.
+    unsupported = {
+        'outop_addco', 'outop_addci', 'outop_addcio', 'outop_subbo', 'outop_subbi',
+        'outop_subbio', 'outop_deposit', 'outop_extract', 'outop_sextract',
+        'outop_extract2', 'outop_divs2', 'outop_divu2', 'outop_ctpop',
+        'outop_muls2', 'outop_mulu2', 'outop_mulsh', 'outop_muluh', 'outop_movcond',
+    }
+    for name in unsupported:
+        match = re.search(r'(?ms)^static const [^;]+?\b' + re.escape(name) + r'\s*=\s*\{.*?^\};', code)
+        if not match:
+            raise RuntimeError('Pinned QEMU 11 TCI descriptor moved: ' + name)
+        declaration = match.group(0)
+        header = declaration[:declaration.index('{')]
+        declaration = header + '{ .base.static_constraint = C_NotImplemented };'
+        code = code[:match.start()] + declaration + code[match.end():]
+
+    # The call-clobber register and operation type are per translation thread.
+    code = code.replace('static __thread TCGContext *tcg_ctx;',
+                        'static __thread TCGContext *tcg_ctx;')
+    # Add TCTI execution and a bounded diagnostic disassembler.
+    code += r'''
+
+__thread uintptr_t tcti_call_return_address;
+
+uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_ptr)
+{
+    long tcg_temps[CPU_TEMP_BUF_NLONGS];
+    uint64_t return_value = 0;
+    uintptr_t sp_value = (uintptr_t)(tcg_temps + CPU_TEMP_BUF_NLONGS);
+    uintptr_t pc_mirror = (uintptr_t)&tcti_call_return_address;
+    asm(
+        "ldr x14, %[areg0]\n"
+        "ldr x15, %[sp_value]\n"
+        "ldr x25, %[pc_mirror]\n"
+        "ldr x28, %[start_tb_ptr]\n"
+        "ldr x27, [x28], #8\n"
+        "blr x27\n"
+        "str x0, %[return_value]\n"
+        : [return_value] "=m" (return_value)
+        : [areg0] "m" (env), [sp_value] "m" (sp_value),
+          [start_tb_ptr] "m" (v_tb_ptr), [pc_mirror] "m" (pc_mirror)
+        : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+          "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x24",
+          "x25", "x26", "x27", "x28", "cc", "memory");
+    return return_value;
+}
+
+int print_insn_tcti(bfd_vma addr, disassemble_info *info)
+{
+    uint64_t gadget;
+    int status = info->read_memory_func(addr, (void *)&gadget, sizeof(gadget), info);
+    if (status) {
+        info->memory_error_func(status, addr, info);
+        return -1;
+    }
+    info->fprintf_func(info->stream, "TCTI gadget 0x%llx", (unsigned long long)gadget);
+    return sizeof(gadget);
+}
+'''
+    target.write_text(code, encoding='utf-8')
 
 
 def patch_renderer(source, root):
