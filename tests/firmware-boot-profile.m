@@ -73,7 +73,7 @@ int main(void) {
         assert([machine containsString:@",gid-blobs="] && [machine containsString:@",aes-uid=hardware"]);
         assert([machine containsString:@",wifi-mac=02:11:22:33:44:55"]);
         assert([machine containsString:@",bt-mac=02:aa:bb:cc:dd:ee"]);
-        manifest[@"bootArguments"] = @"serial=3 note=50%,value";
+        manifest[@"bootArguments"] = @[@"serial=3", @"note=50%,value"];
         profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && [profile[@"source"] isEqual:@"manifest"]);
         assert([FirmwareMachine(folder, manifest, profile) containsString:@"note=50%,,value"]);
