@@ -110,8 +110,8 @@ def verify(path, expected_commit=None):
             tcti = receipt.get('tcti_backend', {})
             performance = receipt.get('performance', {})
             if receipt['engine'].get('tcti') != source_lock.get('tcti') or \
-                    tcti.get('gadgets') != 1134119 or \
-                    tcti.get('host_instructions') != 6587519 or \
+                    tcti.get('gadgets') != 1134135 or \
+                    tcti.get('host_instructions') != 6587663 or \
                     tcti.get('compiled_units') != 27 or \
                     performance.get('runtime_executable_code') is not False or \
                     performance.get('guest_aot') is not False or \

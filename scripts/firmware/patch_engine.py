@@ -88,7 +88,7 @@ def patch_tcti(source, root):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     print(generated.stdout, end='', flush=True)
     print(generated.stderr, end='', flush=True)
-    expected = 'Generated 1134119 gadgets with 6587519 instructions (26350076 B).'
+    expected = 'Generated 1134135 gadgets with 6587663 instructions (26350652 B).'
     if expected not in generated.stderr:
         raise RuntimeError('Pinned TCTI generator output changed unexpectedly')
     gadget_sources = sorted(path.name for path in backend.glob('tcti_*_gadgets.c'))
@@ -100,6 +100,12 @@ def patch_tcti(source, root):
     indirect_body = misc_gadgets[indirect_start:indirect_end]
     if indirect_start < 0 or indirect_body.count('ldr x28, [x28]') != 2:
         raise RuntimeError('TCTI indirect branch must dereference the mutable target slot before dispatch')
+    goto_ptr_start = misc_gadgets.find('void gadget_goto_ptr_arg0(void)')
+    goto_ptr_end = misc_gadgets.find('void gadget_goto_ptr_arg1(void)', goto_ptr_start)
+    goto_ptr_body = misc_gadgets[goto_ptr_start:goto_ptr_end]
+    if goto_ptr_start < 0 or not all(op in goto_ptr_body for op in
+                                     ('cbz x0, 1f', 'mov x28, x0', 'mov x0, #0', 'ret')):
+        raise RuntimeError('TCTI goto_ptr must dispatch non-null streams and return 0 for null')
 
     # Validate the generated MMU slow-path symbols against the exact QEMU TCI
     # implementation before compiling millions of static gadget references.
@@ -206,8 +212,8 @@ def patch_tcti(source, root):
 
     return {'backend': 'QEMU 11 typed TCGOutOp ABI with static AArch64 TCTI gadgets',
             'guest_execution': 'interpreted TCG; no JIT or guest AOT',
-            'gadgets': 1134119, 'host_instructions': 6587519,
-            'nominal_text_bytes': 26350076, 'compiled_units': len(gadget_sources)}
+            'gadgets': 1134135, 'host_instructions': 6587663,
+            'nominal_text_bytes': 26350652, 'compiled_units': len(gadget_sources)}
 
 
 def patch_tcti_qemu11_target(source, backend, vendor):
@@ -560,7 +566,7 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
     tcg_out64(s, get_jmp_target_addr(s, which));
     set_jmp_reset_offset(s, which);''',
         'tb_target_set_jmp_target': '''(void)tb; (void)n; (void)jmp_rx; (void)jmp_rw;''',
-        'tcg_out_goto_ptr': 'g_assert_not_reached();',
+        'tcg_out_goto_ptr': 'tcg_out_unary_gadget(s, gadget_goto_ptr, a0);',
         'tgen_setcond': '''tcg_out_tcti_setcond(s, type, cond, dest, arg1, arg2);''',
         'tgen_brcond': '''tcg_out_tcti_brcond(s, type, cond, arg0, arg1, l);''',
         'tcg_out_set_carry': 'g_assert_not_reached();',
@@ -755,6 +761,9 @@ int print_insn_tcti(bfd_vma addr, disassemble_info *info)
     goto_tb = re.search(r'(?s)static void tcg_out_goto_tb\(TCGContext \*s, int which\)\s*\{([^}]*)\}', code)
     if not goto_tb or 'gadget_br_indirect' not in goto_tb.group(1) or 'gadget_br;' in goto_tb.group(1):
         raise RuntimeError('TCTI goto_tb must resolve the mutable jump-target slot before gadget dispatch')
+    goto_ptr = re.search(r'(?s)static void tcg_out_goto_ptr\(TCGContext \*s, TCGReg a0\)\s*\{([^}]*)\}', code)
+    if not goto_ptr or 'gadget_goto_ptr' not in goto_ptr.group(1) or 'g_assert_not_reached' in goto_ptr.group(1):
+        raise RuntimeError('TCTI goto_ptr must emit the generic dynamic stream dispatcher')
     target.write_text(code, encoding='utf-8')
 
 

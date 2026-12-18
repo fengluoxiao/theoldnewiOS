@@ -237,15 +237,15 @@ Meson 最后又加了默认 `-O2`，所以那版实际仍以 `-O2` 编译；不�
 
 公开的 UTM SE 与 ktemkin QEMU TCTI 说明给出无 JIT 加速路线：构建期把 AArch64 宿主
 gadget 编进签名代码，TCG 翻译时只写 gadget 地址和立即数，运行时串接这些预编译操作，
-不用生成可执行内存。本移植生成器在当前固定操作集上给出 1,134,119 个 gadget、6,587,519
+不用生成可执行内存。本移植生成器在当前固定操作集上给出 1,134,135 个 gadget、6,587,663
 条 ARM64 指令，名义指令体积约 26.35 MB；生成 C 源码约 320 MB，编译时间与 IPA 体积会增加。
 我们已将该后端和 generator 固定到上游 commit 671b3cef，并在 `firmware/sources.json`
 其中八个上游输入的 SHA-256 已锁定。QEMU 11 重做了 TCG target ABI，因此移植使用锁定
 QEMU 11.0.5 的 typed TCGOutOp 接口作骨架，把支持的标量操作、TLB/慢路径和 helper 调用
 接到构建期预编译的 gadget 地址流；客体指令仍只由解释器执行。此后端已通过一次 xcode-27
-打包，但首个 iOS27 真机测试发现 `goto_tb` 间接跳转把可写 TB 数据流当作 gadget 代码执行，
-触发系统执行保护。当前补丁为动态跳转增加目标槽和 TB 流两次解引用，并修复宿主汇编 clobber
-声明；新 IPA 尚待验证，不能据此宣称启动或性能问题已解决。向量、部分多结果与位域操作没有专用 gadget，依赖 QEMU 通用 lowering，
+打包。iOS27 真机日志先确认 `goto_tb` 的间接目标缺少解引用，修复后首个 TCTI block 已正常返回；
+随后日志定位到未实现的通用 `goto_ptr`。当前补丁增加动态 stream-pointer gadget，并保留宿主汇编 clobber
+修正；新 IPA 尚待验证，不能据此宣称启动或性能问题已解决。向量、部分多结果与位域操作没有专用 gadget，依赖 QEMU 通用 lowering，
 其覆盖面和各固件版本仍须实测。
 来源：UTM SE [README](https://github.com/utmapp/UTM#utm-se)、
 [ktemkin TCTI 后端文档](https://github.com/ktemkin/qemu/blob/with_tcti/tcg/aarch64-tcti/README.md)、

@@ -602,6 +602,19 @@ simple("br_indirect",
     "ldr x28, [x28]"
 )
 
+# TCG goto_ptr carries a runtime TCTI stream pointer in a guest register.
+# Continue dispatch directly from that stream; a null pointer returns 0 to
+# cpu_tb_exec, matching the generic TCI interpreter contract.
+with_single("goto_ptr", "n",
+    "cbz Xn, 1f",
+    "mov x28, Xn",
+    "b 2f",
+    "1:",
+    "mov x0, #0",
+    "ret",
+    "2:"
+)
+
 
 # Exit from a translation buffer execution.
 simple("exit_tb",
