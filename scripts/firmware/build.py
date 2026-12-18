@@ -576,7 +576,7 @@ def main():
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
                      ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/IPSWPreparationArguments.inc',
                      ROOT/'firmware/ios/IPSWPreparationRuntime.inc',
-                     ROOT/'tests/firmware-preparation-arguments.m', ROOT/'firmware/ios/main.m']}
+                     ROOT/'tests/firmware-preparation-arguments.m', ROOT/'scripts/firmware/preparer.py', ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')

@@ -131,13 +131,28 @@ strip = "debuginfo"
     # Upstream timeouts were measured with JIT. A larger bounded foreground
     # budget is not a speed claim; the app reports measured step progress.
     change(src/'k48_recipe.rs', 'oneshot_timeout: 900.0,', 'oneshot_timeout: 7200.0,')
-    # The retained n72 machine must keep the same writable NOR inode.
+    # Preserve the upstream private NOR overlay. The QEMU NOR device verifies
+    # that nor-rw is a distinct file from nor; merge only after guest halt.
     kb = src/'n72keybag.rs'
-    change(kb, 'let nor = work.join("nor.rw");', 'let nor = out.join("nor.bin");')
-    change(kb, 'std::fs::copy(out.join("nor.bin"), &nor)?;', 'let before = read(&nor)?;')
+    change(kb, 'let serial = work.join("keybag.log");\n    std::fs::copy(out.join("nor.bin"), &nor)?;',
+           'let serial = work.join("keybag.log");\n    let before = read(&out.join("nor.bin"))?;\n    std::fs::copy(out.join("nor.bin"), &nor)?;')
     change(kb, 'if written == read(&stock)? {', 'if written == before {')
-    change(kb, 'std::fs::write(&stock, written)?;', 'let _ = stock; // persisted by the stopped VM')
-    change(kb, 'for p in [&rd, &nor, &serial] {', 'for p in [&rd, &serial] {')
+    change(kb, 'if written == before {\n        return Err(failed("keybag boot: NOR unchanged, effaceable was not written"));\n    }\n    std::fs::write(&stock, written)?;',
+           'if written == before {\n        return Err(failed("keybag boot: NOR unchanged, effaceable was not written"));\n    }\n    if read(&nor)? != written {\n        return Err(failed("keybag boot: private NOR copy changed before merge"));\n    }\n    std::fs::write(&stock, written)?;')
+    # Guard against regressing to nor-rw aliasing the base image. QEMU checks
+    # file identity and requires an existing, exactly 1 MiB private copy.
+    nor_source = kb.read_text(encoding='utf-8')
+    required_nor_contract = (
+        'let nor = work.join("nor.rw");',
+        'let before = read(&out.join("nor.bin"))?;',
+        'std::fs::copy(out.join("nor.bin"), &nor)?;',
+        'if written == before {',
+        'if read(&nor)? != written {',
+        'std::fs::write(&stock, written)?;',
+    )
+    missing_nor_contract = [snippet for snippet in required_nor_contract if snippet not in nor_source]
+    if missing_nor_contract:
+        raise RuntimeError('n72 keybag boot must preserve a distinct nor-rw copy: '+repr(missing_nor_contract))
     change(kb, 'None, 300.0, log, Some(during)', 'None, 7200.0, log, Some(during)')
     # Reuse the synthetic Wi-Fi/BT/ECID identity recorded for normal boot.
     # Otherwise the restore-ramdisk phase looks like a second different board.
