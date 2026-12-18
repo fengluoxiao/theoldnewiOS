@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
         assert([FirmwareBoardProfileForBoardConfig(@" N72AP ")[@"machine"] isEqual:@"iPod-Touch"]);
         assert([FirmwareBoardProfileForBoardConfig(@"n88ap")[@"machine"] isEqual:@"n88"]);
         assert([FirmwareBoardProfileForBoardConfig(@"n42ap")[@"machine"] isEqual:@"iPhone-5"]);
-        assert(!FirmwareBoardProfileForBoardConfig(@"n90ap"));
+        assert([FirmwareBoardProfileForBoardConfig(@"n90ap")[@"machine"] isEqual:@"iPhone-4"]);
         assert(argc == 3);
         NSURL *fixtures = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
         NSURL *output = [NSURL fileURLWithPath:@(argv[2]) isDirectory:YES];
