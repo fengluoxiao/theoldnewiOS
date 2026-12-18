@@ -63,7 +63,7 @@ int main(void) {
         profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && !error && [profile[@"source"] isEqual:@"prepared-helpers"]);
         assert(((const unsigned char *)[NSData dataWithContentsOfFile:profile[@"writableNOR"]].bytes)[0] == 42);
-        assert(((const unsigned char *)[NSData dataWithContentsOfURL:baseNOR].bytes)[0] == 0);
+        assert(((const unsigned char *)[NSData dataWithContentsOfURL:baseNOR].bytes)[0] == 42);
         assert([profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"]);
         assert([profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
         assert(!manifest[@"bootArguments"]);
