@@ -594,6 +594,14 @@ simple("br",
     "ldr x28, [x28]"
 )
 
+# A QEMU goto_tb operand points to a mutable TranslationBlock jump-target
+# slot. Resolve the operand address and the slot value before the shared
+# epilogue fetches the first gadget from the destination TCTI stream.
+simple("br_indirect",
+    "ldr x28, [x28]",
+    "ldr x28, [x28]"
+)
+
 
 # Exit from a translation buffer execution.
 simple("exit_tb",

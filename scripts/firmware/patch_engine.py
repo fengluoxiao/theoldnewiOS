@@ -88,12 +88,18 @@ def patch_tcti(source, root):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     print(generated.stdout, end='', flush=True)
     print(generated.stderr, end='', flush=True)
-    expected = 'Generated 1134118 gadgets with 6587515 instructions (26350060 B).'
+    expected = 'Generated 1134119 gadgets with 6587519 instructions (26350076 B).'
     if expected not in generated.stderr:
         raise RuntimeError('Pinned TCTI generator output changed unexpectedly')
     gadget_sources = sorted(path.name for path in backend.glob('tcti_*_gadgets.c'))
     if len(gadget_sources) != 27:
         raise RuntimeError('Unexpected TCTI C source count: ' + str(len(gadget_sources)))
+    misc_gadgets = (backend / 'tcti_misc_gadgets.c').read_text(encoding='utf-8')
+    indirect_start = misc_gadgets.find('void gadget_br_indirect(void)')
+    indirect_end = misc_gadgets.find('void gadget_exit_tb(void)', indirect_start)
+    indirect_body = misc_gadgets[indirect_start:indirect_end]
+    if indirect_start < 0 or indirect_body.count('ldr x28, [x28]') != 2:
+        raise RuntimeError('TCTI indirect branch must dereference the mutable target slot before dispatch')
 
     # Validate the generated MMU slow-path symbols against the exact QEMU TCI
     # implementation before compiling millions of static gadget references.
@@ -200,8 +206,8 @@ def patch_tcti(source, root):
 
     return {'backend': 'QEMU 11 typed TCGOutOp ABI with static AArch64 TCTI gadgets',
             'guest_execution': 'interpreted TCG; no JIT or guest AOT',
-            'gadgets': 1134118, 'host_instructions': 6587515,
-            'nominal_text_bytes': 26350060, 'compiled_units': len(gadget_sources)}
+            'gadgets': 1134119, 'host_instructions': 6587519,
+            'nominal_text_bytes': 26350076, 'compiled_units': len(gadget_sources)}
 
 
 def patch_tcti_qemu11_target(source, backend, vendor):
@@ -550,7 +556,7 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
     tcg_out64(s, (uintptr_t)func);''',
         'tcg_out_exit_tb': '''tcg_out_imm64_gadget(s, gadget_exit_tb, arg);''',
         'tcg_out_goto_tb': '''
-    tcg_out_nullary_gadget(s, gadget_br);
+    tcg_out_nullary_gadget(s, gadget_br_indirect);
     tcg_out64(s, get_jmp_target_addr(s, which));
     set_jmp_reset_offset(s, which);''',
         'tb_target_set_jmp_target': '''(void)tb; (void)n; (void)jmp_rx; (void)jmp_rw;''',
@@ -746,6 +752,9 @@ int print_insn_tcti(bfd_vma addr, disassemble_info *info)
     return sizeof(gadget);
 }
 '''
+    goto_tb = re.search(r'(?s)static void tcg_out_goto_tb\(TCGContext \*s, int which\)\s*\{([^}]*)\}', code)
+    if not goto_tb or 'gadget_br_indirect' not in goto_tb.group(1) or 'gadget_br;' in goto_tb.group(1):
+        raise RuntimeError('TCTI goto_tb must resolve the mutable jump-target slot before gadget dispatch')
     target.write_text(code, encoding='utf-8')
 
 
