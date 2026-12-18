@@ -95,6 +95,23 @@ def patch_tcti(source, root):
     if len(gadget_sources) != 27:
         raise RuntimeError('Unexpected TCTI C source count: ' + str(len(gadget_sources)))
 
+    # Validate the generated MMU slow-path symbols against the exact QEMU TCI
+    # implementation before compiling millions of static gadget references.
+    # QEMU 11 carries endianness and signedness in MemOpIdx, so these helpers
+    # intentionally use the generic ld/st names for both byte orders.
+    generator_text = (backend / 'tcti-gadget-gen.py').read_text(encoding='utf-8')
+    qemu_tci = (source / 'tcg/tci.c').read_text(encoding='utf-8')
+    generated_helpers = set(re.findall(r'\b(helper_[A-Za-z0-9_]+_mmu)\b', generator_text))
+    qemu_helpers = set(re.findall(r'\b(helper_[A-Za-z0-9_]+_mmu)\s*\(', qemu_tci))
+    if not generated_helpers or generated_helpers != qemu_helpers:
+        missing = sorted(generated_helpers - qemu_helpers)
+        unused = sorted(qemu_helpers - generated_helpers)
+        raise RuntimeError('TCTI MMU helper ABI mismatch; missing=' + repr(missing) +
+                           '; unused=' + repr(unused))
+    print('QEMU 11 TCTI MMU helper ABI verified: ' +
+          str(len(generated_helpers)) + ' symbols; MemOpIdx carries endian and signedness.',
+          flush=True)
+
     patch_tcti_qemu11_target(source, backend, vendor)
 
     options = source / 'meson_options.txt'
