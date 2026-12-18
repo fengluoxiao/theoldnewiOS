@@ -93,20 +93,34 @@ def verify(path, expected_commit=None):
             entry = keys.get('entries', {}).get('iPhone5,2 ' + build, {}).get('keys', {})
             if len(entry) != 17 or len(entry.get('rootfs', {}).get('iv', '')) != 72:
                 raise ValueError('Invalid public N42 key resource for ' + build)
-        if receipt['engine']['cpu_backend'] != 'tcg-interpreter':
-            raise ValueError('Not an interpreter build')
+        cpu_backend = receipt['engine'].get('cpu_backend')
+        if cpu_backend not in ('tcg-interpreter', 'tcg-threaded-interpreter'):
+            raise ValueError('Not a supported no-JIT interpreter build')
+        source_lock = json.loads((Path(__file__).resolve().parents[2]/'firmware/sources.json').read_text(encoding='utf-8'))
         graphics = receipt.get('graphics_backend', {})
         if graphics.get('executor') != 'chestnut-native-es' or graphics.get('platform') != 'EAGL' or graphics.get('api_versions') != [1, 2]:
             raise ValueError('Missing the shared native ES1/ES2 backend receipt')
-        layout = receipt.get('tci_layout', {})
-        if layout.get('metadata') != 'adjacent' or layout.get('relative_offset_bits') != 20 or not layout.get('offline_actual_allocator_encoder_contract'):
-            raise ValueError('Missing TCI layout range contract')
+        if cpu_backend == 'tcg-interpreter':
+            layout = receipt.get('tci_layout', {})
+            if layout.get('metadata') != 'adjacent' or layout.get('relative_offset_bits') != 20 or not layout.get('offline_actual_allocator_encoder_contract'):
+                raise ValueError('Missing TCI layout range contract')
+            if not receipt.get('performance', {}).get('offline_dispatch_contract'):
+                raise ValueError('Missing TCI dispatch differential contract')
+        else:
+            tcti = receipt.get('tcti_backend', {})
+            performance = receipt.get('performance', {})
+            if receipt['engine'].get('tcti') != source_lock.get('tcti') or \
+                    tcti.get('gadgets') != 1134118 or \
+                    tcti.get('host_instructions') != 6587515 or \
+                    tcti.get('compiled_units') != 27 or \
+                    performance.get('runtime_executable_code') is not False or \
+                    performance.get('guest_aot') is not False or \
+                    performance.get('tcti_static_gadgets') != tcti:
+                raise ValueError('Missing or mismatched no-JIT TCTI static gadget receipt')
         if not receipt.get('prepared_boot_profile', {}).get('offline_contract'):
             raise ValueError('Missing prepared boot profile contract')
         if not receipt.get('performance', {}).get('offline_frame_pool_contract'):
             raise ValueError('Missing immutable frame ownership contract')
-        if not receipt.get('performance', {}).get('offline_dispatch_contract'):
-            raise ValueError('Missing TCI dispatch differential contract')
         if not receipt.get('host_workflows', {}).get('ipsw_downloads'):
             raise ValueError('Missing app-owned IPSW transfer receipt')
         classes = receipt.get('objc_host_classes', {})

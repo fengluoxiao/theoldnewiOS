@@ -3,7 +3,7 @@
 #include "qemu-ios-ui.h"
 #include <libavcodec/avcodec.h>
 
-#ifndef CONFIG_TCG_INTERPRETER
+#if !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_TCG_THREADED_INTERPRETER)
 #error This application requires the interpreter backend
 #endif
 

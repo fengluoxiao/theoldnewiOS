@@ -6,6 +6,13 @@ on:
         description: Build the experimental firmware interpreter for iOS27 without legacy jobs or guest payloads
         type: boolean
         default: false
+      firmware_tcg_backend:
+        description: Select the no-JIT firmware CPU interpreter
+        type: choice
+        options:
+          - tcti
+          - tci
+        default: tcti
       service_diagnostics_only:
         description: Diagnose native iOS27 services without app installation or interpreter compilation
         type: boolean
@@ -72,6 +79,8 @@ jobs:
     if: ${{ inputs.firmware_only }}
     runs-on: xcode-27
     timeout-minutes: 40
+    env:
+      OLDNEW_FIRMWARE_TCG_BACKEND: ${{ inputs.firmware_tcg_backend || 'tcti' }}
     steps:
       - uses: actions/checkout@v4
       - name: Confirm Xcode27

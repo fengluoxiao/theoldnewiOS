@@ -1,6 +1,9 @@
 """Auditable iOS API adjustments to the pinned upstream renderer; no guest patches."""
 from pathlib import Path
 import json
+import shutil
+import subprocess
+import sys
 
 
 def replace(text, old, new, count=1):
@@ -28,6 +31,192 @@ def patch_interpreter(source):
     path.write_text(text, encoding='utf-8')
     from tci_dispatch import patch as patch_dispatch
     patch_dispatch(source, Path(__file__).resolve().parents[2])
+
+
+def patch_tcti(source, root):
+    """Use the pinned static AArch64 TCTI gadget backend."""
+    source, root = Path(source), Path(root)
+    nl = chr(10)
+    backend = source / 'tcg/aarch64-tcti'
+    backend.mkdir(parents=True, exist_ok=True)
+    vendor = root / 'firmware/engine/tcti/aarch64-tcti'
+    for name in ('tcg-target.c.inc', 'tcg-target.h', 'tcg-target-con-set.h',
+                 'tcg-target-con-str.h', 'tcti-gadget-gen.py'):
+        shutil.copy2(vendor / name, backend / name)
+    target_header = backend / 'tcg-target.h'
+    header_text = target_header.read_text(encoding='utf-8')
+    header_text = replace(header_text, '#define TCG_TARGET_HAS_direct_jump      1',
+                          '/* TB chaining follows a mutable target pointer in the TCTI stream. */')
+    target_header.write_text(header_text, encoding='utf-8')
+
+    generated = subprocess.run([sys.executable, backend / 'tcti-gadget-gen.py'],
+                               cwd=backend, check=True, text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    print(generated.stdout, end='', flush=True)
+    print(generated.stderr, end='', flush=True)
+    expected = 'Generated 1134118 gadgets with 6587515 instructions (26350060 B).'
+    if expected not in generated.stderr:
+        raise RuntimeError('Pinned TCTI generator output changed unexpectedly')
+    gadget_sources = sorted(path.name for path in backend.glob('tcti_*_gadgets.c'))
+    if len(gadget_sources) != 27:
+        raise RuntimeError('Unexpected TCTI C source count: ' + str(len(gadget_sources)))
+
+    target = backend / 'tcg-target.c.inc'
+    code = target.read_text(encoding='utf-8')
+    old = nl.join(['static TCGConstraintSetIndex tcg_target_op_def(TCGOpcode op)', '{'])
+    new = nl.join(['static TCGConstraintSetIndex tcg_target_op_def(TCGOpcode op, TCGType type, unsigned flags)',
+                   '{', '    (void)type;', '    (void)flags;'])
+    code = replace(code, old, new)
+    old = nl.join(['static inline void tcg_out_call(TCGContext *s, const tcg_insn_unit *arg)',
+                   '{', '    tcg_out_nullary_gadget(s, gadget_call);',
+                   '    tcg_out64(s, (uintptr_t)arg);', '}'])
+    new = nl.join(['static inline void tcg_out_call(TCGContext *s, const tcg_insn_unit *arg,',
+                   '                                    const TCGHelperInfo *info)',
+                   '{', '    (void)info;', '    tcg_out_nullary_gadget(s, gadget_call);',
+                   '    tcg_out64(s, (uintptr_t)arg);', '}'])
+    code = replace(code, old, new)
+    marker = 'static void tcg_target_init(TCGContext *s)'
+    nop_fill = nl.join(['static void tcg_out_nop_fill(tcg_insn_unit *p, int count)',
+                        '{', '    memset(p, 0, sizeof(*p) * count);', '}', '', marker])
+    code = replace(code, marker, nop_fill)
+    old = nl.join([
+        'void tb_target_set_jmp_target(uintptr_t tc_ptr, uintptr_t jmp_rx, uintptr_t jmp_rw, uintptr_t addr)',
+        '{',
+        '    /* Get a pointer to our immediate, which exists after a single pointer. */',
+        '    uintptr_t immediate_addr = jmp_rw;',
+        '',
+        '    /* Patch it to be match our target address. */',
+        '    qatomic_set((uint64_t *)immediate_addr, addr);',
+        '}'])
+    new = nl.join([
+        'void tb_target_set_jmp_target(const TranslationBlock *tb, int n,',
+        '                              uintptr_t jmp_rx, uintptr_t jmp_rw)',
+        '{',
+        '    /* TCTI follows the stable pointer to the mutable TB destination. */',
+        '    (void)tb; (void)n; (void)jmp_rx; (void)jmp_rw;',
+        '}'])
+    code = replace(code, old, new)
+    old = nl.join([
+        '    case INDEX_op_goto_tb:',
+        '',
+        "        // If we're using a direct jump, we'll emit a " + '"relocation"' + " that can be usd",
+        '        // to patch our gadget stream with the target address, later.',
+        '        if (s->tb_jmp_insn_offset) {',
+        '            // Emit our gadget.',
+        '            tcg_out_nullary_gadget(s, gadget_br);',
+        '',
+        '            // Place our current instruction into our "relocation table", so it can',
+        '            // be patched once we know where the branch will target...',
+        '            s->tb_jmp_insn_offset[args[0]] = tcg_current_code_size(s);',
+        '',
+        '            // ... and emit our relocation.',
+        '            tcg_out64(s, args[0]);',
+        '',
+        '',
+        '        } else {',
+        '            /* Indirect jump method. */',
+        '            TODO();',
+        '        }',
+        '        set_jmp_reset_offset(s, args[0]);',
+        '        break;'])
+    new = nl.join([
+        '    case INDEX_op_goto_tb:',
+        '        /* Follow the stable pointer to this TB mutable destination. */',
+        '        tcg_out_nullary_gadget(s, gadget_br);',
+        '        tcg_out64(s, get_jmp_target_addr(s, args[0]));',
+        '        set_jmp_reset_offset(s, args[0]);',
+        '        break;'])
+    code = replace(code, old, new)
+    marker = '#include "tcti_gadgets.h"'
+    code = replace(code, marker, marker + nl + '#define TLB_MASK_TABLE_OFS(mmuidx) tlb_mask_table_ofs(tcg_ctx, (mmuidx))')
+    target.write_text(code, encoding='utf-8')
+
+    options = source / 'meson_options.txt'
+    text = options.read_text(encoding='utf-8')
+    old = nl.join(["option('tcg_interpreter', type: 'boolean', value: false,",
+                   "       description: 'TCG with bytecode interpreter (slow)')"])
+    new = old + nl + nl.join(["option('tcg_threaded_interpreter', type: 'boolean', value: false,",
+                              "       description: 'TCG with precompiled AArch64 threaded gadgets (no JIT)')"])
+    options.write_text(replace(text, old, new), encoding='utf-8')
+
+    path = source / 'meson.build'
+    text = path.read_text(encoding='utf-8')
+    old = nl.join(["  if get_option('tcg_interpreter')", "    tcg_arch = 'tci'", '  endif'])
+    new = nl.join(["  if get_option('tcg_interpreter') and get_option('tcg_threaded_interpreter')",
+                   "    error('TCI and TCTI are mutually exclusive')",
+                   "  elif get_option('tcg_threaded_interpreter')",
+                   "    if host_arch != 'aarch64'",
+                   "      error('The pinned TCTI backend requires an AArch64 host')",
+                   '    endif',
+                   "    tcg_arch = 'aarch64-tcti'",
+                   "  elif get_option('tcg_interpreter')",
+                   "    tcg_arch = 'tci'", '  endif'])
+    text = replace(text, old, new)
+    old = "  config_host_data.set('CONFIG_TCG_INTERPRETER', tcg_arch == 'tci')"
+    new = old + nl + "  config_host_data.set('CONFIG_TCG_THREADED_INTERPRETER', tcg_arch.endswith('tcti'))"
+    path.write_text(replace(text, old, new), encoding='utf-8')
+
+    tcg_meson = source / 'tcg/meson.build'
+    text = tcg_meson.read_text(encoding='utf-8')
+    old = nl.join(['endif', '', "tcg_ss.add(when: libdw, if_true: files('debuginfo.c'))"])
+    source_lines = ["  'aarch64-tcti/" + name + "'," for name in gadget_sources]
+    new = nl.join(['endif', '', "if get_option('tcg_threaded_interpreter')",
+                   '  tcg_ss.add(files(', *source_lines, '  ))', 'endif', '',
+                   "tcg_ss.add(when: libdw, if_true: files('debuginfo.c'))"])
+    tcg_meson.write_text(replace(text, old, new), encoding='utf-8')
+
+    # Both bytecode backends use a read/write, non-executable TB buffer.
+    # Keep TCI-only libffi and call-frame code guarded by CONFIG_TCG_INTERPRETER.
+    for name in ('tcg/tcg.c', 'tcg/region.c'):
+        path = source / name
+        text = path.read_text(encoding='utf-8')
+        text = text.replace('#ifndef CONFIG_TCG_INTERPRETER',
+                            '#if !defined(CONFIG_TCG_INTERPRETER) && !defined(CONFIG_TCG_THREADED_INTERPRETER)')
+        if name.endswith('region.c'):
+            text = text.replace('#ifdef CONFIG_TCG_INTERPRETER',
+                                '#if defined(CONFIG_TCG_INTERPRETER) || defined(CONFIG_TCG_THREADED_INTERPRETER)')
+        path.write_text(text, encoding='utf-8')
+
+    path = source / 'include/tcg/tcg.h'
+    text = path.read_text(encoding='utf-8')
+    old = nl.join(['#ifdef CONFIG_TCG_INTERPRETER',
+                   'uintptr_t tcg_qemu_tb_exec(CPUArchState *env, const void *tb_ptr);'])
+    new = nl.join(['#if defined(CONFIG_TCG_INTERPRETER) || defined(CONFIG_TCG_THREADED_INTERPRETER)',
+                   'uintptr_t tcg_qemu_tb_exec(CPUArchState *env, const void *tb_ptr);'])
+    path.write_text(replace(text, old, new), encoding='utf-8')
+
+    path = source / 'include/accel/tcg/getpc.h'
+    text = path.read_text(encoding='utf-8')
+    old = nl.join(['#ifdef CONFIG_TCG_INTERPRETER',
+                   'extern __thread uintptr_t tci_tb_ptr;',
+                   '# define GETPC() tci_tb_ptr',
+                   '#else'])
+    new = nl.join(['#ifdef CONFIG_TCG_THREADED_INTERPRETER',
+                   'extern __thread uintptr_t tcti_call_return_address;',
+                   '# define GETPC() tcti_call_return_address',
+                   '#elif defined(CONFIG_TCG_INTERPRETER)',
+                   'extern __thread uintptr_t tci_tb_ptr;',
+                   '# define GETPC() tci_tb_ptr',
+                   '#else'])
+    path.write_text(replace(text, old, new), encoding='utf-8')
+
+    path = source / 'include/disas/dis-asm.h'
+    text = path.read_text(encoding='utf-8')
+    line = 'int print_insn_tci(bfd_vma, disassemble_info*);'
+    path.write_text(replace(text, line, line + nl + 'int print_insn_tcti(bfd_vma, disassemble_info*);'), encoding='utf-8')
+
+    path = source / 'disas/disas-host.c'
+    text = path.read_text(encoding='utf-8')
+    old = nl.join(['#if defined(CONFIG_TCG_INTERPRETER)',
+                   '    s->info.print_insn = print_insn_tci;'])
+    new = nl.join(['#if defined(CONFIG_TCG_THREADED_INTERPRETER)',
+                   '    s->info.print_insn = print_insn_tcti;',
+                   '#elif defined(CONFIG_TCG_INTERPRETER)',
+                   '    s->info.print_insn = print_insn_tci;'])
+    path.write_text(replace(text, old, new), encoding='utf-8')
+
+    return {'gadgets': 1134118, 'host_instructions': 6587515,
+            'nominal_text_bytes': 26350060, 'compiled_units': len(gadget_sources)}
 
 
 def patch_renderer(source, root):

@@ -3,8 +3,23 @@
     "repository": "https://github.com/blake-lucas/qemu-ios.git",
     "commit": "caccc2bd009c066718695ef20ac83e3541c45fcb",
     "license": "GPL-2.0-only",
-    "cpu_backend": "tcg-interpreter",
+    "cpu_backend": "tcg-threaded-interpreter",
     "guest_target": "arm-softmmu"
+  },
+  "tcti": {
+    "repository": "https://github.com/ktemkin/qemu.git",
+    "commit": "671b3cefcccaada60b289cdff408b9d29907b7f2",
+    "path": "tcg/aarch64-tcti",
+    "license": "GPL-2.0-or-later backend; MIT gadget generator",
+    "host": "aarch64",
+    "executable_memory": false,
+    "files_sha256": {
+      "tcg-target.c.inc": "b72fb113a1692ccaea78708ec951abe5f46344ab512a9ae303811201d13fb265",
+      "tcg-target.h": "2e55f6fa1a7b52829539c3b992f6c00c3346ee3b56ecbace62cd763fe12bfe43",
+      "tcg-target-con-set.h": "4f76da0e6441060198f046faaac1ed7058db678ac04a263a244ddf6ce94dd0ea",
+      "tcg-target-con-str.h": "3660d15e7a72ab28faacf40e9fcdf44774907b3b24ce2d3a404ffb8962bddb06",
+      "tcti-gadget-gen.py": "ede1e50a8183382fe35297b0dc46a0575cf19191117d10f4dc4f7e4ae0ba7538"
+    }
   },
   "host": {
     "sdk_major": 27,

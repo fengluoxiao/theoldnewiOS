@@ -120,6 +120,9 @@ def main():
     sdk_version = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'], capture=True).strip()
     if not xcode.startswith('Xcode 27.') or not sdk_version.startswith('27.'):
         raise SystemExit('Xcode27 and iPhoneOS27 SDK required')
+    tcg_backend = os.environ.get('OLDNEW_FIRMWARE_TCG_BACKEND', 'tcti').strip().lower()
+    if tcg_backend not in ('tci', 'tcti'):
+        raise SystemExit('OLDNEW_FIRMWARE_TCG_BACKEND must be tci or tcti')
     WORK.mkdir(parents=True, exist_ok=True)
     public_key_report = validate_public_firmware_keys()
     commit = run(['git', 'rev-parse', 'HEAD'], capture=True).strip()
@@ -136,8 +139,7 @@ def main():
     cxx = run(['xcrun', '--sdk', 'iphoneos', '-f', 'clang++'], capture=True).strip()
     ar = run(['xcrun', '-f', 'ar'], capture=True).strip()
     flags = ['-target', 'arm64-apple-ios27.0', '-isysroot', sdk, '-O2', '-fPIC']
-    # Optimize the host-side TCI/QEMU interpreter more aggressively without
-    # changing the guest ISA, translated code, or UIKit compilation settings.
+    # Optimize host-side TCG dispatch without changing the guest ISA or UIKit.
     engine_flags = ['-target', 'arm64-apple-ios27.0', '-isysroot', sdk, '-O3', '-fPIC']
     env = dict(os.environ, CC=cc, CXX=cxx, AR=ar,
                CFLAGS=shlex.join(flags), CXXFLAGS=shlex.join(flags),
@@ -171,6 +173,13 @@ def main():
         run(['git', '-C', source, 'remote', 'set-url', 'origin', LOCK['qemu']['repository']])
     run(['git', '-C', source, 'fetch', '--depth=1', 'origin', LOCK['qemu']['commit']])
     run(['git', '-C', source, 'checkout', '--detach', LOCK['qemu']['commit']])
+    # The Actions cache may contain a source tree patched by the previous run.
+    # Restore the exact upstream pin before applying the version-checked TCI/TCTI
+    # and renderer patches again; generated gadget C files are untracked.
+    run(['git', '-C', source, 'reset', '--hard', LOCK['qemu']['commit']])
+    run(['git', '-C', source, 'clean', '-fdx'])
+    if run(['git', '-C', source, 'status', '--porcelain'], capture=True).strip():
+        raise RuntimeError('Pinned QEMU source did not return to a clean state')
     # Guest-tools ABI is tied to exact QEMU inputs. Fetch only the public source
     # files the release manifest fingerprints; fail closed on any mismatch.
     from preparer import LOCK as PREPARER_LOCK, ensure_guest_inputs
@@ -332,12 +341,27 @@ def main():
     # compiler into an iOS compiler (its sanity executable cannot run on macOS).
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
-    from patch_engine import patch_renderer, patch_initialization, patch_interpreter
+    from patch_engine import patch_renderer, patch_initialization, patch_interpreter, patch_tcti
     from tci_contract import prepare as prepare_tci_contract
     from tci_dispatch import prepare_contract as prepare_dispatch_contract
     dispatch_contract = prepare_dispatch_contract(source, WORK)
     baseline_contract = prepare_tci_contract(source, WORK, 'baseline')
-    patch_interpreter(source)
+    tcti_report = None
+    if tcg_backend == 'tcti':
+        vendor = ROOT / 'firmware/engine/tcti/aarch64-tcti'
+        expected_vendor_files = LOCK['tcti'].get('files_sha256', {})
+        if set(expected_vendor_files) != {
+                'tcg-target.c.inc', 'tcg-target.h', 'tcg-target-con-set.h',
+                'tcg-target-con-str.h', 'tcti-gadget-gen.py'}:
+            raise RuntimeError('Pinned TCTI source manifest is incomplete')
+        for name, expected_digest in expected_vendor_files.items():
+            path = vendor / name
+            actual_digest = hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+            if actual_digest != expected_digest:
+                raise RuntimeError('Pinned TCTI source digest mismatch: ' + name)
+        tcti_report = patch_tcti(source, ROOT)
+    else:
+        patch_interpreter(source)
     fixed_contract = prepare_tci_contract(source, WORK, 'adjacent')
     patch_renderer(source, ROOT)
     patch_initialization(source, ROOT)
@@ -397,23 +421,63 @@ def main():
                 DEVICES['boards'] + [device['config'] for device in DEVICES['shared']]))
     build = WORK / 'qemu-build'
     build.mkdir(exist_ok=True)
-    run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
+    configure_args = [source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
          '--host-cc=xcrun --sdk macosx clang', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
          '--extra-cflags=' + shlex.join(engine_flags + ['-I' + str(PREFIX/'include'), '-ferror-limit=0']), '--extra-objcflags=' + shlex.join(flags),
-         '--extra-ldflags=' + shlex.join(flags[:4] + ['-L' + str(PREFIX/'lib'), '-lcrypto']), '--enable-tcg', '--enable-tcg-interpreter',
+         '--extra-ldflags=' + shlex.join(flags[:4] + ['-L' + str(PREFIX/'lib'), '-lcrypto']), '--enable-tcg',
          '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
          '--without-default-features', '--disable-docs', '--disable-tools', '--disable-guest-agent',
          '--disable-plugins', '--disable-hvf', '--disable-cocoa', '--disable-slirp',
-         '--disable-rust', '--enable-fdt=internal', '--audio-drv-list=', '--disable-werror'], cwd=build, env=env)
+         '--disable-rust', '--enable-fdt=internal', '--audio-drv-list=', '--disable-werror']
+    if tcg_backend == 'tci':
+        configure_args.append('--enable-tcg-interpreter')
+    run(configure_args, cwd=build, env=env)
+    # Meson appends its default -O2 after --extra-cflags. Set its actual
+    # optimization option, then verify the final compiler command below.
+    meson_args = ['meson', 'configure', build, '-Doptimization=3']
+    if tcg_backend == 'tcti':
+        meson_args += ['-Dtcg_interpreter=false', '-Dtcg_threaded_interpreter=true']
+    run(meson_args, env=env)
+    build_options = json.loads(run(['meson', 'introspect', '--buildoptions', build], capture=True, env=env))
+    optimization = next((str(option.get('value')) for option in build_options
+                         if option.get('name') == 'optimization'), None)
+    if optimization != '3':
+        raise RuntimeError('QEMU Meson did not accept optimization=3: ' + repr(optimization))
+    if tcg_backend == 'tcti':
+        threaded_enabled = next((option.get('value') for option in build_options
+                                 if option.get('name') == 'tcg_threaded_interpreter'), None)
+        tci_enabled = next((option.get('value') for option in build_options
+                            if option.get('name') == 'tcg_interpreter'), None)
+        if threaded_enabled is not True or tci_enabled is not False:
+            raise RuntimeError('Meson did not select TCTI exclusively: ' + repr((threaded_enabled, tci_enabled)))
     config = (build / 'config-host.h').read_text()
-    if not re.search(r'^#define CONFIG_TCG_INTERPRETER(?:\s+1)?\s*$', config, re.M) or re.search(r'^#define CONFIG_HVF\b', config, re.M):
-        raise RuntimeError('Refusing a non-interpreter engine')
+    if tcg_backend == 'tci':
+        backend_configured = '#define CONFIG_TCG_INTERPRETER' in config
+    else:
+        backend_configured = '#define CONFIG_TCG_THREADED_INTERPRETER' in config
+        if '#define CONFIG_TCG_INTERPRETER' in config:
+            raise RuntimeError('TCTI build must not also enable the TCI backend')
+    if not backend_configured or re.search(r'^#define CONFIG_HVF\b', config, re.M):
+        raise RuntimeError('Refusing a build without the selected no-JIT interpreter backend')
     devices = (build/'arm-softmmu-config-devices.h').read_text()
     for symbol in DEVICES['boards'] + [device['config'] for device in DEVICES['shared']]:
         if not re.search(r'^#define ' + symbol + r'\s+1\s*$', devices, re.M):
             raise RuntimeError('Missing Apple board dependency: ' + symbol)
     # Relink Ninja's real engine closure, not a hand-maintained list of objects.
     commands = run(['ninja', '-t', 'commands', 'qemu-system-arm-unsigned'], cwd=build, capture=True)
+    backend_source = 'tcg/tci.c' if tcg_backend == 'tci' else 'tcg/tcg.c'
+    tci_command = next((line for line in commands.splitlines()
+                        if backend_source in line and ('clang ' in line or 'clang\t' in line)), None)
+    tci_optimizations = re.findall(r'(?<!\S)-O([0-3sz])(?:\s|$)', tci_command or '')
+    if not tci_optimizations or tci_optimizations[-1] != '3':
+        raise RuntimeError('Selected TCG compiler command does not end in -O3: ' + repr(tci_command))
+    print('Selected TCG compiler optimization verified: final=-O3 backend=' + tcg_backend, flush=True)
+    if tcg_backend == 'tcti':
+        gadget_commands = [line for line in commands.splitlines()
+                           if 'aarch64-tcti/tcti_' in line and '_gadgets.c' in line]
+        if len(gadget_commands) != 27:
+            raise RuntimeError('Expected 27 compiled TCTI gadget units, found ' + str(len(gadget_commands)))
+        print('TCTI static gadget compile closure verified: units=27 executable-memory=none', flush=True)
     # Inspect the real target closure as well as Kconfig: a defined flag alone
     # does not establish that its implementation reaches the embedded library.
     for device in DEVICES['shared']:
@@ -430,7 +494,10 @@ def main():
     main_object = next(a for a in link if a.endswith('system_main.c.o'))
     # Build every link input, without linking/running a CLI executable.
     targets = [a for a in link if (a.endswith('.a') or a.endswith('.o')) and not Path(a).is_absolute()]
-    run(['ninja', '-k0', *targets], cwd=build, env=env)
+    # TCTI has a few exceptionally large generated translation units (up to
+    # about 51 MiB of C source each). Limit simultaneous compiler memory while
+    # still allowing the broad QEMU object closure to build concurrently.
+    run(['ninja', '-k0', '-j2', *targets], cwd=build, env=env)
     cflags = shlex.split(run(['pkg-config', '--cflags', 'glib-2.0', 'pixman-1'], env=env, capture=True))
     includes = [build, build/'qapi', build/'trace', build/'ui', source,
                 source/'include', source/'contrib/ios-app', source/'contrib/macos-app',
@@ -504,15 +571,36 @@ def main():
                     {'UISceneConfigurationName': 'Firmware', 'UISceneDelegateClassName': host_classes['FirmwareScene']}]}},
             'UILaunchScreen': {}, 'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait']}
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
+    engine_receipt = dict(LOCK['qemu'])
+    engine_receipt['cpu_backend'] = 'tcg-threaded-interpreter' if tcg_backend == 'tcti' else 'tcg-interpreter'
+    if tcg_backend == 'tcti':
+        engine_receipt['tcti'] = LOCK['tcti']
+    performance_receipt = {
+        'host_frame_pool': '3 immutable CoreGraphics pixel leases; bounded, no per-frame zero fill',
+        'host_compiler_optimization': 'Meson optimization=3 verified on the selected TCG unit',
+        'host_workers': ['TCG vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
+        'cpu_execution_threads': 1,
+        'scheduling': 'user-interactive QoS on TCG, native GLES, and QEMU event-loop workers; queried on each worker; input and device events share the event loop',
+        'physical_core_selection': 'Darwin scheduler; no CPU affinity or performance-core guarantee',
+        'offline_frame_pool_contract': True,
+        'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'}
+    if tcg_backend == 'tci':
+        performance_receipt.update(tci_dispatch='79 unchanged opcode bodies; static threaded or switch selected by device checksum/timing',
+                                    offline_dispatch_contract=True)
+    else:
+        performance_receipt['tcti_static_gadgets'] = tcti_report
+        performance_receipt['runtime_executable_code'] = False
+        performance_receipt['guest_aot'] = False
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
                    preparer={'library':'linked:oldnew-preparer','catalog':'PreparationCatalog.json',
                              'guest_tools':'GuestTools/','entries':len(build_preparation_catalog(preparer_source)['entries']),
                              'guest_boot_verified':False},
-                   guest_installer={'architecture':'armv6', 'execution':'TCI; self-authored MobileInstallation client',
+                   guest_installer={'architecture':'armv6', 'execution':'selected no-JIT TCG interpreter; self-authored MobileInstallation client',
                                     'sha256':hashlib.sha256(guest_installer.read_bytes()).hexdigest(),
                                     'resource':'GuestInstaller-armv6.bin.zlib','guest_install_tested':False},
-                   engine=LOCK['qemu'], xcode=xcode, sdk=sdk_version, host='iphoneos',
+                   engine=engine_receipt, xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
+                   tcti_backend=tcti_report if tcg_backend == 'tcti' else None,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    shared_device_dependencies=DEVICES, public_firmware_keys=public_key_report,
                    upstream_boot_environment={'IT_TVOUT_READY': '1'},
@@ -521,24 +609,16 @@ def main():
                                           'identity': 'prepared wifi-mac and bt-mac',
                                           'nor': 'persistent separate live copy; base and NAND preserved',
                                           'offline_contract': True},
-                   tci_layout={'metadata': 'adjacent', 'relative_offset_bits': 20,
-                               'native_split_disabled': True,
-                               'offline_actual_allocator_encoder_contract': True},
+                   tci_layout=({'metadata': 'adjacent', 'relative_offset_bits': 20,
+                                'native_split_disabled': True,
+                                'offline_actual_allocator_encoder_contract': True}
+                               if tcg_backend == 'tci' else None),
                    graphics_backend={'executor': 'chestnut-native-es', 'platform': 'EAGL',
                                      'api_versions': [1, 2], 'es3_executor': False,
                                      'presentation': 'per-context IOSurface with transactional resize; readback fallback',
                                      'mapping_admission': 'device BGRA/origin/stride/resize pixel oracle per API',
                                      'native_selftests': 'on-first-graphics-use; execution not verified by build'},
-                   performance={'host_frame_pool': '3 immutable CoreGraphics pixel leases; bounded, no per-frame zero fill',
-                                'tci_host_compiler_optimization': '-O3 for QEMU/TCI host code; guest instructions remain interpreted',
-                                'tci_dispatch': '79 unchanged opcode bodies; static threaded or switch selected by device checksum/timing',
-                                'offline_dispatch_contract': True,
-                                'host_workers': ['TCI vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
-                                'cpu_execution_threads': 1,
-                                'scheduling': 'user-interactive QoS on TCI, native GLES, and QEMU event-loop workers; queried on each worker; input and device events share the event loop',
-                                'physical_core_selection': 'Darwin scheduler; no CPU affinity or performance-core guarantee',
-                                'offline_frame_pool_contract': True,
-                                'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'},
+                   performance=performance_receipt,
                    host_workflows={'ipsw_downloads': 'app-owned background NSURLSession with task restoration',
                                    'ipsw_processing': 'continued processing + scheduled recovery; explicit hash/extract progress',
                                    'ipsw_next_step': 'embedded Rust IPSW decryption, HFS and raw NAND generation; board recipes n72/n88/n90; guest boot unverified',
@@ -582,7 +662,14 @@ def main():
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
                      ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/IPSWPreparationArguments.inc',
                      ROOT/'firmware/ios/IPSWPreparationRuntime.inc',
-                     ROOT/'tests/firmware-preparation-arguments.m', ROOT/'scripts/firmware/preparer.py', ROOT/'firmware/ios/main.m']}
+                     ROOT/'tests/firmware-preparation-arguments.m', ROOT/'scripts/firmware/preparer.py',
+                     ROOT/'firmware/sources.json', ROOT/'firmware/engine/bridge.c',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target.c.inc',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target.h',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-con-set.h',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-con-str.h',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-gadget-gen.py',
+                     ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     shutil.copy2(ROOT/'firmware/README.md', app/'Firmware-README.md')

@@ -229,12 +229,28 @@ QoS 只是公开的调度请求，不能锁定性能核心或保证频率；物�
 客体启动阶段；进程 CPU 在多个 5 秒区间约 66–104%，约等于占满一个宿主逻辑核心。
 同期帧复制均值约 0.008–0.027 ms、CoreGraphics 图像创建约 0.056–0.078 ms，
 宿主复制不是主要耗时。vCPU 与 GLES 线程实际查询到交互 QoS，说明提高 QoS 请求
-没有解除单核 TCI 吞吐瓶颈。故下一批只将宿主 QEMU/TCI C 代码从 `-O2` 提到 `-O3`，
-仍在单线程解释相同客体指令；UIKit、下载和宿主界面继续用 `-O2`。必须由新 IPA
-真机日志确认启动、主界面和 Home/锁屏响应是否改善，不能把编译通过视为提速结论。
+没有解除单核 TCI 吞吐瓶颈。`1b0587b` 虽在额外参数里写入 `-O3`，构建日志显示
+Meson 最后又加了默认 `-O2`，所以那版实际仍以 `-O2` 编译；不能视为有效的 O3 测试。
+修正后由 Meson `optimization=3` 控制，并在打包前检查 build option 与 TCI 编译命令
+的最后一个优化级别确实为 `-O3`。仍用单线程解释同一批客体指令，UIKit 与宿主界面
+保持 `-O2`；新 IPA 真机日志才可说明运行效果。
+
+公开的 UTM SE 与 ktemkin QEMU TCTI 说明给出无 JIT 加速路线：构建期把 AArch64 宿主
+gadget 编进签名代码，TCG 翻译时只写 gadget 地址和立即数，运行时串接这些预编译操作，
+不用生成可执行内存。上游生成器在当前固定操作集上给出 1,134,118 个 gadget、6,587,515
+条 ARM64 指令，名义指令体积约 26.35 MB；生成 C 源码约 320 MB，编译时间与 IPA 体积会增加。
+我们已将该后端和 generator 固定到上游 commit 671b3cef，并在 `firmware/sources.json`
+校验五个移植输入的 SHA-256；开始将它的 QEMU 5.2.90
+接口移植到项目 QEMU 11.0.5；兼容层保留 TCI 可选回退。还需由 xcode-27 验证链接、
+TB 跳转、TLB/慢路径、helper 调用和真实 iOS27 启动。此源码移植阶段不表示 TCTI 已运行，
+更不能表示性能改善；通过构建后会立即单独交 IPA 真机测试。TCTI 的向量和部分操作仍有限，
+各客体版本须实际回归。
+来源：UTM SE [README](https://github.com/utmapp/UTM#utm-se)、
+[ktemkin TCTI 后端文档](https://github.com/ktemkin/qemu/blob/with_tcti/tcg/aarch64-tcti/README.md)、
+[TCTI gadget 生成器](https://github.com/ktemkin/qemu/blob/with_tcti/tcg/aarch64-tcti/tcti-gadget-gen.py)。
 
 构建：主账号公开仓库 `ios.yml` 的 `firmware_only=true`，所有 job 为 `xcode-27`。
-`scripts/firmware/build.py` 校验源码摘要、Xcode/SDK27、CONFIG_TCG_INTERPRETER，
+`scripts/firmware/build.py` 校验锁定源码摘要、Xcode/SDK27 与所选 TCI/TCTI 后端，
 从 Ninja 真实链接闭包生成嵌入库。编译证据与客体启动结果分开记录。
 
 引擎源代码：blake-lucas/qemu-ios（Chestnut Android共用后端），固定版本见 sources.json。使用 GPL 条款，
