@@ -15,10 +15,12 @@
     "executable_memory": false,
     "files_sha256": {
       "tcg-target.c.inc": "bc21a8792be77c12a9b5782560d86f2335cbc0e6fe03f907cb7ea1517fbd775c",
-      "tcg-target.h": "b254b009e193c548f7c601ae592bfd9932766aefa5d5170d59197215440d9e05",
+      "tcg-target.h": "95f3c9148d80389598003486fe97bf9af1185ae51ca025de4ea482c3463cce05",
       "tcg-target-con-set.h": "c758425f8091df6fbd9a22c8886b79df63bada5ff82c3ae3d190185b6be4482d",
       "tcg-target-con-str.h": "962d8886ea4b046d27326002d05ef21e98896de96b38af30caf1d9e93f13ee9b",
       "tcg-target-opc.h.inc": "8e86cd592c33eef3f997c97f41987e726a3685834baa7e289a73d9a22c406602",
+      "tcg-target-has.h": "664b6e3e496d8d6b6c0d3a20a71b76444e77e834d051c7ccd4e755533ce747a4",
+      "tcg-target-mo.h": "6d537ea4d13a14466573db1e5f09712d86819a1edc2f56a747fca3d201cb2bfb",
       "tcti-gadget-gen.py": "4d11cd9d86a868b93fc723618a9b38ba7f569cd87bc67a50483573ed53102225"
     }
   },

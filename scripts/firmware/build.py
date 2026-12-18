@@ -350,6 +350,7 @@ def main():
         if set(expected_vendor_files) != {
                 'tcg-target.c.inc', 'tcg-target.h', 'tcg-target-con-set.h',
                 'tcg-target-con-str.h', 'tcg-target-opc.h.inc',
+                'tcg-target-has.h', 'tcg-target-mo.h',
                 'tcti-gadget-gen.py'}:
             raise RuntimeError('Pinned TCTI source manifest is incomplete')
         for name, expected_digest in expected_vendor_files.items():
@@ -678,6 +679,8 @@ def main():
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-con-set.h',
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-con-str.h',
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-opc.h.inc',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-has.h',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-mo.h',
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-gadget-gen.py',
                      ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
