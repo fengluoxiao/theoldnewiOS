@@ -695,6 +695,7 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
     code += r'''
 
 __thread uintptr_t tcti_call_return_address;
+static __thread bool tcti_first_tb = true;
 
 uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_ptr)
 {
@@ -702,6 +703,15 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_
     uint64_t return_value = 0;
     uintptr_t sp_value = (uintptr_t)(tcg_temps + CPU_TEMP_BUF_NLONGS);
     uintptr_t pc_mirror = (uintptr_t)&tcti_call_return_address;
+    bool first_tb = tcti_first_tb;
+    if (first_tb) {
+        tcti_first_tb = false;
+        uint64_t first_gadget;
+        memcpy(&first_gadget, v_tb_ptr, sizeof(first_gadget));
+        fprintf(stderr, "[FIRMWARE-TCTI] first-tb-enter stream=%p gadget=%p\n",
+                v_tb_ptr, (void *)(uintptr_t)first_gadget);
+        fflush(stderr);
+    }
     asm(
         "ldr x14, %[areg0]\n"
         "ldr x15, %[sp_value]\n"
@@ -715,7 +725,12 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_
           [start_tb_ptr] "m" (v_tb_ptr), [pc_mirror] "m" (pc_mirror)
         : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
           "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x24",
-          "x25", "x26", "x27", "x28", "cc", "memory");
+          "x16", "x17", "x25", "x26", "x27", "x28", "x30", "cc", "memory");
+    if (first_tb) {
+        fprintf(stderr, "[FIRMWARE-TCTI] first-tb-exit result=0x%016" PRIx64 "\n",
+                return_value);
+        fflush(stderr);
+    }
     return return_value;
 }
 
