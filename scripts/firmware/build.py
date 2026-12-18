@@ -136,6 +136,9 @@ def main():
     cxx = run(['xcrun', '--sdk', 'iphoneos', '-f', 'clang++'], capture=True).strip()
     ar = run(['xcrun', '-f', 'ar'], capture=True).strip()
     flags = ['-target', 'arm64-apple-ios27.0', '-isysroot', sdk, '-O2', '-fPIC']
+    # Optimize the host-side TCI/QEMU interpreter more aggressively without
+    # changing the guest ISA, translated code, or UIKit compilation settings.
+    engine_flags = ['-target', 'arm64-apple-ios27.0', '-isysroot', sdk, '-O3', '-fPIC']
     env = dict(os.environ, CC=cc, CXX=cxx, AR=ar,
                CFLAGS=shlex.join(flags), CXXFLAGS=shlex.join(flags),
                OBJCFLAGS=shlex.join(flags), LDFLAGS=shlex.join(flags[:4]),
@@ -396,7 +399,7 @@ def main():
     build.mkdir(exist_ok=True)
     run([source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64', '--cross-prefix=',
          '--host-cc=xcrun --sdk macosx clang', '--cc=' + cc, '--cxx=' + cxx, '--objcc=' + cc,
-         '--extra-cflags=' + shlex.join(flags + ['-I' + str(PREFIX/'include'), '-ferror-limit=0']), '--extra-objcflags=' + shlex.join(flags),
+         '--extra-cflags=' + shlex.join(engine_flags + ['-I' + str(PREFIX/'include'), '-ferror-limit=0']), '--extra-objcflags=' + shlex.join(flags),
          '--extra-ldflags=' + shlex.join(flags[:4] + ['-L' + str(PREFIX/'lib'), '-lcrypto']), '--enable-tcg', '--enable-tcg-interpreter',
          '--enable-pixman', '--without-default-devices', '--with-devices-arm=oldnewios',
          '--without-default-features', '--disable-docs', '--disable-tools', '--disable-guest-agent',
@@ -438,7 +441,7 @@ def main():
                  ROOT/'firmware/engine/init-guard.c', ROOT/'firmware/engine/progress.c',
                  ROOT/'firmware/engine/scheduling.c', ROOT/'firmware/engine/preparation.c']:
         obj = build / (path.stem + '.o')
-        run([cc, *flags, '-std=gnu11', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
+        run([cc, *engine_flags, '-std=gnu11', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
              *sum((['-I', str(p)] for p in includes), []), *cflags, '-c', path, '-o', obj], cwd=build, env=env)
         objects.append(str(obj))
     args = []
@@ -527,6 +530,7 @@ def main():
                                      'mapping_admission': 'device BGRA/origin/stride/resize pixel oracle per API',
                                      'native_selftests': 'on-first-graphics-use; execution not verified by build'},
                    performance={'host_frame_pool': '3 immutable CoreGraphics pixel leases; bounded, no per-frame zero fill',
+                                'tci_host_compiler_optimization': '-O3 for QEMU/TCI host code; guest instructions remain interpreted',
                                 'tci_dispatch': '79 unchanged opcode bodies; static threaded or switch selected by device checksum/timing',
                                 'offline_dispatch_contract': True,
                                 'host_workers': ['TCI vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
