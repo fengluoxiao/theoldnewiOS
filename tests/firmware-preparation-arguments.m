@@ -2,6 +2,7 @@
 #import <Foundation/Foundation.h>
 #include <assert.h>
 #include <stdio.h>
+#include <sys/un.h>
 #import "../firmware/ios/IPSWPreparationArguments.inc"
 
 static NSArray *NormalizedBootArguments(NSArray<NSString *> *argv) {
@@ -16,6 +17,8 @@ int main(void) {
     @autoreleasepool {
         NSString *baseNOR=@"/device/nor.bin";
         NSString *writableNOR=@"/work/nor.rw";
+        assert(![baseNOR isEqual:writableNOR]);
+        assert(sizeof(((struct sockaddr_un *)0)->sun_path) > strlen("/private/var/mobile/Containers/Data/Application/EB6AF7B2-5F7B-48E1-8DAF-B4E9186F4470/tmp/g.sock"));
         NSArray *normal=@[@"LightTouchMac",@"-M",[NSString stringWithFormat:@"n72,nand=/device/nand,nor=%@,nor-rw=%@,boot-args=serial=3",baseNOR,writableNOR],@"-accel",@"tcg,thread=single,tb-size=64",@"-m",@"128M",@"-display",@"none",@"-no-shutdown",@"-audio",@"driver=none",@"-monitor",@"none",@"-serial",@"file:/work/seal.log"];
         NSArray *keybag=@[@"LightTouchDevice",@"-M",[NSString stringWithFormat:@"n72,nand=/device/nand,nor=%@,nor-rw=%@,boot-args=rd=md0 serial=3 debug=0x8",baseNOR,writableNOR],@"-accel",@"tcg,thread=single,tb-size=64",@"-m",@"128M",@"-display",@"none",@"-audio",@"driver=none",@"-monitor",@"none",@"-serial",@"file:/work/keybag.log",@"-gdb",@"unix:/work/one.sock,server=on,wait=off",@"-S"];
         NSArray *a=NormalizedBootArguments(normal);

@@ -154,6 +154,10 @@ strip = "debuginfo"
     if missing_nor_contract:
         raise RuntimeError('n72 keybag boot must preserve a distinct nor-rw copy: '+repr(missing_nor_contract))
     change(kb, 'None, 300.0, log, Some(during)', 'None, 7200.0, log, Some(during)')
+    # iOS's container TMPDIR itself can exceed AF_UNIX sun_path limits. Never
+    # append a work directory or PID: use one fixed short name under TMPDIR.
+    change(kb, 'let mut path = work.join("gdb.sock");\n        if path.as_os_str().len() >= 100 {\n            let dir = std::env::temp_dir().join(format!("lt-gdb-{}", std::process::id()));\n            std::fs::create_dir_all(&dir)?;\n            use std::os::unix::fs::PermissionsExt;\n            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;\n            path = dir.join("gdb.sock");\n        }\n        let _ = std::fs::remove_file(&path);\n        Ok(Stub::Unix(path))',
+           'let directory = std::env::temp_dir();\n        let path = directory.join("g.sock");\n        let path_length = path.to_string_lossy().as_bytes().len();\n        if path_length >= 104 {\n            return Err(failed(format!("temporary directory is too long for an iOS GDB Unix socket ({} bytes)", path_length)));\n        }\n        let _ = std::fs::remove_file(&path);\n        Ok(Stub::Unix(path))')
     # Reuse the synthetic Wi-Fi/BT/ECID identity recorded for normal boot.
     # Otherwise the restore-ramdisk phase looks like a second different board.
     recipe = src/'n72_recipe.rs'
@@ -165,6 +169,9 @@ strip = "debuginfo"
             if let Some(value) = ident.get("bt-mac") { machine.insert("bt-mac".into(), value.into()); }
             if let Some(value) = ident.get("unique-chip-id") { machine.insert("ecid".into(), value.into()); }
         }''')
+    keybag_source = kb.read_text(encoding='utf-8')
+    if 'let path = directory.join("g.sock");' not in keybag_source or 'work.join("gdb.sock")' in keybag_source or 'path_length >= 104' not in keybag_source:
+        raise RuntimeError('n72 keybag GDB socket must use the bounded short TMPDIR path')
     # Use our reviewed pruned lock after the first dependency resolution.
     if (ROOT/'firmware/preparer/Cargo.lock').is_file():
         shutil.copy2(ROOT/'firmware/preparer/Cargo.lock', upstream/'Cargo.lock')
