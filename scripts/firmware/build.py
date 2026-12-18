@@ -439,12 +439,13 @@ def main():
     # Meson appends its default -O2 after --extra-cflags. Set its actual
     # optimization option, then verify the final compiler command below.
     # Meson configure can update coredata while leaving generated config-host.h
-    # stale until the next Ninja invocation. Reconfigure explicitly before
+    # stale until the next Ninja invocation. Regenerate the build files before
     # checking CONFIG_TCG_* or querying the actual target command closure.
-    meson_args = ['meson', 'setup', '--reconfigure', build, '-Doptimization=3']
+    meson_args = ['meson', 'configure', build, '-Doptimization=3']
     if tcg_backend == 'tcti':
         meson_args += ['-Dtcg_interpreter=false', '-Dtcg_threaded_interpreter=true']
     run(meson_args, env=env)
+    run(['ninja', '-C', build, 'reconfigure'], env=env)
     build_options = json.loads(run(['meson', 'introspect', '--buildoptions', build], capture=True, env=env))
     optimization = next((str(option.get('value')) for option in build_options
                          if option.get('name') == 'optimization'), None)
