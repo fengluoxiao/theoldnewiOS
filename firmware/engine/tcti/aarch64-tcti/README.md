@@ -1,5 +1,7 @@
 # QEMU Tiny-Code Threaded Interpreter (AArch64)
 
+This QEMU 11 port supplies an intentionally empty [0mtcg-target-opc.h.inc[0m: the pinned TCTI target declares no AArch64-specific vector expansion opcodes.
+
 A TCG backend that chains together JOP/ROP-ish gadgets to massively reduce interpreter overhead vs TCI.
 Platform-dependent; but usable when JIT isn't available; e.g. on platforms that lack WX mappings. The general idea squish the addresses of a gadget sequence into a "queue" and then write each gadget so it ends in a "dequeue-jump".
 

@@ -18,6 +18,7 @@
       "tcg-target.h": "b254b009e193c548f7c601ae592bfd9932766aefa5d5170d59197215440d9e05",
       "tcg-target-con-set.h": "c758425f8091df6fbd9a22c8886b79df63bada5ff82c3ae3d190185b6be4482d",
       "tcg-target-con-str.h": "962d8886ea4b046d27326002d05ef21e98896de96b38af30caf1d9e93f13ee9b",
+      "tcg-target-opc.h.inc": "8e86cd592c33eef3f997c97f41987e726a3685834baa7e289a73d9a22c406602",
       "tcti-gadget-gen.py": "4d11cd9d86a868b93fc723618a9b38ba7f569cd87bc67a50483573ed53102225"
     }
   },

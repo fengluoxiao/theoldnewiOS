@@ -41,7 +41,8 @@ def patch_tcti(source, root):
     backend.mkdir(parents=True, exist_ok=True)
     vendor = root / 'firmware/engine/tcti/aarch64-tcti'
     for name in ('tcg-target.c.inc', 'tcg-target.h', 'tcg-target-con-set.h',
-                 'tcg-target-con-str.h', 'tcti-gadget-gen.py'):
+                 'tcg-target-con-str.h', 'tcg-target-opc.h.inc',
+                 'tcti-gadget-gen.py'):
         shutil.copy2(vendor / name, backend / name)
     target_header = backend / 'tcg-target.h'
     header_text = target_header.read_text(encoding='utf-8')
