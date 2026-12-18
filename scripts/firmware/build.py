@@ -438,7 +438,10 @@ def main():
     run(configure_args, cwd=build, env=env)
     # Meson appends its default -O2 after --extra-cflags. Set its actual
     # optimization option, then verify the final compiler command below.
-    meson_args = ['meson', 'configure', build, '-Doptimization=3']
+    # Meson configure can update coredata while leaving generated config-host.h
+    # stale until the next Ninja invocation. Reconfigure explicitly before
+    # checking CONFIG_TCG_* or querying the actual target command closure.
+    meson_args = ['meson', 'setup', '--reconfigure', build, '-Doptimization=3']
     if tcg_backend == 'tcti':
         meson_args += ['-Dtcg_interpreter=false', '-Dtcg_threaded_interpreter=true']
     run(meson_args, env=env)
