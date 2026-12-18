@@ -2,6 +2,7 @@
  * All reset/runstate changes execute in the engine's input BH under the BQL. */
 static int onios_power_status;
 static int onios_host_is_foreground = 1;
+bool onios_host_foreground(void) { return qatomic_read(&onios_host_is_foreground); }
 void onios_set_host_foreground(bool active)
 {
     qatomic_set(&onios_host_is_foreground, active);

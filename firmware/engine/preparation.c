@@ -2,10 +2,14 @@
  * VM/property operations run on its event loop under the BQL. Never re-init. */
 #include "qemu/osdep.h"
 #include "hw/core/boards.h"
+#include "qemu-ios-ui.h"
 #include "qapi/error.h"
 #include "qom/object.h"
 #include "system/cpus.h"
+#include "system/runstate.h"
 #include "system/system.h"
+
+bool onios_host_foreground(void);
 
 enum { ONFW_PREP_RUNNING=1, ONFW_PREP_HALTED=2, ONFW_PREP_CHECKPOINT=3,
        ONFW_PREP_SUSPENDED=4, ONFW_PREP_QUEUED=5 };
@@ -23,7 +27,7 @@ static void onfw_prep_bh(void *unused)
     if (command == 2) {
         vm_stop(RUN_STATE_PAUSED); /* completes NAND drain + flush callbacks */
     } else if (command == 3) {
-        if (runstate_is_running() || !qatomic_read(&onios_host_is_foreground)) {
+        if (runstate_is_running() || !onios_host_foreground()) {
             goto done;
         }
         /* The sole mutable boot input. NAND/NOR/identity/backends must match
