@@ -94,17 +94,13 @@ static NSURL *FirmwareWritableNOR(NSURL *folder, NSDictionary *manifest, NSError
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *base = Component(folder, manifest[@"files"][@"nor"], NO, error);
     if (!base) return nil;
-    // A generated n72 device's keybag phase mutates its live NOR directly.
-    // It already has its own durable device copy; do not clone over it on relaunch.
-    NSDictionary *target=FirmwareTargetProfile(manifest,error);
-    if(!target)return nil;
-    if([target[@"mutableNAND"] boolValue]) {
-        NSDictionary *attrs=[fm attributesOfItemAtPath:base.path error:error];
-        if(!attrs || [attrs[NSFileSize] unsignedLongLongValue]!=1048576) {
-            if(error && !*error)*error=Failure(@"n72 NOR 必须为 1 MiB");
-            return nil;
-        }
-        return base;
+    // Keep the prepared NOR image as an immutable boot source. QEMU requires
+    // nor-rw to name a distinct existing file; every board, including n72ap,
+    // gets the same persistent runtime copy across shutdown/relaunch.
+    NSDictionary *baseAttributes=[fm attributesOfItemAtPath:base.path error:error];
+    if(!baseAttributes || [baseAttributes[NSFileSize] unsignedLongLongValue]!=1048576) {
+        if(error && !*error)*error=Failure(@"NOR 必须为 1 MiB");
+        return nil;
     }
     NSString *directory = @".firmware-runtime";
     NSURL *state = [folder URLByAppendingPathComponent:directory isDirectory:YES];

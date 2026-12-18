@@ -53,7 +53,9 @@ int main(void) {
         assert(profile && !error && [profile[@"arguments"] containsString:@"serial=3 debug=0x8"] &&
             [profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"] &&
             [profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
-        assert([profile[@"writableNOR"] isEqual:baseNOR.path]);
+        assert([profile[@"writableNOR"] isKindOfClass:NSString.class] &&
+            ![profile[@"writableNOR"] isEqual:baseNOR.path] &&
+            [profile[@"writableNOR"] hasSuffix:@"/.firmware-runtime/nor.bin"]);
         NSMutableData *liveNOR = [NSMutableData dataWithContentsOfFile:profile[@"writableNOR"]];
         ((unsigned char *)liveNOR.mutableBytes)[0] = 42;
         assert([liveNOR writeToFile:profile[@"writableNOR"] atomically:YES]);
@@ -63,13 +65,16 @@ int main(void) {
         profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && !error && [profile[@"source"] isEqual:@"prepared-helpers"]);
         assert(((const unsigned char *)[NSData dataWithContentsOfFile:profile[@"writableNOR"]].bytes)[0] == 42);
-        assert(((const unsigned char *)[NSData dataWithContentsOfURL:baseNOR].bytes)[0] == 42);
+        assert(((const unsigned char *)[NSData dataWithContentsOfURL:baseNOR].bytes)[0] == 0);
         assert([profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"]);
         assert([profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
         assert(!manifest[@"bootArguments"]);
         NSString *machine = FirmwareMachine(folder, manifest, profile);
         assert([machine containsString:@",boot-args=serial=3 debug=0x8 amfi_allow_any_signature=1"]);
         assert([machine containsString:@",nor-rw="] && [machine containsString:@",direct-iboot="]);
+        assert([machine containsString:[NSString stringWithFormat:@",nor=%@,nand=",baseNOR.path]]);
+        assert([machine containsString:[@",nor-rw=" stringByAppendingString:profile[@"writableNOR"]]]);
+        assert(![profile[@"writableNOR"] isEqual:baseNOR.path]);
         assert([machine containsString:@",gid-blobs="] && [machine containsString:@",aes-uid=hardware"]);
         assert([machine containsString:@",wifi-mac=02:11:22:33:44:55"]);
         assert([machine containsString:@",bt-mac=02:aa:bb:cc:dd:ee"]);
