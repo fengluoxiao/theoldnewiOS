@@ -75,7 +75,8 @@ int main(void) {
         assert([machine containsString:@",bt-mac=02:aa:bb:cc:dd:ee"]);
         manifest[@"bootArguments"] = @[@"serial=3", @"note=50%,value"];
         profile = FirmwareBootProfile(folder, manifest, &error);
-        assert(profile && [profile[@"source"] isEqual:@"manifest"]);
+        assert(profile && [profile[@"source"] isEqual:@"prepared-helpers"] &&
+            [profile[@"arguments"] containsString:@"note=50%,value"]);
         assert([FirmwareMachine(folder, manifest, profile) containsString:@"note=50%,,value"]);
         [manifest removeObjectForKey:@"bootArguments"];
         writeLock(folder, @{@"machine": @{@"boot-args": @"serial=3 custom=1"}});
