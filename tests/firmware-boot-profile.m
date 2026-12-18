@@ -94,8 +94,9 @@ int main(void) {
         manifest[@"bootArguments"] = @[@"serial=3\n-M other"];
         error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
         [manifest removeObjectForKey:@"bootArguments"];
-        writeLock(folder, @{@"machine": @[]});
+        manifest[@"bootArguments"] = @[@""];
         error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
+        [manifest removeObjectForKey:@"bootArguments"];
         writeLock(folder, @{@"guest_package": @{@"jobs": @[@"com.example.helper"]}});
         error = nil; profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && !error && [profile[@"source"] isEqual:@"prepared-helpers"]);
