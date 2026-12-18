@@ -81,7 +81,10 @@ int main(void) {
         [manifest removeObjectForKey:@"bootArguments"];
         writeLock(folder, @{@"machine": @{@"boot-args": @"serial=3 custom=1"}});
         profile = FirmwareBootProfile(folder, manifest, &error);
-        assert(profile && [profile[@"source"] isEqual:@"preparation"] && [profile[@"arguments"] isEqual:@"serial=3 custom=1"]);
+        assert(profile && [profile[@"source"] isEqual:@"prepared-helpers"] &&
+            [profile[@"arguments"] containsString:@"serial=3 debug=0x8"] &&
+            [profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"] &&
+            [profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
         assert(ValidBootArguments(@""));
         assert(ValidBootArguments([@"" stringByPaddingToLength:255 withString:@"a" startingAtIndex:0]));
         assert(!ValidBootArguments([@"" stringByPaddingToLength:256 withString:@"a" startingAtIndex:0]));
