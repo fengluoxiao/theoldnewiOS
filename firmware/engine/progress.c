@@ -13,7 +13,6 @@
 int gles_host_context_count(void);
 void gles_host_set_allowed(bool);
 #include "power-cycle.inc"
-#include "preparation.inc"
 void gles_host_prof(uint64_t *call_ns, uint64_t *present_ns);
 
 typedef struct ProgressCPU {

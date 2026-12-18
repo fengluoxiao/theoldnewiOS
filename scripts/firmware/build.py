@@ -432,7 +432,7 @@ def main():
     for path in [source/'contrib/ios-app/qemu-ios-entry.c', source/'contrib/ios-app/qemu-ios-ui.c',
                  source/'contrib/macos-app/qemu-macos-extras.c', ROOT/'firmware/engine/bridge.c',
                  ROOT/'firmware/engine/init-guard.c', ROOT/'firmware/engine/progress.c',
-                 ROOT/'firmware/engine/scheduling.c']:
+                 ROOT/'firmware/engine/scheduling.c', ROOT/'firmware/engine/preparation.c']:
         obj = build / (path.stem + '.o')
         run([cc, *flags, '-std=gnu11', '-D_GNU_SOURCE', '-D_FILE_OFFSET_BITS=64',
              *sum((['-I', str(p)] for p in includes), []), *cflags, '-c', path, '-o', obj], cwd=build, env=env)
