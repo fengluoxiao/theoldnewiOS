@@ -217,12 +217,13 @@ ARMv6 代码仍由 TCI 解释执行，并未把 IPA AOT 为宿主机器码。它
 安装服务管理。此路径不解密 FairPlay，也不保证超过客体系统/CPU能力的应用可用。
 新辅助程序编译、结构和 ZIP 检查不代表已完成真机客体安装验证。
 
-前台 CPU 调度：单线程 TCI 的 `rr_cpu_thread_fn` 与原生 GLES 工作线程均在
-线程内部请求 `QOS_CLASS_USER_INTERACTIVE`，不只提高创建引擎的事件循环线程。
-`FIRMWARE-THREAD` 记录设置返回值、随后查询的 QoS 和相对优先级。此策略共用于
-所有设备配置，但 QoS 只是公开的调度请求，不能锁定性能核心或保证其频率；
-实际物理核心及温控由 iOS 决定。一个宿主解释线程也不等于一个客体处理器：
-同线程可能轮流执行板型创建的多个 CPU。构建成功不证明真机吞吐量提高。
+前台调度：单线程 TCI 的 `rr_cpu_thread_fn`、原生 GLES 工作线程和承载 QEMU
+事件循环的宿主线程均请求 `QOS_CLASS_USER_INTERACTIVE`。事件循环处理共享输入队列、
+设备事件和异步回调，因此触控、Home、锁屏、解锁及应用切换共同受益，不按操作类别
+改变其语义。`FIRMWARE-THREAD` 记录设置结果及实际 QoS 查询。此策略共用于所有设备，
+QoS 只是公开的调度请求，不能锁定性能核心或保证频率；物理核心及温控由 iOS 决定。
+一个宿主解释线程也不等于一个客体处理器：同线程可能轮流执行板型创建的多个 CPU。
+构建成功不证明真机延迟或吞吐量已改善。
 
 构建：主账号公开仓库 `ios.yml` 的 `firmware_only=true`，所有 job 为 `xcode-27`。
 `scripts/firmware/build.py` 校验源码摘要、Xcode/SDK27、CONFIG_TCG_INTERPRETER，

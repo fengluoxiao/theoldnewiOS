@@ -4,6 +4,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <pthread.h>
+#import <pthread/qos.h>
+#import <sys/qos.h>
 #import <sys/stat.h>
 #import <unistd.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -143,8 +145,13 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
 
 static void *RunVM(void *opaque) {
     @autoreleasepool {
-        int priority = pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
-        fprintf(stderr, "[FIRMWARE-THREAD] role=event-loop qos=initiated result=%d\n", priority);
+        int priority = pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        qos_class_t actual = QOS_CLASS_UNSPECIFIED;
+        int relativePriority = 0;
+        int query = pthread_get_qos_class_np(pthread_self(), &actual, &relativePriority);
+        fprintf(stderr, "[FIRMWARE-THREAD] role=event-loop qos=interactive result=%d "
+                "actual-qos=%u qos-query=%d relative-priority=%d core-placement=os-managed\n",
+                priority, (unsigned)actual, query, relativePriority);
         NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);

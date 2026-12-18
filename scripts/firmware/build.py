@@ -531,7 +531,7 @@ def main():
                                 'offline_dispatch_contract': True,
                                 'host_workers': ['TCI vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
                                 'cpu_execution_threads': 1,
-                                'scheduling': 'user-interactive QoS on TCI execution and native GLES workers; queried on each worker',
+                                'scheduling': 'user-interactive QoS on TCI, native GLES, and QEMU event-loop workers; queried on each worker; input and device events share the event loop',
                                 'physical_core_selection': 'Darwin scheduler; no CPU affinity or performance-core guarantee',
                                 'offline_frame_pool_contract': True,
                                 'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'},
