@@ -68,7 +68,7 @@ int main(void) {
         assert([profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
         assert(!manifest[@"bootArguments"]);
         NSString *machine = FirmwareMachine(folder, manifest, profile);
-        assert([machine containsString:@",boot-args=amfi_allow_any_signature=1"]);
+        assert([machine containsString:@",boot-args=serial=3 debug=0x8 amfi_allow_any_signature=1"]);
         assert([machine containsString:@",nor-rw="] && [machine containsString:@",direct-iboot="]);
         assert([machine containsString:@",gid-blobs="] && [machine containsString:@",aes-uid=hardware"]);
         assert([machine containsString:@",wifi-mac=02:11:22:33:44:55"]);
