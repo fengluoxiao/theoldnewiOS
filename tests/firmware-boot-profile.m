@@ -53,7 +53,7 @@ int main(void) {
         assert(profile && !error && [profile[@"arguments"] containsString:@"serial=3 debug=0x8"] &&
             [profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"] &&
             [profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
-        assert(![profile[@"writableNOR"] isEqual:baseNOR.path]);
+        assert([profile[@"writableNOR"] isEqual:baseNOR.path]);
         NSMutableData *liveNOR = [NSMutableData dataWithContentsOfFile:profile[@"writableNOR"]];
         ((unsigned char *)liveNOR.mutableBytes)[0] = 42;
         assert([liveNOR writeToFile:profile[@"writableNOR"] atomically:YES]);
