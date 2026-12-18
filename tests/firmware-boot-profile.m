@@ -72,7 +72,7 @@ int main(void) {
         NSString *machine = FirmwareMachine(folder, manifest, profile);
         assert([machine containsString:@",boot-args=serial=3 debug=0x8 amfi_allow_any_signature=1"]);
         assert([machine containsString:@",nor-rw="] && [machine containsString:@",direct-iboot="]);
-        assert([machine containsString:[NSString stringWithFormat:@",nor=%@,nand=",baseNOR.path]]);
+        assert(([machine containsString:[NSString stringWithFormat:@",nor=%@,nand=",baseNOR.path]]));
         assert([machine containsString:[@",nor-rw=" stringByAppendingString:profile[@"writableNOR"]]]);
         assert(![profile[@"writableNOR"] isEqual:baseNOR.path]);
         assert([machine containsString:@",gid-blobs="] && [machine containsString:@",aes-uid=hardware"]);
