@@ -91,8 +91,9 @@ int main(void) {
         assert(ValidBootArguments([@"" stringByPaddingToLength:127 withString:@"%" startingAtIndex:0]));
         assert(!ValidBootArguments([@"" stringByPaddingToLength:128 withString:@"%" startingAtIndex:0]));
         assert(!ValidBootArguments(@"serial=3\n-M other") && !ValidBootArguments(@[]) && !ValidBootArguments(@"中文"));
-        writeLock(folder, @{@"machine": @{@"boot-args": @[@"serial=3", @"-M other"]}});
+        manifest[@"bootArguments"] = @[@"serial=3\n-M other"];
         error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
+        [manifest removeObjectForKey:@"bootArguments"];
         writeLock(folder, @{@"machine": @[]});
         error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
         writeLock(folder, @{@"guest_package": @{@"jobs": @[@"com.example.helper"]}});
