@@ -109,9 +109,24 @@ def verify(path, expected_commit=None):
         else:
             tcti = receipt.get('tcti_backend', {})
             performance = receipt.get('performance', {})
+            if tcti.get('qemu11_scalar_coverage') != {
+                    'tcg_conditions': 14,
+                    'typed_op_descriptors': 62,
+                    'supported_typed_op_descriptors': 42,
+                    'intentionally_unavailable_typed_op_descriptors': [
+                        'outop_addci', 'outop_addcio', 'outop_addco', 'outop_ctpop',
+                        'outop_deposit', 'outop_divs2', 'outop_divu2', 'outop_extract',
+                        'outop_extract2', 'outop_movcond', 'outop_muls2', 'outop_mulsh',
+                        'outop_mulu2', 'outop_muluh', 'outop_qemu_ld2', 'outop_qemu_st2',
+                        'outop_sextract', 'outop_subbi', 'outop_subbio', 'outop_subbo'],
+                    'bitfield_extract': 'all legal 32/64-bit position and length combinations',
+                    'bitfield_semantic_cases': 18942,
+                    'addi_ptr': 'generic 64-bit pointer arithmetic',
+                    'goto_ptr': 'dynamic TCTI stream pointer; null returns 0'}:
+                raise ValueError('Missing QEMU 11 generic scalar TCTI coverage receipt')
             if receipt['engine'].get('tcti') != source_lock.get('tcti') or \
-                    tcti.get('gadgets') != 1134135 or \
-                    tcti.get('host_instructions') != 6587663 or \
+                    tcti.get('gadgets') != 1166903 or \
+                    tcti.get('host_instructions') != 6735119 or \
                     tcti.get('compiled_units') != 27 or \
                     performance.get('runtime_executable_code') is not False or \
                     performance.get('guest_aot') is not False or \

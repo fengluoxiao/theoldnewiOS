@@ -689,6 +689,21 @@ for condition in ARCH_CONDITION_CODES:
         f"csel x28, x27, x28, {condition}"
     )
 
+# QEMU has two TCG bit-test conditions which do not correspond to an AArch64
+# condition code after subtraction. Emit them with TST's flags directly.
+with_dnm("setcond_i32_tsteq", "tst Wn, Wm", "cset Wd, eq")
+with_dnm("setcond_i32_tstne", "tst Wn, Wm", "cset Wd, ne")
+with_dnm("setcond_i64_tsteq", "tst Xn, Xm", "cset Xd, eq")
+with_dnm("setcond_i64_tstne", "tst Xn, Xm", "cset Xd, ne")
+with_dnm("brcond_i32_tsteq", "ldr x27, [x28], #8", "tst Wn, Wm",
+         "csel x28, x27, x28, eq")
+with_dnm("brcond_i32_tstne", "ldr x27, [x28], #8", "tst Wn, Wm",
+         "csel x28, x27, x28, ne")
+with_dnm("brcond_i64_tsteq", "ldr x27, [x28], #8", "tst Xn, Xm",
+         "csel x28, x27, x28, eq")
+with_dnm("brcond_i64_tstne", "ldr x27, [x28], #8", "tst Xn, Xm",
+         "csel x28, x27, x28, ne")
+
 
 START_COLLECTION("mov")
 

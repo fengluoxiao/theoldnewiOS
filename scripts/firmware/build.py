@@ -365,7 +365,9 @@ def main():
                 raise RuntimeError('TCTI target still contains TCI-only code: ' + obsolete)
         for required in ('TCGOutOp', 'tcg_out_tcti_qemu_ldst', 'tcg_qemu_tb_exec',
                          'tcg_target_call_iarg_regs', 'patch_reloc',
-                         'gadget_br_indirect', 'gadget_goto_ptr'):
+                         'gadget_br_indirect', 'gadget_goto_ptr',
+                         'TCG_COND_TSTEQ', 'TCG_COND_TSTNE',
+                         'tcg_out_tcti_shift', 'tcg_out_tcti_movi'):
             if required not in target_contract:
                 raise RuntimeError('QEMU 11 TCTI target contract is incomplete: ' + required)
         print('QEMU 11 typed TCG target contract verified; no TCI bytecode or libffi backend selected.', flush=True)

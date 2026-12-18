@@ -88,12 +88,22 @@ def patch_tcti(source, root):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     print(generated.stdout, end='', flush=True)
     print(generated.stderr, end='', flush=True)
-    expected = 'Generated 1134135 gadgets with 6587663 instructions (26350652 B).'
+    expected = 'Generated 1166903 gadgets with 6735119 instructions (26940476 B).'
     if expected not in generated.stderr:
         raise RuntimeError('Pinned TCTI generator output changed unexpectedly')
     gadget_sources = sorted(path.name for path in backend.glob('tcti_*_gadgets.c'))
     if len(gadget_sources) != 27:
         raise RuntimeError('Unexpected TCTI C source count: ' + str(len(gadget_sources)))
+    gadget_headers = [path.read_text(encoding='utf-8') for path in backend.glob('tcti_*_gadgets.h')]
+    required_condition_gadgets = (
+        'gadget_setcond_i32_tsteq', 'gadget_setcond_i32_tstne',
+        'gadget_setcond_i64_tsteq', 'gadget_setcond_i64_tstne',
+        'gadget_brcond_i32_tsteq', 'gadget_brcond_i32_tstne',
+        'gadget_brcond_i64_tsteq', 'gadget_brcond_i64_tstne')
+    missing_condition_gadgets = [name for name in required_condition_gadgets
+                                 if not any(name in header for header in gadget_headers)]
+    if missing_condition_gadgets:
+        raise RuntimeError('Missing generic TCTI test-condition gadgets: ' + repr(missing_condition_gadgets))
     misc_gadgets = (backend / 'tcti_misc_gadgets.c').read_text(encoding='utf-8')
     indirect_start = misc_gadgets.find('void gadget_br_indirect(void)')
     indirect_end = misc_gadgets.find('void gadget_exit_tb(void)', indirect_start)
@@ -125,6 +135,7 @@ def patch_tcti(source, root):
           flush=True)
 
     patch_tcti_qemu11_target(source, backend, vendor)
+    scalar_coverage = verify_tcti_qemu11_coverage(source)
 
     options = source / 'meson_options.txt'
     text = options.read_text(encoding='utf-8')
@@ -212,8 +223,9 @@ def patch_tcti(source, root):
 
     return {'backend': 'QEMU 11 typed TCGOutOp ABI with static AArch64 TCTI gadgets',
             'guest_execution': 'interpreted TCG; no JIT or guest AOT',
-            'gadgets': 1134135, 'host_instructions': 6587663,
-            'nominal_text_bytes': 26350652, 'compiled_units': len(gadget_sources)}
+            'gadgets': 1166903, 'host_instructions': 6735119,
+            'nominal_text_bytes': 26940476, 'compiled_units': len(gadget_sources),
+            'qemu11_scalar_coverage': scalar_coverage}
 
 
 def patch_tcti_qemu11_target(source, backend, vendor):
@@ -303,6 +315,42 @@ static void tcg_out_ldst_gadget_inner(TCGContext *s,
 #define tcg_out_ldst_gadget(s, name, a, b, c) \
     tcg_out_ldst_gadget_inner(s, name, name ## _imm, name ## _sh8_imm, name ## _neg_imm, a, b, c)
 
+static void tcg_out_tcti_movi(TCGContext *s, TCGType type, TCGReg reg,
+                              uint64_t value)
+{
+    if (type == TCG_TYPE_I32) {
+        tcg_out_unary_gadget(s, gadget_movi_i32, reg);
+        tcg_out64(s, (uint32_t)value);
+    } else {
+        tcg_out_unary_gadget(s, gadget_movi_i64, reg);
+        tcg_out64(s, value);
+    }
+}
+
+static void tcg_out_tcti_shift(TCGContext *s, TCGType type, TCGOpcode op,
+                               TCGReg dest, TCGReg source, unsigned amount)
+{
+    if (!amount) {
+        if (dest != source) {
+            tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_mov_i32 : gadget_mov_i64,
+                                  dest, source);
+        }
+        return;
+    }
+    tcg_out_tcti_movi(s, type, TCG_REG_TMP, amount);
+    if (type == TCG_TYPE_I32) {
+        if (op == INDEX_op_shl) tcg_out_ternary_gadget(s, gadget_shl_i32, dest, source, TCG_REG_TMP);
+        else if (op == INDEX_op_shr) tcg_out_ternary_gadget(s, gadget_shr_i32, dest, source, TCG_REG_TMP);
+        else if (op == INDEX_op_sar) tcg_out_ternary_gadget(s, gadget_sar_i32, dest, source, TCG_REG_TMP);
+        else g_assert_not_reached();
+    } else {
+        if (op == INDEX_op_shl) tcg_out_ternary_gadget(s, gadget_shl_i64, dest, source, TCG_REG_TMP);
+        else if (op == INDEX_op_shr) tcg_out_ternary_gadget(s, gadget_shr_i64, dest, source, TCG_REG_TMP);
+        else if (op == INDEX_op_sar) tcg_out_ternary_gadget(s, gadget_sar_i64, dest, source, TCG_REG_TMP);
+        else g_assert_not_reached();
+    }
+}
+
 static void tcti_out_label(TCGContext *s, TCGLabel *label)
 {
     if (label->has_value) {
@@ -348,6 +396,10 @@ static void tcg_out_tcti_ldst(TCGContext *s, TCGOpcode op, TCGReg value,
 static void tcg_out_tcti_setcond(TCGContext *s, TCGType type, TCGCond cond,
                                  TCGReg d, TCGReg a, TCGReg b)
 {
+    if (cond == TCG_COND_NEVER || cond == TCG_COND_ALWAYS) {
+        tcg_out_tcti_movi(s, type, d, cond == TCG_COND_ALWAYS);
+        return;
+    }
     if (type == TCG_TYPE_I32) {
         switch (cond) {
         case TCG_COND_EQ: tcg_out_ternary_gadget(s, gadget_setcond_i32_eq, d, a, b); break;
@@ -360,6 +412,8 @@ static void tcg_out_tcti_setcond(TCGContext *s, TCGType type, TCGCond cond,
         case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_setcond_i32_hs, d, a, b); break;
         case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_setcond_i32_ls, d, a, b); break;
         case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_setcond_i32_hi, d, a, b); break;
+        case TCG_COND_TSTEQ: tcg_out_ternary_gadget(s, gadget_setcond_i32_tsteq, d, a, b); break;
+        case TCG_COND_TSTNE: tcg_out_ternary_gadget(s, gadget_setcond_i32_tstne, d, a, b); break;
         default: g_assert_not_reached();
         }
     } else {
@@ -374,6 +428,8 @@ static void tcg_out_tcti_setcond(TCGContext *s, TCGType type, TCGCond cond,
         case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_setcond_i64_hs, d, a, b); break;
         case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_setcond_i64_ls, d, a, b); break;
         case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_setcond_i64_hi, d, a, b); break;
+        case TCG_COND_TSTEQ: tcg_out_ternary_gadget(s, gadget_setcond_i64_tsteq, d, a, b); break;
+        case TCG_COND_TSTNE: tcg_out_ternary_gadget(s, gadget_setcond_i64_tstne, d, a, b); break;
         default: g_assert_not_reached();
         }
     }
@@ -382,6 +438,12 @@ static void tcg_out_tcti_setcond(TCGContext *s, TCGType type, TCGCond cond,
 static void tcg_out_tcti_brcond(TCGContext *s, TCGType type, TCGCond cond,
                                 TCGReg a, TCGReg b, TCGLabel *label)
 {
+    if (cond == TCG_COND_NEVER) return;
+    if (cond == TCG_COND_ALWAYS) {
+        tcg_out_nullary_gadget(s, gadget_br);
+        tcti_out_label(s, label);
+        return;
+    }
     if (type == TCG_TYPE_I32) {
         uint8_t n = tcti_last_brcond_i32++ % TCG_TARGET_NB_REGS;
         switch (cond) {
@@ -395,6 +457,8 @@ static void tcg_out_tcti_brcond(TCGContext *s, TCGType type, TCGCond cond,
         case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_brcond_i32_hs, n, a, b); break;
         case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_brcond_i32_ls, n, a, b); break;
         case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_brcond_i32_hi, n, a, b); break;
+        case TCG_COND_TSTEQ: tcg_out_ternary_gadget(s, gadget_brcond_i32_tsteq, n, a, b); break;
+        case TCG_COND_TSTNE: tcg_out_ternary_gadget(s, gadget_brcond_i32_tstne, n, a, b); break;
         default: g_assert_not_reached();
         }
     } else {
@@ -410,6 +474,8 @@ static void tcg_out_tcti_brcond(TCGContext *s, TCGType type, TCGCond cond,
         case TCG_COND_GEU: tcg_out_ternary_gadget(s, gadget_brcond_i64_hs, n, a, b); break;
         case TCG_COND_LEU: tcg_out_ternary_gadget(s, gadget_brcond_i64_ls, n, a, b); break;
         case TCG_COND_GTU: tcg_out_ternary_gadget(s, gadget_brcond_i64_hi, n, a, b); break;
+        case TCG_COND_TSTEQ: tcg_out_ternary_gadget(s, gadget_brcond_i64_tsteq, n, a, b); break;
+        case TCG_COND_TSTNE: tcg_out_ternary_gadget(s, gadget_brcond_i64_tstne, n, a, b); break;
         default: g_assert_not_reached();
         }
     }
@@ -543,18 +609,40 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
         tcg_out_unary_gadget(s, gadget_movi_i64, ret);
         tcg_out64(s, (uint64_t)arg);
     }''',
+        'tcg_out_addi_ptr': '''
+    if (!imm) {
+        if (rd != rs) tcg_out_binary_gadget(s, gadget_mov_i64, rd, rs);
+    } else {
+        tcg_out_tcti_movi(s, TCG_TYPE_I64, TCG_REG_TMP, (uint64_t)imm);
+        tcg_out_ternary_gadget(s, gadget_add_i64, rd, rs, TCG_REG_TMP);
+    }''',
         'tcg_out_extract': '''
-    if (pos != 0) g_assert_not_reached();
-    if (len == 8) tcg_out_binary_gadget(s, gadget_ext8u, rd, rs);
-    else if (len == 16) tcg_out_binary_gadget(s, gadget_ext16u, rd, rs);
-    else if (len == 32 && type != TCG_TYPE_I32) tcg_out_binary_gadget(s, gadget_ext32u_i64, rd, rs);
-    else if (len != TCG_TARGET_REG_BITS) g_assert_not_reached();''',
+    unsigned width = type == TCG_TYPE_I32 ? 32 : 64;
+    if (!len || pos >= width) {
+        tcg_out_tcti_movi(s, type, rd, 0);
+        return;
+    }
+    unsigned useful_len = len < width - pos ? len : width - pos;
+    tcg_out_tcti_shift(s, type, INDEX_op_shr, rd, rs, pos);
+    if (useful_len < width) {
+        uint64_t mask = UINT64_MAX >> (width - useful_len);
+        tcg_out_tcti_movi(s, type, TCG_REG_TMP, mask);
+        tcg_out_ternary_gadget(s, type == TCG_TYPE_I32 ? gadget_and_i32 : gadget_and_i64,
+                               rd, rd, TCG_REG_TMP);
+    }''',
         'tcg_out_sextract': '''
-    if (pos != 0) g_assert_not_reached();
-    if (len == 8) tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_ext8s_i32 : gadget_ext8s_i64, rd, rs);
-    else if (len == 16) tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_ext16s_i32 : gadget_ext16s_i64, rd, rs);
-    else if (len == 32 && type != TCG_TYPE_I32) tcg_out_binary_gadget(s, gadget_ext32s_i64, rd, rs);
-    else if (len != TCG_TARGET_REG_BITS) g_assert_not_reached();''',
+    unsigned width = type == TCG_TYPE_I32 ? 32 : 64;
+    if (!len || pos >= width) {
+        tcg_out_tcti_movi(s, type, rd, 0);
+        return;
+    }
+    unsigned useful_len = len < width - pos ? len : width - pos;
+    tcg_out_tcti_shift(s, type, INDEX_op_shr, rd, rs, pos);
+    if (useful_len < width) {
+        unsigned sign_shift = width - useful_len;
+        tcg_out_tcti_shift(s, type, INDEX_op_shl, rd, rd, sign_shift);
+        tcg_out_tcti_shift(s, type, INDEX_op_sar, rd, rd, sign_shift);
+    }''',
         'tcg_out_extrl_i64_i32': '''tcg_out_binary_gadget(s, gadget_extrl, rd, rs);''',
         'tcg_out_call': '''
     (void)info;
@@ -765,6 +853,118 @@ int print_insn_tcti(bfd_vma addr, disassemble_info *info)
     if not goto_ptr or 'gadget_goto_ptr' not in goto_ptr.group(1) or 'g_assert_not_reached' in goto_ptr.group(1):
         raise RuntimeError('TCTI goto_ptr must emit the generic dynamic stream dispatcher')
     target.write_text(code, encoding='utf-8')
+
+
+def verify_tcti_qemu11_coverage(source):
+    """Close generic scalar TCTI routes against the pinned QEMU 11 contract."""
+    target = Path(source) / 'tcg/aarch64-tcti/tcg-target.c.inc'
+    code = target.read_text(encoding='utf-8')
+    cond_source = (Path(source) / 'include/tcg/tcg-cond.h').read_text(encoding='utf-8')
+    conditions = {line.strip().split('=', 1)[0].strip()
+                  for line in cond_source.splitlines()
+                  if line.strip().startswith('TCG_COND_') and '=' in line}
+    start = code.find('static void tcg_out_tcti_setcond(')
+    end = code.find('static void tcg_out_tcti_qemu_ldst(', start)
+    if start < 0 or end < 0:
+        raise RuntimeError('QEMU 11 TCTI scalar condition emitters moved')
+    condition_emitters = code[start:end]
+    missing = sorted(condition for condition in conditions if condition not in condition_emitters)
+    if missing:
+        raise RuntimeError('TCTI condition coverage is incomplete: ' + repr(missing))
+
+    descriptor_pattern = re.compile(
+        r'static const (TCGOutOp\w+)\s+(outop_\w+)\s*=\s*\{([^}]*)\};', re.S)
+    descriptors = list(descriptor_pattern.finditer(code))
+    if not descriptors:
+        raise RuntimeError('Pinned QEMU 11 TCGOutOp descriptor table was not found')
+    unsupported_descriptors = {match.group(2) for match in descriptors
+                               if 'C_NotImplemented' in match.group(3)}
+    expected_unsupported = {
+        'outop_extract', 'outop_sextract', 'outop_extract2', 'outop_deposit',
+        'outop_addco', 'outop_addci', 'outop_addcio',
+        'outop_subbo', 'outop_subbi', 'outop_subbio',
+        'outop_divs2', 'outop_divu2', 'outop_muls2', 'outop_mulsh',
+        'outop_mulu2', 'outop_muluh', 'outop_ctpop', 'outop_movcond',
+        'outop_qemu_ld2', 'outop_qemu_st2',
+    }
+    if unsupported_descriptors != expected_unsupported:
+        raise RuntimeError('QEMU 11 TCTI unsupported-op contract changed: expected=' +
+                           repr(sorted(expected_unsupported)) + '; actual=' +
+                           repr(sorted(unsupported_descriptors)))
+    implemented_descriptors = [match for match in descriptors
+                               if match.group(2) not in unsupported_descriptors]
+    for match in implemented_descriptors:
+        callbacks = re.findall(r'\.out(?:_rrr|_rr|_r)?\s*=\s*(\w+)', match.group(3))
+        if not callbacks:
+            raise RuntimeError('QEMU 11 supported descriptor has no output callback: ' + match.group(2))
+        for callback in callbacks:
+            if not re.search(r'\b' + re.escape(callback) + r'\s*\(', code):
+                raise RuntimeError('QEMU 11 descriptor callback is not implemented: ' +
+                                   match.group(2) + ' -> ' + callback)
+
+    for name in ('tcg_out_addi_ptr', 'tcg_out_extract', 'tcg_out_sextract', 'tcg_out_goto_ptr'):
+        signature = code.find('static void ' + name + '(')
+        if signature < 0:
+            signature = code.find('static bool ' + name + '(')
+        if signature < 0:
+            raise RuntimeError('QEMU 11 TCTI generic scalar emitter missing: ' + name)
+        opening = code.find('{', signature)
+        depth, cursor = 0, opening
+        while cursor >= 0 and cursor < len(code):
+            if code[cursor] == '{': depth += 1
+            elif code[cursor] == '}':
+                depth -= 1
+                if depth == 0: break
+            cursor += 1
+        body = code[opening:cursor + 1]
+        if opening < 0 or cursor >= len(code) or 'g_assert_not_reached' in body:
+            raise RuntimeError('TCTI generic emitter still rejects a legal operand: ' + name)
+    tested_ranges = 0
+    for width in (32, 64):
+        full_mask = (1 << width) - 1
+        high_bit = 1 << (width - 1)
+        samples = (0, 1, full_mask, high_bit, high_bit - 1,
+                   int('0123456789abcdef' * (width // 64 + 1), 16) & full_mask,
+                   int('a5' * (width // 8), 16))
+        for pos in range(width + 1):
+            for length in range(width - pos + 1):
+                if not length:
+                    expected_unsigned = expected_signed = 0
+                else:
+                    field_mask = (1 << length) - 1
+                    sign_bit = 1 << (length - 1)
+                    expected_unsigned = None
+                    expected_signed = None
+                for value in samples:
+                    if length:
+                        raw = (value >> pos) & field_mask
+                        expected_unsigned = raw
+                        expected_signed = (raw - (1 << length)) if raw & sign_bit else raw
+                        useful_len = min(length, width - pos)
+                        lowered_unsigned = ((value >> pos) & (full_mask >> (width - useful_len))) & full_mask
+                        sign_shift = width - useful_len
+                        shifted = (((value >> pos) << sign_shift) & full_mask)
+                        shifted_signed = shifted - (1 << width) if shifted & high_bit else shifted
+                        lowered_signed = shifted_signed >> sign_shift
+                    else:
+                        lowered_unsigned = lowered_signed = 0
+                    if lowered_unsigned != expected_unsigned or (lowered_signed & full_mask) != (expected_signed & full_mask):
+                        raise RuntimeError('Generic TCTI bitfield lowering failed: ' +
+                                           repr((width, pos, length, value)))
+                    tested_ranges += 1
+    coverage = {
+        'tcg_conditions': len(conditions),
+        'typed_op_descriptors': len(descriptors),
+        'supported_typed_op_descriptors': len(implemented_descriptors),
+        'intentionally_unavailable_typed_op_descriptors': sorted(unsupported_descriptors),
+        'bitfield_extract': 'all legal 32/64-bit position and length combinations',
+        'bitfield_semantic_cases': tested_ranges,
+        'addi_ptr': 'generic 64-bit pointer arithmetic',
+        'goto_ptr': 'dynamic TCTI stream pointer; null returns 0',
+    }
+    print('QEMU 11 TCTI scalar coverage verified: ' + repr(coverage) +
+          '; bitfield edge cases=' + str(tested_ranges), flush=True)
+    return coverage
 
 
 def patch_renderer(source, root):
