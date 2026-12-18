@@ -91,7 +91,7 @@ int main(void) {
         assert(ValidBootArguments([@"" stringByPaddingToLength:127 withString:@"%" startingAtIndex:0]));
         assert(!ValidBootArguments([@"" stringByPaddingToLength:128 withString:@"%" startingAtIndex:0]));
         assert(!ValidBootArguments(@"serial=3\n-M other") && !ValidBootArguments(@[]) && !ValidBootArguments(@"中文"));
-        writeLock(folder, @{@"machine": @{@"wifi-mac": @"02:11:22:33:44:55,other"}});
+        writeLock(folder, @{@"machine": @{@"boot-args": [@"serial=3", @"-M other"]}});
         error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
         writeLock(folder, @{@"machine": @[]});
         error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
