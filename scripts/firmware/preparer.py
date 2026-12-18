@@ -139,6 +139,17 @@ strip = "debuginfo"
     change(kb, 'std::fs::write(&stock, written)?;', 'let _ = stock; // persisted by the stopped VM')
     change(kb, 'for p in [&rd, &nor, &serial] {', 'for p in [&rd, &serial] {')
     change(kb, 'None, 300.0, log, Some(during)', 'None, 7200.0, log, Some(during)')
+    # Reuse the synthetic Wi-Fi/BT/ECID identity recorded for normal boot.
+    # Otherwise the restore-ramdisk phase looks like a second different board.
+    recipe = src/'n72_recipe.rs'
+    change(recipe,
+           'let machine: BTreeMap<String, String> = MACHINE.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();',
+           '''let mut machine: BTreeMap<String, String> = MACHINE.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        if let Some(ident) = &self.ident {
+            if let Some(value) = ident.get("wifi-mac") { machine.insert("wifi-mac".into(), value.into()); }
+            if let Some(value) = ident.get("bt-mac") { machine.insert("bt-mac".into(), value.into()); }
+            if let Some(value) = ident.get("unique-chip-id") { machine.insert("ecid".into(), value.into()); }
+        }''')
     # Use our reviewed pruned lock after the first dependency resolution.
     if (ROOT/'firmware/preparer/Cargo.lock').is_file():
         shutil.copy2(ROOT/'firmware/preparer/Cargo.lock', upstream/'Cargo.lock')
