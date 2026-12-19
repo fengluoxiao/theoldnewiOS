@@ -951,15 +951,18 @@ def patch_tcti_vectors(source, backend, vendor, root):
     if helper_decl not in runtime_text:
         runtime_text += '\n' + helper_decl + '\n'
     runtime_header.write_text(runtime_text, encoding='utf-8')
-    accel_meson = source / 'accel/tcg/meson.build'
-    accel_text = accel_meson.read_text(encoding='utf-8')
-    helper_unit = "'tcg/aarch64-tcti/tcg-runtime-tcti.c',"
-    marker = "  'tcg-runtime-gvec.c',"
-    if helper_unit not in accel_text:
-        if accel_text.count(marker) != 1:
-            raise RuntimeError('QEMU helper source list moved')
-        accel_text = accel_text.replace(marker, marker + '\n  ' + helper_unit, 1)
-    accel_meson.write_text(accel_text, encoding='utf-8')
+    # The helper lives under the top-level tcg source tree, so register it in
+    # tcg/meson.build. Adding a tcg path to accel/tcg/meson.build would resolve
+    # to the nonexistent accel/tcg/tcg path.
+    tcg_meson = source / 'tcg/meson.build'
+    tcg_text = tcg_meson.read_text(encoding='utf-8')
+    helper_unit = "  'aarch64-tcti/tcg-runtime-tcti.c',"
+    marker = "  'tcg.c',"
+    if helper_unit not in tcg_text:
+        if marker not in tcg_text:
+            raise RuntimeError('QEMU TCG source list moved')
+        tcg_text = tcg_text.replace(marker, marker + '\n' + helper_unit, 1)
+    tcg_meson.write_text(tcg_text, encoding='utf-8')
     has_text = (vendor / 'tcg-target-has.h').read_text(encoding='utf-8')
     required = ('#define TCG_TARGET_HAS_v64              1',
                 '#define TCG_TARGET_HAS_v128             0',
