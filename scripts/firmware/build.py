@@ -351,7 +351,9 @@ def main():
                 'tcg-target.c.inc', 'tcg-target.h', 'tcg-target-con-set.h',
                 'tcg-target-con-str.h', 'tcg-target-opc.h.inc',
                 'tcg-target-has.h', 'tcg-target-mo.h',
-                'tcti-gadget-gen.py'}:
+                'tcti-gadget-gen.py', 'tcti-vector-ops.c', 'tcti-vector-ops.h',
+                'tcg-target-vector.inc', 'tcg-vector-lowering.inc',
+                'tcg-runtime-tcti.c'}:
             raise RuntimeError('Pinned TCTI source manifest is incomplete')
         for name, expected_digest in expected_vendor_files.items():
             path = vendor / name
@@ -373,16 +375,36 @@ def main():
             if required not in target_contract:
                 raise RuntimeError('QEMU 11 TCTI target contract is incomplete: ' + required)
         print('QEMU 11 typed TCG target contract verified; no TCI bytecode or libffi backend selected.', flush=True)
-        has_contract = (source / 'tcg/tcg-has.h').read_text(encoding='utf-8')
-        for required_vector_guard in (
-                '#ifdef CONFIG_TCG_THREADED_INTERPRETER',
-                '#define TCG_TARGET_MAYBE_vec 0',
-                '#define TCG_TARGET_HAS_v64 0',
-                '#define TCG_TARGET_HAS_v128 0',
-                '#define TCG_TARGET_HAS_v256 0'):
-            if required_vector_guard not in has_contract:
-                raise RuntimeError('TCTI vector capability guard is incomplete: ' + required_vector_guard)
-        print('TCTI host vector capability guard verified; gvec lowering remains scalar.', flush=True)
+        vector_lowering = (source / 'tcg/aarch64-tcti/tcg-vector-lowering.inc').read_text(encoding='utf-8')
+        vector_target = (source / 'tcg/aarch64-tcti/tcg-target-vector.inc').read_text(encoding='utf-8')
+        vector_ops = (source / 'tcg/aarch64-tcti/tcti-vector-ops.c').read_text(encoding='utf-8')
+        builders = (source / 'tcg/tcg-op-vec.c').read_text(encoding='utf-8')
+        required_vector_contract = (
+                'helper_info_tcti_vec_op', 'tcg_gen_call6',
+                'tcti_vector_opcode', 'tcti_vector_condition',
+                'tcg_out_vec_op', 'TCG_TYPE_V64',
+                'tcg_expand_vec_op(opc, type, vece, r, a')
+        for item in required_vector_contract:
+            haystack = (builders if item.startswith('tcg_expand_vec_op') else
+                        vector_lowering + vector_target + vector_ops)
+            if item not in haystack:
+                raise RuntimeError('TCTI scalar-vector contract is incomplete: ' + item)
+        target_caps = (source / 'tcg/aarch64-tcti/tcg-target-has.h').read_text(encoding='utf-8')
+        if '#define TCG_TARGET_HAS_v64              1' not in target_caps:
+            raise RuntimeError('TCTI V64 scalar alias is not enabled')
+        for name in ('vec_gen_2', 'vec_gen_3', 'vec_gen_4', 'vec_gen_6'):
+            start = builders.find('void ' + name + '(')
+            end = builders.find('\n}', start)
+            if start < 0 or end < 0 or 'CONFIG_TCG_THREADED_INTERPRETER' not in builders[start:end]:
+                raise RuntimeError('TCTI vector builder is not intercepted: ' + name)
+        print('TCTI scalar-vector ABI verified: all generic vector builder arities lower before codegen.', flush=True)
+        vector_probe = WORK / 'tcti-vector-semantics'
+        run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-Wall', '-Wextra',
+             '-Werror', '-O2', '-I', ROOT,
+             ROOT/'tests/firmware-tcti-vector.c',
+             ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-vector-ops.c',
+             '-o', vector_probe], env=native_env)
+        run([vector_probe], env=native_env)
     else:
         from tci_contract import prepare as prepare_tci_contract
         from tci_dispatch import prepare_contract as prepare_dispatch_contract
@@ -713,6 +735,11 @@ def main():
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-has.h',
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-mo.h',
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-gadget-gen.py',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-vector-ops.c',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-vector-ops.h',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-runtime-tcti.c',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-vector.inc',
+                     ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-vector-lowering.inc',
                      ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')

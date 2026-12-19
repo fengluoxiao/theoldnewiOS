@@ -69,7 +69,8 @@ def patch_tcti(source, root):
     for name in ('tcg-target.h', 'tcg-target-con-set.h',
                  'tcg-target-con-str.h', 'tcg-target-opc.h.inc',
                  'tcg-target-has.h', 'tcg-target-mo.h',
-                 'tcti-gadget-gen.py'):
+                 'tcti-gadget-gen.py', 'tcti-vector-ops.h',
+                 'tcti-vector-ops.c', 'tcg-target-vector.inc'):
         shutil.copy2(vendor / name, backend / name)
     # QEMU 11 replaced the legacy target-op and target-constraint ABI with
     # typed TCGOutOp descriptors. Use the exact pinned QEMU 11 TCI target as
@@ -135,6 +136,8 @@ def patch_tcti(source, root):
           flush=True)
 
     patch_tcti_qemu11_target(source, backend, vendor)
+    # Vector lowering is installed after the QEMU 11 target ABI adaptation.
+    vector_report = patch_tcti_vectors(source, backend, vendor, root)
     patch_tcti_constraint_fallback(source)
     scalar_coverage = verify_tcti_qemu11_coverage(source)
 
@@ -205,28 +208,6 @@ def patch_tcti(source, root):
                                 '#if defined(CONFIG_TCG_INTERPRETER) || defined(CONFIG_TCG_THREADED_INTERPRETER)')
         path.write_text(text, encoding='utf-8')
 
-    # Some QEMU target headers define host vector widths before the TCTI
-    # capability header is included. Force the threaded interpreter to expose
-    # no host vector type so generic gvec code expands through scalar TCG ops;
-    # otherwise an unimplemented tcg_out_vec_op reaches an abort during the
-    # first ARM/NEON translation block.
-    has_path = source / 'tcg/tcg-has.h'
-    has_text = has_path.read_text(encoding='utf-8')
-    force_vectors = (
-        '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
-        '#undef TCG_TARGET_MAYBE_vec\n#define TCG_TARGET_MAYBE_vec 0\n'
-        '#undef TCG_TARGET_HAS_v64\n#define TCG_TARGET_HAS_v64 0\n'
-        '#undef TCG_TARGET_HAS_v128\n#define TCG_TARGET_HAS_v128 0\n'
-        '#undef TCG_TARGET_HAS_v256\n#define TCG_TARGET_HAS_v256 0\n'
-        '#endif\n')
-    if force_vectors not in has_text:
-        final_guard = '#endif\n'
-        if not has_text.endswith(final_guard):
-            raise RuntimeError('Pinned tcg-has.h final guard moved')
-        has_text = has_text[:-len(final_guard)] + force_vectors + final_guard
-    has_path.write_text(has_text, encoding='utf-8')
-    print('TCTI host vector types disabled; gvec must lower to scalar operations.', flush=True)
-
     path = source / 'include/tcg/tcg.h'
     text = path.read_text(encoding='utf-8')
     old = nl.join(['#ifdef CONFIG_TCG_INTERPRETER',
@@ -269,7 +250,8 @@ def patch_tcti(source, root):
             'guest_execution': 'interpreted TCG; no JIT or guest AOT',
             'gadgets': 1166903, 'host_instructions': 6735119,
             'nominal_text_bytes': 26940476, 'compiled_units': len(gadget_sources),
-            'qemu11_scalar_coverage': scalar_coverage}
+            'qemu11_scalar_coverage': scalar_coverage,
+            'qemu11_vector_coverage': vector_report}
 
 
 def patch_tcti_qemu11_target(source, backend, vendor):
@@ -928,6 +910,84 @@ int print_insn_tcti(bfd_vma addr, disassemble_info *info)
         raise RuntimeError('TCTI goto_ptr must emit the generic dynamic stream dispatcher')
     target.write_text(code, encoding='utf-8')
 
+
+def patch_tcti_vectors(source, backend, vendor, root):
+    """Lower every mandatory and optional V64 op to the scalar TCTI ABI."""
+    source, backend, vendor, root = map(Path, (source, backend, vendor, root))
+    shutil.copy2(vendor / 'tcti-vector-ops.c', backend / 'tcti-vector-ops.c')
+    shutil.copy2(vendor / 'tcg-runtime-tcti.c', backend / 'tcg-runtime-tcti.c')
+    shutil.copy2(vendor / 'tcg-vector-lowering.inc', backend / 'tcg-vector-lowering.inc')
+    path = source / 'tcg/tcg-op-vec.c'
+    text = path.read_text(encoding='utf-8')
+    builders = {
+        'vec_gen_2': 'tcg_expand_vec_op(opc, type, vece, r, a);',
+        'vec_gen_3': 'tcg_expand_vec_op(opc, type, vece, r, a, b);',
+        'vec_gen_4': 'tcg_expand_vec_op(opc, type, vece, r, a, b, c);',
+        'vec_gen_6': 'tcg_expand_vec_op(opc, type, vece, r, a, b, c, d, e);',
+    }
+    for name, call in builders.items():
+        start = text.find('void ' + name + '(')
+        opening = text.find('{', start)
+        closing = text.find('\n}', opening)
+        if start < 0 or opening < 0 or closing < 0:
+            raise RuntimeError('Pinned TCG vector builder moved: ' + name)
+        if '#ifdef CONFIG_TCG_THREADED_INTERPRETER' not in text[opening + 1:closing]:
+            injection = '\n#ifdef CONFIG_TCG_THREADED_INTERPRETER\n    ' + call + '\n    return;\n#endif\n'
+            text = text[:opening + 1] + injection + text[opening + 1:]
+    path.write_text(text, encoding='utf-8')
+    tcg_main = source / 'tcg/tcg.c'
+    main_text = tcg_main.read_text(encoding='utf-8')
+    lowering_include = '#include "tcg/aarch64-tcti/tcg-vector-lowering.inc"'
+    if lowering_include not in main_text:
+        marker = '#include "tcg-has.h"'
+        if main_text.count(marker) != 1:
+            raise RuntimeError('QEMU TCG vector lowering include point moved')
+        main_text = main_text.replace(marker, marker + '\n' + lowering_include, 1)
+    tcg_main.write_text(main_text, encoding='utf-8')
+    runtime_header = source / 'accel/tcg/tcg-runtime.h'
+    runtime_text = runtime_header.read_text(encoding='utf-8')
+    helper_decl = ('DEF_HELPER_FLAGS_6(tcti_vec_op, TCG_CALL_NO_RWG, i64, '
+                   'i64, i64, i64, i64, i64, i64)')
+    if helper_decl not in runtime_text:
+        runtime_text += '\n' + helper_decl + '\n'
+    runtime_header.write_text(runtime_text, encoding='utf-8')
+    accel_meson = source / 'accel/tcg/meson.build'
+    accel_text = accel_meson.read_text(encoding='utf-8')
+    helper_unit = "'tcg/aarch64-tcti/tcg-runtime-tcti.c',"
+    marker = "  'tcg-runtime-gvec.c',"
+    if helper_unit not in accel_text:
+        if accel_text.count(marker) != 1:
+            raise RuntimeError('QEMU helper source list moved')
+        accel_text = accel_text.replace(marker, marker + '\n  ' + helper_unit, 1)
+    accel_meson.write_text(accel_text, encoding='utf-8')
+    has_text = (vendor / 'tcg-target-has.h').read_text(encoding='utf-8')
+    required = ('#define TCG_TARGET_HAS_v64              1',
+                '#define TCG_TARGET_HAS_v128             0',
+                '#define TCG_TARGET_HAS_v256             0')
+    if not all(line in has_text for line in required):
+        raise RuntimeError('TCTI scalar-vector target widths are incomplete')
+    has_path = source / 'tcg/tcg-has.h'
+    has_text = has_path.read_text(encoding='utf-8')
+    obsolete = ('#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
+                '#undef TCG_TARGET_MAYBE_vec\n#define TCG_TARGET_MAYBE_vec 0\n'
+                '#undef TCG_TARGET_HAS_v64\n#define TCG_TARGET_HAS_v64 0\n'
+                '#undef TCG_TARGET_HAS_v128\n#define TCG_TARGET_HAS_v128 0\n'
+                '#undef TCG_TARGET_HAS_v256\n#define TCG_TARGET_HAS_v256 0\n'
+                '#endif\n')
+    if obsolete in has_text:
+        has_path.write_text(has_text.replace(obsolete, ''), encoding='utf-8')
+    target = backend / 'tcg-target.c.inc'
+    target_text = target.read_text(encoding='utf-8')
+    target_text = target_text.replace(
+        'tcg_target_available_regs[TCG_TYPE_I64] = MAKE_64BIT_MASK(TCG_REG_R0, 13);',
+        'tcg_target_available_regs[TCG_TYPE_I64] = MAKE_64BIT_MASK(TCG_REG_R0, 13);\n'
+        '    tcg_target_available_regs[TCG_TYPE_V64] = MAKE_64BIT_MASK(TCG_REG_R0, 13);')
+    if '#include "tcg-target-vector.inc"' not in target_text:
+        target_text += '\n#include "tcg-target-vector.inc"\n'
+    target.write_text(target_text, encoding='utf-8')
+    print('TCTI vector ABI installed: generic vector builders lower before codegen; V64 aliases I64 registers.', flush=True)
+    return {'operations': 43, 'storage': 'V64 aliases I64',
+            'lowering': 'generic vec_gen_2/3/4/6 to scalar helper ABI'}
 
 def patch_tcti_constraint_fallback(source):
     """Avoid indexing C_NotImplemented during QEMU 11 TCTI liveness."""

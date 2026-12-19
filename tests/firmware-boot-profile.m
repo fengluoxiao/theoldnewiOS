@@ -50,9 +50,7 @@ int main(void) {
         assert([FirmwareBoardProfileForBoardConfig(@"n90ap")[@"machine"] isEqual:@"iPhone-4"]);
         NSError *error = nil;
         NSDictionary *profile = FirmwareBootProfile(folder, manifest, &error);
-        assert(profile && !error && [profile[@"arguments"] containsString:@"serial=3 debug=0x8"] &&
-            [profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"] &&
-            [profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
+        assert(profile && !error && [profile[@"arguments"] isEqual:@"serial=3 debug=0x8"]);
         assert([profile[@"writableNOR"] isKindOfClass:NSString.class] &&
             ![profile[@"writableNOR"] isEqual:baseNOR.path] &&
             [profile[@"writableNOR"] hasSuffix:@"/.firmware-runtime/nor.bin"]);
@@ -66,11 +64,10 @@ int main(void) {
         assert(profile && !error && [profile[@"source"] isEqual:@"prepared-helpers"]);
         assert(((const unsigned char *)[NSData dataWithContentsOfFile:profile[@"writableNOR"]].bytes)[0] == 42);
         assert(((const unsigned char *)[NSData dataWithContentsOfURL:baseNOR].bytes)[0] == 0);
-        assert([profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"]);
-        assert([profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
+        assert([profile[@"arguments"] isEqual:@"serial=3 debug=0x8"]);
         assert(!manifest[@"bootArguments"]);
         NSString *machine = FirmwareMachine(folder, manifest, profile);
-        assert([machine containsString:@",boot-args=serial=3 debug=0x8 amfi_allow_any_signature=1"]);
+        assert([machine containsString:@",boot-args=serial=3 debug=0x8"]);
         assert([machine containsString:@",nor-rw="] && [machine containsString:@",direct-iboot="]);
         assert(([machine containsString:[NSString stringWithFormat:@",nor=%@,nand=",baseNOR.path]]));
         assert([machine containsString:[@",nor-rw=" stringByAppendingString:profile[@"writableNOR"]]]);
@@ -87,9 +84,7 @@ int main(void) {
         writeLock(folder, @{@"machine": @{@"boot-args": @"serial=3 custom=1"}});
         profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && [profile[@"source"] isEqual:@"prepared-helpers"] &&
-            [profile[@"arguments"] containsString:@"serial=3 debug=0x8"] &&
-            [profile[@"arguments"] containsString:@"amfi_allow_any_signature=1"] &&
-            [profile[@"arguments"] containsString:@"cs_enforcement_disable=1"]);
+            [profile[@"arguments"] isEqual:@"serial=3 debug=0x8"]);
         assert(ValidBootArguments(@""));
         assert(ValidBootArguments([@"" stringByPaddingToLength:255 withString:@"a" startingAtIndex:0]));
         assert(!ValidBootArguments([@"" stringByPaddingToLength:256 withString:@"a" startingAtIndex:0]));

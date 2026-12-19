@@ -72,7 +72,7 @@ static NSDictionary *PreparationManifest(NSURL *device, NSDictionary *entry, NSE
         bootArgs=[lock[@"derived"][@"boot_args"] componentsSeparatedByString:@" "];
     if([board isEqual:@"n72ap"]) {
         manifest[@"bootArguments"]=bootArgs;
-        if(![bootArgs count]) manifest[@"bootArguments"]=@[@"serial=3",@"debug=0x8",@"amfi_allow_any_signature=1",@"cs_enforcement_disable=1"];
+        if(![bootArgs count]) manifest[@"bootArguments"]=@[@"serial=3",@"debug=0x8"];
     }
     if([board isEqual:@"n72ap"]) {
         files[@"bootrom"]=@"bootrom.bin";files[@"iboot"]=@"iBoot.bin";files[@"gidBlobs"]=@"gid-blobs.bin";

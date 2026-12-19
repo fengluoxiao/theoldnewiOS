@@ -12,7 +12,7 @@ static NSDictionary *FirmwareBoardProfileForBoardConfig(NSString *board) {
             @"n72ap": @{@"board": @"n72ap", @"machine": @"iPod-Touch", @"name": @"iPod touch 2G",
                 @"recipe": @"n72", @"boot": @"iboot", @"requiredFiles": @[@"bootrom", @"nor", @"nand"],
                 @"allowedFiles": @[@"bootrom", @"nor", @"nand", @"iboot", @"gidBlobs"], @"mutableNAND": @YES,
-                @"bootArgs": @"serial=3 debug=0x8 amfi_allow_any_signature=1 cs_enforcement_disable=1"},
+                @"bootArgs": @"serial=3 debug=0x8"},
             @"n88ap": @{@"board": @"n88ap", @"machine": @"n88", @"name": @"iPhone 3GS",
                 @"recipe": @"k48", @"boot": @"kboot", @"requiredFiles": @[@"kboot", @"nor", @"nand"],
                 @"allowedFiles": @[@"kboot", @"nor", @"nand"]},

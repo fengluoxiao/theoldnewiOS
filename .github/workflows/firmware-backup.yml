@@ -1,0 +1,54 @@
+name: Backup account firmware IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      tcg_backend:
+        description: No-JIT interpreter backend
+        required: true
+        default: tcti
+        type: choice
+        options: [tcti, tci]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  firmware-device:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      OLDNEW_FIRMWARE_TCG_BACKEND: ${{ inputs.tcg_backend || 'tcti' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode 27
+        run: bash scripts/xcode-version.sh
+      - name: Install source build tools
+        run: |
+          set -euo pipefail
+          brew list meson >/dev/null 2>&1 || brew install meson
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          brew list pkg-config >/dev/null 2>&1 || brew install pkg-config
+      - name: Build the no-JIT firmware IPA
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/build.py 2>&1 | tee firmware-build.log
+      - name: Upload firmware IPA and receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-device-${{ github.sha }}
+          path: |
+            dist/firmware/OldNewFirmware.ipa
+            dist/firmware/OldNewFirmware.ipa.sha256
+            dist/firmware/build.json
+            firmware-build.log
+            build/firmware/qemu-build/config-host.h
+            build/firmware/qemu-build/arm-softmmu-config-devices.h
+            build/firmware/qemu-build/meson-logs/meson-log.txt
+          if-no-files-found: error
+          retention-days: 7

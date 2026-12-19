@@ -63,6 +63,12 @@ static BOOL ValidMachineOptions(id value, NSDictionary *profile, NSError **error
 
 static BOOL ValidBootArguments(id value) {
     if (![value isKindOfClass:NSString.class]) return NO;
+    NSArray<NSString *> *arguments = [(NSString *)value componentsSeparatedByCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    for (NSString *argument in arguments) {
+        if ([argument isEqual:@"amfi_allow_any_signature=1"] ||
+            [argument isEqual:@"cs_enforcement_disable=1"]) return NO;
+    }
     NSData *bytes = [value dataUsingEncoding:NSASCIIStringEncoding allowLossyConversion:NO];
     if (!bytes) return NO;
     const unsigned char *p = bytes.bytes;
@@ -247,9 +253,9 @@ static NSDictionary *FirmwareBootProfile(NSURL *folder, NSDictionary *manifest, 
     if (arguments) source = @"manifest";
     else if (machine[@"boot-args"]) { arguments = machine[@"boot-args"]; source = @"preparation"; }
     else if (helpers) {
-        // Required by the upstream prepared guest's ad-hoc compatibility
-        // libraries and launch helpers (docs/capabilities.md, Kernel console).
-        arguments = @"amfi_allow_any_signature=1 cs_enforcement_disable=1 serial=3 debug=0x8";
+        // Keep guest code-signature enforcement enabled. Ad-hoc prepared
+        // helpers require a separately signed guest-side installation path.
+        arguments = @"serial=3 debug=0x8";
         source = @"prepared-helpers";
     } else arguments = @"serial=3 debug=0x8";
     if (!ValidBootArguments(arguments)) {
