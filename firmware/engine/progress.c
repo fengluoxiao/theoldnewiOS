@@ -1,7 +1,6 @@
 /* GPL-2.0-or-later. Bounded, low-frequency observations; no guest writes. */
 #include "qemu/osdep.h"
 #include "hw/core/cpu.h"
-#include "target/arm/cpu.h"
 #include "qemu/atomic.h"
 #include "qemu/timer.h"
 #include "qemu-ios-ui.h"
@@ -15,6 +14,7 @@ int gles_host_context_count(void);
 void gles_host_set_allowed(bool);
 #include "power-cycle.inc"
 void gles_host_prof(uint64_t *call_ns, uint64_t *present_ns);
+void onios_arm_abort_snapshot(CPUState *cpu);
 
 typedef struct ProgressCPU {
     CPUState *cpu;
@@ -62,25 +62,7 @@ static void progress_cpu_sample(CPUState *cpu, run_on_cpu_data data)
      * its registers from UIKit's thread or force single-step execution. */
     if (slot->samples <= 6 || slot->samples % 12 == 0) {
         cpu_dump_state(cpu, stderr, 0);
-        ARMCPU *arm_cpu = ARM_CPU(cpu);
-        CPUARMState *env = &arm_cpu->env;
-        if (!env->aarch64 && (env->uncached_cpsr & CPSR_M) == ARM_CPU_MODE_ABT) {
-            fprintf(stderr,
-                    "[FIRMWARE-ARM-ABORT] pc=0x%08x lr_abt=0x%08x spsr_abt=0x%08x "
-                    "ifsr_ns=0x%08x ifar_ns=0x%08x dfsr_ns=0x%08x dfar_ns=0x%08x "
-                    "ifsr_s=0x%08x ifar_s=0x%08x dfsr_s=0x%08x dfar_s=0x%08x "
-                    "sctlr_ns=0x%016" PRIx64 " vbar_ns=0x%016" PRIx64
-                    " sctlr_s=0x%016" PRIx64 " vbar_s=0x%016" PRIx64
-                    " exception-vaddr=0x%016" PRIx64 " exception-fsr=0x%08x\n",
-                    (uint32_t)env->regs[15], (uint32_t)env->regs[14], env->spsr,
-                    (unsigned)env->cp15.ifsr_ns, (unsigned)env->cp15.ifar_ns,
-                    (unsigned)env->cp15.dfsr_ns, (unsigned)env->cp15.dfar_ns,
-                    (unsigned)env->cp15.ifsr_s, (unsigned)env->cp15.ifar_s,
-                    (unsigned)env->cp15.dfsr_s, (unsigned)env->cp15.dfar_s,
-                    (uint64_t)env->cp15.sctlr_ns, (uint64_t)env->cp15.vbar_ns,
-                    (uint64_t)env->cp15.sctlr_s, (uint64_t)env->cp15.vbar_s,
-                    env->exception.vaddress, env->exception.fsr);
-        }
+        onios_arm_abort_snapshot(cpu);
     }
 }
 

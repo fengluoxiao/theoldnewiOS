@@ -1161,6 +1161,43 @@ static bool gles_egl_create(CGLContextObj share, unsigned api, CGLContextObj *ou
 
 
 def patch_initialization(source, root):
+    arm_machine = Path(source) / 'hw/arm/ipod_touch_2g.c'
+    arm_code = arm_machine.read_text(encoding='utf-8')
+    marker = 'static const TypeInfo ipod_touch_machine_info = {'
+    abort_snapshot = r'''
+
+/* Called only from the vCPU's existing bounded progress sample. Keep target
+ * CPU state inspection in the ARM machine TU; common progress.c must not
+ * include target/arm/cpu.h or cpu-param.h. */
+void onios_arm_abort_snapshot(CPUState *cs)
+{
+    ARMCPU *cpu = ARM_CPU(cs);
+    CPUARMState *env = &cpu->env;
+    if (!env->aarch64 && (env->uncached_cpsr & CPSR_M) == ARM_CPU_MODE_ABT) {
+        fprintf(stderr,
+                "[FIRMWARE-ARM-ABORT] pc=0x%08x lr_abt=0x%08x spsr_abt=0x%08x "
+                "ifsr_ns=0x%08x ifar_ns=0x%08x dfsr_ns=0x%08x dfar_ns=0x%08x "
+                "ifsr_s=0x%08x ifar_s=0x%08x dfsr_s=0x%08x dfar_s=0x%08x "
+                "sctlr_ns=0x%016" PRIx64 " vbar_ns=0x%016" PRIx64
+                " sctlr_s=0x%016" PRIx64 " vbar_s=0x%016" PRIx64
+                " exception-vaddr=0x%016" PRIx64 " exception-fsr=0x%08x\n",
+                (uint32_t)env->regs[15], (uint32_t)env->regs[14], env->spsr,
+                (unsigned)env->cp15.ifsr_ns, (unsigned)env->cp15.ifar_ns,
+                (unsigned)env->cp15.dfsr_ns, (unsigned)env->cp15.dfar_ns,
+                (unsigned)env->cp15.ifsr_s, (unsigned)env->cp15.ifar_s,
+                (unsigned)env->cp15.dfsr_s, (unsigned)env->cp15.dfar_s,
+                (uint64_t)env->cp15.sctlr_ns, (uint64_t)env->cp15.vbar_ns,
+                (uint64_t)env->cp15.sctlr_s, (uint64_t)env->cp15.vbar_s,
+                env->exception.vaddress, env->exception.fsr);
+        fflush(stderr);
+    }
+}
+'''
+    arm_code = replace(arm_code, marker, abort_snapshot + '\n' + marker)
+    if arm_code.count('void onios_arm_abort_snapshot(CPUState *cs)') != 1:
+        raise RuntimeError('The ARM abort-state diagnostic helper was not installed exactly once')
+    arm_machine.write_text(arm_code, encoding='utf-8')
+
     path = Path(source)/'meson.build'
     text = path.read_text(encoding='utf-8')
     # Target-only project arguments leave compiler feature probes, native build

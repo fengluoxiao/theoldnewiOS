@@ -382,6 +382,13 @@ def main():
         fixed_contract = prepare_tci_contract(source, WORK, 'adjacent')
     patch_renderer(source, ROOT)
     patch_initialization(source, ROOT)
+    progress_source = (ROOT/'firmware/engine/progress.c').read_text(encoding='utf-8')
+    arm_machine_source = (source/'hw/arm/ipod_touch_2g.c').read_text(encoding='utf-8')
+    if 'onios_arm_abort_snapshot(cpu);' not in progress_source or \
+            'void onios_arm_abort_snapshot(CPUState *cs)' not in arm_machine_source or \
+            '[FIRMWARE-ARM-ABORT]' not in arm_machine_source:
+        raise RuntimeError('ARM abort vector diagnostics are not connected to the bounded progress sampler')
+    print('ARM abort diagnostics connected: low-frequency IFAR/IFSR, DFAR/DFSR, SCTLR/VBAR.', flush=True)
     if tcg_backend == 'tci':
         run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-O2',
              '-Wno-initializer-overrides', '-ferror-limit=0', '-fsanitize=address,undefined',
