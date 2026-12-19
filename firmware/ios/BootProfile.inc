@@ -113,7 +113,7 @@ static NSString *CompactN72BootArguments(NSArray<NSString *> *requested,
     NSMutableSet<NSString *> *seen = [NSMutableSet setWithArray:kept];
     NSUInteger omitted = 0;
     for (id value in requested ?: @[]) {
-        if (![value isKindOfClass:NSString.class] || !value.length ||
+        if (![value isKindOfClass:NSString.class] || ![(NSString *)value length] ||
             [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
             !ValidN72BootArgumentToken(value)) {
             if (error) *error = Failure(@"n72 启动参数清单无效");
