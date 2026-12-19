@@ -367,7 +367,9 @@ def main():
                          'tcg_target_call_iarg_regs', 'patch_reloc',
                          'gadget_br_indirect', 'gadget_goto_ptr',
                          'TCG_COND_TSTEQ', 'TCG_COND_TSTNE',
-                         'tcg_out_tcti_shift', 'tcg_out_tcti_movi'):
+                         'tcg_out_tcti_shift', 'tcg_out_tcti_movi',
+                         'gadget_ext8s_i32', 'gadget_ext16s_i64',
+                         'gadget_ext32s_i64', 'gadget_ext32u_i64'):
             if required not in target_contract:
                 raise RuntimeError('QEMU 11 TCTI target contract is incomplete: ' + required)
         print('QEMU 11 typed TCG target contract verified; no TCI bytecode or libffi backend selected.', flush=True)

@@ -248,7 +248,7 @@ QEMU 11.0.5 的 typed TCGOutOp 接口作骨架，把支持的标量操作、TLB/
 此后端已通过一次 xcode-27
 打包。iOS27 真机日志先确认 `goto_tb` 的间接目标缺少解引用，修复后首个 TCTI block 已正常返回；
 随后日志定位到未实现的通用 `goto_ptr`。当前补丁增加动态 stream-pointer gadget，并保留宿主汇编 clobber
-修正；新 IPA 尚待验证，不能据此宣称启动或性能问题已解决。向量、部分多结果与位域操作没有专用 gadget，依赖 QEMU 通用 lowering，
+修正。build 539 的状态页显示 vCPU 满载且 ARM 停在 0xC Abort 向量，GL context 为 0；这是客体没有继续启动，不是画面渲染慢。为下一次异常样本补充 IFAR/IFSR、DFAR/DFSR、SCTLR/VBAR 观测；同时恢复常见 8/16/32 位扩展的单 gadget 路径，任意位段仍用通用 lowering。新 IPA 尚待验证，不能据此宣称已流畅或已启动。向量、部分多结果与位域操作没有专用 gadget，依赖 QEMU 通用 lowering，
 其覆盖面和各固件版本仍须实测。
 来源：UTM SE [README](https://github.com/utmapp/UTM#utm-se)、
 [ktemkin TCTI 后端文档](https://github.com/ktemkin/qemu/blob/with_tcti/tcg/aarch64-tcti/README.md)、

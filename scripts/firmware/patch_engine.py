@@ -618,6 +618,18 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
     }''',
         'tcg_out_extract': '''
     unsigned width = type == TCG_TYPE_I32 ? 32 : 64;
+    if (pos == 0) {
+        if (len == 8) { tcg_out_binary_gadget(s, gadget_ext8u, rd, rs); return; }
+        if (len == 16) { tcg_out_binary_gadget(s, gadget_ext16u, rd, rs); return; }
+        if (len == 32 && type == TCG_TYPE_I64) {
+            tcg_out_binary_gadget(s, gadget_ext32u_i64, rd, rs);
+            return;
+        }
+        if (len >= width) {
+            if (rd != rs) tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_mov_i32 : gadget_mov_i64, rd, rs);
+            return;
+        }
+    }
     if (!len || pos >= width) {
         tcg_out_tcti_movi(s, type, rd, 0);
         return;
@@ -632,6 +644,24 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
     }''',
         'tcg_out_sextract': '''
     unsigned width = type == TCG_TYPE_I32 ? 32 : 64;
+    if (pos == 0) {
+        if (len == 8) {
+            tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_ext8s_i32 : gadget_ext8s_i64, rd, rs);
+            return;
+        }
+        if (len == 16) {
+            tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_ext16s_i32 : gadget_ext16s_i64, rd, rs);
+            return;
+        }
+        if (len == 32 && type == TCG_TYPE_I64) {
+            tcg_out_binary_gadget(s, gadget_ext32s_i64, rd, rs);
+            return;
+        }
+        if (len >= width) {
+            if (rd != rs) tcg_out_binary_gadget(s, type == TCG_TYPE_I32 ? gadget_mov_i32 : gadget_mov_i64, rd, rs);
+            return;
+        }
+    }
     if (!len || pos >= width) {
         tcg_out_tcti_movi(s, type, rd, 0);
         return;
@@ -919,6 +949,13 @@ def verify_tcti_qemu11_coverage(source):
         body = code[opening:cursor + 1]
         if opening < 0 or cursor >= len(code) or 'g_assert_not_reached' in body:
             raise RuntimeError('TCTI generic emitter still rejects a legal operand: ' + name)
+    fast_paths = (
+        'gadget_ext8u, rd, rs', 'gadget_ext16u, rd, rs',
+        'gadget_ext32u_i64, rd, rs', 'gadget_ext8s_i32 : gadget_ext8s_i64',
+        'gadget_ext16s_i32 : gadget_ext16s_i64', 'gadget_ext32s_i64, rd, rs')
+    missing_fast_paths = [pattern for pattern in fast_paths if pattern not in code]
+    if missing_fast_paths:
+        raise RuntimeError('TCTI canonical bitfield fast paths were lost: ' + repr(missing_fast_paths))
     tested_ranges = 0
     for width in (32, 64):
         full_mask = (1 << width) - 1
@@ -959,6 +996,7 @@ def verify_tcti_qemu11_coverage(source):
         'intentionally_unavailable_typed_op_descriptors': sorted(unsupported_descriptors),
         'bitfield_extract': 'all legal 32/64-bit position and length combinations',
         'bitfield_semantic_cases': tested_ranges,
+        'canonical_ext_fast_path': 'single static gadget for 8/16-bit sign/zero and 32-bit i64 sign/zero extension',
         'addi_ptr': 'generic 64-bit pointer arithmetic',
         'goto_ptr': 'dynamic TCTI stream pointer; null returns 0',
     }

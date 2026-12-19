@@ -121,6 +121,7 @@ def verify(path, expected_commit=None):
                         'outop_sextract', 'outop_subbi', 'outop_subbio', 'outop_subbo'],
                     'bitfield_extract': 'all legal 32/64-bit position and length combinations',
                     'bitfield_semantic_cases': 18942,
+                    'canonical_ext_fast_path': 'single static gadget for 8/16-bit sign/zero and 32-bit i64 sign/zero extension',
                     'addi_ptr': 'generic 64-bit pointer arithmetic',
                     'goto_ptr': 'dynamic TCTI stream pointer; null returns 0'}:
                 raise ValueError('Missing QEMU 11 generic scalar TCTI coverage receipt')
