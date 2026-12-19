@@ -999,7 +999,9 @@ def patch_tcti_guest_progress(source):
     """Publish the last entered guest TB to the host progress log safely."""
     path = Path(source) / 'accel/tcg/cpu-exec.c'
     text = path.read_text(encoding='utf-8')
-    declarations = 'uint64_t onios_guest_tb_count;\nuint64_t onios_guest_tb_pc;\n'
+    declarations = ('uint64_t onios_guest_tb_count;\n'
+                    'uint64_t onios_guest_tb_pc;\n'
+                    'uint64_t onios_guest_tb_icount;\n')
     marker = 'static GHashTable *guest_prof;\n'
     if declarations not in text:
         if text.count(marker) != 1:
@@ -1011,9 +1013,10 @@ def patch_tcti_guest_progress(source):
     if start < 0 or opening < 0:
         raise RuntimeError('QEMU guest TB executor signature moved')
     injection = ('\n#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
-                 '    qatomic_set(&onios_guest_tb_pc, itb->pc);\n'
+                 '    qatomic_set(&onios_guest_tb_pc, log_pc(cpu, itb));\n'
+                 '    qatomic_set(&onios_guest_tb_icount, itb->icount);\n'
                  '    qatomic_inc(&onios_guest_tb_count);\n'
-                 '#endif\n')
+                 '#endif\n    ')
     end = text.find('uintptr_t ret;', opening)
     if end < 0:
         raise RuntimeError('QEMU guest TB entry point moved')

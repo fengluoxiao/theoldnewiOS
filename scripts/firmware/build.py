@@ -409,7 +409,8 @@ def main():
         print('TCTI scalar movcond lowering verified: no conditional-select emitter is required.', flush=True)
         cpu_exec_diagnostics = (source / 'accel/tcg/cpu-exec.c').read_text(encoding='utf-8')
         if 'qatomic_inc(&onios_guest_tb_count)' not in cpu_exec_diagnostics or \
-                'qatomic_set(&onios_guest_tb_pc, itb->pc)' not in cpu_exec_diagnostics:
+                'qatomic_set(&onios_guest_tb_pc, log_pc(cpu, itb))' not in cpu_exec_diagnostics or \
+                'qatomic_set(&onios_guest_tb_icount, itb->icount)' not in cpu_exec_diagnostics:
             raise RuntimeError('TCTI guest TB progress sampling is not connected to CPU execution')
         print('TCTI guest TB count and last PC are connected to every block entry.', flush=True)
         vector_probe = WORK / 'tcti-vector-semantics'
@@ -439,7 +440,8 @@ def main():
                                     'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_TOP')
     if not all(value in host_source for value in required_runtime_diagnostics) or \
             'qemu_tcg_mttcg_enabled()' not in progress_source or '[HOST-ACCEL]' not in progress_source or \
-            'guest-pc=' not in progress_source or 'onios_guest_tb_count' not in progress_source:
+            'last-tb-pc=' not in progress_source or 'last-tb-insns=' not in progress_source or \
+            'onios_guest_tb_count' not in progress_source or 'onios_guest_tb_icount' not in progress_source:
         raise RuntimeError('Runtime MTTCG and guest-instruction stall diagnostics are incomplete')
     print('Runtime MTTCG state and bounded guest PC/work profiling are wired into the log.', flush=True)
     print('ARM abort diagnostics connected: low-frequency IFAR/IFSR, DFAR/DFSR, SCTLR/VBAR.', flush=True)

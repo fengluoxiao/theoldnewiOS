@@ -270,3 +270,10 @@ ARM 目标声明支持 QEMU MTTCG；新启动参数使用 thread=multi。它为�
 创建独立宿主线程，让 QEMU I/O 事件循环独立处理计时器、设备和异步请求，并使用上游
 Darwin 交互级 QoS 请求。客体仍是一核，无 JIT，也不保证物理核心亲和性。新 IPA 尚待
 iOS27 真机验证，不能据此宣称系统界面已启动。
+
+2026-12-20 Firmware-host(17).log 确认 MTTCG 已实际启用 (mttcg=1, vcpus=1)；客体进入
+76,302 个 TCTI 翻译块后停止增加，呈现序号为 3，主循环与计时器不再推进。上一诊断版错误地记录
+itb->pc；ARM PC-relative TB 的该字段为 0。本批改为在每个 TB 入口用目标架构安全的
+log_pc(cpu, tb) 取得真实客体 PC，并记录该 TB 的 guest instruction count。它会帮助区分
+最后完成的客体代码位置与大 TB 内循环停滞；不改变客体执行语义。旧真机样本已证明不是
+MTTCG 未生效，但尚不能单凭 frozen TB counter 判定是长 TB、客体异常循环还是设备 helper 阻塞。
