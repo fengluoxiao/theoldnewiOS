@@ -398,6 +398,15 @@ def main():
             if start < 0 or end < 0 or 'CONFIG_TCG_THREADED_INTERPRETER' not in builders[start:end]:
                 raise RuntimeError('TCTI vector builder is not intercepted: ' + name)
         print('TCTI scalar-vector ABI verified: all generic vector builder arities lower before codegen.', flush=True)
+        movcond_source = (source / 'tcg/tcg-op.c').read_text(encoding='utf-8')
+        for name in ('tcg_gen_movcond_i32', 'tcg_gen_movcond_i64'):
+            start = movcond_source.find('void ' + name + '(')
+            end = movcond_source.find('\n}', start)
+            body = movcond_source[start:end]
+            if start < 0 or end < 0 or 'CONFIG_TCG_THREADED_INTERPRETER' not in body or \
+                    'tcg_gen_setcond_' not in body or 'tcg_gen_andc_' not in body:
+                raise RuntimeError('TCTI scalar movcond lowering is incomplete: ' + name)
+        print('TCTI scalar movcond lowering verified: no conditional-select emitter is required.', flush=True)
         vector_probe = WORK / 'tcti-vector-semantics'
         run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-Wall', '-Wextra',
              '-Werror', '-O2', '-I', ROOT,

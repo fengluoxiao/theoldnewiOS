@@ -82,6 +82,59 @@ static BOOL ValidBootArguments(id value) {
     return YES;
 }
 
+static BOOL ValidN72BootArgumentToken(id value) {
+    if (![value isKindOfClass:NSString.class] || ![(NSString *)value length]) return NO;
+    NSArray<NSString *> *parts = [(NSString *)value componentsSeparatedByCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    for (NSString *part in parts) {
+        if ([part isEqual:@"amfi_allow_any_signature=1"] ||
+            [part isEqual:@"cs_enforcement_disable=1"]) return NO;
+    }
+    NSData *bytes = [(NSString *)value dataUsingEncoding:NSASCIIStringEncoding
+                                      allowLossyConversion:NO];
+    if (!bytes) return NO;
+    const unsigned char *p = bytes.bytes;
+    for (NSUInteger i = 0; i < bytes.length; i++)
+        if (p[i] < 32 || p[i] > 126) return NO;
+    return YES;
+}
+
+// n72 iBoot has a small formatted boot-argument buffer.  Imported preparation
+// records can contain diagnostic arguments from the host preparer, and
+// rejecting the whole device in that case leaves an otherwise valid NAND
+// image unusable.  Keep the two arguments needed by the direct-iBoot path and
+// retain optional arguments in order until the real iBoot limit is reached.
+// Invalid tokens are still rejected; only valid optional tokens that cannot
+// fit are dropped.
+static NSString *CompactN72BootArguments(NSArray<NSString *> *requested,
+                                         NSUInteger *dropped, NSError **error) {
+    NSMutableArray<NSString *> *kept = [NSMutableArray arrayWithObjects:
+        @"serial=3", @"debug=0x8", nil];
+    NSMutableSet<NSString *> *seen = [NSMutableSet setWithArray:kept];
+    NSUInteger omitted = 0;
+    for (id value in requested ?: @[]) {
+        if (![value isKindOfClass:NSString.class] || !value.length ||
+            [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
+            !ValidN72BootArgumentToken(value)) {
+            if (error) *error = Failure(@"n72 启动参数清单无效");
+            return nil;
+        }
+        NSString *argument = (NSString *)value;
+        if ([seen containsObject:argument]) continue;
+        NSMutableArray *candidate = [kept mutableCopy];
+        [candidate addObject:argument];
+        NSString *joined = [candidate componentsJoinedByString:@" "];
+        if (ValidBootArguments(joined)) {
+            [kept addObject:argument];
+            [seen addObject:argument];
+        } else {
+            omitted++;
+        }
+    }
+    if (dropped) *dropped = omitted;
+    return [kept componentsJoinedByString:@" "].copy;
+}
+
 static BOOL ValidMachineMAC(id value) {
     if (![value isKindOfClass:NSString.class] || [value length] != 17) return NO;
     for (NSUInteger i = 0; i < 17; i++) {
@@ -218,8 +271,13 @@ static NSDictionary *FirmwareBootProfile(NSURL *folder, NSDictionary *manifest, 
             for(NSString *value in [(NSString *)extra componentsSeparatedByString:@" "])
                 if(value.length && ![seen containsObject:value]) {[arguments addObject:value];[seen addObject:value];}
         }
-        NSString *bootArguments=[arguments componentsJoinedByString:@" "];
-        if(!ValidBootArguments(bootArguments)) {*error=Failure(@"n72 启动参数超出 iBoot 容量限制");return nil;}
+        NSUInteger droppedArguments = 0;
+        NSString *bootArguments = CompactN72BootArguments(arguments, &droppedArguments, error);
+        if (!bootArguments) return nil;
+        if (droppedArguments) {
+            fprintf(stderr, "[FIRMWARE-BOOT] n72 compacted boot args dropped=%lu\n",
+                    (unsigned long)droppedArguments);
+        }
         return @{@"target":target,@"source":@"prepared-helpers",@"arguments":bootArguments,
                  @"options":options,@"globals":@[],@"writableNOR":writable.path};
     }

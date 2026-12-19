@@ -81,6 +81,13 @@ int main(void) {
             [profile[@"arguments"] containsString:@"note=50%,value"]);
         assert([FirmwareMachine(folder, manifest, profile) containsString:@"note=50%,,value"]);
         [manifest removeObjectForKey:@"bootArguments"];
+        NSMutableString *oversized = [NSMutableString stringWithString:@"optional="];
+        [oversized appendString:[@"" stringByPaddingToLength:300 withString:@"x" startingAtIndex:0]];
+        manifest[@"bootArguments"] = @[oversized];
+        error = nil;
+        profile = FirmwareBootProfile(folder, manifest, &error);
+        assert(profile && !error && [profile[@"arguments"] isEqual:@"serial=3 debug=0x8"]);
+        [manifest removeObjectForKey:@"bootArguments"];
         writeLock(folder, @{@"machine": @{@"boot-args": @"serial=3 custom=1"}});
         profile = FirmwareBootProfile(folder, manifest, &error);
         assert(profile && [profile[@"source"] isEqual:@"prepared-helpers"] &&

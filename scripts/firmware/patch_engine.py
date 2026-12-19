@@ -136,6 +136,7 @@ def patch_tcti(source, root):
           flush=True)
 
     patch_tcti_qemu11_target(source, backend, vendor)
+    patch_tcti_scalar_movcond(source)
     # Vector lowering is installed after the QEMU 11 target ABI adaptation.
     vector_report = patch_tcti_vectors(source, backend, vendor, root)
     patch_tcti_constraint_fallback(source)
@@ -909,6 +910,88 @@ int print_insn_tcti(bfd_vma addr, disassemble_info *info)
     if not goto_ptr or 'gadget_goto_ptr' not in goto_ptr.group(1) or 'g_assert_not_reached' in goto_ptr.group(1):
         raise RuntimeError('TCTI goto_ptr must emit the generic dynamic stream dispatcher')
     target.write_text(code, encoding='utf-8')
+
+
+def patch_tcti_scalar_movcond(source):
+    """Expand scalar movcond into setcond and boolean mask operations."""
+    path = Path(source) / 'tcg/tcg-op.c'
+    text = path.read_text(encoding='utf-8')
+    bodies = {
+        'tcg_gen_movcond_i32': r'''
+    if (cond == TCG_COND_ALWAYS) {
+        tcg_gen_mov_i32(ret, v1);
+    } else if (cond == TCG_COND_NEVER) {
+        tcg_gen_mov_i32(ret, v2);
+    } else {
+#ifdef CONFIG_TCG_THREADED_INTERPRETER
+        TCGv_i32 flag = tcg_temp_ebb_new_i32();
+        TCGv_i32 mask = tcg_temp_ebb_new_i32();
+        TCGv_i32 yes = tcg_temp_ebb_new_i32();
+        TCGv_i32 no = tcg_temp_ebb_new_i32();
+        tcg_gen_setcond_i32(cond, flag, c1, c2);
+        tcg_gen_neg_i32(mask, flag);
+        tcg_gen_and_i32(yes, v1, mask);
+        tcg_gen_andc_i32(no, v2, mask);
+        tcg_gen_or_i32(ret, yes, no);
+        tcg_temp_free_i32(no);
+        tcg_temp_free_i32(yes);
+        tcg_temp_free_i32(mask);
+        tcg_temp_free_i32(flag);
+#else
+        tcg_gen_op6i_i32(INDEX_op_movcond, ret, c1, c2, v1, v2, cond);
+#endif
+    }
+''',
+        'tcg_gen_movcond_i64': r'''
+    if (cond == TCG_COND_ALWAYS) {
+        tcg_gen_mov_i64(ret, v1);
+    } else if (cond == TCG_COND_NEVER) {
+        tcg_gen_mov_i64(ret, v2);
+    } else {
+#ifdef CONFIG_TCG_THREADED_INTERPRETER
+        TCGv_i64 flag = tcg_temp_ebb_new_i64();
+        TCGv_i64 mask = tcg_temp_ebb_new_i64();
+        TCGv_i64 yes = tcg_temp_ebb_new_i64();
+        TCGv_i64 no = tcg_temp_ebb_new_i64();
+        tcg_gen_setcond_i64(cond, flag, c1, c2);
+        tcg_gen_neg_i64(mask, flag);
+        tcg_gen_and_i64(yes, v1, mask);
+        tcg_gen_andc_i64(no, v2, mask);
+        tcg_gen_or_i64(ret, yes, no);
+        tcg_temp_free_i64(no);
+        tcg_temp_free_i64(yes);
+        tcg_temp_free_i64(mask);
+        tcg_temp_free_i64(flag);
+#else
+        tcg_gen_op6i_i64(INDEX_op_movcond, ret, c1, c2, v1, v2, cond);
+#endif
+    }
+''',
+    }
+    for name, body in bodies.items():
+        start = text.find('void ' + name + '(')
+        if start < 0:
+            raise RuntimeError('QEMU movcond function moved: ' + name)
+        opening = text.find('{', start)
+        if opening < 0:
+            raise RuntimeError('QEMU movcond body moved: ' + name)
+        depth = 0
+        closing = -1
+        for cursor in range(opening, len(text)):
+            if text[cursor] == '{':
+                depth += 1
+            elif text[cursor] == '}':
+                depth -= 1
+                if depth == 0:
+                    closing = cursor
+                    break
+        if closing < 0:
+            raise RuntimeError('QEMU movcond body unterminated: ' + name)
+        current = text[opening + 1:closing]
+        if 'CONFIG_TCG_THREADED_INTERPRETER' not in current:
+            text = text[:opening + 1] + body + text[closing:]
+    path.write_text(text, encoding='utf-8')
+    print('TCTI scalar movcond lowered to setcond/boolean mask operations.', flush=True)
 
 
 def patch_tcti_vectors(source, backend, vendor, root):
