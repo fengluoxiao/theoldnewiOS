@@ -373,6 +373,16 @@ def main():
             if required not in target_contract:
                 raise RuntimeError('QEMU 11 TCTI target contract is incomplete: ' + required)
         print('QEMU 11 typed TCG target contract verified; no TCI bytecode or libffi backend selected.', flush=True)
+        has_contract = (source / 'tcg/tcg-has.h').read_text(encoding='utf-8')
+        for required_vector_guard in (
+                '#ifdef CONFIG_TCG_THREADED_INTERPRETER',
+                '#define TCG_TARGET_MAYBE_vec 0',
+                '#define TCG_TARGET_HAS_v64 0',
+                '#define TCG_TARGET_HAS_v128 0',
+                '#define TCG_TARGET_HAS_v256 0'):
+            if required_vector_guard not in has_contract:
+                raise RuntimeError('TCTI vector capability guard is incomplete: ' + required_vector_guard)
+        print('TCTI host vector capability guard verified; gvec lowering remains scalar.', flush=True)
     else:
         from tci_contract import prepare as prepare_tci_contract
         from tci_dispatch import prepare_contract as prepare_dispatch_contract

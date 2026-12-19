@@ -205,6 +205,28 @@ def patch_tcti(source, root):
                                 '#if defined(CONFIG_TCG_INTERPRETER) || defined(CONFIG_TCG_THREADED_INTERPRETER)')
         path.write_text(text, encoding='utf-8')
 
+    # Some QEMU target headers define host vector widths before the TCTI
+    # capability header is included. Force the threaded interpreter to expose
+    # no host vector type so generic gvec code expands through scalar TCG ops;
+    # otherwise an unimplemented tcg_out_vec_op reaches an abort during the
+    # first ARM/NEON translation block.
+    has_path = source / 'tcg/tcg-has.h'
+    has_text = has_path.read_text(encoding='utf-8')
+    force_vectors = (
+        '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
+        '#undef TCG_TARGET_MAYBE_vec\n#define TCG_TARGET_MAYBE_vec 0\n'
+        '#undef TCG_TARGET_HAS_v64\n#define TCG_TARGET_HAS_v64 0\n'
+        '#undef TCG_TARGET_HAS_v128\n#define TCG_TARGET_HAS_v128 0\n'
+        '#undef TCG_TARGET_HAS_v256\n#define TCG_TARGET_HAS_v256 0\n'
+        '#endif\n')
+    if force_vectors not in has_text:
+        final_guard = '#endif\n'
+        if not has_text.endswith(final_guard):
+            raise RuntimeError('Pinned tcg-has.h final guard moved')
+        has_text = has_text[:-len(final_guard)] + force_vectors + final_guard
+    has_path.write_text(has_text, encoding='utf-8')
+    print('TCTI host vector types disabled; gvec must lower to scalar operations.', flush=True)
+
     path = source / 'include/tcg/tcg.h'
     text = path.read_text(encoding='utf-8')
     old = nl.join(['#ifdef CONFIG_TCG_INTERPRETER',
