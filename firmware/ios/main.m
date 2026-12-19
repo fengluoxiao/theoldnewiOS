@@ -8,6 +8,7 @@
 #import <sys/qos.h>
 #import <sys/stat.h>
 #import <unistd.h>
+#import <stdlib.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
 #import <stdatomic.h>
@@ -152,6 +153,12 @@ static void *RunVM(void *opaque) {
         fprintf(stderr, "[FIRMWARE-THREAD] role=event-loop qos=interactive result=%d "
                 "actual-qos=%u qos-query=%d relative-priority=%d core-placement=os-managed\n",
                 priority, (unsigned)actual, query, relativePriority);
+        setenv("IT_VCPU_ACCT", "10", 1);
+        setenv("IT_GUEST_PROF", "1", 1);
+        setenv("IT_GUEST_PROF_EVERY", "128", 1);
+        setenv("IT_GUEST_PROF_DUMP", "1024", 1);
+        setenv("IT_GUEST_PROF_TOP", "8", 1);
+        fprintf(stderr, "[FIRMWARE-DIAG] vcpu-accounting=10s guest-profile=1/128-tb dump-every=1024-samples top=8%c", 10);
         NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);

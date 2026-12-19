@@ -137,6 +137,7 @@ def patch_tcti(source, root):
 
     patch_tcti_qemu11_target(source, backend, vendor)
     patch_tcti_scalar_movcond(source)
+    patch_tcti_guest_progress(source)
     # Vector lowering is installed after the QEMU 11 target ABI adaptation.
     vector_report = patch_tcti_vectors(source, backend, vendor, root)
     patch_tcti_constraint_fallback(source)
@@ -992,6 +993,34 @@ def patch_tcti_scalar_movcond(source):
             text = text[:opening + 1] + body + text[closing:]
     path.write_text(text, encoding='utf-8')
     print('TCTI scalar movcond lowered to setcond/boolean mask operations.', flush=True)
+
+
+def patch_tcti_guest_progress(source):
+    """Publish the last entered guest TB to the host progress log safely."""
+    path = Path(source) / 'accel/tcg/cpu-exec.c'
+    text = path.read_text(encoding='utf-8')
+    declarations = 'uint64_t onios_guest_tb_count;\nuint64_t onios_guest_tb_pc;\n'
+    marker = 'static GHashTable *guest_prof;\n'
+    if declarations not in text:
+        if text.count(marker) != 1:
+            raise RuntimeError('QEMU guest profiler declaration point moved')
+        text = text.replace(marker, declarations + marker, 1)
+    signature = 'cpu_tb_exec(CPUState *cpu, TranslationBlock *itb, int *tb_exit)'
+    start = text.find(signature)
+    opening = text.find('{', start)
+    if start < 0 or opening < 0:
+        raise RuntimeError('QEMU guest TB executor signature moved')
+    injection = ('\n#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
+                 '    qatomic_set(&onios_guest_tb_pc, itb->pc);\n'
+                 '    qatomic_inc(&onios_guest_tb_count);\n'
+                 '#endif\n')
+    end = text.find('uintptr_t ret;', opening)
+    if end < 0:
+        raise RuntimeError('QEMU guest TB entry point moved')
+    if 'qatomic_inc(&onios_guest_tb_count)' not in text[opening:end]:
+        text = text[:end] + injection + text[end:]
+    path.write_text(text, encoding='utf-8')
+    print('TCTI guest TB entry count and last PC are published atomically for host diagnostics.', flush=True)
 
 
 def patch_tcti_vectors(source, backend, vendor, root):

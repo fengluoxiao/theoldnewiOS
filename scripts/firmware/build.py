@@ -407,6 +407,11 @@ def main():
                     'tcg_gen_setcond_' not in body or 'tcg_gen_andc_' not in body:
                 raise RuntimeError('TCTI scalar movcond lowering is incomplete: ' + name)
         print('TCTI scalar movcond lowering verified: no conditional-select emitter is required.', flush=True)
+        cpu_exec_diagnostics = (source / 'accel/tcg/cpu-exec.c').read_text(encoding='utf-8')
+        if 'qatomic_inc(&onios_guest_tb_count)' not in cpu_exec_diagnostics or \
+                'qatomic_set(&onios_guest_tb_pc, itb->pc)' not in cpu_exec_diagnostics:
+            raise RuntimeError('TCTI guest TB progress sampling is not connected to CPU execution')
+        print('TCTI guest TB count and last PC are connected to every block entry.', flush=True)
         vector_probe = WORK / 'tcti-vector-semantics'
         run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-Wall', '-Wextra',
              '-Werror', '-O2', '-I', ROOT,
@@ -429,6 +434,14 @@ def main():
             'void onios_arm_abort_snapshot(CPUState *cs)' not in arm_machine_source or \
             '[FIRMWARE-ARM-ABORT]' not in arm_machine_source:
         raise RuntimeError('ARM abort vector diagnostics are not connected to the bounded progress sampler')
+    host_source = (ROOT/'firmware/ios/main.m').read_text(encoding='utf-8')
+    required_runtime_diagnostics = ('IT_VCPU_ACCT', 'IT_GUEST_PROF', 'IT_GUEST_PROF_EVERY',
+                                    'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_TOP')
+    if not all(value in host_source for value in required_runtime_diagnostics) or \
+            'qemu_tcg_mttcg_enabled()' not in progress_source or '[HOST-ACCEL]' not in progress_source or \
+            'guest-pc=' not in progress_source or 'onios_guest_tb_count' not in progress_source:
+        raise RuntimeError('Runtime MTTCG and guest-instruction stall diagnostics are incomplete')
+    print('Runtime MTTCG state and bounded guest PC/work profiling are wired into the log.', flush=True)
     print('ARM abort diagnostics connected: low-frequency IFAR/IFSR, DFAR/DFSR, SCTLR/VBAR.', flush=True)
     if tcg_backend == 'tci':
         run(['xcrun', '--sdk', 'macosx', 'clang', '-std=gnu11', '-O2',
@@ -658,6 +671,7 @@ def main():
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
+        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile, no guest-state mutation',
         'offline_frame_pool_contract': True,
         'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'}
     if tcg_backend == 'tci':

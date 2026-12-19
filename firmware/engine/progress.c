@@ -4,6 +4,7 @@
 #include "qemu/atomic.h"
 #include "qemu/timer.h"
 #include "qemu-ios-ui.h"
+#include "system/tcg.h"
 #include "system/runstate.h"
 #include "hw/arm/ipod-agent.h"
 #define GUEST_PKG_CORE_ONLY
@@ -15,6 +16,12 @@ void gles_host_set_allowed(bool);
 #include "power-cycle.inc"
 void gles_host_prof(uint64_t *call_ns, uint64_t *present_ns);
 void onios_arm_abort_snapshot(CPUState *cpu);
+#ifdef CONFIG_TCG_THREADED_INTERPRETER
+extern uint64_t onios_guest_tb_count;
+extern uint64_t onios_guest_tb_pc;
+#else
+static uint64_t onios_guest_tb_count, onios_guest_tb_pc;
+#endif
 
 typedef struct ProgressCPU {
     CPUState *cpu;
@@ -27,6 +34,7 @@ static QEMUTimer *progress_timer;
 static unsigned progress_active;
 static uint64_t requests, samples, timer_fires, timer_acks, timer_starts;
 static int64_t last_loop_us, last_sample_us;
+static int progress_mttcg = -1;
 
 /* The caller holds the device's existing BQL. Counts are observational and
  * deliberately excluded from migration state and guest-visible registers. */
@@ -107,6 +115,9 @@ void onios_progress_start(void)
         progress_cpus = g_slist_prepend(progress_cpus, slot);
     }
     progress_timer = timer_new_ms(QEMU_CLOCK_REALTIME, progress_tick, NULL);
+    qatomic_set(&progress_mttcg, qemu_tcg_mttcg_enabled());
+    fprintf(stderr, "[FIRMWARE-ACCEL] mttcg=%d vcpus=%u%c",
+            qatomic_read(&progress_mttcg), (unsigned)g_slist_length(progress_cpus), 10);
     qatomic_set(&progress_active, 1);
     fprintf(stderr, "[FIRMWARE-STAGE] main-loop-ready cpus=%u sample-period-ms=5000\n",
             g_slist_length(progress_cpus));
@@ -150,6 +161,10 @@ void onios_report_progress(uint64_t presented_serial)
             loop ? (now - loop) / 1000 : -1, sampled ? (now - sampled) / 1000 : -1,
             qatomic_read(&requests), qatomic_read(&samples), cpu_percent, presented_serial,
             qatomic_read(&timer_fires), qatomic_read(&timer_acks), qatomic_read(&timer_starts));
+    fprintf(stderr, "[HOST-ACCEL] mttcg=%d vcpus=%u guest-tbs=%" PRIu64
+            " guest-pc=0x%08" PRIx64 "%c",
+            qatomic_read(&progress_mttcg), (unsigned)g_slist_length(progress_cpus),
+            qatomic_read(&onios_guest_tb_count), qatomic_read(&onios_guest_tb_pc), 10);
     previous_us = now;
     previous_cpu_us = cpu_us;
 }
