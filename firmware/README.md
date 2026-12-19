@@ -277,3 +277,16 @@ itb->pc；ARM PC-relative TB 的该字段为 0。本批改为在每个 TB 入口
 log_pc(cpu, tb) 取得真实客体 PC，并记录该 TB 的 guest instruction count。它会帮助区分
 最后完成的客体代码位置与大 TB 内循环停滞；不改变客体执行语义。旧真机样本已证明不是
 MTTCG 未生效，但尚不能单凭 frozen TB counter 判定是长 TB、客体异常循环还是设备 helper 阻塞。
+
+2026-12-20 `Firmware-host(18).log` 对应 `bc4a202`：MTTCG=1、单 vCPU；FTL 已初始化，
+`AppleBCMWLAN-1.25` 随后报告 common FUNCE 的解析长度错误，约 5.2 秒后 TB 计数停在
+78,253，主循环、计时器和呈现序号也停止推进。日志17的 `guest-pc=0` 是旧诊断字段错误；
+日志18已记录安全取得的最后 TB 入口 PC `0xc05e9ce0` 及该块 27 条指令。该 PC 是最后
+进入的外层 TB 地址，链式 TCTI 执行可能在此后转入别的块，不能单独据此定位具体客体函数。
+
+本批在 N72 的 BCM4325 CIS 中省略可选 common FUNCE tuple：日志错误字节与生成器发送的
+common extension `00 00 02 32` 相符，且 QEMU 设备已有 `no_common_funce` 兼容开关，
+iPad BCM4329 路径也在使用。构建门禁确认仅 N72 该初始化器启用此开关，同时保留 MANFID、
+工厂 MAC、MAC FUNCE 以及每个 SDIO function 的 type-1 FUNCE。此项是针对日志证据的通用
+CIS兼容修正，不按游戏或固件地址跳过执行；但日志中的警告尚未证明是唯一停滞根因。
+必须继续以新 IPA 的 iOS27 真机运行结果判断，构建/静态门禁通过不代表客体系统已启动。

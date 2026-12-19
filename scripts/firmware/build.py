@@ -341,9 +341,12 @@ def main():
     # compiler into an iOS compiler (its sanity executable cannot run on macOS).
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
-    from patch_engine import patch_renderer, patch_initialization, patch_interpreter, patch_tcti
+    from patch_engine import (patch_renderer, patch_initialization, patch_interpreter, patch_tcti,
+                              patch_n72_bcm4325_common_cis, validate_n72_bcm4325_common_cis)
     tcti_report = None
     baseline_contract = fixed_contract = dispatch_contract = None
+    patch_n72_bcm4325_common_cis(source)
+    validate_n72_bcm4325_common_cis(source)
     if tcg_backend == 'tcti':
         vendor = ROOT / 'firmware/engine/tcti/aarch64-tcti'
         expected_vendor_files = LOCK['tcti'].get('files_sha256', {})
@@ -692,6 +695,10 @@ def main():
                                     'resource':'GuestInstaller-armv6.bin.zlib','guest_install_tested':False},
                    engine=engine_receipt, xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
+                   n72_wifi_cis={'device': 'Broadcom BCM4325 SDIO',
+                                 'common_funce': 'omitted; guest parser logged a common tuple length error',
+                                 'mac_funce': 'retained', 'function_funce': 'type-1 retained',
+                                 'guest_boot_tested': False},
                    tcti_backend=tcti_report if tcg_backend == 'tcti' else None,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    shared_device_dependencies=DEVICES, public_firmware_keys=public_key_report,

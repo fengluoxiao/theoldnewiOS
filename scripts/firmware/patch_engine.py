@@ -1026,6 +1026,75 @@ def patch_tcti_guest_progress(source):
     print('TCTI guest TB entry count and last PC are published atomically for host diagnostics.', flush=True)
 
 
+def patch_n72_bcm4325_common_cis(source):
+    """Omit the optional common FUNCE tuple misparsed by Apple's CIS reader."""
+    path = Path(source) / 'hw/arm/ipod_touch_sdio.c'
+    text = path.read_text(encoding='utf-8')
+    start_marker = 'static const BCMSDIOChip bcm4325 = {'
+    end_marker = '\n    };'
+    if text.count(start_marker) != 1:
+        raise RuntimeError('Pinned BCM4325 identity initializer moved or duplicated')
+    start = text.find(start_marker)
+    end = text.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError('Pinned BCM4325 identity initializer moved')
+    block = text[start:end]
+    marker = '.chipid = CHIPCOMMON_CHIPID, .sdiod_base = SDPCM_CORE_BASE,'
+    if '.no_common_funce' not in block:
+        if block.count(marker) != 1:
+            raise RuntimeError('Pinned BCM4325 common CIS configuration point moved')
+        block = block.replace(marker, marker + '\n        .no_common_funce = true,', 1)
+        text = text[:start] + block + text[end:]
+    validate_n72_bcm4325_common_cis_text(text)
+    path.write_text(text, encoding='utf-8')
+    print('N72 BCM4325 CIS omits optional common FUNCE; function and MAC tuples remain.', flush=True)
+
+
+def validate_n72_bcm4325_common_cis(source):
+    """Build gate for the N72 CIS flag and all required identity tuples."""
+    path = Path(source) / 'hw/arm/ipod_touch_sdio.c'
+    validate_n72_bcm4325_common_cis_text(path.read_text(encoding='utf-8'))
+    print('N72 BCM4325 CIS contract verified: common FUNCE omitted; MAC and function tuples retained.',
+          flush=True)
+
+
+def validate_n72_bcm4325_common_cis_text(text):
+    start_marker = 'static const BCMSDIOChip bcm4325 = {'
+    end_marker = '\n    };'
+    if text.count(start_marker) != 1:
+        raise RuntimeError('Pinned BCM4325 identity initializer moved or duplicated')
+    start = text.find(start_marker)
+    end = text.find(end_marker, start)
+    if start < 0 or end < 0:
+        raise RuntimeError('Pinned BCM4325 identity initializer moved')
+    block = text[start:end]
+    if block.count('.no_common_funce = true') != 1:
+        raise RuntimeError('N72 BCM4325 must omit exactly its optional common FUNCE')
+    if '.mac = { 0x00, 0x23, 0x32, 0x6e, 0xaa, 0x10 }' not in block:
+        raise RuntimeError('N72 BCM4325 factory MAC identity changed')
+
+    function_marker = 'static void ipod_touch_sdio_build_cia(IPodTouchSDIOState *s)'
+    function_start = text.find(function_marker)
+    function_end = text.find('\n}', function_start)
+    if function_start < 0 or function_end < 0:
+        raise RuntimeError('Pinned SDIO CIS generator moved')
+    generator = text[function_start:function_end]
+    required_generator_fragments = (
+        'if (!chip->no_common_funce)',
+        '*cis++ = 0x00;           /* extension type 0: common */',
+        '*cis++ = 0x32;           /* max transfer rate 25 MHz */',
+        'if (!chip->no_mac_funce)',
+        '*cis++ = 0x04;           /* extension type 4: MAC address */',
+        '*cis++ = 0x06;           /* address length */',
+        'chip->mac[i]',
+        '*fcis++ = 0x2a;',
+        '*fcis++ = 0x01;              /* extension type 1: per function */',
+        'sdio_functions(s)')
+    missing = [fragment for fragment in required_generator_fragments if fragment not in generator]
+    if missing:
+        raise RuntimeError('BCM4325 common/MAC/function CIS generation changed: ' + repr(missing))
+
+
 def patch_tcti_vectors(source, backend, vendor, root):
     """Lower every mandatory and optional V64 op to the scalar TCTI ABI."""
     source, backend, vendor, root = map(Path, (source, backend, vendor, root))
