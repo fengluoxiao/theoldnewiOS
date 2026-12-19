@@ -137,6 +137,22 @@ def patch_tcti(source, root):
     patch_tcti_qemu11_target(source, backend, vendor)
     scalar_coverage = verify_tcti_qemu11_coverage(source)
 
+    # Do not keep icount_align_option's address live in x23 across TCTI
+    # guest dispatch. The first device crash faulted on the post-TB load
+    # through x23, after that register held an invalid address.
+    cpu_exec_path = source / 'accel/tcg/cpu-exec.c'
+    cpu_exec_text = cpu_exec_path.read_text(encoding='utf-8')
+    dispatch_marker = '            cpu_loop_exec_tb(cpu, tb, s.pc, &last_tb, &tb_exit);\n'
+    dispatch_fence = dispatch_marker + (
+        '#if defined(__aarch64__)\n'
+        '            __asm__ volatile ("" ::: "x23");\n'
+        '#endif\n')
+    cpu_exec_text = replace(cpu_exec_text, dispatch_marker, dispatch_fence)
+    if cpu_exec_text.count('__asm__ volatile ("" ::: "x23");') != 1:
+        raise RuntimeError('TCTI CPU-loop x23 clobber fence was not installed exactly once')
+    cpu_exec_path.write_text(cpu_exec_text, encoding='utf-8')
+    print('TCTI CPU-loop x23 is invalidated after guest dispatch.', flush=True)
+
     options = source / 'meson_options.txt'
     text = options.read_text(encoding='utf-8')
     old = nl.join(["option('tcg_interpreter', type: 'boolean', value: false,",
