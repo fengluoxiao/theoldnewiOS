@@ -135,6 +135,7 @@ def patch_tcti(source, root):
           flush=True)
 
     patch_tcti_qemu11_target(source, backend, vendor)
+    patch_tcti_constraint_fallback(source)
     scalar_coverage = verify_tcti_qemu11_coverage(source)
 
     # The first device crash returned from a TCTI block with x23 corrupted;
@@ -904,6 +905,43 @@ int print_insn_tcti(bfd_vma addr, disassemble_info *info)
     if not goto_ptr or 'gadget_goto_ptr' not in goto_ptr.group(1) or 'g_assert_not_reached' in goto_ptr.group(1):
         raise RuntimeError('TCTI goto_ptr must emit the generic dynamic stream dispatcher')
     target.write_text(code, encoding='utf-8')
+
+
+def patch_tcti_constraint_fallback(source):
+    """Avoid indexing C_NotImplemented during QEMU 11 TCTI liveness."""
+    path = Path(source) / 'tcg/tcg.c'
+    text = path.read_text(encoding='utf-8')
+    marker = 'static const TCGArgConstraint *opcode_args_ct(const TCGOp *op)\n'
+    helper = (
+        'static TCGConstraintSetIndex tcti_generic_constraint(unsigned nb_oargs,\n'
+        '                                                     unsigned nb_iargs)\n'
+        '{\n'
+        '    for (unsigned i = 0; i < ARRAY_SIZE(constraint_sets); i++) {\n'
+        '        const TCGConstraintSet *set = &constraint_sets[i];\n'
+        '        if (set->nb_oargs != nb_oargs || set->nb_iargs != nb_iargs) continue;\n'
+        '        bool all_registers = true;\n'
+        '        for (unsigned j = 0; j < nb_oargs + nb_iargs; j++) {\n'
+        '            if (!set->args_ct_str[j] || strcmp(set->args_ct_str[j], "r")) {\n'
+        '                all_registers = false; break;\n'
+        '            }\n'
+        '        }\n'
+        '        if (all_registers) return (TCGConstraintSetIndex)i;\n'
+        '    }\n'
+        '    return C_NotImplemented;\n'
+        '}\n\n')
+    if text.count(marker) != 1:
+        raise RuntimeError('opcode_args_ct marker moved')
+    text = text.replace(marker, helper + marker, 1)
+    old = '    tcg_debug_assert(con_set >= 0);\n    tcg_debug_assert(con_set < ARRAY_SIZE(constraint_sets));\n'
+    new = ('    if (con_set == C_NotImplemented) {\n'
+           '        con_set = tcti_generic_constraint(def->nb_oargs, def->nb_iargs);\n'
+           '    }\n'
+           '    tcg_debug_assert(con_set >= 0);\n'
+           '    tcg_debug_assert(con_set < ARRAY_SIZE(constraint_sets));\n')
+    if text.count(old) != 1:
+        raise RuntimeError('constraint assertion marker moved')
+    path.write_text(text.replace(old, new, 1), encoding='utf-8')
+    print('TCTI generic constraint fallback installed.', flush=True)
 
 
 def verify_tcti_qemu11_coverage(source):
