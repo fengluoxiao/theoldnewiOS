@@ -911,7 +911,7 @@ def patch_tcti_constraint_fallback(source):
     """Avoid indexing C_NotImplemented during QEMU 11 TCTI liveness."""
     path = Path(source) / 'tcg/tcg.c'
     text = path.read_text(encoding='utf-8')
-    marker = 'static const TCGArgConstraint *opcode_args_ct(const TCGOp *op)\n'
+    marker = 'static const TCGArgConstraint *op_args_ct(TCGOpcode opc, TCGType type,\n'
     helper = (
         'static TCGConstraintSetIndex tcti_generic_constraint(unsigned nb_oargs,\n'
         '                                                     unsigned nb_iargs)\n'
