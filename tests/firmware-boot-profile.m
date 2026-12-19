@@ -98,11 +98,10 @@ int main(void) {
         assert(ValidBootArguments([@"" stringByPaddingToLength:127 withString:@"%" startingAtIndex:0]));
         assert(!ValidBootArguments([@"" stringByPaddingToLength:128 withString:@"%" startingAtIndex:0]));
         assert(!ValidBootArguments(@"serial=3\n-M other") && !ValidBootArguments(@[]) && !ValidBootArguments(@"中文"));
-        manifest[@"bootArguments"] = @[@"serial=3\n-M other"];
-        error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
-        [manifest removeObjectForKey:@"bootArguments"];
-        manifest[@"bootArguments"] = @[@""];
-        error = nil; assert(!FirmwareBootProfile(folder, manifest, &error) && error);
+        manifest[@"bootArguments"] = @[@"serial=3\n-M other", @"", @42, @"amfi_allow_any_signature=1", @"cs_enforcement_disable=1"];
+        error = nil;
+        profile = FirmwareBootProfile(folder, manifest, &error);
+        assert(profile && !error && [profile[@"arguments"] isEqual:@"serial=3 debug=0x8"]);
         [manifest removeObjectForKey:@"bootArguments"];
         writeLock(folder, @{@"guest_package": @{@"jobs": @[@"com.example.helper"]}});
         error = nil; profile = FirmwareBootProfile(folder, manifest, &error);

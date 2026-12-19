@@ -503,7 +503,7 @@ static void *RunVM(void *opaque) {
     for (NSString *property in profile[@"globals"] ?: @[]) {
         [arguments addObjectsFromArray:@[@"-global", property]];
     }
-    [arguments addObjectsFromArray:@[@"-M", machine, @"-accel", @"tcg,thread=single,tb-size=64",
+    [arguments addObjectsFromArray:@[@"-M", machine, @"-accel", @"tcg,thread=multi,tb-size=64",
         @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
         @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown"]];
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];

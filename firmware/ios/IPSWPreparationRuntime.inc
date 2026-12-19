@@ -92,7 +92,7 @@ int onfw_preparation_start(int argc, const char *const *argv) {
         NSUInteger index=[args indexOfObject:@"-M"];
         if(index==NSNotFound || index+1>=args.count) return PreparationRefuse(@"missing -M machine argument");
         NSDictionary *machine=PreparationParseMachine(args[index+1]); if(!machine) return PreparationRefuse(@"QEMU -M machine options could not be parsed");
-        if (![args containsObject:@"tcg,thread=single,tb-size=64"]) return PreparationRefuse(@"expected the no-JIT TCI interpreter settings");
+        if (![args containsObject:@"tcg,thread=multi,tb-size=64"]) return PreparationRefuse(@"expected the no-JIT TCI interpreter settings");
         if (![args containsObject:@"-no-shutdown"]) return PreparationRefuse(@"missing -no-shutdown; preparation cannot retain this VM");
         NSMutableArray *withoutMachine=args.mutableCopy; [withoutMachine removeObjectsInRange:NSMakeRange(index,2)];
         NSArray *fixed=PreparationNormalizeArguments(withoutMachine);

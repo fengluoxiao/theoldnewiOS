@@ -107,7 +107,7 @@ strip = "debuginfo"
     start = text.index('pub fn accel(multi: bool) -> String {')
     end = text.index('\n}', start) + 2
     text = text[:start] + '''pub fn accel(_multi: bool) -> String {
-    "tcg,thread=single,tb-size=64".to_string()
+    "tcg,thread=multi,tb-size=64".to_string()
 }''' + text[end:]
     boot.write_text(text, encoding='utf-8')
     # Preparation one-shots need guest shutdown to return control to this

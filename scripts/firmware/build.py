@@ -444,6 +444,10 @@ def main():
             run([probe, name], env=dict(env, LT_TB_META_APART='on'))
     else:
         print('TCTI selected; skipping TCI-only dispatch and bytecode-layout contracts.', flush=True)
+    arm_cpu_source = (source / 'target/arm/cpu.c').read_text(encoding='utf-8')
+    if '.mttcg_supported = true' not in arm_cpu_source:
+        raise RuntimeError('Pinned ARM target does not declare safe MTTCG execution')
+    print('ARM guest declares MTTCG support; one-vCPU worker may run independently of the QEMU event loop.', flush=True)
     run(['xcrun', '--sdk', 'macosx', 'clang', ROOT/'tests/firmware-unpack.c', '-o', WORK/'unpack-check'], env=env)
     run([WORK/'unpack-check'], env=env)
     run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11',
@@ -652,8 +656,8 @@ def main():
         'host_compiler_optimization': 'Meson optimization=3 verified on the selected TCG unit',
         'host_workers': ['TCG vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
         'cpu_execution_threads': 1,
-        'scheduling': 'user-interactive QoS on TCG, native GLES, and QEMU event-loop workers; queried on each worker; input and device events share the event loop',
-        'physical_core_selection': 'Darwin scheduler; no CPU affinity or performance-core guarantee',
+        'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
+        'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
         'offline_frame_pool_contract': True,
         'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'}
     if tcg_backend == 'tci':

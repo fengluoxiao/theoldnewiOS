@@ -104,10 +104,9 @@ static BOOL ValidN72BootArgumentToken(id value) {
 // rejecting the whole device in that case leaves an otherwise valid NAND
 // image unusable.  Keep the two arguments needed by the direct-iBoot path and
 // retain optional arguments in order until the real iBoot limit is reached.
-// Invalid tokens are still rejected; only valid optional tokens that cannot
-// fit are dropped.
+// Malformed optional tokens and valid tokens that cannot fit are dropped.
 static NSString *CompactN72BootArguments(NSArray<NSString *> *requested,
-                                         NSUInteger *dropped, NSError **error) {
+                                         NSUInteger *dropped) {
     NSMutableArray<NSString *> *kept = [NSMutableArray arrayWithObjects:
         @"serial=3", @"debug=0x8", nil];
     NSMutableSet<NSString *> *seen = [NSMutableSet setWithArray:kept];
@@ -116,8 +115,8 @@ static NSString *CompactN72BootArguments(NSArray<NSString *> *requested,
         if (![value isKindOfClass:NSString.class] || ![(NSString *)value length] ||
             [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
             !ValidN72BootArgumentToken(value)) {
-            if (error) *error = Failure(@"n72 启动参数清单无效");
-            return nil;
+            omitted++;
+            continue;
         }
         NSString *argument = (NSString *)value;
         if ([seen containsObject:argument]) continue;
@@ -259,10 +258,6 @@ static NSDictionary *FirmwareBootProfile(NSURL *folder, NSDictionary *manifest, 
         NSMutableArray *arguments=[NSMutableArray arrayWithArray:@[@"serial=3",@"debug=0x8"]];
         id declared=manifest[@"bootArguments"];
         if([declared isKindOfClass:NSArray.class]) for(id arg in declared) {
-            if(![arg isKindOfClass:NSString.class] || ![(NSString *)arg length] ||
-               [arg rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound) {
-                *error=Failure(@"n72 启动参数清单无效");return nil;
-            }
             if(![arguments containsObject:arg])[arguments addObject:arg];
         }
         id extra=target[@"bootArgs"];
@@ -272,8 +267,7 @@ static NSDictionary *FirmwareBootProfile(NSURL *folder, NSDictionary *manifest, 
                 if(value.length && ![seen containsObject:value]) {[arguments addObject:value];[seen addObject:value];}
         }
         NSUInteger droppedArguments = 0;
-        NSString *bootArguments = CompactN72BootArguments(arguments, &droppedArguments, error);
-        if (!bootArguments) return nil;
+        NSString *bootArguments = CompactN72BootArguments(arguments, &droppedArguments);
         if (droppedArguments) {
             fprintf(stderr, "[FIRMWARE-BOOT] n72 compacted boot args dropped=%lu\n",
                     (unsigned long)droppedArguments);

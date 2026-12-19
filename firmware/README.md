@@ -260,3 +260,13 @@ QEMU 11.0.5 的 typed TCGOutOp 接口作骨架，把支持的标量操作、TLB/
 
 引擎源代码：blake-lucas/qemu-ios（Chestnut Android共用后端），固定版本见 sources.json。使用 GPL 条款，
 源代码与本仓库构建胶水一并提供；不包含 Apple 固件、SDK 或客体程序。
+
+2026-12-19 的新真机截图显示，一个 n72 镜像因可选启动参数不规范被整份拒绝；另一设备
+已输出 FTL 初始化成功，但 QEMU 主循环年龄、CPU sample 请求和 timer 计数随后停滞，宿主
+UI 心跳仍运行。修复会过滤无效或超长的可选启动参数，只保留合法且能放进 iBoot 缓冲区的项，
+必要的 serial=3 和 debug=0x8 始终保留，仍禁用客体签名绕过参数。
+
+ARM 目标声明支持 QEMU MTTCG；新启动参数使用 thread=multi。它为客体现有的单个 vCPU
+创建独立宿主线程，让 QEMU I/O 事件循环独立处理计时器、设备和异步请求，并使用上游
+Darwin 交互级 QoS 请求。客体仍是一核，无 JIT，也不保证物理核心亲和性。新 IPA 尚待
+iOS27 真机验证，不能据此宣称系统界面已启动。
