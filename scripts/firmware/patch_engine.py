@@ -957,11 +957,17 @@ def patch_tcti_vectors(source, backend, vendor, root):
     tcg_meson = source / 'tcg/meson.build'
     tcg_text = tcg_meson.read_text(encoding='utf-8')
     helper_unit = "  'aarch64-tcti/tcg-runtime-tcti.c',"
+    vector_unit = "  'aarch64-tcti/tcti-vector-ops.c',"
     marker = "  'tcg.c',"
-    if helper_unit not in tcg_text:
+    if helper_unit not in tcg_text or vector_unit not in tcg_text:
         if marker not in tcg_text:
             raise RuntimeError('QEMU TCG source list moved')
-        tcg_text = tcg_text.replace(marker, marker + '\n' + helper_unit, 1)
+        additions = ''
+        if helper_unit not in tcg_text:
+            additions += '\n' + helper_unit
+        if vector_unit not in tcg_text:
+            additions += '\n' + vector_unit
+        tcg_text = tcg_text.replace(marker, marker + additions, 1)
     tcg_meson.write_text(tcg_text, encoding='utf-8')
     has_text = (vendor / 'tcg-target-has.h').read_text(encoding='utf-8')
     required = ('#define TCG_TARGET_HAS_v64              1',
