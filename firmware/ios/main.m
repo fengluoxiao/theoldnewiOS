@@ -156,10 +156,10 @@ static void *RunVM(void *opaque) {
         setenv("IT_VCPU_ACCT", "10", 1);
         setenv("IT_GUEST_PROF", "1", 1);
         setenv("IT_GUEST_PROF_EVERY", "128", 1);
-        setenv("IT_GUEST_PROF_DUMP", "100000", 1);
+        setenv("IT_GUEST_PROF_DUMP", "1000", 1);
         setenv("IT_GUEST_PROF_MAX_DUMPS", "8", 1);
         setenv("IT_GUEST_PROF_TOP", "8", 1);
-        fprintf(stderr, "[FIRMWARE-DIAG] vcpu-accounting=10s guest-profile=1/128-tb dump-every=100000-batches max-dumps=8 top=8 tcti-chaining=on%c", 10);
+        fprintf(stderr, "[FIRMWARE-DIAG] vcpu-accounting=10s guest-profile=1/128-tb dump-every=1000-batches max-dumps=8 top=8 tcti-chaining=on%c", 10);
         NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);
@@ -513,7 +513,8 @@ static void *RunVM(void *opaque) {
     }
     [arguments addObjectsFromArray:@[@"-M", machine, @"-accel", @"tcg,thread=multi,tb-size=64",
         @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
-        @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown"]];
+        @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown",
+        @"-trace", @"enable=ipod_touch_fmss_stats_log"]];
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
     fprintf(stderr, "[FIRMWARE-ARGS]\n%s\n", [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
     NSLog(@"Starting firmware: %@; interpreter=1", manifest[@"name"]);

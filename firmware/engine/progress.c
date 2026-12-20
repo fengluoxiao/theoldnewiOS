@@ -104,9 +104,20 @@ static void progress_tick(void *opaque)
     static QemuIosStorageStats last_storage;
     QemuIosStorageStats storage;
     qemu_ios_storage_stats(&storage);
-    fprintf(stderr, "[FIRMWARE-NAND] raw-direct-ops=%" PRIu64 " raw-direct-bytes=%" PRIu64
+    fprintf(stderr, "[FIRMWARE-NAND] page-reads=%" PRIu64 " page-read-bytes=%" PRIu64
+            " page-read-ms=%.3f page-writes=%" PRIu64 " page-write-bytes=%" PRIu64
+            " page-write-ms=%.3f page-erases=%" PRIu64 " page-erase-ms=%.3f"
+            " raw-direct-ops=%" PRIu64 " raw-direct-bytes=%" PRIu64
             " raw-direct-ms=%.3f raw-block-ops=%" PRIu64 " raw-block-bytes=%" PRIu64
             " raw-block-ms=%.3f\n",
+            storage.read_ops - last_storage.read_ops,
+            storage.read_bytes - last_storage.read_bytes,
+            (storage.read_ns - last_storage.read_ns) / 1e6,
+            storage.write_ops - last_storage.write_ops,
+            storage.write_bytes - last_storage.write_bytes,
+            (storage.write_ns - last_storage.write_ns) / 1e6,
+            storage.erase_ops - last_storage.erase_ops,
+            (storage.erase_ns - last_storage.erase_ns) / 1e6,
             storage.raw_direct_ops - last_storage.raw_direct_ops,
             storage.raw_direct_bytes - last_storage.raw_direct_bytes,
             (storage.raw_direct_ns - last_storage.raw_direct_ns) / 1e6,

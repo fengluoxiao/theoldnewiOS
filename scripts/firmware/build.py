@@ -461,17 +461,22 @@ def main():
             'void onios_arm_abort_snapshot(CPUState *cs)' not in arm_machine_source or \
             '[FIRMWARE-ARM-ABORT]' not in arm_machine_source:
         raise RuntimeError('ARM abort vector diagnostics are not connected to the bounded progress sampler')
-    if '[FIRMWARE-NAND] raw-direct-ops=' not in progress_source or \
+    if '[FIRMWARE-NAND] page-reads=' not in progress_source or \
+            '[FIRMWARE-NAND] raw-direct-ops=' not in progress_source or \
             'raw_direct_bytes' not in progress_source or 'raw_block_bytes' not in progress_source:
         raise RuntimeError('Raw NAND direct/block interval counters are not connected to the runtime heartbeat')
     host_source = (ROOT/'firmware/ios/main.m').read_text(encoding='utf-8')
+    fmss_trace_source = (source/'hw/arm/trace-events').read_text(encoding='utf-8')
+    if '@"-trace", @"enable=ipod_touch_fmss_stats_log"' not in host_source or \
+            'ipod_touch_fmss_stats_log(const char *msg)' not in fmss_trace_source:
+        raise RuntimeError('The bounded FMSS NAND page statistics trace is not enabled')
     chaining_source = (source/'accel/tcg/cpu-exec-common.c').read_text(encoding='utf-8')
     cpu_exec_source = (source/'accel/tcg/cpu-exec.c').read_text(encoding='utf-8')
     required_runtime_diagnostics = ('IT_VCPU_ACCT', 'IT_GUEST_PROF', 'IT_GUEST_PROF_EVERY',
                                     'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_MAX_DUMPS',
                                     'IT_GUEST_PROF_TOP')
     if not all(value in host_source for value in required_runtime_diagnostics) or \
-            'setenv("IT_GUEST_PROF_DUMP", "100000", 1)' not in host_source or \
+            'setenv("IT_GUEST_PROF_DUMP", "1000", 1)' not in host_source or \
             'setenv("IT_GUEST_PROF_MAX_DUMPS", "8", 1)' not in host_source or \
             'qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN)' not in chaining_source or \
             'cflags |= CF_NO_GOTO_TB' not in chaining_source or \
@@ -721,10 +726,10 @@ def main():
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
-        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 CPU-loop TB entries; profile output every 100000 sample batches, capped at 8 dumps; safe ARM FIQ context and active TCTI TB watchdog fields on bounded vCPU samples; mutable TCTI chain dispatch; no guest-state mutation',
+        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 CPU-loop TB entries; profile output every 1000 sample batches, capped at 8 dumps; bounded FMSS page-read stats trace; safe ARM FIQ context and active TCTI TB watchdog fields on bounded vCPU samples; mutable TCTI chain dispatch; no guest-state mutation',
         'raw_nand_read': nand_read_report,
         'raw_nand_contract_test': 'POSIX read completeness, shared-file write coherence, and short-read fallback signal passed on Xcode host',
-        'guest_profile': {'tb_sampling_interval': 128, 'dump_interval_sample_batches': 100000,
+        'guest_profile': {'tb_sampling_interval': 128, 'dump_interval_sample_batches': 1000,
                           'maximum_dumps': 8, 'dump_top': 8, 'offline_contract': True},
         'tcti_chaining': 'TCTI mutable goto_tb/goto_ptr chaining enabled; CPU-loop round trip only at explicit exit_tb',
         'offline_frame_pool_contract': True,
@@ -751,7 +756,7 @@ def main():
                                  'mac_funce': 'retained', 'function_funce': 'type-1 retained',
                                  'guest_boot_tested': False},
                    guest_profile={'tb_sampling_interval': 128,
-                                  'dump_interval_sample_batches': 100000,
+                                  'dump_interval_sample_batches': 1000,
                                   'maximum_dumps': 8, 'dump_top': 8,
                                   'offline_contract': True},
                    tcti_backend=tcti_report if tcg_backend == 'tcti' else None,
