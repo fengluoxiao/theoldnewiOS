@@ -345,6 +345,7 @@ def main():
                               patch_n72_bcm4325_common_cis, validate_n72_bcm4325_common_cis,
                               patch_guest_profiler_dump_limit)
     tcti_report = None
+    tcti_frame_report = None
     baseline_contract = fixed_contract = dispatch_contract = None
     patch_n72_bcm4325_common_cis(source)
     validate_n72_bcm4325_common_cis(source)
@@ -366,6 +367,20 @@ def main():
             if actual_digest != expected_digest:
                 raise RuntimeError('Pinned TCTI source digest mismatch: ' + name)
         tcti_report = patch_tcti(source, ROOT)
+        from tcti_frame_contract import prepare as prepare_tcti_frame_contract
+        frame_contract = prepare_tcti_frame_contract(source, WORK)
+        frame_probe = WORK / 'tcti-frame-contract'
+        run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-Wall', '-Wextra',
+             '-Werror', '-O2', '-fsanitize=address,undefined',
+             '-DTCTI_FRAME_CONTRACT="' + str(frame_contract) + '"',
+             ROOT/'tests/firmware-tcti-frame.c', '-o', frame_probe], env=native_env)
+        run([frame_probe], env=native_env)
+        tcti_frame_report = {'base': 'start-of-allocation',
+                             'bytes': 'TCG_STATIC_CALL_ARGS_SIZE + TCG_STATIC_FRAME_SIZE',
+                             'alignment': 16, 'offsets': 'QEMU 11 positive offsets',
+                             'actual_allocator_contract': True,
+                             'sanitizers': ['address', 'undefined'],
+                             'guest_boot_tested': False}
         target_contract = (source / 'tcg/aarch64-tcti/tcg-target.c.inc').read_text(encoding='utf-8')
         for obsolete in ('INDEX_op_tci_', 'ffi_cif', 'tcg_out_op_rrr(s, INDEX_op_tci'):
             if obsolete in target_contract:
@@ -712,6 +727,7 @@ def main():
                                     offline_dispatch_contract=True)
     else:
         performance_receipt['tcti_static_gadgets'] = tcti_report
+        performance_receipt['tcti_frame'] = tcti_frame_report
         performance_receipt['runtime_executable_code'] = False
         performance_receipt['guest_aot'] = False
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,

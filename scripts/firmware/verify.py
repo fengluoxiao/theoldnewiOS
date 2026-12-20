@@ -113,6 +113,13 @@ def verify(path, expected_commit=None):
         else:
             tcti = receipt.get('tcti_backend', {})
             performance = receipt.get('performance', {})
+            if performance.get('tcti_frame') != {
+                    'base': 'start-of-allocation',
+                    'bytes': 'TCG_STATIC_CALL_ARGS_SIZE + TCG_STATIC_FRAME_SIZE',
+                    'alignment': 16, 'offsets': 'QEMU 11 positive offsets',
+                    'actual_allocator_contract': True,
+                    'sanitizers': ['address', 'undefined'], 'guest_boot_tested': False}:
+                raise ValueError('Missing QEMU 11 TCTI execution-frame allocation contract')
             if tcti.get('qemu11_scalar_coverage') != {
                     'tcg_conditions': 14,
                     'typed_op_descriptors': 62,

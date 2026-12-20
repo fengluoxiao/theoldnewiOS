@@ -863,9 +863,13 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_
     qatomic_set(&onios_guest_tb_active, 1);
     qatomic_set(&onios_guest_tb_exec_start_us, g_get_monotonic_time());
     qatomic_set(&onios_guest_tb_exec_stream, (uintptr_t)v_tb_ptr);
-    long tcg_temps[CPU_TEMP_BUF_NLONGS];
+    /* QEMU 11 allocates positive spill offsets after the call-argument area.
+     * The old TCTI end-of-buffer base was for a negative-offset frame; using
+     * it here overwrites this function's saved host registers and caller. */
+    _Alignas(16) long tcg_temps[(TCG_STATIC_CALL_ARGS_SIZE +
+                               TCG_STATIC_FRAME_SIZE) / sizeof(long)];
     uint64_t return_value = 0;
-    uintptr_t sp_value = (uintptr_t)(tcg_temps + CPU_TEMP_BUF_NLONGS);
+    uintptr_t sp_value = (uintptr_t)tcg_temps;
     uintptr_t pc_mirror = (uintptr_t)&tcti_call_return_address;
     bool first_tb = tcti_first_tb;
     if (first_tb) {
