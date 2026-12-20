@@ -465,6 +465,8 @@ def main():
             'last-tb-pc=' not in progress_source or 'last-tb-insns=' not in progress_source or \
             'tb-active=' not in progress_source or 'tb-age-ms=' not in progress_source or \
             'tb-stream=0x' not in progress_source or \
+            '[HOST-TB-DISPATCH]' not in progress_source or \
+            'onios_cpu_tb_stage' not in progress_source or \
             'onios_guest_tb_count' not in progress_source or 'onios_guest_tb_icount' not in progress_source:
         raise RuntimeError('Runtime MTTCG and guest-instruction stall diagnostics are incomplete')
     if '[FIRMWARE-ARM-FIQ]' not in arm_machine_source:

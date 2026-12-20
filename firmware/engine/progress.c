@@ -23,9 +23,13 @@ extern uint64_t onios_guest_tb_icount;
 extern uint64_t onios_guest_tb_active;
 extern uint64_t onios_guest_tb_exec_start_us;
 extern uint64_t onios_guest_tb_exec_stream;
+extern uint64_t onios_cpu_tb_active;
+extern uint64_t onios_cpu_tb_stage;
+extern uint64_t onios_cpu_tb_start_us;
 #else
 static uint64_t onios_guest_tb_count, onios_guest_tb_pc, onios_guest_tb_icount;
 static uint64_t onios_guest_tb_active, onios_guest_tb_exec_start_us, onios_guest_tb_exec_stream;
+static uint64_t onios_cpu_tb_active, onios_cpu_tb_stage, onios_cpu_tb_start_us;
 #endif
 
 typedef struct ProgressCPU {
@@ -175,6 +179,12 @@ void onios_report_progress(uint64_t presented_serial)
             qatomic_read(&onios_guest_tb_active) ?
                 (g_get_monotonic_time() - qatomic_read(&onios_guest_tb_exec_start_us)) / 1000 : 0,
             qatomic_read(&onios_guest_tb_exec_stream), 10);
+    fprintf(stderr, "[HOST-TB-DISPATCH] active=%" PRIu64 " stage=%" PRIu64
+            " age-ms=%" PRId64 "%c",
+            qatomic_read(&onios_cpu_tb_active), qatomic_read(&onios_cpu_tb_stage),
+            qatomic_read(&onios_cpu_tb_active) ?
+                (g_get_monotonic_time() - qatomic_read(&onios_cpu_tb_start_us)) / 1000 : 0,
+            10);
     previous_us = now;
     previous_cpu_us = cpu_us;
 }

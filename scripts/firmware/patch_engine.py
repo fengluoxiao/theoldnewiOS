@@ -1051,7 +1051,10 @@ def patch_tcti_guest_progress(source):
                     'uint64_t onios_guest_tb_icount;\n'
                     'uint64_t onios_guest_tb_active;\n'
                     'uint64_t onios_guest_tb_exec_start_us;\n'
-                    'uint64_t onios_guest_tb_exec_stream;\n')
+                    'uint64_t onios_guest_tb_exec_stream;\n'
+                    'uint64_t onios_cpu_tb_active;\n'
+                    'uint64_t onios_cpu_tb_stage;\n'
+                    'uint64_t onios_cpu_tb_start_us;\n')
     marker = 'static GHashTable *guest_prof;\n'
     if declarations not in text:
         if text.count(marker) != 1:
@@ -1084,6 +1087,9 @@ def patch_tcti_guest_progress(source):
     if start < 0 or opening < 0:
         raise RuntimeError('QEMU guest TB executor signature moved')
     injection = ('\n#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
+                 '    qatomic_set(&onios_cpu_tb_active, 1);\n'
+                 '    qatomic_set(&onios_cpu_tb_stage, 1);\n'
+                 '    qatomic_set(&onios_cpu_tb_start_us, g_get_monotonic_time());\n'
                  '    qatomic_set(&onios_guest_tb_pc, log_pc(cpu, itb));\n'
                  '    qatomic_set(&onios_guest_tb_icount, itb->icount);\n'
                  '    qatomic_inc(&onios_guest_tb_count);\n'
@@ -1093,6 +1099,22 @@ def patch_tcti_guest_progress(source):
         raise RuntimeError('QEMU guest TB entry point moved')
     if 'qatomic_inc(&onios_guest_tb_count)' not in text[opening:end]:
         text = text[:end] + injection + text[end:]
+    text = text.replace('    ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);\n',
+                        '    ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);\n'
+                        '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
+                        '    qatomic_set(&onios_cpu_tb_stage, 2);\n'
+                        '#endif\n', 1)
+    text = text.replace('    last_tb = tcg_splitwx_to_rw((void *)(ret & ~TB_EXIT_MASK));\n',
+                        '    last_tb = tcg_splitwx_to_rw((void *)(ret & ~TB_EXIT_MASK));\n'
+                        '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
+                        '    qatomic_set(&onios_cpu_tb_stage, 3);\n'
+                        '#endif\n', 1)
+    text = text.replace('    return last_tb;\n',
+                        '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
+                        '    qatomic_set(&onios_cpu_tb_stage, 4);\n'
+                        '    qatomic_set(&onios_cpu_tb_active, 0);\n'
+                        '#endif\n'
+                        '    return last_tb;\n', 1)
     path.write_text(text, encoding='utf-8')
     if 'guest_prof_dump_count < guest_prof_max_dumps' not in text or \
             'guest_prof_dump_count++;' not in text or \
