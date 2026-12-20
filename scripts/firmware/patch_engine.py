@@ -59,6 +59,150 @@ def patch_interpreter(source):
     patch_dispatch(source, Path(__file__).resolve().parents[2])
 
 
+def patch_nand_raw_reads(source, root):
+    """Bypass BlockBackend/thread-pool dispatch for complete raw NAND page reads."""
+    source, root = Path(source), Path(root)
+    path = source / 'hw/arm/nand-image.c'
+    text = path.read_text(encoding='utf-8')
+    marker = '    BlockBackend *chip[NAND_IMAGE_MAX_CHIPS];\n'
+    text = replace(text, marker, marker + '''#ifndef _WIN32
+    int chip_fd[NAND_IMAGE_MAX_CHIPS]; /* read-only raw-file descriptors; -1 keeps the block fallback */
+#endif
+''')
+    marker = '        if (n->chip[i]) {\n            blk_unref(n->chip[i]);\n        }'
+    text = replace(text, marker, '''#ifndef _WIN32
+        if (n->chip_fd[i] >= 0) {
+            close(n->chip_fd[i]);
+        }
+#endif
+''' + marker)
+    marker = '    n = g_new0(NANDImage, 1);\n    n->geo = *geo;'
+    text = replace(text, marker, '''    n = g_new0(NANDImage, 1);
+#ifndef _WIN32
+    for (unsigned i = 0; i < NAND_IMAGE_MAX_CHIPS; i++) {
+        n->chip_fd[i] = -1;
+    }
+#endif
+    n->geo = *geo;''')
+    marker = '''        n->chip[i] = nand_image_open_file(owner, path, size, true, errp);
+        if (!n->chip[i]) {
+            nand_image_free(n);
+            return NULL;
+        }
+'''
+    text = replace(text, marker, marker + '''#ifndef _WIN32
+        /* Open only after BlockBackend has created and size-validated the
+         * raw file. Programs and erases remain on BlockBackend. The POSIX
+         * page cache makes completed writes visible to this read descriptor;
+         * any open or read failure keeps the original backend path. */
+        if (nand_direct_enabled()) {
+            n->chip_fd[i] = open(path, O_RDONLY | O_CLOEXEC);
+        }
+        fprintf(stderr, "[FIRMWARE-NAND-DIRECT] chip=%u active=%d\\n", i,
+                n->chip_fd[i] >= 0);
+#endif
+''')
+    helper = (root / 'firmware/engine/nand-direct-read.inc').read_text(encoding='utf-8')
+    include_marker = '#include "hw/arm/nand-image.h"\n'
+    text = replace(text, include_marker, include_marker +
+                   '#ifndef _WIN32\n#include "nand-direct-read.inc"\n#endif\n')
+    read_marker = '''    /* bounded: nand_image_bad checked chip */
+    result = n->disk ? nand_disk_read(n->disk, nand_disk_record(n->disk, chip, page), n->stride, record)
+                     : blk_pread(n->chip[chip], (int64_t)page * n->stride, n->stride, record, 0);
+'''
+    text = replace(text, read_marker, '''    /* Raw per-chip storage needs no qcow2 mapping. A direct positional read
+     * avoids one BlockBackend coroutine/thread-pool completion per page.
+     * Keep all writes, erases and unsupported/failed reads on BlockBackend. */
+#ifndef _WIN32
+    if (!n->disk && n->chip_fd[chip] >= 0) {
+        int64_t begin = get_clock();
+        result = nand_direct_pread_full(n->chip_fd[chip], record, n->stride,
+                                        (uint64_t)page * n->stride);
+        if (result >= 0) {
+            qatomic_add(&nand_stats.raw_direct_ops, 1);
+            qatomic_add(&nand_stats.raw_direct_bytes, n->stride);
+            qatomic_add(&nand_stats.raw_direct_ns, get_clock() - begin);
+        }
+    } else
+#endif
+    {
+        int64_t begin = get_clock();
+        result = n->disk ? nand_disk_read(n->disk, nand_disk_record(n->disk, chip, page), n->stride, record)
+                         : blk_pread(n->chip[chip], (int64_t)page * n->stride, n->stride, record, 0);
+        if (!n->disk) {
+            qatomic_add(&nand_stats.raw_block_ops, 1);
+            qatomic_add(&nand_stats.raw_block_bytes, n->stride);
+            qatomic_add(&nand_stats.raw_block_ns, get_clock() - begin);
+        }
+    }
+    if (result < 0 && !n->disk && n->chip_fd[chip] >= 0) {
+        /* Retry through the configured block driver, retaining its original
+         * error semantics if that path also fails. */
+        int64_t begin = get_clock();
+        result = blk_pread(n->chip[chip], (int64_t)page * n->stride, n->stride, record, 0);
+        qatomic_add(&nand_stats.raw_block_ops, 1);
+        qatomic_add(&nand_stats.raw_block_bytes, n->stride);
+        qatomic_add(&nand_stats.raw_block_ns, get_clock() - begin);
+    }
+''')
+    header = source / 'include/hw/arm/nand-image.h'
+    header_text = header.read_text(encoding='utf-8')
+    stats_marker = '''typedef struct NANDStorageStats {
+    uint64_t ops[NAND_STAT_KINDS], bytes[NAND_STAT_KINDS], ns[NAND_STAT_KINDS];
+} NANDStorageStats;'''
+    stats_replacement = '''typedef struct NANDStorageStats {
+    uint64_t ops[NAND_STAT_KINDS], bytes[NAND_STAT_KINDS], ns[NAND_STAT_KINDS];
+    uint64_t raw_direct_ops, raw_direct_bytes, raw_direct_ns;
+    uint64_t raw_block_ops, raw_block_bytes, raw_block_ns;
+} NANDStorageStats;'''
+    header_text = replace(header_text, stats_marker, stats_replacement)
+    header.write_text(header_text, encoding='utf-8')
+    stats_copy_marker = '''        out->ns[i] = qatomic_read(&nand_stats.ns[i]);
+    }
+}'''
+    text = replace(text, stats_copy_marker, '''        out->ns[i] = qatomic_read(&nand_stats.ns[i]);
+    }
+    out->raw_direct_ops = qatomic_read(&nand_stats.raw_direct_ops);
+    out->raw_direct_bytes = qatomic_read(&nand_stats.raw_direct_bytes);
+    out->raw_direct_ns = qatomic_read(&nand_stats.raw_direct_ns);
+    out->raw_block_ops = qatomic_read(&nand_stats.raw_block_ops);
+    out->raw_block_bytes = qatomic_read(&nand_stats.raw_block_bytes);
+    out->raw_block_ns = qatomic_read(&nand_stats.raw_block_ns);
+}''')
+    path.write_text(text, encoding='utf-8')
+    ui_header = source / 'contrib/ios-app/qemu-ios-ui.h'
+    ui_text = ui_header.read_text(encoding='utf-8')
+    ui_marker = '''    uint64_t erase_ops, erase_ns;
+} QemuIosStorageStats;'''
+    ui_text = replace(ui_text, ui_marker, '''    uint64_t erase_ops, erase_ns;
+    uint64_t raw_direct_ops, raw_direct_bytes, raw_direct_ns;
+    uint64_t raw_block_ops, raw_block_bytes, raw_block_ns;
+} QemuIosStorageStats;''')
+    ui_header.write_text(ui_text, encoding='utf-8')
+    ui = source / 'contrib/ios-app/qemu-ios-ui.c'
+    ui_text = ui.read_text(encoding='utf-8')
+    ui_stats_marker = '''        .erase_ops = s.ops[NAND_STAT_ERASE], .erase_ns = s.ns[NAND_STAT_ERASE],
+    };'''
+    ui_text = replace(ui_text, ui_stats_marker, '''        .erase_ops = s.ops[NAND_STAT_ERASE], .erase_ns = s.ns[NAND_STAT_ERASE],
+        .raw_direct_ops = s.raw_direct_ops, .raw_direct_bytes = s.raw_direct_bytes,
+        .raw_direct_ns = s.raw_direct_ns, .raw_block_ops = s.raw_block_ops,
+        .raw_block_bytes = s.raw_block_bytes, .raw_block_ns = s.raw_block_ns,
+    };''')
+    ui.write_text(ui_text, encoding='utf-8')
+    (source / 'hw/arm/nand-direct-read.inc').write_text(helper, encoding='utf-8')
+    required = ('nand_direct_pread_full(n->chip_fd[chip], record, n->stride',
+                'raw_direct_ops', 'raw_direct_bytes', 'raw_block_ops',
+                'close(n->chip_fd[i])', 'O_RDONLY | O_CLOEXEC',
+                '[FIRMWARE-NAND-DIRECT] chip=%u active=%d')
+    for token in required:
+        if token not in text and token not in header_text and token not in ui_text:
+            raise RuntimeError('Raw NAND direct-read patch is incomplete: ' + token)
+    return {'raw_nand_read': 'POSIX pread with full-read loop; BlockBackend fallback',
+            'writes': 'unchanged BlockBackend', 'windows': 'unchanged BlockBackend',
+            'counters': ['raw_direct_ops', 'raw_direct_bytes', 'raw_direct_ns',
+                         'raw_block_ops', 'raw_block_bytes', 'raw_block_ns']}
+
+
 def patch_tcti(source, root):
     """Use the pinned static AArch64 TCTI gadget backend."""
     source, root = Path(source), Path(root)

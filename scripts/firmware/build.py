@@ -342,6 +342,7 @@ def main():
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
     from patch_engine import (patch_renderer, patch_initialization, patch_interpreter, patch_tcti,
+                              patch_nand_raw_reads,
                               patch_n72_bcm4325_common_cis, validate_n72_bcm4325_common_cis,
                               patch_guest_profiler_dump_limit)
     tcti_report = None
@@ -350,6 +351,11 @@ def main():
     patch_n72_bcm4325_common_cis(source)
     validate_n72_bcm4325_common_cis(source)
     patch_guest_profiler_dump_limit(source)
+    nand_read_report = patch_nand_raw_reads(source, ROOT)
+    nand_direct_probe = WORK / 'nand-direct-read-contract'
+    run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-D_DARWIN_C_SOURCE', '-Wall', '-Wextra',
+         '-Werror', '-O2', ROOT/'tests/firmware-nand-direct.c', '-o', nand_direct_probe], env=native_env)
+    run([nand_direct_probe], env=native_env)
     if tcg_backend == 'tcti':
         vendor = ROOT / 'firmware/engine/tcti/aarch64-tcti'
         expected_vendor_files = LOCK['tcti'].get('files_sha256', {})
@@ -455,6 +461,9 @@ def main():
             'void onios_arm_abort_snapshot(CPUState *cs)' not in arm_machine_source or \
             '[FIRMWARE-ARM-ABORT]' not in arm_machine_source:
         raise RuntimeError('ARM abort vector diagnostics are not connected to the bounded progress sampler')
+    if '[FIRMWARE-NAND] raw-direct-ops=' not in progress_source or \
+            'raw_direct_bytes' not in progress_source or 'raw_block_bytes' not in progress_source:
+        raise RuntimeError('Raw NAND direct/block interval counters are not connected to the runtime heartbeat')
     host_source = (ROOT/'firmware/ios/main.m').read_text(encoding='utf-8')
     chaining_source = (source/'accel/tcg/cpu-exec-common.c').read_text(encoding='utf-8')
     cpu_exec_source = (source/'accel/tcg/cpu-exec.c').read_text(encoding='utf-8')
@@ -713,6 +722,8 @@ def main():
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
         'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 CPU-loop TB entries; profile output every 100000 sample batches, capped at 8 dumps; safe ARM FIQ context and active TCTI TB watchdog fields on bounded vCPU samples; mutable TCTI chain dispatch; no guest-state mutation',
+        'raw_nand_read': nand_read_report,
+        'raw_nand_contract_test': 'POSIX read completeness, shared-file write coherence, and short-read fallback signal passed on Xcode host',
         'guest_profile': {'tb_sampling_interval': 128, 'dump_interval_sample_batches': 100000,
                           'maximum_dumps': 8, 'dump_top': 8, 'offline_contract': True},
         'tcti_chaining': 'TCTI mutable goto_tb/goto_ptr chaining enabled; CPU-loop round trip only at explicit exit_tb',
@@ -787,6 +798,7 @@ def main():
                      ROOT/'scripts/firmware/tci_dispatch.py', ROOT/'firmware/engine/tci-dispatch.inc',
                      ROOT/'tests/firmware-tci-dispatch.c',
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
+                     ROOT/'firmware/engine/nand-direct-read.inc', ROOT/'tests/firmware-nand-direct.c',
                      ROOT/'firmware/engine/power-cycle.inc', ROOT/'tests/firmware-power-cycle.c',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',

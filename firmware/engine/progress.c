@@ -101,6 +101,19 @@ static void progress_tick(void *opaque)
     fprintf(stderr, "[FIRMWARE-PERF] interval-gl-call-ms=%.3f interval-gl-present-ms=%.3f\n",
             (gl-last_gl)/1e6, (present-last_present)/1e6);
     last_gl = gl; last_present = present;
+    static QemuIosStorageStats last_storage;
+    QemuIosStorageStats storage;
+    qemu_ios_storage_stats(&storage);
+    fprintf(stderr, "[FIRMWARE-NAND] raw-direct-ops=%" PRIu64 " raw-direct-bytes=%" PRIu64
+            " raw-direct-ms=%.3f raw-block-ops=%" PRIu64 " raw-block-bytes=%" PRIu64
+            " raw-block-ms=%.3f\n",
+            storage.raw_direct_ops - last_storage.raw_direct_ops,
+            storage.raw_direct_bytes - last_storage.raw_direct_bytes,
+            (storage.raw_direct_ns - last_storage.raw_direct_ns) / 1e6,
+            storage.raw_block_ops - last_storage.raw_block_ops,
+            storage.raw_block_bytes - last_storage.raw_block_bytes,
+            (storage.raw_block_ns - last_storage.raw_block_ns) / 1e6);
+    last_storage = storage;
     for (GSList *item = progress_cpus; item; item = item->next) {
         ProgressCPU *slot = item->data;
         /* At most one outstanding request per CPU, even if it is stuck in a
