@@ -772,7 +772,9 @@ for subtype in ('aligned', 'unaligned', 'slowpath'):
         force_slowpath=is_slowpath,
     )
     ld_thunk(f"qemu_ld_lesl_{subtype}", is_aligned=is_aligned, slowpath_helper="helper_ldsl_mmu",
-        fastpath_32b=["ldrsw Xd, [Xn, x27]"], fastpath_64b=["ldrsw Xd, [Xn, x27]"],
+        # A TCG i32 destination is zero-extended in the host register. The
+        # signed 32-bit MemOp sign-extends only when its destination is i64.
+        fastpath_32b=["ldr Wd, [Xn, x27]"], fastpath_64b=["ldrsw Xd, [Xn, x27]"],
         force_slowpath=is_slowpath,
     )
 

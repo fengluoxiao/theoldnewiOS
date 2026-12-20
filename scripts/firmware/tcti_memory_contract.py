@@ -51,6 +51,15 @@ def prepare(source, work):
     missing = sorted(wanted - definitions.keys())
     if missing:
         raise RuntimeError('Native memory oracle lacks generated gadgets: ' + repr(missing))
+    i32_signed = definitions[
+        'gadget_qemu_ld_lesl_aligned_idx0_i32_arg0_arg1']
+    i64_signed = definitions[
+        'gadget_qemu_ld_lesl_aligned_idx0_i64_arg0_arg1']
+    i32_asm = re.findall(r'^\s*"([^"]+)\\n"', i32_signed, re.M)
+    i64_asm = re.findall(r'^\s*"([^"]+)\\n"', i64_signed, re.M)
+    if 'ldr w0, [x1, x27] ' not in i32_asm or \
+            'ldrsw x0, [x1, x27] ' not in i64_asm:
+        raise RuntimeError('Signed 32-bit load must zero-extend for i32 and sign-extend for i64')
     lines = ['/* Exact generated production gadgets: do not edit. */']
     lines.extend(definitions[name] for name in sorted(definitions))
     lines.append('static const MemoryCase memory_cases[] = {')
@@ -68,6 +77,8 @@ def prepare(source, work):
                   'access_sizes': [1, 2, 4, 8], 'slow_helper_signed_return': 'x0',
                   'native_address_cases_per_variant': 9,
                   'native_tlb_validity_cases_per_address': 2,
+                  'signed_32bit_load_i32': 'ldr W; zero-extended host result',
+                  'signed_32bit_load_i64': 'ldrsw X; sign-extended host result',
                   'memory_native_cases': len(cases) * 18,
                   'tlb_layout': 'synthetic compiler offsets; production uses QEMU compiler offsets',
                   'guest_code_executed': False}

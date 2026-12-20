@@ -183,6 +183,8 @@ def verify(path, expected_commit=None):
                     memory.get('access_sizes') != [1, 2, 4, 8] or \
                     memory.get('native_address_cases_per_variant') != 9 or \
                     memory.get('native_tlb_validity_cases_per_address') != 2 or \
+                    memory.get('signed_32bit_load_i32') != 'ldr W; zero-extended host result' or \
+                    memory.get('signed_32bit_load_i64') != 'ldrsw X; sign-extended host result' or \
                     memory.get('tlb_layout') != 'synthetic compiler offsets; production uses QEMU compiler offsets' or \
                     memory.get('host_native_probe') != 'passed' or \
                     memory.get('address_undefined_sanitizers') is not True or \

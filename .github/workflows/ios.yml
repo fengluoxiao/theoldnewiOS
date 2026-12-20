@@ -10,8 +10,12 @@ on:
         description: Execute actual generated TCTI CPU and ABI checks without firmware or IPA packaging
         type: boolean
         default: false
+      firmware_eagl_only:
+        description: Build and execute the production native EAGL self-test in an iOS27 Simulator without guest firmware
+        type: boolean
+        default: false
       firmware_cpu_integration:
-        description: Also build native macOS TCTI and run handwritten ARM ROM integration checks
+        description: Build native macOS TCTI and run handwritten ARM ROM checks (requires Xcode minutes)
         type: boolean
         default: false
       firmware_tcg_backend:
@@ -84,7 +88,7 @@ defaults:
     shell: bash
 jobs:
   firmware-device:
-    if: ${{ inputs.firmware_only && !inputs.firmware_cpu_only }}
+    if: ${{ inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_cpu_integration && !inputs.firmware_eagl_only }}
     runs-on: xcode-27
     timeout-minutes: 40
     env:
@@ -138,14 +142,15 @@ jobs:
             build/firmware/prefix
           key: ios27-firmware-deps-v1-${{ hashFiles('firmware/dependencies.json', 'scripts/firmware/build.py') }}
   firmware-cpu-contracts:
-    if: ${{ inputs.firmware_cpu_only }}
+    if: ${{ inputs.firmware_cpu_only || inputs.firmware_cpu_integration || inputs.firmware_eagl_only }}
     runs-on: xcode-27
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
       - name: Check Xcode27
         run: bash scripts/xcode-version.sh
       - name: Execute the production CPU gadgets and ABI contracts
+        if: ${{ inputs.firmware_cpu_only }}
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/cpu_check.py --work build/firmware/cpu-check 2>&1 | tee firmware-cpu-check.log
@@ -161,6 +166,11 @@ jobs:
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/cpu_integration_check.py --work build/firmware/cpu-integration 2>&1 | tee firmware-cpu-integration.log
+      - name: Execute the production EAGL adapter in the iOS27 Simulator
+        if: ${{ inputs.firmware_eagl_only }}
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/graphics_check.py --work build/firmware/graphics-check 2>&1 | tee firmware-eagl-check.log
       - name: Preserve exact CPU evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -171,10 +181,12 @@ jobs:
             build/firmware/cpu-check/cpu-check.json
             firmware-cpu-integration.log
             build/firmware/cpu-integration/evidence/
+            firmware-eagl-check.log
+            build/firmware/graphics-check/evidence/
           retention-days: 7
           if-no-files-found: error
   native-service-diagnostics:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && inputs.service_diagnostics_only }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && inputs.service_diagnostics_only }}
     runs-on: xcode-27
     timeout-minutes: 8
     steps:
@@ -193,7 +205,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   original-runloop-native:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -254,7 +266,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   original-runloop-execute:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
     needs: original-runloop-native
     runs-on: xcode-27
     timeout-minutes: 20
@@ -295,7 +307,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   native-backend-metadata:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -317,7 +329,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   original-uikit-sdk:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -355,7 +367,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   public-native-apps:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -518,7 +530,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:
