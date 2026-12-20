@@ -1001,12 +1001,15 @@ static __thread bool tcti_first_tb = true;
 extern uint64_t onios_guest_tb_active;
 extern uint64_t onios_guest_tb_exec_start_us;
 extern uint64_t onios_guest_tb_exec_stream;
+extern __thread bool onios_guest_tb_sample_this;
 
 uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_ptr)
 {
     qatomic_set(&onios_guest_tb_active, 1);
-    qatomic_set(&onios_guest_tb_exec_start_us, g_get_monotonic_time());
-    qatomic_set(&onios_guest_tb_exec_stream, (uintptr_t)v_tb_ptr);
+    if (onios_guest_tb_sample_this) {
+        qatomic_set(&onios_guest_tb_exec_start_us, g_get_monotonic_time());
+        qatomic_set(&onios_guest_tb_exec_stream, (uintptr_t)v_tb_ptr);
+    }
     /* QEMU 11 allocates positive spill offsets after the call-argument area.
      * The old TCTI end-of-buffer base was for a negative-offset frame; using
      * it here overwrites this function's saved host registers and caller. */
@@ -1154,6 +1157,22 @@ def patch_guest_profiler_dump_limit(source):
     """Cap sampled guest-PC profile output so vCPU diagnostics stay bounded."""
     path = Path(source) / 'accel/tcg/cpu-exec.c'
     text = path.read_text(encoding='utf-8')
+    profiler_enabled = '''bool onios_guest_prof_enabled;
+
+void onios_guest_prof_init(void)
+{
+    const char *value = getenv("IT_GUEST_PROF");
+    onios_guest_prof_enabled = value && strcmp(value, "off") && strcmp(value, "0");
+    fprintf(stderr, "[FIRMWARE-PROFILE] guest-pc=%s\\n",
+            onios_guest_prof_enabled ? "on" : "off");
+}
+'''
+    if 'void onios_guest_prof_init(void)' not in text:
+        marker = 'static int guest_prof_every = -1;\n'
+        text = replace(text, marker, marker + profiler_enabled)
+    if 'if (onios_guest_prof_enabled) guest_prof_sample(cpu, itb);' not in text:
+        text = replace(text, '    guest_prof_sample(cpu, itb);\n',
+                       '    if (onios_guest_prof_enabled) guest_prof_sample(cpu, itb);\n')
     marker = 'static GHashTable *guest_prof;\n'
     if 'static uint64_t guest_prof_max_dumps;' not in text:
         if text.count(marker) != 1:
@@ -1183,7 +1202,9 @@ def patch_guest_profiler_dump_limit(source):
             '        qc_guest_prof_dump();')
     if 'guest_prof_dump_count < guest_prof_max_dumps' not in text or \
             'guest_prof_dump_count++;' not in text or \
-            'IT_GUEST_PROF_MAX_DUMPS' not in text:
+            'IT_GUEST_PROF_MAX_DUMPS' not in text or \
+            'if (onios_guest_prof_enabled) guest_prof_sample(cpu, itb);' not in text or \
+            'void onios_guest_prof_init(void)' not in text:
         raise RuntimeError('QEMU sampled guest-profiler dump limit is incomplete')
     path.write_text(text, encoding='utf-8')
     print('Guest-PC profiler output capped by IT_GUEST_PROF_MAX_DUMPS.', flush=True)
@@ -1197,6 +1218,8 @@ def patch_tcti_guest_progress(source):
     declarations = ('uint64_t onios_guest_tb_count;\n'
                     'uint64_t onios_guest_tb_pc;\n'
                     'uint64_t onios_guest_tb_icount;\n'
+                    '__thread uint64_t onios_guest_tb_local_count;\n'
+                    '__thread bool onios_guest_tb_sample_this;\n'
                     'uint64_t onios_guest_tb_active;\n'
                     'uint64_t onios_guest_tb_exec_start_us;\n'
                     'uint64_t onios_guest_tb_exec_stream;\n'
@@ -1235,32 +1258,38 @@ def patch_tcti_guest_progress(source):
     if start < 0 or opening < 0:
         raise RuntimeError('QEMU guest TB executor signature moved')
     injection = ('\n#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
-                 '    qatomic_set(&onios_cpu_tb_active, 1);\n'
-                 '    qatomic_set(&onios_cpu_tb_stage, 1);\n'
-                 '    qatomic_set(&onios_cpu_tb_start_us, g_get_monotonic_time());\n'
-                 '    qatomic_set(&onios_guest_tb_pc, log_pc(cpu, itb));\n'
-                 '    qatomic_set(&onios_guest_tb_icount, itb->icount);\n'
-                 '    qatomic_inc(&onios_guest_tb_count);\n'
+                 '    onios_guest_tb_sample_this = (++onios_guest_tb_local_count & 127) == 0;\n'
+                 '    if (onios_guest_tb_sample_this) {\n'
+                 '        qatomic_add(&onios_guest_tb_count, 128);\n'
+                 '        qatomic_set(&onios_cpu_tb_active, 1);\n'
+                 '        qatomic_set(&onios_cpu_tb_stage, 1);\n'
+                 '        qatomic_set(&onios_cpu_tb_start_us, g_get_monotonic_time());\n'
+                 '        qatomic_set(&onios_guest_tb_pc, log_pc(cpu, itb));\n'
+                 '        qatomic_set(&onios_guest_tb_icount, itb->icount);\n'
+                 '    }\n'
                  '#endif\n    ')
     end = text.find('uintptr_t ret;', opening)
     if end < 0:
         raise RuntimeError('QEMU guest TB entry point moved')
-    if 'qatomic_inc(&onios_guest_tb_count)' not in text[opening:end]:
+    sample_marker = 'onios_guest_tb_sample_this = (++onios_guest_tb_local_count & 127) == 0;'
+    if sample_marker not in text[opening:end]:
         text = text[:end] + injection + text[end:]
     text = text.replace('    ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);\n',
                         '    ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);\n'
                         '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
-                        '    qatomic_set(&onios_cpu_tb_stage, 2);\n'
+                        '    if (onios_guest_tb_sample_this) qatomic_set(&onios_cpu_tb_stage, 2);\n'
                         '#endif\n', 1)
     text = text.replace('    last_tb = tcg_splitwx_to_rw((void *)(ret & ~TB_EXIT_MASK));\n',
                         '    last_tb = tcg_splitwx_to_rw((void *)(ret & ~TB_EXIT_MASK));\n'
                         '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
-                        '    qatomic_set(&onios_cpu_tb_stage, 3);\n'
+                        '    if (onios_guest_tb_sample_this) qatomic_set(&onios_cpu_tb_stage, 3);\n'
                         '#endif\n', 1)
     text = text.replace('    return last_tb;\n',
                         '#ifdef CONFIG_TCG_THREADED_INTERPRETER\n'
-                        '    qatomic_set(&onios_cpu_tb_stage, 4);\n'
-                        '    qatomic_set(&onios_cpu_tb_active, 0);\n'
+                        '    if (onios_guest_tb_sample_this) {\n'
+                        '        qatomic_set(&onios_cpu_tb_stage, 4);\n'
+                        '        qatomic_set(&onios_cpu_tb_active, 0);\n'
+                        '    }\n'
                         '#endif\n'
                         '    return last_tb;\n', 1)
     path.write_text(text, encoding='utf-8')
@@ -1807,9 +1836,11 @@ void onios_arm_abort_snapshot(CPUState *cs)
     g_setenv("LT_GL_THREAD", "on", TRUE);
     g_setenv("LT_GL_THREAD_LOG", "1", TRUE);
     qemu_init(argc, argv);''')
-    text = replace(text, '    qemu_init(argc, argv);', '    qemu_init(argc, argv);\n    onios_init_complete();')
+    text = replace(text, '    qemu_init(argc, argv);',
+                   '    qemu_init(argc, argv);\n    onios_init_complete();\n    onios_guest_prof_init();')
     text = replace(text, 'int qemu_ios_main(int argc, char **argv)\n{', 'void onios_init_complete(void);\nint qemu_ios_main(int argc, char **argv)\n{')
     text = replace(text, 'void onios_init_complete(void);', '''void onios_init_complete(void);
+void onios_guest_prof_init(void);
 void onios_progress_start(void);
 void onios_progress_stop(void);''')
     text = replace(text, '    qemu_ios_ui_vm_started();', '    qemu_ios_ui_vm_started();\n    onios_progress_start();')

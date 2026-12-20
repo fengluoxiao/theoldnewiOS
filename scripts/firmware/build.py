@@ -434,7 +434,8 @@ def main():
                 raise RuntimeError('TCTI scalar movcond lowering is incomplete: ' + name)
         print('TCTI scalar movcond lowering verified: no conditional-select emitter is required.', flush=True)
         cpu_exec_diagnostics = (source / 'accel/tcg/cpu-exec.c').read_text(encoding='utf-8')
-        if 'qatomic_inc(&onios_guest_tb_count)' not in cpu_exec_diagnostics or \
+        if 'onios_guest_tb_sample_this = (++onios_guest_tb_local_count & 127) == 0;' not in cpu_exec_diagnostics or \
+                'qatomic_add(&onios_guest_tb_count, 128);' not in cpu_exec_diagnostics or \
                 'qatomic_set(&onios_guest_tb_pc, log_pc(cpu, itb))' not in cpu_exec_diagnostics or \
                 'qatomic_set(&onios_guest_tb_icount, itb->icount)' not in cpu_exec_diagnostics:
             raise RuntimeError('TCTI guest TB progress sampling is not connected to CPU execution')
@@ -474,8 +475,11 @@ def main():
     cpu_exec_source = (source/'accel/tcg/cpu-exec.c').read_text(encoding='utf-8')
     required_runtime_diagnostics = ('IT_VCPU_ACCT', 'IT_GUEST_PROF', 'IT_GUEST_PROF_EVERY',
                                     'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_MAX_DUMPS',
-                                    'IT_GUEST_PROF_TOP')
+                                    'IT_GUEST_PROF_TOP', 'OLDNEW_FIRMWARE_PERF_ACCOUNTING')
     if not all(value in host_source for value in required_runtime_diagnostics) or \
+            'if (profileEnabled)' not in host_source or \
+            'unsetenv("IT_VCPU_ACCT")' not in host_source or \
+            'unsetenv("IT_GUEST_PROF")' not in host_source or \
             'setenv("IT_GUEST_PROF_DUMP", "1000", 1)' not in host_source or \
             'setenv("IT_GUEST_PROF_MAX_DUMPS", "8", 1)' not in host_source or \
             'qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN)' not in chaining_source or \
@@ -486,6 +490,7 @@ def main():
             'onios_guest_tb_active' not in cpu_exec_source or \
             'onios_guest_tb_exec_start_us' not in cpu_exec_source or \
             'onios_guest_tb_exec_stream' not in cpu_exec_source or \
+            'if (onios_guest_prof_enabled) guest_prof_sample(cpu, itb);' not in cpu_exec_source or \
             'qemu_tcg_mttcg_enabled()' not in progress_source or '[HOST-ACCEL]' not in progress_source or \
             'last-tb-pc=' not in progress_source or 'last-tb-insns=' not in progress_source or \
             'tb-active=' not in progress_source or 'tb-age-ms=' not in progress_source or \
@@ -726,11 +731,12 @@ def main():
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
-        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 CPU-loop TB entries; profile output every 1000 sample batches, capped at 8 dumps; bounded FMSS page-read stats trace; safe ARM FIQ context and active TCTI TB watchdog fields on bounded vCPU samples; mutable TCTI chain dispatch; no guest-state mutation',
+        'runtime_diagnostics': 'light MTTCG and guest-TB progress heartbeat; detailed BQL/MMIO accounting and guest-PC profile are opt-in; TCTI guest TB counters and watchdog timestamps are sampled every 128 blocks; bounded FMSS page-read stats trace; mutable TCTI chain dispatch; no guest-state mutation',
         'raw_nand_read': nand_read_report,
         'raw_nand_contract_test': 'POSIX read completeness, shared-file write coherence, and short-read fallback signal passed on Xcode host',
-        'guest_profile': {'tb_sampling_interval': 128, 'dump_interval_sample_batches': 1000,
-                          'maximum_dumps': 8, 'dump_top': 8, 'offline_contract': True},
+        'guest_profile': {'enabled_by_default': False, 'tb_sampling_interval': 128,
+                          'dump_interval_sample_batches': 1000, 'maximum_dumps': 8,
+                          'dump_top': 8, 'offline_contract': True},
         'tcti_chaining': 'TCTI mutable goto_tb/goto_ptr chaining enabled; CPU-loop round trip only at explicit exit_tb',
         'offline_frame_pool_contract': True,
         'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'}
@@ -755,7 +761,7 @@ def main():
                                  'common_funce': 'omitted; guest parser logged a common tuple length error',
                                  'mac_funce': 'retained', 'function_funce': 'type-1 retained',
                                  'guest_boot_tested': False},
-                   guest_profile={'tb_sampling_interval': 128,
+                   guest_profile={'enabled_by_default': False, 'tb_sampling_interval': 128,
                                   'dump_interval_sample_batches': 1000,
                                   'maximum_dumps': 8, 'dump_top': 8,
                                   'offline_contract': True},
@@ -803,6 +809,7 @@ def main():
                      ROOT/'scripts/firmware/tci_dispatch.py', ROOT/'firmware/engine/tci-dispatch.inc',
                      ROOT/'tests/firmware-tci-dispatch.c',
                      ROOT/'firmware/engine/progress.c', ROOT/'firmware/ios/Diagnostics.inc',
+                     ROOT/'scripts/firmware/build.py', ROOT/'scripts/firmware/verify.py',
                      ROOT/'firmware/engine/nand-direct-read.inc', ROOT/'tests/firmware-nand-direct.c',
                      ROOT/'firmware/engine/power-cycle.inc', ROOT/'tests/firmware-power-cycle.c',
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
