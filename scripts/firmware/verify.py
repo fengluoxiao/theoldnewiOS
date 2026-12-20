@@ -131,6 +131,7 @@ def verify(path, expected_commit=None):
                     tcti.get('compiled_units') != 27 or \
                     performance.get('runtime_executable_code') is not False or \
                     performance.get('guest_aot') is not False or \
+                    performance.get('tcti_chaining') != 'QEMU nochain + IT_PROF_STRICT disable goto_tb and goto_ptr chains; one CPU-loop round trip per translated TB' or \
                     performance.get('tcti_static_gadgets') != tcti:
                 raise ValueError('Missing or mismatched no-JIT TCTI static gadget receipt')
         if not receipt.get('prepared_boot_profile', {}).get('offline_contract'):

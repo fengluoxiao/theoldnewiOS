@@ -156,9 +156,10 @@ static void *RunVM(void *opaque) {
         setenv("IT_VCPU_ACCT", "10", 1);
         setenv("IT_GUEST_PROF", "1", 1);
         setenv("IT_GUEST_PROF_EVERY", "128", 1);
-        setenv("IT_GUEST_PROF_DUMP", "1024", 1);
+        setenv("IT_GUEST_PROF_DUMP", "32", 1);
         setenv("IT_GUEST_PROF_TOP", "8", 1);
-        fprintf(stderr, "[FIRMWARE-DIAG] vcpu-accounting=10s guest-profile=1/128-tb dump-every=1024-samples top=8%c", 10);
+        setenv("IT_PROF_STRICT", "1", 1);
+        fprintf(stderr, "[FIRMWARE-DIAG] vcpu-accounting=10s guest-profile=1/128-tb dump-every=32-samples top=8 strict-nochain=1%c", 10);
         NSArray<NSString *> *arguments = (__bridge_transfer NSArray *)opaque;
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         for (NSUInteger i = 0; i < arguments.count; i++) argv[i] = strdup(arguments[i].UTF8String);
@@ -511,6 +512,7 @@ static void *RunVM(void *opaque) {
         [arguments addObjectsFromArray:@[@"-global", property]];
     }
     [arguments addObjectsFromArray:@[@"-M", machine, @"-accel", @"tcg,thread=multi,tb-size=64",
+        @"-d", @"nochain",
         @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
         @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown"]];
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];

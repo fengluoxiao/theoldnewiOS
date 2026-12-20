@@ -439,9 +439,17 @@ def main():
             '[FIRMWARE-ARM-ABORT]' not in arm_machine_source:
         raise RuntimeError('ARM abort vector diagnostics are not connected to the bounded progress sampler')
     host_source = (ROOT/'firmware/ios/main.m').read_text(encoding='utf-8')
+    chaining_source = (source/'accel/tcg/cpu-exec-common.c').read_text(encoding='utf-8')
     required_runtime_diagnostics = ('IT_VCPU_ACCT', 'IT_GUEST_PROF', 'IT_GUEST_PROF_EVERY',
                                     'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_TOP')
     if not all(value in host_source for value in required_runtime_diagnostics) or \
+            'setenv("IT_PROF_STRICT", "1", 1)' not in host_source or \
+            'setenv("IT_GUEST_PROF_DUMP", "32", 1)' not in host_source or \
+            '@"-d", @"nochain"' not in host_source or \
+            'qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN)' not in chaining_source or \
+            'cflags |= CF_NO_GOTO_TB' not in chaining_source or \
+            'getenv("IT_PROF_STRICT")' not in chaining_source or \
+            'cflags |= CF_NO_GOTO_PTR' not in chaining_source or \
             'qemu_tcg_mttcg_enabled()' not in progress_source or '[HOST-ACCEL]' not in progress_source or \
             'last-tb-pc=' not in progress_source or 'last-tb-insns=' not in progress_source or \
             'onios_guest_tb_count' not in progress_source or 'onios_guest_tb_icount' not in progress_source:
@@ -676,7 +684,8 @@ def main():
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
-        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile, no guest-state mutation',
+        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile, strict no-chain TB dispatch, profile dump every 32 samples; no guest-state mutation',
+        'tcti_chaining': 'QEMU nochain + IT_PROF_STRICT disable goto_tb and goto_ptr chains; one CPU-loop round trip per translated TB',
         'offline_frame_pool_contract': True,
         'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'}
     if tcg_backend == 'tci':
