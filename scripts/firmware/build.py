@@ -462,14 +462,10 @@ def main():
                                     'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_MAX_DUMPS',
                                     'IT_GUEST_PROF_TOP')
     if not all(value in host_source for value in required_runtime_diagnostics) or \
-            'setenv("IT_PROF_STRICT", "1", 1)' not in host_source or \
             'setenv("IT_GUEST_PROF_DUMP", "100000", 1)' not in host_source or \
             'setenv("IT_GUEST_PROF_MAX_DUMPS", "8", 1)' not in host_source or \
-            '@"-d", @"nochain"' not in host_source or \
             'qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN)' not in chaining_source or \
             'cflags |= CF_NO_GOTO_TB' not in chaining_source or \
-            'getenv("IT_PROF_STRICT")' not in chaining_source or \
-            'cflags |= CF_NO_GOTO_PTR' not in chaining_source or \
             'guest_prof_dump_count < guest_prof_max_dumps' not in cpu_exec_source or \
             'guest_prof_dump_count++;' not in cpu_exec_source or \
             'IT_GUEST_PROF_MAX_DUMPS' not in cpu_exec_source or \
@@ -716,10 +712,10 @@ def main():
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
-        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 TB entries; profile output every 100000 sample batches, capped at 8 dumps; safe ARM FIQ context and active TCTI TB watchdog fields on bounded vCPU samples; strict no-chain dispatch; no guest-state mutation',
+        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 CPU-loop TB entries; profile output every 100000 sample batches, capped at 8 dumps; safe ARM FIQ context and active TCTI TB watchdog fields on bounded vCPU samples; mutable TCTI chain dispatch; no guest-state mutation',
         'guest_profile': {'tb_sampling_interval': 128, 'dump_interval_sample_batches': 100000,
                           'maximum_dumps': 8, 'dump_top': 8, 'offline_contract': True},
-        'tcti_chaining': 'QEMU nochain + IT_PROF_STRICT disable goto_tb and goto_ptr chains; one CPU-loop round trip per translated TB',
+        'tcti_chaining': 'TCTI mutable goto_tb/goto_ptr chaining enabled; CPU-loop round trip only at explicit exit_tb',
         'offline_frame_pool_contract': True,
         'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'}
     if tcg_backend == 'tci':
