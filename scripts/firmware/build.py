@@ -458,8 +458,13 @@ def main():
             'guest_prof_dump_count < guest_prof_max_dumps' not in cpu_exec_source or \
             'guest_prof_dump_count++;' not in cpu_exec_source or \
             'IT_GUEST_PROF_MAX_DUMPS' not in cpu_exec_source or \
+            'onios_guest_tb_active' not in cpu_exec_source or \
+            'onios_guest_tb_exec_start_us' not in cpu_exec_source or \
+            'onios_guest_tb_exec_stream' not in cpu_exec_source or \
             'qemu_tcg_mttcg_enabled()' not in progress_source or '[HOST-ACCEL]' not in progress_source or \
             'last-tb-pc=' not in progress_source or 'last-tb-insns=' not in progress_source or \
+            'tb-active=' not in progress_source or 'tb-age-ms=' not in progress_source or \
+            'tb-stream=0x' not in progress_source or \
             'onios_guest_tb_count' not in progress_source or 'onios_guest_tb_icount' not in progress_source:
         raise RuntimeError('Runtime MTTCG and guest-instruction stall diagnostics are incomplete')
     if '[FIRMWARE-ARM-FIQ]' not in arm_machine_source:
@@ -694,7 +699,7 @@ def main():
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
-        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 TB entries; profile output every 100000 sample batches, capped at 8 dumps; safe ARM FIQ context on bounded vCPU samples; strict no-chain dispatch; no guest-state mutation',
+        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 TB entries; profile output every 100000 sample batches, capped at 8 dumps; safe ARM FIQ context and active TCTI TB watchdog fields on bounded vCPU samples; strict no-chain dispatch; no guest-state mutation',
         'guest_profile': {'tb_sampling_interval': 128, 'dump_interval_sample_batches': 100000,
                           'maximum_dumps': 8, 'dump_top': 8, 'offline_contract': True},
         'tcti_chaining': 'QEMU nochain + IT_PROF_STRICT disable goto_tb and goto_ptr chains; one CPU-loop round trip per translated TB',

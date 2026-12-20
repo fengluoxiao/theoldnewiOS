@@ -854,9 +854,15 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
 
 __thread uintptr_t tcti_call_return_address;
 static __thread bool tcti_first_tb = true;
+extern uint64_t onios_guest_tb_active;
+extern uint64_t onios_guest_tb_exec_start_us;
+extern uint64_t onios_guest_tb_exec_stream;
 
 uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_ptr)
 {
+    qatomic_set(&onios_guest_tb_active, 1);
+    qatomic_set(&onios_guest_tb_exec_start_us, g_get_monotonic_time());
+    qatomic_set(&onios_guest_tb_exec_stream, (uintptr_t)v_tb_ptr);
     long tcg_temps[CPU_TEMP_BUF_NLONGS];
     uint64_t return_value = 0;
     uintptr_t sp_value = (uintptr_t)(tcg_temps + CPU_TEMP_BUF_NLONGS);
@@ -889,6 +895,7 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env, const void *v_tb_
                 return_value);
         fflush(stderr);
     }
+    qatomic_set(&onios_guest_tb_active, 0);
     return return_value;
 }
 
@@ -1041,7 +1048,10 @@ def patch_tcti_guest_progress(source):
     text = path.read_text(encoding='utf-8')
     declarations = ('uint64_t onios_guest_tb_count;\n'
                     'uint64_t onios_guest_tb_pc;\n'
-                    'uint64_t onios_guest_tb_icount;\n')
+                    'uint64_t onios_guest_tb_icount;\n'
+                    'uint64_t onios_guest_tb_active;\n'
+                    'uint64_t onios_guest_tb_exec_start_us;\n'
+                    'uint64_t onios_guest_tb_exec_stream;\n')
     marker = 'static GHashTable *guest_prof;\n'
     if declarations not in text:
         if text.count(marker) != 1:
