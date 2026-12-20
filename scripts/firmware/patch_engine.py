@@ -214,7 +214,8 @@ def patch_tcti(source, root):
                  'tcg-target-con-str.h', 'tcg-target-opc.h.inc',
                  'tcg-target-has.h', 'tcg-target-mo.h',
                  'tcti-gadget-gen.py', 'tcti-vector-ops.h',
-                 'tcti-vector-ops.c', 'tcg-target-vector.inc'):
+                 'tcti-vector-ops.c', 'tcg-target-vector.inc',
+                 'tcti_memory.py', 'tcti-layout.h'):
         shutil.copy2(vendor / name, backend / name)
     # QEMU 11 replaced the legacy target-op and target-constraint ABI with
     # typed TCGOutOp descriptors. Use the exact pinned QEMU 11 TCI target as
@@ -233,7 +234,7 @@ def patch_tcti(source, root):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     print(generated.stdout, end='', flush=True)
     print(generated.stderr, end='', flush=True)
-    expected = 'Generated 1166903 gadgets with 6735119 instructions (26940476 B).'
+    expected = 'Generated 1143351 gadgets with 6486287 instructions (25945148 B).'
     if expected not in generated.stderr:
         raise RuntimeError('Pinned TCTI generator output changed unexpectedly')
     gadget_sources = sorted(path.name for path in backend.glob('tcti_*_gadgets.c'))
@@ -394,8 +395,8 @@ def patch_tcti(source, root):
 
     return {'backend': 'QEMU 11 typed TCGOutOp ABI with static AArch64 TCTI gadgets',
             'guest_execution': 'interpreted TCG; no JIT or guest AOT',
-            'gadgets': 1166903, 'host_instructions': 6735119,
-            'nominal_text_bytes': 26940476, 'compiled_units': len(gadget_sources),
+            'gadgets': 1143351, 'host_instructions': 6486287,
+            'nominal_text_bytes': 25945148, 'compiled_units': len(gadget_sources),
             'qemu11_scalar_coverage': scalar_coverage,
             'qemu11_vector_coverage': vector_report}
 
@@ -418,6 +419,7 @@ def patch_tcti_qemu11_target(source, backend, vendor):
     # before selection instead of extending the pinned generator's macro set.
     memop_macros = legacy[macro_start:macro_end]
     helpers = r'''
+#include "tcti-layout.h"
 #include "tcti_gadgets.h"
 #define TLB_MASK_TABLE_OFS(mmuidx) tlb_mask_table_ofs(tcg_ctx, (mmuidx))
 #ifndef MO_LEQ
@@ -427,6 +429,60 @@ def patch_tcti_qemu11_target(source, backend, vendor):
 #define MO_BEQ MO_BEUQ
 #endif
 ''' + memop_macros + r'''
+static void *tcti_select_qemu_gadget(bool store, bool fast, bool aligned,
+                                     bool i32, MemOp opc, unsigned mmu_idx,
+                                     TCGReg data, TCGReg addr)
+{
+    void *gadget = NULL;
+#define LD_FAST(name, width) (gadget = aligned ? \
+        (*gadget_qemu_ld_##name##_aligned_##width##_by_mmu[mmu_idx])[data][addr] : \
+        (*gadget_qemu_ld_##name##_unaligned_##width##_by_mmu[mmu_idx])[data][addr])
+#define LD_SLOW(name, width) (gadget = gadget_qemu_ld_##name##_slowpath_off0_##width[data][addr])
+#define ST_FAST(name, width) (gadget = aligned ? \
+        (*gadget_qemu_st_##name##_aligned_##width##_by_mmu[mmu_idx])[data][addr] : \
+        (*gadget_qemu_st_##name##_unaligned_##width##_by_mmu[mmu_idx])[data][addr])
+#define ST_SLOW(name, width) (gadget = gadget_qemu_st_##name##_slowpath_off0_##width[data][addr])
+#define PICK_LD(name) do { if (fast) { if (i32) LD_FAST(name, i32); else LD_FAST(name, i64); } \
+    else { if (i32) LD_SLOW(name, i32); else LD_SLOW(name, i64); } } while (0)
+#define PICK_ST(name) do { if (fast) { if (i32) ST_FAST(name, i32); else ST_FAST(name, i64); } \
+    else { if (i32) ST_SLOW(name, i32); else ST_SLOW(name, i64); } } while (0)
+    if (!store) {
+        switch (opc & (MO_BSWAP | MO_SSIZE)) {
+        case MO_UB: PICK_LD(ub); break;
+        case MO_SB: PICK_LD(sb); break;
+        case MO_LEUW: PICK_LD(leuw); break;
+        case MO_LESW: PICK_LD(lesw); break;
+        case MO_LEUL: PICK_LD(leul); break;
+        case MO_LESL: PICK_LD(lesl); break;
+        case MO_LEQ: PICK_LD(leq); break;
+        case MO_BEUW: if (i32) LD_SLOW(beuw, i32); else LD_SLOW(beuw, i64); break;
+        case MO_BESW: if (i32) LD_SLOW(besw, i32); else LD_SLOW(besw, i64); break;
+        case MO_BEUL: if (i32) LD_SLOW(beul, i32); else LD_SLOW(beul, i64); break;
+        case MO_BESL: if (i32) LD_SLOW(besl, i32); else LD_SLOW(besl, i64); break;
+        case MO_BEQ: if (i32) LD_SLOW(beq, i32); else LD_SLOW(beq, i64); break;
+        default: g_assert_not_reached();
+        }
+    } else {
+        switch (opc & (MO_BSWAP | MO_SIZE)) {
+        case MO_8: PICK_ST(ub); break;
+        case MO_LEUW: PICK_ST(leuw); break;
+        case MO_LEUL: PICK_ST(leul); break;
+        case MO_LEQ: PICK_ST(leq); break;
+        case MO_BEUW: if (i32) ST_SLOW(beuw, i32); else ST_SLOW(beuw, i64); break;
+        case MO_BEUL: if (i32) ST_SLOW(beul, i32); else ST_SLOW(beul, i64); break;
+        case MO_BEQ: if (i32) ST_SLOW(beq, i32); else ST_SLOW(beq, i64); break;
+        default: g_assert_not_reached();
+        }
+    }
+#undef LD_FAST
+#undef LD_SLOW
+#undef ST_FAST
+#undef ST_SLOW
+#undef PICK_LD
+#undef PICK_ST
+    return gadget;
+}
+
 static __thread TCGType tcti_current_type = TCG_TYPE_I64;
 static uint8_t tcti_last_brcond_i32;
 static uint8_t tcti_last_brcond_i64;
@@ -705,6 +761,13 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
     tcg_out_binary_gadget(s, gadget, data, addr);
     tcg_out64(s, (uint64_t)oi);
 }
+
+static bool tcti_fast_alignment(MemOp opc, bool *is_aligned)
+{
+    unsigned a_bits = memop_alignment_bits(opc);
+    *is_aligned = a_bits == (opc & MO_SIZE);
+    return a_bits == 0 || *is_aligned;
+}
 '''
     marker = 'static void tcg_out_op_l('
     if marker not in code:
@@ -713,6 +776,22 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
 
     # The generic typed TCI callbacks now emit precompiled TCTI gadget pointers.
     bodies = {
+        'tcg_out_tcti_qemu_ldst': r'''
+    MemOp opc = get_memop(oi);
+    unsigned mmu_idx = get_mmuidx(oi);
+    bool is_i32 = type == TCG_TYPE_I32;
+    bool is_aligned = false;
+    bool fast = mmu_idx < TCTI_TLB_FAST_MMU_INDICES &&
+                TARGET_PAGE_BITS == TCTI_TLB_PAGE_BITS &&
+                tcti_fast_alignment(opc, &is_aligned);
+    if (!store && (opc & MO_SIZE) == MO_64 && (opc & MO_SIGN)) {
+        opc &= ~MO_SIGN;
+        oi = make_memop_idx(opc, mmu_idx);
+    }
+    void *gadget = tcti_select_qemu_gadget(store, fast, is_aligned,
+                                           is_i32, opc, mmu_idx, data, addr);
+    tcg_out_binary_gadget(s, gadget, data, addr);
+    tcg_out64(s, (uint64_t)oi);''',
         'tcg_out_op_l': '''tcg_out_nullary_gadget(s, gadget_br); tcti_out_label(s, l0);''',
         'tcg_out_op_p': '''
     if (op == INDEX_op_exit_tb) tcg_out_imm64_gadget(s, gadget_exit_tb, (uintptr_t)p0);
@@ -809,7 +888,7 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
     unsigned useful_len = len < width - pos ? len : width - pos;
     tcg_out_tcti_shift(s, type, INDEX_op_shr, rd, rs, pos);
     if (useful_len < width) {
-        uint64_t mask = UINT64_MAX >> (width - useful_len);
+        uint64_t mask = UINT64_MAX >> (64 - useful_len);
         tcg_out_tcti_movi(s, type, TCG_REG_TMP, mask);
         tcg_out_ternary_gadget(s, type == TCG_TYPE_I32 ? gadget_and_i32 : gadget_and_i64,
                                rd, rd, TCG_REG_TMP);
@@ -938,12 +1017,14 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
         old_body = code[opening + 1:end]
         code = replace_c_body(code, name, '\n    tcti_current_type = ' + variable + ';' + old_body)
 
-    # Only six general call argument registers are consumed by the precompiled
-    # call gadget; the persistent guest-state and stack registers stay reserved.
+    # General helpers follow AAPCS64 x0-x7, including multi-register i128
+    # arguments. The persistent guest-state and stack registers stay reserved.
     code = replace(code, 'static const int tcg_target_call_iarg_regs[] = { };',
                    '''static const int tcg_target_call_iarg_regs[] = {
     TCG_REG_R0, TCG_REG_R1, TCG_REG_R2, TCG_REG_R3, TCG_REG_R4, TCG_REG_R5,
-};''')
+    TCG_REG_R6, TCG_REG_R7,
+};
+QEMU_BUILD_BUG_ON(ARRAY_SIZE(tcg_target_call_iarg_regs) < MAX_CALL_IARGS);''')
     code = replace(code, '#define TCG_TARGET_STACK_ALIGN          8',
                    '#define TCG_TARGET_STACK_ALIGN          16')
     old_order = '''static const int tcg_target_reg_alloc_order[] = {

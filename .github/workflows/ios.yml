@@ -6,6 +6,14 @@ on:
         description: Build the experimental firmware interpreter for iOS27 without legacy jobs or guest payloads
         type: boolean
         default: false
+      firmware_cpu_only:
+        description: Execute actual generated TCTI CPU and ABI checks without firmware or IPA packaging
+        type: boolean
+        default: false
+      firmware_cpu_integration:
+        description: Also build native macOS TCTI and run handwritten ARM ROM integration checks
+        type: boolean
+        default: false
       firmware_tcg_backend:
         description: Select the no-JIT firmware CPU interpreter
         type: choice
@@ -76,7 +84,7 @@ defaults:
     shell: bash
 jobs:
   firmware-device:
-    if: ${{ inputs.firmware_only }}
+    if: ${{ inputs.firmware_only && !inputs.firmware_cpu_only }}
     runs-on: xcode-27
     timeout-minutes: 40
     env:
@@ -129,8 +137,44 @@ jobs:
             build/firmware/sources
             build/firmware/prefix
           key: ios27-firmware-deps-v1-${{ hashFiles('firmware/dependencies.json', 'scripts/firmware/build.py') }}
+  firmware-cpu-contracts:
+    if: ${{ inputs.firmware_cpu_only }}
+    runs-on: xcode-27
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Execute the production CPU gadgets and ABI contracts
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/cpu_check.py --work build/firmware/cpu-check 2>&1 | tee firmware-cpu-check.log
+      - name: Install native ROM build dependencies
+        if: ${{ inputs.firmware_cpu_integration }}
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config glib pixman openssl@3 coreutils; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Build native TCTI and execute handwritten ARM ROMs
+        if: ${{ inputs.firmware_cpu_integration }}
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/cpu_integration_check.py --work build/firmware/cpu-integration 2>&1 | tee firmware-cpu-integration.log
+      - name: Preserve exact CPU evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-cpu-${{ github.sha }}
+          path: |
+            firmware-cpu-check.log
+            build/firmware/cpu-check/cpu-check.json
+            firmware-cpu-integration.log
+            build/firmware/cpu-integration/evidence/
+          retention-days: 7
+          if-no-files-found: error
   native-service-diagnostics:
-    if: ${{ !inputs.firmware_only && inputs.service_diagnostics_only }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && inputs.service_diagnostics_only }}
     runs-on: xcode-27
     timeout-minutes: 8
     steps:
@@ -149,7 +193,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   original-runloop-native:
-    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -210,7 +254,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   original-runloop-execute:
-    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
     needs: original-runloop-native
     runs-on: xcode-27
     timeout-minutes: 20
@@ -251,7 +295,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   native-backend-metadata:
-    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -273,7 +317,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   original-uikit-sdk:
-    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -311,7 +355,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   public-native-apps:
-    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -474,7 +518,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ !inputs.firmware_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
+    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:

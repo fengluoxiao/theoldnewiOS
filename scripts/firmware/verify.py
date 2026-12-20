@@ -138,14 +138,71 @@ def verify(path, expected_commit=None):
                     'goto_ptr': 'dynamic TCTI stream pointer; null returns 0'}:
                 raise ValueError('Missing QEMU 11 generic scalar TCTI coverage receipt')
             if receipt['engine'].get('tcti') != source_lock.get('tcti') or \
-                    tcti.get('gadgets') != 1166903 or \
-                    tcti.get('host_instructions') != 6735119 or \
+                    tcti.get('gadgets') != 1143351 or \
+                    tcti.get('host_instructions') != 6486287 or \
                     tcti.get('compiled_units') != 27 or \
                     performance.get('runtime_executable_code') is not False or \
                     performance.get('guest_aot') is not False or \
                     performance.get('tcti_chaining') != 'TCTI mutable goto_tb/goto_ptr chaining enabled; CPU-loop round trip only at explicit exit_tb' or \
                     performance.get('tcti_static_gadgets') != tcti:
                 raise ValueError('Missing or mismatched no-JIT TCTI static gadget receipt')
+            call = performance.get('tcti_call_contract', {})
+            if call.get('registers') != ['x' + str(index) for index in range(8)] or \
+                    call.get('qemu_max_helper_args') != 7 or \
+                    call.get('qemu_build_bug_gate') is not True or \
+                    call.get('i128_argument_abi') != 'TCG_CALL_ARG_NORMAL' or \
+                    call.get('i128_return_abi') != 'TCG_CALL_RET_NORMAL' or \
+                    call.get('i128_high_return_register') != 'x1-preserved-by-gadget' or \
+                    call.get('host_native_probe') != 'passed' or \
+                    call.get('xcode_host_arch') != 'arm64' or \
+                    call.get('sanitizers') != ['address', 'undefined'] or \
+                    call.get('guest_code_executed') is not False:
+                raise ValueError('Missing native TCTI helper argument/return ABI evidence')
+            scalar = performance.get('tcti_scalar_contract', {})
+            if scalar.get('scalar_variants') != 144 or \
+                    scalar.get('scalar_native_cases') != 61200 or \
+                    scalar.get('chain_native_cases') != 4 or \
+                    scalar.get('operand_widths') != [32, 64] or \
+                    scalar.get('register_overlap_variants') != 4 or \
+                    scalar.get('mutable_tb_chain') is not True or \
+                    scalar.get('dynamic_goto_pointer') is not True or \
+                    scalar.get('extract_emitters') != ['tcg_out_extract', 'tcg_out_sextract'] or \
+                    scalar.get('extract_oracle') != 'execute exact production emitter output' or \
+                    scalar.get('extract_native_cases') != 281424 or \
+                    scalar.get('host_native_probe') != 'passed' or \
+                    scalar.get('address_undefined_sanitizers') is not True or \
+                    scalar.get('guest_code_executed') is not False or \
+                    scalar.get('guest_boot_tested') is not False:
+                raise ValueError('Missing native generated TCTI scalar/extract/chain evidence')
+            memory = performance.get('tcti_memory_contract', {})
+            if memory.get('memory_variants') != 1040 or \
+                    memory.get('memory_native_cases') != 18720 or \
+                    memory.get('synthetic_tlb_mmu_indices') != 6 or \
+                    memory.get('operand_widths') != [32, 64] or \
+                    memory.get('register_overlap_variants') != 4 or \
+                    memory.get('access_sizes') != [1, 2, 4, 8] or \
+                    memory.get('native_address_cases_per_variant') != 9 or \
+                    memory.get('native_tlb_validity_cases_per_address') != 2 or \
+                    memory.get('tlb_layout') != 'synthetic compiler offsets; production uses QEMU compiler offsets' or \
+                    memory.get('host_native_probe') != 'passed' or \
+                    memory.get('address_undefined_sanitizers') is not True or \
+                    memory.get('guest_code_executed') is not False:
+                raise ValueError('Missing native TCTI memory/TLB/alignment/helper evidence')
+            for source_path in (
+                    'scripts/firmware/tcti_call_contract.py',
+                    'scripts/firmware/tcti_scalar_contract.py',
+                    'scripts/firmware/tcti_native_contracts.py',
+                    'scripts/firmware/tcti_memory_contract.py',
+                    'scripts/firmware/tcti_frame_contract.py',
+                    'tests/firmware-tcti-call.c', 'tests/firmware-tcti-scalar.c',
+                    'tests/firmware-tcti-memory.c', 'tests/firmware-tcti-frame.c',
+                    'firmware/engine/tcti/aarch64-tcti/tcti_memory.py',
+                    'firmware/engine/tcti/aarch64-tcti/tcti-layout.h'):
+                expected_hash = hashlib.sha256(
+                    (Path(__file__).resolve().parents[2] / source_path).read_bytes()
+                    .replace(b'\r\n', b'\n')).hexdigest()
+                if host_patches.get(source_path) != expected_hash:
+                    raise ValueError('Missing or stale native CPU source evidence: ' + source_path)
         if not receipt.get('prepared_boot_profile', {}).get('offline_contract'):
             raise ValueError('Missing prepared boot profile contract')
         if not receipt.get('performance', {}).get('offline_frame_pool_contract'):

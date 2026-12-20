@@ -21,12 +21,24 @@
       "tcg-target-opc.h.inc": "8e86cd592c33eef3f997c97f41987e726a3685834baa7e289a73d9a22c406602",
       "tcg-target-has.h": "27ffa9a1710018d8f541d0ad3cfa5d32e2f0713f4f9b993d9340d91bc60c2156",
       "tcg-target-mo.h": "6d537ea4d13a14466573db1e5f09712d86819a1edc2f56a747fca3d201cb2bfb",
-      "tcti-gadget-gen.py": "21685578d990ae60074ec43fa4e483b7f445a568699b5035a4a5cf074e9ade6a",
+      "tcti-gadget-gen.py": "2c6c00c55409c46389bd85f51fd4350ccc2038de120e61f19f6b28946a313103",
       "tcti-vector-ops.c": "de7874d86b2d37c3a44ce16a1a07e9f6e359552867e00bd83a2950be4787c184",
       "tcti-vector-ops.h": "b0dbe253d6c2435da925ff71db08932e5cbbe2ec6109bb61747095405bdde29b",
       "tcg-runtime-tcti.c": "ad4b27f9ae9fc0a837ee97535527da55600bf298b266d321ca75700c8e39e79c",
       "tcg-target-vector.inc": "0dd7bd337a74aff4e0be82d5a9a48c03a37cffc04f9b5806afa598a79a68ebbd",
-      "tcg-vector-lowering.inc": "43e5ca06d5f491dcacf95fe15468182de61ec2bb782cdc828212c0d13280272e"
+      "tcg-vector-lowering.inc": "43e5ca06d5f491dcacf95fe15468182de61ec2bb782cdc828212c0d13280272e",
+      "tcti_memory.py": "d56b6320c7dfec0849ac80d8967f7d2480218b02b639f187f3e6355b793d2ba1",
+      "tcti-layout.h": "28c379d063bf3fb214efb8fb54764cdf84eb856b7a93d02cf8b103ca4fff17f5"
+    },
+    "qemu11_backports": {
+      "repository": "https://github.com/tctiSH/qemu.git",
+      "reference_commit": "fcf9d302d6fcc77d62a734392df59c5cff8e8534",
+      "changes": {
+        "helper_argument_register_capacity": "0dd89b1f8f5e8d022939fe2cef2118eb7528e703",
+        "guest_memory_alignment": "cfb81c3a90f4ec83a40be5da2a3c4c4cd4a1ea17",
+        "compiler_derived_tlb_layout": "db63a8ecb770f6221bd56417bbe78b11f830813c"
+      },
+      "adaptation": "Memory templates retain the pinned x0-x15 mapping and mutable-slot TB chaining; this is not a full upstream backend replacement."
     }
   },
   "host": {

@@ -347,6 +347,9 @@ def main():
                               patch_guest_profiler_dump_limit)
     tcti_report = None
     tcti_frame_report = None
+    tcti_call_report = None
+    tcti_scalar_report = None
+    tcti_memory_report = None
     baseline_contract = fixed_contract = dispatch_contract = None
     patch_n72_bcm4325_common_cis(source)
     validate_n72_bcm4325_common_cis(source)
@@ -363,6 +366,7 @@ def main():
                 'tcg-target.c.inc', 'tcg-target.h', 'tcg-target-con-set.h',
                 'tcg-target-con-str.h', 'tcg-target-opc.h.inc',
                 'tcg-target-has.h', 'tcg-target-mo.h',
+                'tcti_memory.py', 'tcti-layout.h',
                 'tcti-gadget-gen.py', 'tcti-vector-ops.c', 'tcti-vector-ops.h',
                 'tcg-target-vector.inc', 'tcg-vector-lowering.inc',
                 'tcg-runtime-tcti.c'}:
@@ -373,20 +377,12 @@ def main():
             if actual_digest != expected_digest:
                 raise RuntimeError('Pinned TCTI source digest mismatch: ' + name)
         tcti_report = patch_tcti(source, ROOT)
-        from tcti_frame_contract import prepare as prepare_tcti_frame_contract
-        frame_contract = prepare_tcti_frame_contract(source, WORK)
-        frame_probe = WORK / 'tcti-frame-contract'
-        run(['xcrun', '--sdk', 'macosx', 'clang', '-std=c11', '-Wall', '-Wextra',
-             '-Werror', '-O2', '-fsanitize=address,undefined',
-             '-DTCTI_FRAME_CONTRACT="' + str(frame_contract) + '"',
-             ROOT/'tests/firmware-tcti-frame.c', '-o', frame_probe], env=native_env)
-        run([frame_probe], env=native_env)
-        tcti_frame_report = {'base': 'start-of-allocation',
-                             'bytes': 'TCG_STATIC_CALL_ARGS_SIZE + TCG_STATIC_FRAME_SIZE',
-                             'alignment': 16, 'offsets': 'QEMU 11 positive offsets',
-                             'actual_allocator_contract': True,
-                             'sanitizers': ['address', 'undefined'],
-                             'guest_boot_tested': False}
+        from tcti_native_contracts import run_tcti_native_contracts
+        native_contracts = run_tcti_native_contracts(source, ROOT, WORK, native_env)
+        tcti_call_report = native_contracts['call']
+        tcti_scalar_report = native_contracts['scalar']
+        tcti_memory_report = native_contracts['memory']
+        tcti_frame_report = native_contracts['frame']
         target_contract = (source / 'tcg/aarch64-tcti/tcg-target.c.inc').read_text(encoding='utf-8')
         for obsolete in ('INDEX_op_tci_', 'ffi_cif', 'tcg_out_op_rrr(s, INDEX_op_tci'):
             if obsolete in target_contract:
@@ -463,7 +459,7 @@ def main():
             '[FIRMWARE-ARM-ABORT]' not in arm_machine_source:
         raise RuntimeError('ARM abort vector diagnostics are not connected to the bounded progress sampler')
     if '[FIRMWARE-NAND] page-reads=' not in progress_source or \
-            '[FIRMWARE-NAND] raw-direct-ops=' not in progress_source or \
+            ' raw-direct-ops=' not in progress_source or ' raw-block-ops=' not in progress_source or \
             'raw_direct_bytes' not in progress_source or 'raw_block_bytes' not in progress_source:
         raise RuntimeError('Raw NAND direct/block interval counters are not connected to the runtime heartbeat')
     host_source = (ROOT/'firmware/ios/main.m').read_text(encoding='utf-8')
@@ -531,9 +527,10 @@ def main():
     late_exit = subprocess.run([str(WORK/'init-guard-check'), '3'], env=env)
     if late_exit.returncode != 12:
         raise RuntimeError('The initialization guard intercepted an out-of-scope runtime exit')
-    # Only host frame ownership changes. Guest instructions/devices stay pinned.
+    # Append host frame ownership to the checked patches applied after the clean
+    # source reset above. Restoring upstream here would discard the NAND stats bridge.
     ui = source / 'contrib/ios-app/qemu-ios-ui.c'
-    upstream_ui = run(['git', '-C', source, 'show', 'HEAD:contrib/ios-app/qemu-ios-ui.c'], capture=True)
+    patched_ui = ui.read_text(encoding='utf-8')
     firmware_models = DEVICES.get('firmware_machines', [])
     catalog = json.loads((ROOT/'firmware/ios/FirmwareCatalog.json').read_text(encoding='utf-8'))['firmwares']
     product_routes = {}
@@ -541,7 +538,7 @@ def main():
         if model['config'] not in DEVICES['boards']:
             raise RuntimeError('Firmware board profile uses an unbuilt QEMU config: ' + model['board'])
         pattern = r'\{\s*"' + re.escape(model['machine']) + r'"\s*,\s*"' + re.escape(model['board']) + r'"\s*,'
-        if not re.search(pattern, upstream_ui):
+        if not re.search(pattern, patched_ui):
             raise RuntimeError('Pinned QEMU has no iOS device-info route for ' + model['board'])
         for product in model['products']:
             if product in product_routes:
@@ -559,7 +556,8 @@ def main():
         raise RuntimeError('Download catalog board identities do not match QEMU routes: ' + '; '.join(mismatched_boards))
     print('Firmware board profiles verified against the pinned QEMU device table and catalog:',
           json.dumps(firmware_models, ensure_ascii=False), flush=True)
-    ui.write_text(upstream_ui + '\n' + (ROOT/'firmware/engine/frame-copy.inc').read_text())
+    ui.write_text(patched_ui + '\n' + (ROOT/'firmware/engine/frame-copy.inc').read_text(encoding='utf-8'),
+                  encoding='utf-8')
     # Select actual Apple boards; avoid unrelated default ARM platforms.
     (source / 'configs/devices/arm-softmmu/oldnewios.mak').write_text(
         ''.join(symbol + '=y\n' for symbol in
@@ -746,6 +744,9 @@ def main():
     else:
         performance_receipt['tcti_static_gadgets'] = tcti_report
         performance_receipt['tcti_frame'] = tcti_frame_report
+        performance_receipt['tcti_call_contract'] = tcti_call_report
+        performance_receipt['tcti_scalar_contract'] = tcti_scalar_report
+        performance_receipt['tcti_memory_contract'] = tcti_memory_report
         performance_receipt['runtime_executable_code'] = False
         performance_receipt['guest_aot'] = False
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
@@ -799,7 +800,8 @@ def main():
                                 'TV-out ready gates use upstream compatibility behavior, not a complete hardware model',
                                 'Two touch contacts in initial engine API',
                                 'Phone IPSW preparation and n88/n90 boot paths await iOS27 device validation'])
-    receipt['host_patches'] = {str(path.relative_to(ROOT)): hashlib.file_digest(path.open('rb'), 'sha256').hexdigest()
+    receipt['host_patches'] = {str(path.relative_to(ROOT)).replace('\\', '/'):
+        hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
         for path in [ROOT/'firmware/engine/frame-copy.inc', ROOT/'firmware/engine/unpack.h', ROOT/'firmware/engine/init-guard.c',
                      ROOT/'firmware/engine/eagl-context.c', ROOT/'firmware/engine/eagl-platform.h',
                      ROOT/'firmware/engine/eagl-surface.inc', ROOT/'firmware/engine/scheduling.c',
@@ -844,6 +846,17 @@ def main():
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-runtime-tcti.c',
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-target-vector.inc',
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-vector-lowering.inc',
+                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcti_memory.py',
+                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-layout.h',
+                      ROOT/'scripts/firmware/tcti_native_contracts.py',
+                      ROOT/'scripts/firmware/tcti_call_contract.py',
+                      ROOT/'tests/firmware-tcti-call.c',
+                      ROOT/'scripts/firmware/tcti_scalar_contract.py',
+                      ROOT/'tests/firmware-tcti-scalar.c',
+                      ROOT/'scripts/firmware/tcti_memory_contract.py',
+                      ROOT/'tests/firmware-tcti-memory.c',
+                      ROOT/'scripts/firmware/tcti_frame_contract.py',
+                      ROOT/'tests/firmware-tcti-frame.c',
                      ROOT/'firmware/ios/main.m']}
     (app/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
     (out/'build.json').write_text(json.dumps(receipt, indent=2) + '\n')
