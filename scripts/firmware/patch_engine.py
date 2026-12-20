@@ -995,8 +995,48 @@ def patch_tcti_scalar_movcond(source):
     print('TCTI scalar movcond lowered to setcond/boolean mask operations.', flush=True)
 
 
+def patch_guest_profiler_dump_limit(source):
+    """Cap sampled guest-PC profile output so vCPU diagnostics stay bounded."""
+    path = Path(source) / 'accel/tcg/cpu-exec.c'
+    text = path.read_text(encoding='utf-8')
+    marker = 'static GHashTable *guest_prof;\n'
+    if 'static uint64_t guest_prof_max_dumps;' not in text:
+        if text.count(marker) != 1:
+            raise RuntimeError('QEMU guest profiler declaration point moved')
+        text = text.replace(marker,
+                            'static uint64_t guest_prof_dump_count;\n'
+                            'static uint64_t guest_prof_max_dumps;\n' + marker, 1)
+    init_marker = '            guest_prof_next_dump = guest_prof_dump_interval;\n'
+    init_replacement = (init_marker +
+        '            guest_prof_dump_count = 0;\n'
+        '            guest_prof_max_dumps = getenv("IT_GUEST_PROF_MAX_DUMPS") ?\n'
+        '                strtoull(getenv("IT_GUEST_PROF_MAX_DUMPS"), NULL, 0) : 8;\n')
+    if 'guest_prof_max_dumps = getenv(' not in text:
+        text = replace(text, init_marker, init_replacement)
+    condition = ('    if (guest_prof_next_dump && guest_prof_samples / guest_prof_every\n'
+                 '            >= guest_prof_next_dump) {')
+    bounded_condition = ('    if (guest_prof_next_dump && guest_prof_every > 0 &&\n'
+        '            guest_prof_dump_count < guest_prof_max_dumps &&\n'
+        '            guest_prof_samples / guest_prof_every >= guest_prof_next_dump) {')
+    if bounded_condition not in text:
+        text = replace(text, condition, bounded_condition)
+        text = replace(text,
+            '        guest_prof_next_dump += guest_prof_dump_interval;\n'
+            '        qc_guest_prof_dump();',
+            '        guest_prof_next_dump += guest_prof_dump_interval;\n'
+            '        guest_prof_dump_count++;\n'
+            '        qc_guest_prof_dump();')
+    if 'guest_prof_dump_count < guest_prof_max_dumps' not in text or \
+            'guest_prof_dump_count++;' not in text or \
+            'IT_GUEST_PROF_MAX_DUMPS' not in text:
+        raise RuntimeError('QEMU sampled guest-profiler dump limit is incomplete')
+    path.write_text(text, encoding='utf-8')
+    print('Guest-PC profiler output capped by IT_GUEST_PROF_MAX_DUMPS.', flush=True)
+
+
 def patch_tcti_guest_progress(source):
     """Publish the last entered guest TB to the host progress log safely."""
+    patch_guest_profiler_dump_limit(source)
     path = Path(source) / 'accel/tcg/cpu-exec.c'
     text = path.read_text(encoding='utf-8')
     declarations = ('uint64_t onios_guest_tb_count;\n'
@@ -1007,6 +1047,27 @@ def patch_tcti_guest_progress(source):
         if text.count(marker) != 1:
             raise RuntimeError('QEMU guest profiler declaration point moved')
         text = text.replace(marker, declarations + marker, 1)
+
+    profiler_init_marker = '            guest_prof_next_dump = guest_prof_dump_interval;\n'
+    profiler_init = (profiler_init_marker +
+        '            guest_prof_dump_count = 0;\n'
+        '            guest_prof_max_dumps = getenv(\"IT_GUEST_PROF_MAX_DUMPS\") ?\n'
+        '                strtoull(getenv(\"IT_GUEST_PROF_MAX_DUMPS\"), NULL, 0) : 8;\n')
+    if 'getenv(\"IT_GUEST_PROF_MAX_DUMPS\")' not in text:
+        text = replace(text, profiler_init_marker, profiler_init)
+
+    dump_condition = ('    if (guest_prof_next_dump && guest_prof_samples / guest_prof_every\n'
+                      '            >= guest_prof_next_dump) {')
+    bounded_dump_condition = ('    if (guest_prof_next_dump && guest_prof_every > 0 &&\n'
+        '            guest_prof_dump_count < guest_prof_max_dumps &&\n'
+        '            guest_prof_samples / guest_prof_every >= guest_prof_next_dump) {')
+    if bounded_dump_condition not in text:
+        text = replace(text, dump_condition, bounded_dump_condition)
+        text = replace(text, '        guest_prof_next_dump += guest_prof_dump_interval;\n'
+                       '        qc_guest_prof_dump();',
+                       '        guest_prof_next_dump += guest_prof_dump_interval;\n'
+                       '        guest_prof_dump_count++;\n'
+                       '        qc_guest_prof_dump();')
     signature = 'cpu_tb_exec(CPUState *cpu, TranslationBlock *itb, int *tb_exit)'
     start = text.find(signature)
     opening = text.find('{', start)
@@ -1023,7 +1084,12 @@ def patch_tcti_guest_progress(source):
     if 'qatomic_inc(&onios_guest_tb_count)' not in text[opening:end]:
         text = text[:end] + injection + text[end:]
     path.write_text(text, encoding='utf-8')
-    print('TCTI guest TB entry count and last PC are published atomically for host diagnostics.', flush=True)
+    if 'guest_prof_dump_count < guest_prof_max_dumps' not in text or \
+            'guest_prof_dump_count++;' not in text or \
+            'IT_GUEST_PROF_MAX_DUMPS' not in text:
+        raise RuntimeError('QEMU sampled guest-profiler dump limit is incomplete')
+    print('TCTI TB progress is atomic; guest profile dumps are bounded by IT_GUEST_PROF_MAX_DUMPS.',
+          flush=True)
 
 
 def patch_n72_bcm4325_common_cis(source):
@@ -1507,6 +1573,14 @@ void onios_arm_abort_snapshot(CPUState *cs)
 {
     ARMCPU *cpu = ARM_CPU(cs);
     CPUARMState *env = &cpu->env;
+    if (!env->aarch64 && (env->uncached_cpsr & CPSR_M) == ARM_CPU_MODE_FIQ) {
+        fprintf(stderr,
+                "[FIRMWARE-ARM-FIQ] pc=0x%08x lr_fiq=0x%08x spsr_fiq=0x%08x "
+                "cpsr=0x%08x irq=0x%08x exception=%d vbar_ns=0x%08x sctlr_ns=0x%08x\n",
+                (uint32_t)env->regs[15], (uint32_t)env->regs[14], env->spsr,
+                (uint32_t)env->uncached_cpsr, cs->interrupt_request, cs->exception_index,
+                (uint32_t)env->cp15.vbar_ns, (uint32_t)env->cp15.sctlr_ns);
+    }
     if (!env->aarch64 && (env->uncached_cpsr & CPSR_M) == ARM_CPU_MODE_ABT) {
         fprintf(stderr,
                 "[FIRMWARE-ARM-ABORT] pc=0x%08x lr_abt=0x%08x spsr_abt=0x%08x "

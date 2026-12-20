@@ -342,11 +342,13 @@ def main():
     env.pop('IPHONEOS_DEPLOYMENT_TARGET', None)
     env.pop('MACOSX_DEPLOYMENT_TARGET', None)
     from patch_engine import (patch_renderer, patch_initialization, patch_interpreter, patch_tcti,
-                              patch_n72_bcm4325_common_cis, validate_n72_bcm4325_common_cis)
+                              patch_n72_bcm4325_common_cis, validate_n72_bcm4325_common_cis,
+                              patch_guest_profiler_dump_limit)
     tcti_report = None
     baseline_contract = fixed_contract = dispatch_contract = None
     patch_n72_bcm4325_common_cis(source)
     validate_n72_bcm4325_common_cis(source)
+    patch_guest_profiler_dump_limit(source)
     if tcg_backend == 'tcti':
         vendor = ROOT / 'firmware/engine/tcti/aarch64-tcti'
         expected_vendor_files = LOCK['tcti'].get('files_sha256', {})
@@ -440,20 +442,28 @@ def main():
         raise RuntimeError('ARM abort vector diagnostics are not connected to the bounded progress sampler')
     host_source = (ROOT/'firmware/ios/main.m').read_text(encoding='utf-8')
     chaining_source = (source/'accel/tcg/cpu-exec-common.c').read_text(encoding='utf-8')
+    cpu_exec_source = (source/'accel/tcg/cpu-exec.c').read_text(encoding='utf-8')
     required_runtime_diagnostics = ('IT_VCPU_ACCT', 'IT_GUEST_PROF', 'IT_GUEST_PROF_EVERY',
-                                    'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_TOP')
+                                    'IT_GUEST_PROF_DUMP', 'IT_GUEST_PROF_MAX_DUMPS',
+                                    'IT_GUEST_PROF_TOP')
     if not all(value in host_source for value in required_runtime_diagnostics) or \
             'setenv("IT_PROF_STRICT", "1", 1)' not in host_source or \
-            'setenv("IT_GUEST_PROF_DUMP", "32", 1)' not in host_source or \
+            'setenv("IT_GUEST_PROF_DUMP", "100000", 1)' not in host_source or \
+            'setenv("IT_GUEST_PROF_MAX_DUMPS", "8", 1)' not in host_source or \
             '@"-d", @"nochain"' not in host_source or \
             'qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN)' not in chaining_source or \
             'cflags |= CF_NO_GOTO_TB' not in chaining_source or \
             'getenv("IT_PROF_STRICT")' not in chaining_source or \
             'cflags |= CF_NO_GOTO_PTR' not in chaining_source or \
+            'guest_prof_dump_count < guest_prof_max_dumps' not in cpu_exec_source or \
+            'guest_prof_dump_count++;' not in cpu_exec_source or \
+            'IT_GUEST_PROF_MAX_DUMPS' not in cpu_exec_source or \
             'qemu_tcg_mttcg_enabled()' not in progress_source or '[HOST-ACCEL]' not in progress_source or \
             'last-tb-pc=' not in progress_source or 'last-tb-insns=' not in progress_source or \
             'onios_guest_tb_count' not in progress_source or 'onios_guest_tb_icount' not in progress_source:
         raise RuntimeError('Runtime MTTCG and guest-instruction stall diagnostics are incomplete')
+    if '[FIRMWARE-ARM-FIQ]' not in arm_machine_source:
+        raise RuntimeError('ARM FIQ-mode context diagnostics are incomplete')
     print('Runtime MTTCG state and bounded guest PC/work profiling are wired into the log.', flush=True)
     print('ARM abort diagnostics connected: low-frequency IFAR/IFSR, DFAR/DFSR, SCTLR/VBAR.', flush=True)
     if tcg_backend == 'tci':
@@ -684,7 +694,9 @@ def main():
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
-        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile, strict no-chain TB dispatch, profile dump every 32 samples; no guest-state mutation',
+        'runtime_diagnostics': 'actual MTTCG and guest TB/PC in progress heartbeat; IT_VCPU_ACCT=10s; sampled guest-PC profile every 128 TB entries; profile output every 100000 sample batches, capped at 8 dumps; safe ARM FIQ context on bounded vCPU samples; strict no-chain dispatch; no guest-state mutation',
+        'guest_profile': {'tb_sampling_interval': 128, 'dump_interval_sample_batches': 100000,
+                          'maximum_dumps': 8, 'dump_top': 8, 'offline_contract': True},
         'tcti_chaining': 'QEMU nochain + IT_PROF_STRICT disable goto_tb and goto_ptr chains; one CPU-loop round trip per translated TB',
         'offline_frame_pool_contract': True,
         'profiling': 'upstream GLES/queue plus host copy/image times; not an FPS assertion'}
@@ -708,6 +720,10 @@ def main():
                                  'common_funce': 'omitted; guest parser logged a common tuple length error',
                                  'mac_funce': 'retained', 'function_funce': 'type-1 retained',
                                  'guest_boot_tested': False},
+                   guest_profile={'tb_sampling_interval': 128,
+                                  'dump_interval_sample_batches': 100000,
+                                  'maximum_dumps': 8, 'dump_top': 8,
+                                  'offline_contract': True},
                    tcti_backend=tcti_report if tcg_backend == 'tcti' else None,
                    required_codec_mask=31, codec_backend='FFmpeg ' + deps['ffmpeg']['version'],
                    shared_device_dependencies=DEVICES, public_firmware_keys=public_key_report,

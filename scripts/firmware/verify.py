@@ -100,6 +100,10 @@ def verify(path, expected_commit=None):
         graphics = receipt.get('graphics_backend', {})
         if graphics.get('executor') != 'chestnut-native-es' or graphics.get('platform') != 'EAGL' or graphics.get('api_versions') != [1, 2]:
             raise ValueError('Missing the shared native ES1/ES2 backend receipt')
+        if receipt.get('guest_profile') != {
+                'tb_sampling_interval': 128, 'dump_interval_sample_batches': 100000,
+                'maximum_dumps': 8, 'dump_top': 8, 'offline_contract': True}:
+            raise ValueError('Missing bounded guest-PC profile receipt')
         if cpu_backend == 'tcg-interpreter':
             layout = receipt.get('tci_layout', {})
             if layout.get('metadata') != 'adjacent' or layout.get('relative_offset_bits') != 20 or not layout.get('offline_actual_allocator_encoder_contract'):

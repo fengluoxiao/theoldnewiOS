@@ -302,3 +302,20 @@ TCTI 的 `goto_tb`/`goto_ptr` 可在一次 `tcg_qemu_tb_exec` 内跨多个 TB �
 (每 128 次外层 TB 进入取一个样本)输出一次 top-8。此路径可能比链式解释慢，但能检查
 TCTI 链接是否造成挂起，同时让 IRQ/事件循环重新获得执行机会并提供早期热点证据。
 没有新包前不把此项称为已修复；新包若仍停滞，热点与逐 TB 心跳可区分长 TB/解释器阻塞。
+
+2026-12-20 Firmware-host(19).log 是 64fedc1 新 IPA 的真机日志，确认启动参数实际含
+-d nochain / strict profile。客体外层 TB 计数从约 4,483 万增至 9,181 万，约 15 秒间
+PC 采样依次经过 iBoot、内核，随后安全采样落在 ARM FIQ 高向量 0xffff001c
+(CPSR 0xa00001d1, FIQ 模式)，interrupt_request=0x10；该后续 guest TB 入口记录为
+0xc05e9ce0 / 27 条指令。随后 TB、CPU sample、QEMU 主循环和 timer 计数一起停止，画面
+仍只有 4 次呈现序号，GL context 为 0、agent 未启动。Wi-Fi common FUNCE 警告不再出现。
+这表明 CIS 修正有效避开了该解析警告，no-chain 确实推进了更多客体代码，但系统仍未启动。
+FIQ/timer4 是目前最有依据的停滞方向，尚不能只凭一张日志判断是 FIQ handler、timer IRQ
+确认/重触发，还是最后一个 guest TB 的 TCTI helper 执行问题。
+
+该日志含约 8.1 MB / 202,225 行，profiler 每 32 个采样窗口输出一次，在数千万 TB 下
+造成大量同步 vCPU 日志写入。下一诊断包把 profiler 输出间隔调到 100,000 个采样窗口，
+并硬性限制为最多 8 份 top-8 快照；仍每 128 次 TB 入口采样一次。额外在既有 5 秒安全
+CPU 采样中记录 FIQ 模式下的 PC/LR/SPSR/CPSR、IRQ request、VBAR 和 SCTLR，不改客体状态。
+这样保留早期与持续运行热点证据，同时避免反复打印占满日志。构建通过仍不能代替真机
+启动验证；新的 FIQ 快照只会在 vCPU 能到达采样工作点时出现。
