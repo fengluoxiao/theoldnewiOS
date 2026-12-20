@@ -234,7 +234,7 @@ def patch_tcti(source, root):
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     print(generated.stdout, end='', flush=True)
     print(generated.stderr, end='', flush=True)
-    expected = 'Generated 1143351 gadgets with 6486287 instructions (25945148 B).'
+    expected = 'Generated 1143351 gadgets with 6563599 instructions (26254396 B).'
     if expected not in generated.stderr:
         raise RuntimeError('Pinned TCTI generator output changed unexpectedly')
     gadget_sources = sorted(path.name for path in backend.glob('tcti_*_gadgets.c'))
@@ -395,8 +395,8 @@ def patch_tcti(source, root):
 
     return {'backend': 'QEMU 11 typed TCGOutOp ABI with static AArch64 TCTI gadgets',
             'guest_execution': 'interpreted TCG; no JIT or guest AOT',
-            'gadgets': 1143351, 'host_instructions': 6486287,
-            'nominal_text_bytes': 25945148, 'compiled_units': len(gadget_sources),
+            'gadgets': 1143351, 'host_instructions': 6563599,
+            'nominal_text_bytes': 26254396, 'compiled_units': len(gadget_sources),
             'qemu11_scalar_coverage': scalar_coverage,
             'qemu11_vector_coverage': vector_report}
 

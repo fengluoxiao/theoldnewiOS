@@ -381,6 +381,9 @@ def ld_thunk(name, fastpath_32b, fastpath_64b, slowpath_helper,
             with_dn(family,
                 *load(access or [], slowpath_helper, oi, align=align, size=size,
                       fast=fast, on_hit=(*postscript, *EPILOGUE)),
+                # The C-call frame restores the stream pointer saved before
+                # the helper argument load consumed the MemOpIdx word.
+                *postscript,
                 "mov Wd, w27" if is_32b else "mov Xd, x27",
                 operands=tlb_operands(mmu_idx, is_write=False, align=align)
                          if fast else None)
@@ -412,6 +415,7 @@ def st_thunk(name, fastpath_32b, fastpath_64b, slowpath_helper,
                 *store(access or [], slowpath_helper, oi,
                        "Wd" if is_32b else "Xd", align=align, size=size,
                        fast=fast, on_hit=(*postscript, *EPILOGUE)),
+                *postscript,
                 operands=tlb_operands(mmu_idx, is_write=True, align=align)
                          if fast else None)
     if not force_slowpath and (fastpath_32b or fastpath_64b):

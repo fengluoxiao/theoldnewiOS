@@ -139,7 +139,7 @@ def verify(path, expected_commit=None):
                 raise ValueError('Missing QEMU 11 generic scalar TCTI coverage receipt')
             if receipt['engine'].get('tcti') != source_lock.get('tcti') or \
                     tcti.get('gadgets') != 1143351 or \
-                    tcti.get('host_instructions') != 6486287 or \
+                    tcti.get('host_instructions') != 6563599 or \
                     tcti.get('compiled_units') != 27 or \
                     performance.get('runtime_executable_code') is not False or \
                     performance.get('guest_aot') is not False or \

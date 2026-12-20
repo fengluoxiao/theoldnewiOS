@@ -52,10 +52,11 @@ def run_tcti_native_contracts(source, root, work, env):
     env = dict(env)
     for key in ('SDKROOT', 'IPHONEOS_DEPLOYMENT_TARGET', 'MACOSX_DEPLOYMENT_TARGET'):
         env.pop(key, None)
+    env['UBSAN_OPTIONS'] = 'halt_on_error=1:print_stacktrace=1'
     prepared = prepare_tcti_native_contracts(source, root, work)
     call, call_binary = prepared['call']
     _run(['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-std=gnu11',
-          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined',
+          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
           '-DTCTI_CALL_GADGET_INCLUDE="' + str(call['native_test_include']) + '"',
           root / 'tests/firmware-tcti-call.c', '-o', call_binary], env)
     _run([call_binary], env)
@@ -78,7 +79,7 @@ def run_tcti_native_contracts(source, root, work, env):
 
     scalar_include, scalar, scalar_binary = prepared['scalar']
     _run(['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-std=gnu11',
-          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined',
+          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
           '-DTCTI_SCALAR_GENERATED="' + str(scalar_include) + '"',
           root / 'tests/firmware-tcti-scalar.c', '-o', scalar_binary], env)
     _run([scalar_binary], env)
@@ -89,7 +90,7 @@ def run_tcti_native_contracts(source, root, work, env):
 
     memory_include, memory, memory_binary = prepared['memory']
     _run(['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-std=gnu11',
-          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined',
+          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
           '-DTCTI_MEMORY_GENERATED="' + str(memory_include) + '"',
           root / 'tests/firmware-tcti-memory.c', '-o', memory_binary], env)
     _run([memory_binary], env)
@@ -99,7 +100,7 @@ def run_tcti_native_contracts(source, root, work, env):
 
     frame_include, frame, frame_binary = prepared['frame']
     _run(['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-std=c11',
-          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined',
+          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
           '-DTCTI_FRAME_CONTRACT="' + str(frame_include) + '"',
           root / 'tests/firmware-tcti-frame.c', '-o', frame_binary], env)
     _run([frame_binary], env)
