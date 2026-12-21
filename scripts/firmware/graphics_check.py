@@ -7,6 +7,7 @@ it is not a physical-device test or an Apple firmware/guest application run.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import plistlib
@@ -20,6 +21,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[2]
 SIM_BUNDLE = 'com.fengluoxiao.oldnewios.eagl-host-probe'
 APP_NAME = 'FirmwareEAGLHost.app'
+COMMAND_ENV = None
 OSDEP = '''/* Narrow standalone compatibility prelude for eagl-context.c.
  * QEMU osdep.h normally supplies these standard headers and GLib alloc macros;
  * the production source has exactly two GLib calls (g_new0/g_free). No engine,
@@ -40,7 +42,8 @@ OSDEP = '''/* Narrow standalone compatibility prelude for eagl-context.c.
 
 def command(args, *, timeout, env=None, capture=True, check=True):
     proc = subprocess.run(list(map(str, args)), stdout=subprocess.PIPE if capture else None,
-                          stderr=subprocess.STDOUT if capture else None, text=True, env=env,
+                          stderr=subprocess.STDOUT if capture else None, text=True,
+                          env=COMMAND_ENV if env is None else env,
                           timeout=timeout)
     output = (proc.stdout or '') if capture else ''
     if check and proc.returncode:
@@ -55,6 +58,92 @@ def sha256(path):
 
 def save_json(path, payload):
     Path(path).write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+
+
+def inspect_toolchain(developer_dir, source):
+    """Inspect one local Xcode 27 toolchain without changing global selection."""
+    developer_dir = Path(developer_dir).resolve()
+    env = dict(os.environ)
+    env['DEVELOPER_DIR'] = str(developer_dir)
+    item = {'source': source, 'developer_dir': str(developer_dir),
+            'simulator_app': str(developer_dir / 'Applications' / 'Simulator.app'),
+            'simulator_gui_available': False}
+    try:
+        item['xcode'] = command(['xcodebuild', '-version'], timeout=20, env=env)[1].strip()
+        item['sdk_version'] = command(
+            ['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version'], timeout=20, env=env)[1].strip()
+        item['sdk_path'] = command(
+            ['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path'], timeout=20, env=env)[1].strip()
+        simulator = Path(item['simulator_app'])
+        info_path = simulator / 'Contents' / 'Info.plist'
+        item['simulator_app_exists'] = simulator.is_dir()
+        item['simulator_info_exists'] = info_path.is_file()
+        item['simulator_executable_valid'] = False
+        try:
+            if info_path.is_file():
+                with info_path.open('rb') as stream:
+                    info = plistlib.load(stream)
+                executable = info.get('CFBundleExecutable')
+                binary = simulator / 'Contents' / 'MacOS' / executable if executable else None
+                item['simulator_bundle_identifier'] = info.get('CFBundleIdentifier')
+                item['simulator_executable'] = str(binary) if binary else None
+                item['simulator_executable_valid'] = bool(binary and binary.is_file() and
+                                                          os.access(binary, os.X_OK))
+        except Exception as error:
+            item['simulator_validation_error'] = type(error).__name__ + ': ' + str(error)
+        item['simulator_gui_available'] = bool(item['simulator_app_exists'] and
+                                               item['simulator_info_exists'] and
+                                               item['simulator_executable_valid'])
+        item['sdk_available'] = Path(item['sdk_path']).is_dir()
+        item['xcode27'] = item['xcode'].startswith('Xcode 27.') and item['sdk_version'].startswith('27.')
+        item['usable'] = item['xcode27'] and item['sdk_available']
+    except Exception as error:
+        item['usable'] = False
+        item['error'] = type(error).__name__ + ': ' + str(error)
+    return item
+
+
+def select_toolchain(evidence):
+    """Keep the active complete Xcode27; otherwise find a local complete Xcode27.
+
+    If only a valid selected command-line toolchain is installed, retain it in
+    scoped headless mode and continue with Simulator.app as an optional UI aid.
+    """
+    global COMMAND_ENV
+    selected_dir = Path(command(['xcode-select', '-p'], timeout=20)[1].strip()).resolve()
+    candidate_dirs = [selected_dir]
+    for bundle in sorted(Path('/Applications').glob('Xcode*.app')):
+        if any(token in bundle.name.lower() for token in ('beta', 'rc')):
+            continue
+        candidate = (bundle / 'Contents' / 'Developer').resolve()
+        if candidate not in candidate_dirs:
+            candidate_dirs.append(candidate)
+    candidates = [inspect_toolchain(path, 'active' if path == selected_dir else 'installed-candidate')
+                  for path in candidate_dirs]
+    selected = next((item for item in candidates if item['source'] == 'active' and
+                     item.get('usable') and item.get('simulator_gui_available')), None)
+    if selected is None:
+        selected = next((item for item in candidates if item.get('usable') and
+                         item.get('simulator_gui_available')), None)
+    if selected is None:
+        selected = next((item for item in candidates if item['source'] == 'active' and item.get('usable')), None)
+    if selected is None:
+        save_json(evidence / 'xcode-simulator-preflight.json', {
+            'selected': None, 'mode': 'unavailable', 'gui_optional': True,
+            'global_xcode_selection_changed': False, 'candidates': candidates,
+        })
+        raise RuntimeError('No usable local Xcode 27 command-line toolchain and iOS 27 SDK were found.')
+    COMMAND_ENV = dict(os.environ)
+    COMMAND_ENV['DEVELOPER_DIR'] = selected['developer_dir']
+    receipt = {
+        'selected': selected,
+        'mode': 'gui' if selected['simulator_gui_available'] else 'headless',
+        'gui_optional': True,
+        'global_xcode_selection_changed': False,
+        'candidates': candidates,
+    }
+    save_json(evidence / 'xcode-simulator-preflight.json', receipt)
+    return receipt
 
 
 def available_simulator(evidence=None):
@@ -195,7 +284,8 @@ def collect_simulator_failure_diagnostics(udid, evidence, report):
 def bounded_command(args, timeout, output_limit=65536):
     """Run a read-only service probe with bounded in-memory and retained output."""
     with tempfile.TemporaryFile() as sink:
-        process = subprocess.Popen(list(map(str, args)), stdout=sink, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(list(map(str, args)), stdout=sink, stderr=subprocess.STDOUT,
+                                   env=COMMAND_ENV)
         timed_out = False
         try:
             process.wait(timeout=timeout)
@@ -331,7 +421,7 @@ def build_app(work, evidence):
     return app, payload
 
 
-def run_simulator(app, runtime, device_type, work, evidence, report):
+def run_simulator(app, runtime, device_type, simulator_app, work, evidence, report):
     _, udid = command(['xcrun', 'simctl', 'create', 'OldNewiOS EAGL host check',
                        device_type['identifier'], runtime['identifier']], timeout=60)
     udid = udid.strip()
@@ -359,14 +449,18 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
     try:
         command(['xcrun', 'simctl', 'boot', udid], timeout=90)
         lifecycle_event('simctl-boot-requested')
-        stage = 'open-simulator'
-        developer = Path(command(['xcode-select', '-p'], timeout=20)[1].strip())
-        simulator_app = developer / 'Applications' / 'Simulator.app'
-        if not simulator_app.is_dir():
-            raise RuntimeError('Selected Xcode Simulator.app is missing: ' + str(simulator_app))
-        command(['open', '-a', simulator_app, '--args', '-CurrentDeviceUDID', udid], timeout=30)
-        lifecycle['simulator_app'] = str(simulator_app)
-        lifecycle_event('simulator-gui-opened-for-owned-udid')
+        if simulator_app:
+            stage = 'open-simulator'
+            try:
+                command(['open', '-a', simulator_app, '--args', '-CurrentDeviceUDID', udid], timeout=30)
+                lifecycle['simulator_app'] = str(simulator_app)
+                lifecycle_event('simulator-gui-opened-for-owned-udid')
+            except Exception as error:
+                lifecycle['simulator_gui_open_error'] = type(error).__name__ + ': ' + str(error)
+                lifecycle_event('simulator-gui-open-failed-headless-continuation')
+        else:
+            lifecycle['mode'] = 'headless'
+            lifecycle_event('simulator-gui-unavailable-headless-continuation')
         stage = 'bootstatus'
         command(['xcrun', 'simctl', 'bootstatus', udid, '-b'], timeout=180)
         lifecycle_event('bootstatus-complete')
@@ -509,29 +603,30 @@ def main():
     args = parser.parse_args()
     if platform.system() != 'Darwin' or platform.machine().lower() not in ('arm64', 'aarch64'):
         raise SystemExit('This host graphics probe only builds/runs on Xcode 27 Apple arm64 runners.')
-    xcode = command(['xcodebuild', '-version'], timeout=30)[1].strip()
-    sdk_version = command(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-version'],
-                          timeout=30)[1].strip()
-    if not xcode.startswith('Xcode 27.') or not sdk_version.startswith('27.'):
-        raise SystemExit('Xcode 27 and the iPhone Simulator 27 SDK are required.')
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     evidence = work / 'evidence'
     evidence.mkdir(exist_ok=True)
     report = {
         'result': 'not-run',
-        'xcode': xcode,
-        'iphonesimulator_sdk': sdk_version,
         'physical_device': False,
         'guest_boot_tested': False,
         'guest_code_executed': False,
         'apple_firmware_executed': False,
     }
     try:
+        # Select and record a coherent Xcode/SDK before creating or booting any
+        # Simulator. Simulator.app is optional; headless Xcode27 stays usable.
+        toolchain = select_toolchain(evidence)
+        report['toolchain'] = toolchain
+        report['xcode'] = toolchain['selected']['xcode']
+        report['iphonesimulator_sdk'] = toolchain['selected']['sdk_version']
         runtime, device_type = available_simulator(evidence)
         app, build_report = build_app(work, evidence)
         report['build'] = build_report
-        run_simulator(app, runtime, device_type, work, evidence, report)
+        simulator_app = (toolchain['selected']['simulator_app']
+                         if toolchain['selected']['simulator_gui_available'] else None)
+        run_simulator(app, runtime, device_type, simulator_app, work, evidence, report)
         report['result'] = 'pass'
     except BaseException as error:
         report['result'] = 'fail'
