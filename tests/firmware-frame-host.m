@@ -40,6 +40,8 @@ extern void qemu_ios_ui_quit(void);
 @property(nonatomic, copy) NSString *norPath;
 @property(nonatomic, copy) NSString *nandPath;
 @property(nonatomic, strong) NSMutableString *semihost;
+@property(nonatomic, strong) NSMutableArray<NSDictionary *> *frameLeases;
+@property(nonatomic, strong) NSDictionary *stageLease;
 @property(nonatomic) FirmwareFramePool framePool;
 @property(nonatomic) int hostFD;
 @property(nonatomic) int qemuFD;
@@ -53,6 +55,9 @@ extern void qemu_ios_ui_quit(void);
 @property(nonatomic) BOOL stageAwaiting;
 @property(nonatomic) BOOL stageCommitted;
 @property(nonatomic) NSUInteger stageTicks;
+@property(nonatomic) NSUInteger slotReuseCount;
+@property(nonatomic) NSUInteger slotAcquireFailures;
+@property(nonatomic) CFTimeInterval stageStarted;
 @property(nonatomic) char stage;
 @property(nonatomic) uint64_t frameSerial;
 @property(nonatomic) uint64_t stageSerial;
@@ -113,6 +118,12 @@ static BOOL FHState(FrameHostSceneDelegate *host, NSString *phase,
         @"pixelMatches": @(matches),
         @"expectedPixels": @(320u * 480u),
         @"CGImage": @(image),
+        @"framePoolSlots": @(FIRMWARE_FRAME_SLOTS),
+        @"frameCount": @(host.frameLeases.count),
+        @"frameLeases": host.frameLeases ?: @[],
+        @"slotLease": host.stageLease ?: @{},
+        @"slotReuseCount": @(host.slotReuseCount),
+        @"slotAcquireFailures": @(host.slotAcquireFailures),
         @"semihost": host.semihost ?: @"",
         @"engineExited": @(host.engineReturned),
         @"engineExit": @(host.engineStatus),
@@ -145,6 +156,10 @@ static BOOL FHMatchPixels(const uint8_t *pixels, int width, int height,
     if (stage == 'A') green = 255;
     else if (stage == 'B') blue = 255;
     else if (stage == 'C') red = 255;
+    else if (stage == 'D') red = green = 255;
+    else if (stage == 'E') green = blue = 255;
+    else if (stage == 'F') red = blue = 255;
+    else if (stage == 'G') red = green = blue = 255;
     else return NO;
 
     uint64_t count = 0;
@@ -157,6 +172,33 @@ static BOOL FHMatchPixels(const uint8_t *pixels, int width, int height,
     }
     if (matches) *matches = count;
     return count == (uint64_t)width * height;
+}
+
+static unsigned FHFreeSlotMask(FirmwareFramePool *pool)
+{
+    unsigned mask = 0;
+    for (unsigned index = 0; index < FIRMWARE_FRAME_SLOTS; index++) {
+        if (!atomic_load_explicit(&pool->slots[index].busy, memory_order_acquire))
+            mask |= 1u << index;
+    }
+    return mask;
+}
+
+/* The test mutex makes the before-acquire snapshot coherent with provider
+ * callbacks. Never hold it while calling CoreGraphics or changing a layer:
+ * those operations may synchronously release an earlier image. */
+static pthread_mutex_t FHSlotMutex = PTHREAD_MUTEX_INITIALIZER;
+static FirmwareFramePool *FHObservedFramePool;
+static unsigned FHProviderReleaseCounts[FIRMWARE_FRAME_SLOTS];
+
+static void FHProviderRelease(void *info, const void *bytes, size_t size)
+{
+    FirmwareFrameSlot *slot = info;
+    NSUInteger index = (NSUInteger)(slot - FHObservedFramePool->slots);
+    pthread_mutex_lock(&FHSlotMutex);
+    FirmwareFrameProviderRelease(info, bytes, size);
+    FHProviderReleaseCounts[index]++;
+    pthread_mutex_unlock(&FHSlotMutex);
 }
 
 static void *FHEngineThread(void *opaque)
@@ -248,8 +290,8 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
 {
     struct timeval timeout = { .tv_sec = 120, .tv_usec = 0 };
     setsockopt(host.hostFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    char expectedStages[] = { 'A', 'B', 'C' };
-    for (unsigned index = 0; index < 3; index++) {
+    const char expectedStages[] = "ABCDEFG";
+    for (unsigned index = 0; index < sizeof(expectedStages) - 1; index++) {
         char marker = 0;
         if (recv(host.hostFD, &marker, 1, MSG_WAITALL) != 1 ||
             marker != expectedStages[index]) {
@@ -265,6 +307,9 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
             host.stageCommitted = NO;
             host.stagePresented = NO;
             host.stageTicks = 0;
+            host.stageLease = nil;
+            host.slotAcquireFailures = 0;
+            host.stageStarted = CACurrentMediaTime();
         }
         if (!FHWaitForAck(host, (char)(marker + ('a' - 'A')))) {
             FHFail(host, @"external screenshot acknowledgement timed out");
@@ -278,12 +323,12 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
     }
 
     char end = 0;
-    if (recv(host.hostFD, &end, 1, MSG_WAITALL) != 1 || end != 'E') {
-        FHFail(host, @"missing semihost E marker");
+    if (recv(host.hostFD, &end, 1, MSG_WAITALL) != 1 || end != 'Z') {
+        FHFail(host, @"missing semihost Z marker");
         return;
     }
     @synchronized (host) {
-        [host.semihost appendString:@"E"];
+        [host.semihost appendString:@"Z"];
         host.sawEnd = YES;
     }
     if (qemu_ios_ui_ready()) qemu_ios_ui_quit();
@@ -306,8 +351,8 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
         }
     }
     if (completionStateFailed) FHFail(host, @"cannot write completed state");
-    else if (engineFailed) FHFail(host, @"engine returned nonzero after E");
-    else if (completed) FHLog(host, @"completed: semihost=ABCE engineExited=true engineExit=0");
+    else if (engineFailed) FHFail(host, @"engine returned nonzero after Z");
+    else if (completed) FHLog(host, @"completed: semihost=ABCDEFGZ engineExited=true engineExit=0");
 }
 
 @implementation FrameHostSceneDelegate
@@ -332,6 +377,7 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
     self.qemuFD = -1;
     self.engineStatus = -999;
     self.semihost = [NSMutableString string];
+    self.frameLeases = [NSMutableArray array];
 }
 
 - (void)sceneDidBecomeActive:(UIScene *)scene
@@ -343,6 +389,7 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
 
 - (void)startProbe
 {
+    FHObservedFramePool = &_framePool;
     NSString *bundleROM = [[NSBundle mainBundle] pathForResource:@"display" ofType:@"rom"];
     if (!bundleROM) { FHFail(self, @"display.rom missing from app bundle"); return; }
     NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -461,6 +508,7 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
 {
     (void)link;
     BOOL stateWriteFailed = NO;
+    NSString *frameFailure = nil;
     @synchronized (self) {
         if (self.stageCommitted && self.stageAwaiting) {
             self.stageTicks++;
@@ -479,7 +527,13 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
         } else {
             uint64_t serial = self.frameSerial;
             int width = 0, height = 0;
+            pthread_mutex_lock(&FHSlotMutex);
+            unsigned freeMask = FHFreeSlotMask(&_framePool);
             FirmwareFrameSlot *slot = FirmwareFrameAcquire(&_framePool, 320u * 480u * 4);
+            NSUInteger slotIndex = slot ? (NSUInteger)(slot - _framePool.slots) : 0;
+            unsigned releasesBeforeAcquire = slot ? FHProviderReleaseCounts[slotIndex] : 0;
+            pthread_mutex_unlock(&FHSlotMutex);
+            if (!slot) self.slotAcquireFailures++;
             if (slot && onios_frame_changed(serial) &&
                 onios_copy_frame(slot->bytes, slot->capacity, &width, &height, &serial)) {
                 uint64_t matches = 0;
@@ -487,7 +541,7 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
                     CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
                     CGDataProviderRef provider = CGDataProviderCreateWithData(
                         slot, slot->bytes, (size_t)width * height * 4,
-                        FirmwareFrameProviderRelease);
+                        FHProviderRelease);
                     CGImageRef image = provider ? CGImageCreate(width, height, 8, 32,
                         width * 4, colors, kCGBitmapByteOrder32Little |
                         kCGImageAlphaNoneSkipFirst, provider, NULL, NO,
@@ -504,6 +558,31 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
                         self.stageSerial = serial;
                         self.stageCommitted = YES;
                         self.stageTicks = 0;
+                        NSString *previousStage = @"";
+                        for (NSDictionary *prior in self.frameLeases.reverseObjectEnumerator) {
+                            if ([prior[@"slotIndex"] unsignedIntegerValue] == slotIndex) {
+                                previousStage = prior[@"stage"];
+                                break;
+                            }
+                        }
+                        BOOL reused = previousStage.length != 0;
+                        if (reused) self.slotReuseCount++;
+                        pthread_mutex_lock(&FHSlotMutex);
+                        unsigned busyMaskAfterCommit =
+                            (1u << FIRMWARE_FRAME_SLOTS) - 1u - FHFreeSlotMask(&_framePool);
+                        pthread_mutex_unlock(&FHSlotMutex);
+                        self.stageLease = @{
+                            @"stage": [NSString stringWithFormat:@"%c", self.stage],
+                            @"serial": @(serial),
+                            @"slotIndex": @(slotIndex),
+                            @"providerReleasesBeforeAcquire": @(releasesBeforeAcquire),
+                            @"freeSlotMaskBeforeAcquire": @(freeMask),
+                            @"busySlotMaskAfterCommit": @(busyMaskAfterCommit),
+                            @"slotReused": @(reused),
+                            @"slotPreviousStage": previousStage
+                        };
+                        [self.frameLeases addObject:self.stageLease];
+                        FHLog(self, [NSString stringWithFormat:@"lease: %@", self.stageLease]);
                         if (!FHState(self, @"committed", @"pending", self.stage,
                                      serial, width, height, matches, YES, nil)) {
                             stateWriteFailed = YES;
@@ -519,9 +598,16 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
             } else if (slot) {
                 FirmwareFrameRelease(slot);
             }
+            if (!self.stageCommitted && CACurrentMediaTime() - self.stageStarted >= 30.0) {
+                frameFailure = [NSString stringWithFormat:
+                    @"stage %c frame deadline: free-slot-mask=0x%x acquire-failures=%lu",
+                    self.stage, FHFreeSlotMask(&_framePool),
+                    (unsigned long)self.slotAcquireFailures];
+            }
         }
     }
     if (stateWriteFailed) FHFail(self, @"cannot write frame-host-state.json");
+    else if (frameFailure) FHFail(self, frameFailure);
 }
 @end
 

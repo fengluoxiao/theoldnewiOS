@@ -50,7 +50,49 @@ _start:
         bl putc
         mov r6, #'c'
         bl wait_ack
+/* More frames than the host's three immutable frame slots. Alternate dirty
+ * updates and page flips so successful presentation requires real recycling. */
+        ldr r5, =FB1
+        ldr r0, =0x00ffff00
+        bl fill_frame
+        bl wait_vblank
+        mov r0, #'D'
+        bl putc
+        mov r6, #'d'
+        bl wait_ack
+        ldr r5, =FB0
+        ldr r0, =0x0000ffff
+        bl fill_frame
+        ldr r0, =FB0
+        str r0, [r4, #0x24]
+        mov r0, #0x10
+        str r0, [r4, #0x04]
+        bl wait_vblank
         mov r0, #'E'
+        bl putc
+        mov r6, #'e'
+        bl wait_ack
+        ldr r5, =FB0
+        ldr r0, =0x00ff00ff
+        bl fill_frame
+        bl wait_vblank
+        mov r0, #'F'
+        bl putc
+        mov r6, #'f'
+        bl wait_ack
+        ldr r5, =FB1
+        ldr r0, =0x00ffffff
+        bl fill_frame
+        ldr r0, =FB1
+        str r0, [r4, #0x24]
+        mov r0, #0x10
+        str r0, [r4, #0x04]
+        bl wait_vblank
+        mov r0, #'G'
+        bl putc
+        mov r6, #'g'
+        bl wait_ack
+        mov r0, #'Z'
         bl putc
 /* Keep the guest halted at the semihost console until the host quits QEMU. */
 1:      mov r0, #7

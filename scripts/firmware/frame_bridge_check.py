@@ -20,7 +20,11 @@ import graphics_check as graphics
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = 'com.fengluoxiao.oldnewios.frame-host-probe'
-STAGES = (('A', (0, 255, 0)), ('B', (0, 0, 255)), ('C', (255, 0, 0)))
+STAGES = (('A', (0, 255, 0)), ('B', (0, 0, 255)), ('C', (255, 0, 0)),
+          ('D', (255, 255, 0)), ('E', (0, 255, 255)),
+          ('F', (255, 0, 255)), ('G', (255, 255, 255)))
+EXPECTED_STREAM = 'ABCDEFGZ'
+FRAME_POOL_SLOTS = 3
 RUNTIME_ENVIRONMENT = {'IT_LCD_READY': '1', 'IT_TVOUT_READY': '1'}
 
 
@@ -62,7 +66,7 @@ def compile_rom(source, work, evidence, env):
         raise RuntimeError('Authored LCD ROM must be exactly 128 KiB.')
     return rom, {'source_sha256': sha(ROOT / 'tests/firmware-backend-display.S'),
                  'packer_sha256': sha(packer), 'rom_sha256': sha(rom),
-                 'apple_firmware': False, 'expected_semihost_stream': 'ABCE'}
+                 'apple_firmware': False, 'expected_semihost_stream': EXPECTED_STREAM}
 
 
 def build_app(library, engine, rom, work, evidence):
@@ -147,6 +151,69 @@ def wait_state(documents, predicate, deadline):
     raise TimeoutError('Frame host did not produce expected evidence before the fixed deadline.')
 
 
+def validate_stage(state, expected_stage, leases):
+    """Require a real acquired slot and prior provider callback on every reuse."""
+    serial = leases[-1]['serial'] if leases else 0
+    if (len(leases) >= len(STAGES) or STAGES[len(leases)][0] != expected_stage or
+            state.get('phase') != 'presented' or state.get('stage') != expected_stage or
+            state.get('width') != 320 or state.get('height') != 480 or
+            state.get('pixelMatches') != 153600 or state.get('CGImage') is not True or
+            state.get('runtimeEnvironment') != RUNTIME_ENVIRONMENT or
+            state.get('requestedAccel') != 'tcg,thread=multi' or
+            type(state.get('serial')) is not int or state['serial'] <= serial or
+            state.get('semihost') != EXPECTED_STREAM[:len(leases) + 1] or
+            type(state.get('framePoolSlots')) is not int or
+            state['framePoolSlots'] != FRAME_POOL_SLOTS):
+        raise RuntimeError('Invalid or out-of-order LCD frame evidence: ' + json.dumps(state))
+    lease = state.get('slotLease')
+    if not isinstance(lease, dict):
+        raise RuntimeError('Missing acquired frame-slot evidence')
+    for field in ('slotIndex', 'freeSlotMaskBeforeAcquire', 'busySlotMaskAfterCommit',
+                  'providerReleasesBeforeAcquire'):
+        if type(lease.get(field)) is not int or lease[field] < 0:
+            raise RuntimeError('Invalid frame-slot integer: ' + field)
+    slot = lease['slotIndex']
+    mask = (1 << FRAME_POOL_SLOTS) - 1
+    if (slot >= FRAME_POOL_SLOTS or lease.get('stage') != expected_stage or
+            type(lease.get('serial')) is not int or lease['serial'] != state['serial'] or
+            lease['freeSlotMaskBeforeAcquire'] > mask or
+            lease['busySlotMaskAfterCommit'] > mask or
+            not lease['freeSlotMaskBeforeAcquire'] & (1 << slot) or
+            not lease['busySlotMaskAfterCommit'] & (1 << slot)):
+        raise RuntimeError('Slot was not observed free before acquire and busy after commit: ' +
+                           json.dumps(lease))
+    prior = next((item for item in reversed(leases) if item['slotIndex'] == slot), None)
+    if (lease.get('slotReused') is not (prior is not None) or
+            lease.get('slotPreviousStage') != (prior['stage'] if prior else '') or
+            (prior and lease['providerReleasesBeforeAcquire'] <=
+             prior['providerReleasesBeforeAcquire'])):
+        raise RuntimeError('Reused slot lacks its prior provider-release callback: ' + json.dumps(lease))
+    expected_leases = leases + [lease]
+    reuse_count = sum(item['slotReused'] for item in expected_leases)
+    if (type(state.get('frameCount')) is not int or
+            state['frameCount'] != len(expected_leases) or
+            state.get('frameLeases') != expected_leases or
+            type(state.get('slotReuseCount')) is not int or state['slotReuseCount'] != reuse_count):
+        raise RuntimeError('Frame-slot history or reuse count is inconsistent: ' + json.dumps(state))
+    return lease
+
+
+def validate_completion(final, leases):
+    if (len(leases) != len(STAGES) or
+            final.get('phase') != 'completed' or final.get('result') != 'pass' or
+            type(final.get('engineExit')) is not int or final['engineExit'] != 0 or
+            final.get('engineExited') is not True or final.get('semihost') != EXPECTED_STREAM or
+            type(final.get('framePoolSlots')) is not int or
+            final['framePoolSlots'] != FRAME_POOL_SLOTS or
+            type(final.get('frameCount')) is not int or final['frameCount'] != len(STAGES) or
+            final.get('frameLeases') != leases or
+            type(final.get('slotReuseCount')) is not int or
+            final['slotReuseCount'] != sum(item['slotReused'] for item in leases) or
+            final['slotReuseCount'] < len(STAGES) - FRAME_POOL_SLOTS):
+        raise RuntimeError('Frame host did not complete seven frames with real slot recycling: ' +
+                           json.dumps(final))
+
+
 def run_app(app, runtime, device, verifier, work, evidence, report):
     udid = graphics.command(['xcrun', 'simctl', 'create', 'OldNewiOS real frame bridge',
                              device['identifier'], runtime['identifier']], timeout=60)[1].strip()
@@ -167,19 +234,13 @@ def run_app(app, runtime, device, verifier, work, evidence, report):
         logged(['xcrun', 'simctl', 'launch', '--terminate-running-process', udid, BUNDLE],
                evidence / 'simctl-frame-launch.log', 60)
         deadline = time.monotonic() + 240
-        serial = 0
+        leases = []
         stages = []
         report['frame_stages'] = stages
         for expected_stage, rgb in STAGES:
             stage = 'frame-' + expected_stage
             state = wait_state(documents, lambda value: value.get('phase') == 'presented', deadline)
-            if (state.get('stage') != expected_stage or state.get('width') != 320 or state.get('height') != 480 or
-                    state.get('pixelMatches') != 153600 or state.get('CGImage') is not True or
-                    state.get('runtimeEnvironment') != RUNTIME_ENVIRONMENT or
-                    state.get('requestedAccel') != 'tcg,thread=multi' or
-                    type(state.get('serial')) is not int or
-                    state['serial'] <= serial):
-                raise RuntimeError('Invalid or out-of-order LCD frame evidence: ' + json.dumps(state))
+            lease = validate_stage(state, expected_stage, leases)
             report.update(guest_code_executed=True, ios27_application_tested=True,
                           actual_frame_bridge_tested=True)
             serial = state['serial']
@@ -194,8 +255,12 @@ def run_app(app, runtime, device, verifier, work, evidence, report):
                     screen.get('matching_pixels') != screen.get('tested_pixels')):
                 raise RuntimeError('Actual simulator screenshot did not match ' + expected_stage)
             stages.append({'stage': expected_stage, 'serial': serial, 'guest_pixels_matched': 153600,
+                           'slot_lease': lease,
                            'screenshot': screenshot.name, 'screenshot_sha256': sha(screenshot),
                            'screen_verdict': screen})
+            leases.append(lease)
+            if len(leases) > FRAME_POOL_SLOTS:
+                report['actual_frame_pool_recycling_tested'] = True
             temporary = documents / 'frame-host-ack.tmp'
             temporary.write_text(expected_stage.lower(), encoding='ascii')
             os.replace(temporary, documents / 'frame-host-ack.txt')
@@ -205,12 +270,10 @@ def run_app(app, runtime, device, verifier, work, evidence, report):
                        value.get('stage') != expected_stage, deadline)
         stage = 'completion'
         final = wait_state(documents, lambda value: value.get('phase') == 'completed', deadline)
-        if (final.get('result') != 'pass' or type(final.get('engineExit')) is not int or
-                final['engineExit'] != 0 or final.get('engineExited') is not True or
-                final.get('semihost') != 'ABCE'):
-            raise RuntimeError('Frame host failed to finish and stop its real engine: ' + json.dumps(final))
+        validate_completion(final, leases)
         report.update(result='pass', guest_code_executed=True, ios27_application_tested=True,
-                      actual_frame_bridge_tested=True, actual_frame_bridge_passed=True, host_completion=final)
+                      actual_frame_bridge_tested=True, actual_frame_bridge_passed=True,
+                      actual_frame_pool_recycling_passed=True, host_completion=final)
     except BaseException as error:
         report['failure'] = {'stage': stage, 'type': type(error).__name__, 'error': str(error)}
         raise
@@ -251,6 +314,8 @@ def main():
     report = {'result': 'not-run', 'physical_device': False, 'apple_firmware_executed': False,
               'guest_boot_tested': False, 'guest_code_executed': False,
               'ios27_application_tested': False, 'actual_frame_bridge_tested': False,
+              'actual_frame_pool_recycling_tested': False, 'actual_frame_pool_recycling_passed': False,
+              'required_frame_stages': len(STAGES), 'frame_pool_slots': FRAME_POOL_SLOTS,
               'actual_frame_bridge_passed': False, 'backend': args.backend,
               'runtime_environment': RUNTIME_ENVIRONMENT,
               'scope': 'authored ARM stores -> LCD -> iOS QEMU frame ring -> copy -> CGImage -> simctl screenshot'}

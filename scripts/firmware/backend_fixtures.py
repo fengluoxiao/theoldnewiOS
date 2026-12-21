@@ -11,10 +11,12 @@ import time
 
 FIXTURE = 'tests/firmware-backend-display.S'
 CPU_FIXTURE = 'tests/firmware-backend-cpu.S'
-EXPECTED_STREAM = b'ABCE'
+EXPECTED_STREAM = b'ABCDEFGZ'
 MODES = ('single', 'multi')
 TIMEOUT = 30
-STAGES = ((b'A', (0, 255, 0)), (b'B', (0, 0, 255)), (b'C', (255, 0, 0)))
+STAGES = ((b'A', (0, 255, 0)), (b'B', (0, 0, 255)), (b'C', (255, 0, 0)),
+          (b'D', (255, 255, 0)), (b'E', (0, 255, 255)),
+          (b'F', (255, 0, 255)), (b'G', (255, 255, 255)))
 
 
 def _sha(path: Path) -> str:
@@ -30,13 +32,14 @@ def inspect_fixtures(root: Path) -> dict:
         'ios27_application_tested': False, 'ios_display_bridge_tested': False,
         'input_contracts': {'display': {
             'fixture': FIXTURE, 'boards': ['iPod-Touch'], 'threads': list(MODES),
-            'stage_markers': ['A', 'B', 'C', 'E'],
+            'stage_markers': list(EXPECTED_STREAM.decode()),
             'expected_semihost_hex': EXPECTED_STREAM.hex(),
             'pixel_stages': {m.decode(): list(c) for m, c in STAGES},
             'framebuffer_addresses': ['0x08010000', '0x08110000'],
             'guest_writes_lcd_mmio': True, 'guest_writes_framebuffer': True,
             'stage_barrier': 'two guest-polled virtual vblanks then SYS_READC host acknowledgement',
-            'same_buffer_dirty_stage': 'B', 'new_base_commit_stage': 'C',
+            'same_buffer_dirty_stages': ['B', 'D', 'F'],
+            'new_base_commit_stages': ['C', 'E', 'G'],
             'machine_amc_mode': 'handshake', 'display_frontend': 'none',
             'qmp_screendump_format': 'ppm', 'timeout_seconds': TIMEOUT,
             'scope': 'guest CPU stores -> LCD MMIO/latched scanout -> QMP display surface',
@@ -211,7 +214,7 @@ def _run_display_mode(mode, qemu, source, root, work, env, rom):
                     result['display_results'][marker.decode()] = _ppm(dump, color)
                     console.settimeout(min(2, _remaining(deadline)))
                     console.sendall(marker.lower())
-                _marker(console, b'E', stream, deadline)
+                _marker(console, b'Z', stream, deadline)
                 result['verdict_stream'] = bytes(stream).hex()
                 result['passed'] = (bytes(stream) == EXPECTED_STREAM and
                     len(result['display_results']) == len(STAGES) and

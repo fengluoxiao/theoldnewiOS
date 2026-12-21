@@ -181,6 +181,8 @@ jobs:
           sparse-checkout: |
             /scripts/xcode-version.sh
             /scripts/firmware/frame_bridge_check.py
+            /scripts/firmware/backend_fixtures.py
+            /scripts/firmware/simulator_cpu_check.py
             /scripts/firmware/simulator_engine.py
             /scripts/firmware/graphics_check.py
             /scripts/firmware/patch_engine.py
@@ -198,10 +200,15 @@ jobs:
             /firmware/engine/tcti/
             /firmware/ios/FramePool.h
             /tests/firmware-backend-display.S
+            /tests/firmware-backend-cpu.S
             /tests/firmware-frame-host.m
+            /tests/firmware-cpu-host.m
             /tests/firmware-frame-screenshot.c
+            /tests/firmware-frame-bridge-check.py
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
+      - name: Check frame evidence rejection controls before native execution
+        run: python3 tests/firmware-frame-bridge-check.py
       - name: Install source build tools
         run: |
           set -euo pipefail
@@ -224,6 +231,15 @@ jobs:
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge 2>&1 | tee firmware-frame-bridge.log
+      - name: Execute authored CPU checks in a fresh iOS app with the same native engine
+        if: ${{ always() }}
+        run: |
+          set -euo pipefail
+          if [[ -f build/firmware-frame-bridge/evidence/simulator-engine.json ]]; then
+            python3 -u scripts/firmware/simulator_cpu_check.py --engine-report build/firmware-frame-bridge/evidence/simulator-engine.json --work build/firmware-simulator-cpu 2>&1 | tee firmware-simulator-cpu.log
+          else
+            echo 'CPU execution skipped: the independent Simulator engine was not built.'
+          fi
       - name: Keep checked source archives and dependency products after a later failure
         if: ${{ always() && steps.frame-deps-cache.outputs.cache-primary-key != '' && steps.frame-deps-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
@@ -242,7 +258,9 @@ jobs:
           name: firmware-frame-bridge-${{ github.sha }}
           path: |
             firmware-frame-bridge.log
+            firmware-simulator-cpu.log
             build/firmware-frame-bridge/evidence/
+            build/firmware-simulator-cpu/evidence/
           retention-days: 7
           if-no-files-found: error
   firmware-cpu-contracts:
