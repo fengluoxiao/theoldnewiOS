@@ -14,6 +14,12 @@ sys.path.insert(0, str(ROOT / 'scripts/firmware'))
 import backend_fixtures as backend
 import frame_bridge_check as bridge
 
+EXPECTED_FIXTURES = {
+    'lcd': ('display.rom', ''),
+    'gles-surface': ('gles-surface.rom', 'PH'),
+    'gles-mmu': ('gles-mmu.rom', 'MPH'),
+}
+
 
 def states_for(slots=(0, 1, 2, 0, 1, 2, 0), fixture_kind='lcd'):
     states, leases, previous, releases = [], [], {}, {}
@@ -40,10 +46,10 @@ def states_for(slots=(0, 1, 2, 0, 1, 2, 0), fixture_kind='lcd'):
             'requestedAccel': 'tcg,thread=multi', 'serial': lease['serial'],
             'semihost': bridge.EXPECTED_STREAM[:index + 1],
             'fixtureKind': fixture_kind,
-            'protocolPreamble': 'PH' if fixture_kind == 'gles-surface' else '',
-            'glesPresentProfile': '1' if fixture_kind == 'gles-surface' else '',
-            'glesForegroundRequested': fixture_kind == 'gles-surface',
-            'guestUserSemihostingRequested': fixture_kind == 'gles-surface',
+            'protocolPreamble': EXPECTED_FIXTURES[fixture_kind][1],
+            'glesPresentProfile': '' if fixture_kind == 'lcd' else '1',
+            'glesForegroundRequested': fixture_kind != 'lcd',
+            'guestUserSemihostingRequested': fixture_kind != 'lcd',
             'framePoolSlots': 3, 'slotLease': copy.deepcopy(lease),
             'frameCount': len(leases), 'frameLeases': copy.deepcopy(leases),
             'slotReuseCount': sum(item['slotReused'] for item in leases),
@@ -67,7 +73,7 @@ class FrameVerifierTests(unittest.TestCase):
         self.assertGreater(len(bridge.STAGES), 2 * bridge.FRAME_POOL_SLOTS)
 
     def test_valid_three_slot_and_two_slot_recycling(self):
-        for kind in ('lcd', 'gles-surface'):
+        for kind in EXPECTED_FIXTURES:
             for slots in ((0, 1, 2, 0, 1, 2, 0), (0, 1, 0, 1, 0, 1, 0)):
                 states, final = states_for(slots, kind)
                 leases = []
@@ -133,6 +139,20 @@ class FrameVerifierTests(unittest.TestCase):
             self.reject_stage(lambda state, f=field, v=value: state.update({f: v}),
                               fixture_kind='gles-surface')
 
+    def test_mmu_fixture_requires_its_guest_guard_and_protocol_markers(self):
+        for preamble in ('', 'PH', 'M', 'MP', 'PMH', 'MPH!'):
+            self.reject_stage(lambda state, p=preamble: state.update(protocolPreamble=p),
+                              fixture_kind='gles-mmu')
+        states, final = states_for(fixture_kind='gles-mmu')
+        final['protocolPreamble'] = 'PH'
+        with self.assertRaises(RuntimeError):
+            bridge.validate_completion(final, [s['slotLease'] for s in states], 'gles-mmu')
+
+    def test_unknown_fixture_never_falls_back_to_lcd(self):
+        for kind in ('gles-mmu-typo', '', None, 1):
+            with self.assertRaises(RuntimeError):
+                bridge.fixture_spec(kind)
+
 
 def runtime_rules():
     # Read the actual fixed-source log grammar without invoking a compiler.
@@ -191,12 +211,13 @@ class PackagingTests(unittest.TestCase):
             library, rom = root / 'source.dylib', root / 'input.rom'
             library.write_bytes(b'source-control marker; not an executable library')
             rom.write_bytes(('selected fixture ' + kind).encode('ascii'))
-            expected = 'gles-surface.rom' if kind == 'gles-surface' else 'display.rom'
+            expected = EXPECTED_FIXTURES[kind][0]
             if stale_other:
                 app = work / 'FrameBridgeHost.app'
                 app.mkdir()
-                other = 'display.rom' if kind == 'gles-surface' else 'gles-surface.rom'
-                (app / other).write_bytes(b'stale unrelated fixture must never supply the receipt')
+                for other, _ in EXPECTED_FIXTURES.values():
+                    if other != expected:
+                        (app / other).write_bytes(b'stale unrelated fixture must never supply the receipt')
 
             def command(args, **kwargs):
                 args = list(map(str, args))
@@ -230,8 +251,11 @@ class PackagingTests(unittest.TestCase):
     def test_gles_selected_resource_and_receipt_agree(self):
         self.check_fixture('gles-surface')
 
+    def test_mmu_selected_resource_and_receipt_agree(self):
+        self.check_fixture('gles-mmu')
+
     def test_stale_other_resource_cannot_supply_the_hash(self):
-        for kind in ('lcd', 'gles-surface'):
+        for kind in EXPECTED_FIXTURES:
             self.check_fixture(kind, stale_other=True)
 
 

@@ -70,6 +70,22 @@ extern void qemu_ios_ui_quit(void);
 @interface FrameHostAppDelegate : UIResponder <UIApplicationDelegate>
 @end
 
+static BOOL FHUsesGLES(NSString *kind)
+{
+    return [kind isEqualToString:@"gles-surface"] || [kind isEqualToString:@"gles-mmu"];
+}
+
+static NSString *FHROMName(NSString *kind)
+{
+    return FHUsesGLES(kind) ? kind : @"display";
+}
+
+static const char *FHPreamble(NSString *kind)
+{
+    if ([kind isEqualToString:@"gles-mmu"]) return "MPH";
+    return FHUsesGLES(kind) ? "PH" : "";
+}
+
 static NSString *FHPath(FrameHostSceneDelegate *host, NSString *name)
 {
     return [host.documents stringByAppendingPathComponent:name];
@@ -139,8 +155,8 @@ static BOOL FHState(FrameHostSceneDelegate *host, NSString *phase,
         @"fixtureKind": host.fixtureKind ?: @"lcd",
         @"protocolPreamble": host.protocolPreamble ?: @"",
         @"glesPresentProfile": [NSString stringWithUTF8String:(getenv("LT_GLES_PRESENT_PROF") ?: "")],
-        @"glesForegroundRequested": ([host.fixtureKind isEqualToString:@"gles-surface"] ? @YES : @NO),
-        @"guestUserSemihostingRequested": ([host.fixtureKind isEqualToString:@"gles-surface"] ? @YES : @NO),
+        @"glesForegroundRequested": (FHUsesGLES(host.fixtureKind) ? @YES : @NO),
+        @"guestUserSemihostingRequested": (FHUsesGLES(host.fixtureKind) ? @YES : @NO),
         @"engineExited": @(host.engineReturned),
         @"engineExit": @(host.engineStatus),
         @"requestedAccel": @"tcg,thread=multi",
@@ -221,9 +237,9 @@ static void *FHEngineThread(void *opaque)
 {
     @autoreleasepool {
         FrameHostSceneDelegate *host = (__bridge FrameHostSceneDelegate *)opaque;
-        BOOL guestUserSemihosting = [host.fixtureKind isEqualToString:@"gles-surface"];
+        BOOL guestUserSemihosting = FHUsesGLES(host.fixtureKind);
         NSString *rom = [host.documents stringByAppendingPathComponent:
-            guestUserSemihosting ? @"gles-surface.rom" : @"display.rom"];
+            [FHROMName(host.fixtureKind) stringByAppendingPathExtension:@"rom"]];
         NSArray<NSString *> *arguments = @[
             @"FrameBridgeHost", @"-M",
             [NSString stringWithFormat:
@@ -309,9 +325,9 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
 {
     struct timeval timeout = { .tv_sec = 120, .tv_usec = 0 };
     setsockopt(host.hostFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    if ([host.fixtureKind isEqualToString:@"gles-surface"]) {
-        const char preamble[] = "PH";
-        for (unsigned index = 0; index < sizeof(preamble) - 1; index++) {
+    if (FHUsesGLES(host.fixtureKind)) {
+        const char *preamble = FHPreamble(host.fixtureKind);
+        for (unsigned index = 0; index < strlen(preamble); index++) {
             char marker = 0;
             if (recv(host.hostFD, &marker, 1, MSG_WAITALL) != 1) {
                 FHFail(host, [NSString stringWithFormat:@"invalid GLES protocol preamble byte %u", index]);
@@ -324,7 +340,7 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
             }
             @synchronized (host) { [host.protocolPreamble appendFormat:@"%c", marker]; }
         }
-        FHLog(host, @"GLES protocol preamble verified: PH");
+        FHLog(host, [NSString stringWithFormat:@"GLES protocol preamble verified: %s", preamble]);
         BOOL stateWritten;
         @synchronized (host) {
             stateWritten = FHState(host, @"protocol-ready", @"pending", 0, 0, 0, 0, 0, NO, nil);
@@ -419,7 +435,12 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
     self.engineStatus = -999;
     self.semihost = [NSMutableString string];
     self.protocolPreamble = [NSMutableString string];
-    self.fixtureKind = [[NSBundle mainBundle].infoDictionary[@"ONIOSFixtureKind"] isEqualToString:@"gles-surface"] ? @"gles-surface" : @"lcd";
+    id fixture = [NSBundle mainBundle].infoDictionary[@"ONIOSFixtureKind"];
+    self.fixtureKind = [fixture isKindOfClass:NSString.class] ? fixture : @"";
+    if (![self.fixtureKind isEqualToString:@"lcd"] && !FHUsesGLES(self.fixtureKind)) {
+        FHFail(self, @"unknown authored frame fixture");
+        return;
+    }
     self.frameLeases = [NSMutableArray array];
 }
 
@@ -432,10 +453,11 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
 
 - (void)startProbe
 {
+    if (self.failed) return;
     FHObservedFramePool = &_framePool;
-    BOOL glesSurface = [self.fixtureKind isEqualToString:@"gles-surface"];
-    NSString *romName = glesSurface ? @"gles-surface" : @"display";
-    NSString *romFilename = glesSurface ? @"gles-surface.rom" : @"display.rom";
+    BOOL glesSurface = FHUsesGLES(self.fixtureKind);
+    NSString *romName = FHROMName(self.fixtureKind);
+    NSString *romFilename = [romName stringByAppendingPathExtension:@"rom"];
     NSString *bundleROM = [[NSBundle mainBundle] pathForResource:romName ofType:@"rom"];
     if (!bundleROM) { FHFail(self, [NSString stringWithFormat:@"%@ missing from app bundle", romFilename]); return; }
     NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:

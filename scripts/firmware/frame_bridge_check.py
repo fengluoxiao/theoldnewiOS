@@ -15,7 +15,6 @@ import re
 import shutil
 import time
 import uuid
-import time
 
 import graphics_check as graphics
 
@@ -27,8 +26,22 @@ STAGES = (('A', (0, 255, 0)), ('B', (0, 0, 255)), ('C', (255, 0, 0)),
 EXPECTED_STREAM = 'ABCDEFGZ'
 FRAME_POOL_SLOTS = 3
 RUNTIME_ENVIRONMENT = {'IT_LCD_READY': '1', 'IT_TVOUT_READY': '1'}
-GLES_PREAMBLE = 'PH'
 GLES_PROFILE_ENV = {'LT_GLES_PRESENT_PROF': '1'}
+FIXTURES = {
+    'lcd': {'source': 'tests/firmware-backend-display.S',
+            'rom': 'display.rom', 'preamble': '', 'gles': False},
+    'gles-surface': {'source': 'tests/firmware-gles-surface.S',
+                     'rom': 'gles-surface.rom', 'preamble': 'PH', 'gles': True},
+    'gles-mmu': {'source': 'tests/firmware-gles-mmu.S',
+                 'rom': 'gles-mmu.rom', 'preamble': 'MPH', 'gles': True},
+}
+
+
+def fixture_spec(kind):
+    try:
+        return FIXTURES[kind]
+    except (KeyError, TypeError):
+        raise RuntimeError('Unknown authored frame fixture: ' + str(kind)) from None
 
 
 def save(path, value):
@@ -47,6 +60,22 @@ def logged(args, path, timeout, env=None):
     return output
 
 
+def preflight_rom(fixture_kind, work, evidence):
+    """Reject authored assembler/layout errors before compiling the engine."""
+    source = ROOT / fixture_spec(fixture_kind)['source']
+    clang = graphics.command(['xcrun', '--sdk', 'iphonesimulator', '-f', 'clang'], timeout=30)[1].strip()
+    obj = work / 'selected-rom-preflight.o'
+    env = dict(graphics.COMMAND_ENV)
+    for key in ('SDKROOT', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'IPHONEOS_DEPLOYMENT_TARGET'):
+        env.pop(key, None)
+    args = [clang, '--target=armv6k-none-eabi', '-c', '-DRAM=0x08000000',
+            '-x', 'assembler-with-cpp', source, '-o', obj]
+    logged(args, evidence / 'selected-rom-preflight.log', 30, env)
+    return {'scope': 'authored ARM assembly and layout assertions only; no link or guest execution',
+            'fixture_kind': fixture_kind, 'source_sha256': sha(source),
+            'object_sha256': sha(obj), 'command': list(map(str, args))}
+
+
 def compile_rom(source, fixture_kind, work, evidence, env):
     """Use only the pinned upstream image() assembler/ELF relocation packer."""
     packer = source / 'tests/ipod/bare-rom.sh'
@@ -55,9 +84,9 @@ def compile_rom(source, fixture_kind, work, evidence, env):
         raise RuntimeError('Pinned standalone ROM image() packer contract changed.')
     assembly = work / 'rom-assembly'
     assembly.mkdir(exist_ok=True)
-    fixture_source = ROOT / ('tests/firmware-gles-surface.S' if fixture_kind == 'gles-surface'
-                             else 'tests/firmware-backend-display.S')
-    rom_name = 'gles-surface.rom' if fixture_kind == 'gles-surface' else 'display.rom'
+    spec = fixture_spec(fixture_kind)
+    fixture_source = ROOT / spec['source']
+    rom_name = spec['rom']
     rom = work / rom_name
     script = ('set -euo pipefail\nSRC="$1"\nTMP="$2"\n' + matches[0] +
               '\nimage 0x08000000 131072 "$3"\n')
@@ -73,7 +102,7 @@ def compile_rom(source, fixture_kind, work, evidence, env):
     return rom, {'fixture_kind': fixture_kind, 'source_sha256': sha(fixture_source),
                  'packer_sha256': sha(packer), 'rom_sha256': sha(rom),
                  'apple_firmware': False, 'expected_semihost_stream': EXPECTED_STREAM,
-                 'expected_protocol_preamble': GLES_PREAMBLE if fixture_kind == 'gles-surface' else ''}
+                 'expected_protocol_preamble': spec['preamble']}
 
 
 def build_app(library, engine, rom, fixture_kind, work, evidence):
@@ -84,7 +113,7 @@ def build_app(library, engine, rom, fixture_kind, work, evidence):
     frameworks.mkdir(parents=True, exist_ok=True)
     embedded = frameworks / 'libFirmwareFrameProbe.dylib'
     shutil.copyfile(library, embedded)
-    rom_name = 'gles-surface.rom' if fixture_kind == 'gles-surface' else 'display.rom'
+    rom_name = fixture_spec(fixture_kind)['rom']
     bundled_rom = app / rom_name
     shutil.copyfile(rom, bundled_rom)
     binary = app / 'FrameBridgeHost'
@@ -164,6 +193,7 @@ def wait_state(documents, predicate, deadline):
 
 def validate_stage(state, expected_stage, leases, fixture_kind):
     """Require a real acquired slot and prior provider callback on every reuse."""
+    spec = fixture_spec(fixture_kind)
     serial = leases[-1]['serial'] if leases else 0
     if (len(leases) >= len(STAGES) or STAGES[len(leases)][0] != expected_stage or
             state.get('phase') != 'presented' or state.get('stage') != expected_stage or
@@ -172,10 +202,10 @@ def validate_stage(state, expected_stage, leases, fixture_kind):
             state.get('runtimeEnvironment') != RUNTIME_ENVIRONMENT or
             state.get('requestedAccel') != 'tcg,thread=multi' or
             state.get('fixtureKind') != fixture_kind or
-            state.get('protocolPreamble') != (GLES_PREAMBLE if fixture_kind == 'gles-surface' else '') or
-            (fixture_kind == 'gles-surface' and state.get('glesPresentProfile') != '1') or
-            state.get('glesForegroundRequested') is not (fixture_kind == 'gles-surface') or
-            state.get('guestUserSemihostingRequested') is not (fixture_kind == 'gles-surface') or
+            state.get('protocolPreamble') != spec['preamble'] or
+            (spec['gles'] and state.get('glesPresentProfile') != '1') or
+            state.get('glesForegroundRequested') is not spec['gles'] or
+            state.get('guestUserSemihostingRequested') is not spec['gles'] or
             type(state.get('serial')) is not int or state['serial'] <= serial or
             state.get('semihost') != EXPECTED_STREAM[:len(leases) + 1] or
             type(state.get('framePoolSlots')) is not int or
@@ -215,14 +245,15 @@ def validate_stage(state, expected_stage, leases, fixture_kind):
 
 
 def validate_completion(final, leases, fixture_kind):
+    spec = fixture_spec(fixture_kind)
     if (len(leases) != len(STAGES) or
             final.get('phase') != 'completed' or final.get('result') != 'pass' or
             type(final.get('engineExit')) is not int or final['engineExit'] != 0 or
             final.get('engineExited') is not True or final.get('semihost') != EXPECTED_STREAM or
             final.get('fixtureKind') != fixture_kind or
-            final.get('protocolPreamble') != (GLES_PREAMBLE if fixture_kind == 'gles-surface' else '') or
-            final.get('glesForegroundRequested') is not (fixture_kind == 'gles-surface') or
-            final.get('guestUserSemihostingRequested') is not (fixture_kind == 'gles-surface') or
+            final.get('protocolPreamble') != spec['preamble'] or
+            final.get('glesForegroundRequested') is not spec['gles'] or
+            final.get('guestUserSemihostingRequested') is not spec['gles'] or
             type(final.get('framePoolSlots')) is not int or
             final['framePoolSlots'] != FRAME_POOL_SLOTS or
             type(final.get('frameCount')) is not int or final['frameCount'] != len(STAGES) or
@@ -322,7 +353,7 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
                            'screen_verdict': screen})
             leases.append(lease)
             controlled_hold = 0.0
-            if fixture_kind == 'gles-surface' and expected_stage == 'A':
+            if fixture_spec(fixture_kind)['gles'] and expected_stage == 'A':
                 # Wait only after the first actual screenshot and pixel oracle
                 # have passed; this lets the next normal present reach the
                 # upstream profiler's five-second observation window.
@@ -341,7 +372,7 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
         stage = 'completion'
         final = wait_state(documents, lambda value: value.get('phase') == 'completed', deadline)
         validate_completion(final, leases, fixture_kind)
-        if fixture_kind == 'gles-surface':
+        if fixture_spec(fixture_kind)['gles']:
             log_path = documents / 'frame-host.log'
             if not log_path.is_file():
                 raise RuntimeError('GLES runtime log is missing')
@@ -353,6 +384,7 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
             report['gles_runtime']['ca_layer_screenshot_is_separate_from_guest_surface_route'] = True
             report['gles_runtime']['os_boot_tested'] = False
             report['gles_runtime']['guest_context'] = 'legacyctx0'
+            report['gles_runtime']['mmu_guard_preamble_observed'] = fixture_kind == 'gles-mmu'
         report.update(result='pass', guest_code_executed=True, ios27_application_tested=True,
                       actual_frame_bridge_tested=True, actual_frame_bridge_passed=True,
                       actual_frame_pool_recycling_passed=True, host_completion=final)
@@ -386,7 +418,7 @@ def main():
     parser.add_argument('--work', type=Path, default=Path('build/firmware-frame-bridge'))
     parser.add_argument('--backend', choices=('tci', 'tcti'), default='tcti',
                         help='Use the production TCTI by default; TCI is an explicit baseline.')
-    parser.add_argument('--fixture', choices=('lcd', 'gles-surface'), default='lcd',
+    parser.add_argument('--fixture', choices=tuple(FIXTURES), default='lcd',
                         help='Use the LCD-only baseline or the authored generic GLES surface protocol ROM.')
     parser.add_argument('--build-engine-only', action='store_true',
                         help='Build the standalone Simulator engine without executing a ROM or app.')
@@ -408,6 +440,8 @@ def main():
               'scope': 'authored ARM stores -> LCD -> iOS QEMU frame ring -> copy -> CGImage -> simctl screenshot'}
     try:
         report['toolchain'] = graphics.select_toolchain(evidence)
+        if not args.build_engine_only:
+            report['rom_preflight'] = preflight_rom(args.fixture, work, evidence)
         from simulator_engine import build_engine
         library, engine = build_engine(work, evidence, env=dict(graphics.COMMAND_ENV), backend=args.backend)
         report['engine'] = engine
@@ -416,7 +450,7 @@ def main():
             report['scope'] = 'standalone Simulator engine build; no ROM or iOS app executed'
         else:
             gles_contract = None
-            if args.fixture == 'gles-surface':
+            if fixture_spec(args.fixture)['gles']:
                 from gles_fixture_contract import verify
                 gles_contract = verify(engine, work, evidence)
                 report['gles_fixture_contract'] = gles_contract
