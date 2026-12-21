@@ -142,7 +142,9 @@ def native(source, work, evidence, report):
          '-Dtcg_threaded_interpreter=true'], ROOT, env, evidence / 'meson-configure.log', 120)
     run(['ninja', '-C', build, 'reconfigure'], ROOT, env, evidence / 'reconfigure.log', 120)
     config = (build / 'config-host.h').read_text(encoding='utf-8')
-    if not re.search(r'^#define CONFIG_TCG_THREADED_INTERPRETER\s+1$', config, re.M) or \
+    # Meson's config_host_data emits true boolean options as either an empty
+    # #define or an explicit 1, depending on the configured header template.
+    if not re.search(r'^#define CONFIG_TCG_THREADED_INTERPRETER(?:\s+1)?$', config, re.M) or \
             re.search(r'^#define CONFIG_(?:TCG_INTERPRETER|HVF)\b', config, re.M):
         raise RuntimeError('Native build must select TCTI exclusively, with HVF disabled.')
     shutil.copyfile(build / 'config-host.h', evidence / 'config-host.h')
