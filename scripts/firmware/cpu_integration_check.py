@@ -99,6 +99,15 @@ def native(source, work, evidence, report):
                  'IPHONEOS_DEPLOYMENT_TARGET', 'MACOSX_DEPLOYMENT_TARGET',
                  'PKG_CONFIG_LIBDIR', 'PKG_CONFIG_PATH'):
         env.pop(name, None)
+    # The build workflow may have selected the iPhoneOS SDK. Clear that target
+    # above, then explicitly give Meson/clang the macOS SDK used by this native
+    # host build; otherwise ld cannot resolve libSystem during its sanity check.
+    sdkroot = Path(subprocess.check_output(
+        ['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip())
+    if not (sdkroot / 'usr/lib/libSystem.tbd').is_file():
+        raise RuntimeError('xcrun macosx SDK does not contain usr/lib/libSystem.tbd: ' + str(sdkroot))
+    env['SDKROOT'] = str(sdkroot)
+    report['macos_sdkroot'] = str(sdkroot)
     for package in ('openssl@3', 'coreutils'):
         prefix = subprocess.check_output(['brew', '--prefix', package], text=True).strip()
         if package == 'openssl@3':
