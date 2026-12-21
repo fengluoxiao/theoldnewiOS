@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "qemu-ios-ui.h"
+extern void qemu_ios_ui_quit(void);
 
 static NSString *const CPUExpected = @"abcdefghijklmnopqrstuvwxyzzzE";
 

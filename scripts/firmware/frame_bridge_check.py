@@ -304,6 +304,8 @@ def main():
     parser.add_argument('--work', type=Path, default=Path('build/firmware-frame-bridge'))
     parser.add_argument('--backend', choices=('tci', 'tcti'), default='tcti',
                         help='Use the production TCTI by default; TCI is an explicit baseline.')
+    parser.add_argument('--build-engine-only', action='store_true',
+                        help='Build the standalone Simulator engine without executing a ROM or app.')
     args = parser.parse_args()
     if platform.system() != 'Darwin' or platform.machine().lower() not in ('arm64', 'aarch64'):
         raise SystemExit('This integration probe requires an Xcode27 Apple arm64 host.')
@@ -317,6 +319,7 @@ def main():
               'actual_frame_pool_recycling_tested': False, 'actual_frame_pool_recycling_passed': False,
               'required_frame_stages': len(STAGES), 'frame_pool_slots': FRAME_POOL_SLOTS,
               'actual_frame_bridge_passed': False, 'backend': args.backend,
+              'frame_probe_requested': not args.build_engine_only,
               'runtime_environment': RUNTIME_ENVIRONMENT,
               'scope': 'authored ARM stores -> LCD -> iOS QEMU frame ring -> copy -> CGImage -> simctl screenshot'}
     try:
@@ -324,11 +327,15 @@ def main():
         from simulator_engine import build_engine
         library, engine = build_engine(work, evidence, env=dict(graphics.COMMAND_ENV), backend=args.backend)
         report['engine'] = engine
-        rom, report['rom'] = compile_rom(Path(engine['source_dir']), work, evidence, graphics.COMMAND_ENV)
-        app, report['app'] = build_app(library, engine, rom, work, evidence)
-        verifier, report['screenshot_verifier'] = screenshot_verifier(work, evidence)
-        runtime, device = graphics.available_simulator(evidence)
-        run_app(app, runtime, device, verifier, work, evidence, report)
+        if args.build_engine_only:
+            report['result'] = 'compiled-only'
+            report['scope'] = 'standalone Simulator engine build; no ROM or iOS app executed'
+        else:
+            rom, report['rom'] = compile_rom(Path(engine['source_dir']), work, evidence, graphics.COMMAND_ENV)
+            app, report['app'] = build_app(library, engine, rom, work, evidence)
+            verifier, report['screenshot_verifier'] = screenshot_verifier(work, evidence)
+            runtime, device = graphics.available_simulator(evidence)
+            run_app(app, runtime, device, verifier, work, evidence, report)
     except BaseException as error:
         report['result'] = 'fail'
         report['error'] = type(error).__name__ + ': ' + str(error)

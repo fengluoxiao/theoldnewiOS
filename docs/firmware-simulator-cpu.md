@@ -31,3 +31,9 @@ python3 scripts/firmware/simulator_cpu_check.py \
 Windows 上的解析、源码和判据检查仅是工具逻辑证据。只有实际
 iOS 27 应用执行完成才能算本项通过；即使通过，也只覆盖这段作者程序，
 不证明完整固件启动、SpringBoard、物理设备性能或白苹果问题已经修复。
+
+只重跑此项时，内部任务同时设置 `firmware_frame_bridge_only` 和
+`firmware_cpu_only`。前一步使用 `frame_bridge_check.py --build-engine-only`
+准备独立引擎，帧报告明确为 `compiled-only`，所有客体/应用/帧执行标记
+仍为 false；随后 CPU 步骤独立执行。这个模式不会把已通过的旧帧结果
+充当本轮新结果。

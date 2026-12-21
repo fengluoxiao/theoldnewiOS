@@ -227,10 +227,14 @@ jobs:
             build/firmware-frame-bridge/prefix-ios27-simulator
           key: ios27-frame-simulator-deps-v2-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/simulator_engine.py', 'scripts/firmware/frame_bridge_check.py', 'scripts/firmware/patch_engine.py', 'scripts/firmware/tci_dispatch.py', 'scripts/firmware/tcti_call_contract.py', 'firmware/engine/tcti/**', 'firmware/engine/tci-dispatch.inc', 'firmware/engine/eagl*', 'firmware/engine/frame-copy.inc', 'firmware/engine/scheduling.c', 'firmware/engine/devices.json') }}
           restore-keys: ios27-frame-simulator-deps-v2-
-      - name: Execute authored ROM through the actual iOS frame path
+      - name: Build the standalone Simulator engine and requested frame probe
         run: |
           set -euo pipefail
-          python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge 2>&1 | tee firmware-frame-bridge.log
+          if [[ "${{ inputs.firmware_cpu_only }}" == "true" ]]; then
+            python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge --build-engine-only 2>&1 | tee firmware-frame-bridge.log
+          else
+            python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge 2>&1 | tee firmware-frame-bridge.log
+          fi
       - name: Execute authored CPU checks in a fresh iOS app with the same native engine
         if: ${{ always() }}
         run: |

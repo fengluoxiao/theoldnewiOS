@@ -395,6 +395,52 @@ def _git_checkout(commands: _Commands, directory: Path, repository: str, commit:
     return {'repository': repository, 'commit': actual, 'path': str(directory)}
 
 
+def _preflight_host_sources(commands: _Commands, source: Path, tc: dict) -> dict:
+    """Syntax-check both real Simulator hosts before building target libraries."""
+    includes = [source / 'contrib/ios-app', ROOT / 'firmware/ios']
+    flags = ['-target', TARGET, '-isysroot', tc['sdk_path'],
+             '-fobjc-arc', '-fmodules', '-Wall', '-Wextra',
+             '-Werror=incompatible-pointer-types', '-fsyntax-only',
+             *[item for include in includes for item in ('-I', str(include))]]
+    records = []
+    for name in ('firmware-frame-host.m', 'firmware-cpu-host.m'):
+        path = ROOT / 'tests' / name
+        records.append({'source': str(path), 'source_sha256': _sha(path),
+                        'command': [tc['clang'], *flags, str(path)],
+                        'status': 'pending'})
+    report = {
+        'schema': 1, 'status': 'running', 'target': TARGET,
+        'sdk_path': tc['sdk_path'], 'qemu_commit': QEMU_COMMIT,
+        'scope': 'real host syntax/type checking only; no link or execution',
+        'headers': {str(path): _sha(path) for path in (
+            source / 'contrib/ios-app/qemu-ios-ui.h', ROOT / 'firmware/ios/FramePool.h')},
+        'sources': records,
+        'commands_receipt': str(commands.evidence / 'engine-build-commands.json'),
+    }
+    evidence = commands.evidence / 'host-syntax-preflight.json'
+    _json(evidence, report)
+    for record in records:
+        record['status'] = 'running'
+        _json(evidence, report)
+        command_index = len(commands.records)
+        try:
+            commands.run(record['command'], cwd=ROOT,
+                         label='host-syntax-' + Path(record['source']).stem, timeout=180)
+        except Exception:
+            record['status'] = 'failed'
+            report['status'] = 'failed'
+            raise
+        else:
+            record['status'] = 'passed'
+        finally:
+            if len(commands.records) > command_index:
+                record['native_command'] = dict(commands.records[command_index])
+            _json(evidence, report)
+    report['status'] = 'passed'
+    _json(evidence, report)
+    return report
+
+
 def _subproject_manifest(source: Path) -> list[dict]:
     """Validate all four wraps and all four overlays before fetching any wrap."""
     plans = []
@@ -1039,6 +1085,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
                         PIP_DISABLE_PIP_VERSION_CHECK='1')
     source = owner / 'sources/qemu'
     qemu = _git_checkout(commands, source, QEMU_REPOSITORY, QEMU_COMMIT, owner)
+    host_syntax = _preflight_host_sources(commands, source, tc)
     subprojects = _prepare_qemu_subprojects(commands, source, owner)
     host_wheels = _prepare_host_wheels(source, downloads, evidence)
     host_python = _preflight_host_python(commands, source, owner)
@@ -1220,6 +1267,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
         'target_link_flags': shlex.split(commands.env['LDFLAGS']),
         'work_dir': str(owner), 'dependencies': dependencies, 'qemu': qemu,
         'host_python_wheelhouse': host_wheels, 'host_python': host_python,
+        'host_syntax_preflight': host_syntax,
         'compiled_models': models,
         'qemu_subprojects': subprojects, 'configure_command': list(map(str, configure)),
         'meson_build_options': options, 'configuration': configuration,
