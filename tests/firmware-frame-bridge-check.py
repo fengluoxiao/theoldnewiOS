@@ -18,6 +18,7 @@ EXPECTED_FIXTURES = {
     'lcd': ('display.rom', ''),
     'gles-surface': ('gles-surface.rom', 'PH'),
     'gles-mmu': ('gles-mmu.rom', 'MPH'),
+    'gles-mmu-fault': ('gles-mmu-fault.rom', 'MFTWPH'),
 }
 
 
@@ -153,6 +154,13 @@ class FrameVerifierTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 bridge.fixture_spec(kind)
 
+    def test_fault_fixture_requires_all_three_retry_guards(self):
+        for preamble in ('MPH', 'MFPH', 'MFTPH', 'MFTW', 'MFWTPH'):
+            self.reject_stage(lambda state, p=preamble: state.update(protocolPreamble=p),
+                              fixture_kind='gles-mmu-fault')
+        hashes = bridge.included_source_hashes('gles-mmu-fault')
+        self.assertEqual(hashes, {'tests/firmware-gles-mmu.S': bridge.sha(ROOT / 'tests/firmware-gles-mmu.S')})
+
 
 def runtime_rules():
     # Read the actual fixed-source log grammar without invoking a compiler.
@@ -253,6 +261,9 @@ class PackagingTests(unittest.TestCase):
 
     def test_mmu_selected_resource_and_receipt_agree(self):
         self.check_fixture('gles-mmu')
+
+    def test_fault_selected_resource_and_receipt_agree(self):
+        self.check_fixture('gles-mmu-fault')
 
     def test_stale_other_resource_cannot_supply_the_hash(self):
         for kind in EXPECTED_FIXTURES:

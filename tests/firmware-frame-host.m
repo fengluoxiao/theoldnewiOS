@@ -72,7 +72,8 @@ extern void qemu_ios_ui_quit(void);
 
 static BOOL FHUsesGLES(NSString *kind)
 {
-    return [kind isEqualToString:@"gles-surface"] || [kind isEqualToString:@"gles-mmu"];
+    return [kind isEqualToString:@"gles-surface"] || [kind isEqualToString:@"gles-mmu"] ||
+           [kind isEqualToString:@"gles-mmu-fault"];
 }
 
 static NSString *FHROMName(NSString *kind)
@@ -82,6 +83,7 @@ static NSString *FHROMName(NSString *kind)
 
 static const char *FHPreamble(NSString *kind)
 {
+    if ([kind isEqualToString:@"gles-mmu-fault"]) return "MFTWPH";
     if ([kind isEqualToString:@"gles-mmu"]) return "MPH";
     return FHUsesGLES(kind) ? "PH" : "";
 }

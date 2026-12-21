@@ -34,6 +34,9 @@ FIXTURES = {
                      'rom': 'gles-surface.rom', 'preamble': 'PH', 'gles': True},
     'gles-mmu': {'source': 'tests/firmware-gles-mmu.S',
                  'rom': 'gles-mmu.rom', 'preamble': 'MPH', 'gles': True},
+    'gles-mmu-fault': {'source': 'tests/firmware-gles-mmu-fault.S',
+                       'includes': ['tests/firmware-gles-mmu.S'],
+                       'rom': 'gles-mmu-fault.rom', 'preamble': 'MFTWPH', 'gles': True},
 }
 
 
@@ -50,6 +53,10 @@ def save(path, value):
 
 def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def included_source_hashes(fixture_kind):
+    return {name: sha(ROOT / name) for name in fixture_spec(fixture_kind).get('includes', ())}
 
 
 def logged(args, path, timeout, env=None):
@@ -73,6 +80,7 @@ def preflight_rom(fixture_kind, work, evidence):
     logged(args, evidence / 'selected-rom-preflight.log', 30, env)
     return {'scope': 'authored ARM assembly and layout assertions only; no link or guest execution',
             'fixture_kind': fixture_kind, 'source_sha256': sha(source),
+            'included_source_sha256': included_source_hashes(fixture_kind),
             'object_sha256': sha(obj), 'command': list(map(str, args))}
 
 
@@ -100,6 +108,7 @@ def compile_rom(source, fixture_kind, work, evidence, env):
     if not rom.is_file() or rom.stat().st_size != 131072:
         raise RuntimeError('Authored LCD ROM must be exactly 128 KiB.')
     return rom, {'fixture_kind': fixture_kind, 'source_sha256': sha(fixture_source),
+                 'included_source_sha256': included_source_hashes(fixture_kind),
                  'packer_sha256': sha(packer), 'rom_sha256': sha(rom),
                  'apple_firmware': False, 'expected_semihost_stream': EXPECTED_STREAM,
                  'expected_protocol_preamble': spec['preamble']}
@@ -384,7 +393,8 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
             report['gles_runtime']['ca_layer_screenshot_is_separate_from_guest_surface_route'] = True
             report['gles_runtime']['os_boot_tested'] = False
             report['gles_runtime']['guest_context'] = 'legacyctx0'
-            report['gles_runtime']['mmu_guard_preamble_observed'] = fixture_kind == 'gles-mmu'
+            report['gles_runtime']['mmu_guard_preamble_observed'] = fixture_kind in ('gles-mmu', 'gles-mmu-fault')
+            report['gles_runtime']['fault_retry_guards_observed'] = fixture_kind == 'gles-mmu-fault'
         report.update(result='pass', guest_code_executed=True, ios27_application_tested=True,
                       actual_frame_bridge_tested=True, actual_frame_bridge_passed=True,
                       actual_frame_pool_recycling_passed=True, host_completion=final)

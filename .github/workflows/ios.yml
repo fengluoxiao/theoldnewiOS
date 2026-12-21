@@ -25,6 +25,7 @@ on:
           - lcd
           - gles-surface
           - gles-mmu
+          - gles-mmu-fault
         default: lcd
       firmware_cpu_integration:
         description: Compare selected native interpreters with handwritten ARM CPU and LCD fixtures on Xcode27
@@ -212,6 +213,7 @@ jobs:
             /tests/firmware-backend-cpu.S
             /tests/firmware-gles-surface.S
             /tests/firmware-gles-mmu.S
+            /tests/firmware-gles-mmu-fault.S
             /tests/firmware-gles-wire.c
             /tests/firmware-frame-host.m
             /tests/firmware-cpu-host.m
@@ -251,7 +253,7 @@ jobs:
             python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge --fixture "${{ inputs.firmware_frame_probe || 'lcd' }}" 2>&1 | tee firmware-frame-bridge.log
           fi
       - name: Execute authored CPU checks in a fresh iOS app with the same native engine
-        if: ${{ always() && ((inputs.firmware_frame_probe != 'gles-surface' && inputs.firmware_frame_probe != 'gles-mmu') || inputs.firmware_cpu_only) }}
+        if: ${{ always() && ((inputs.firmware_frame_probe != 'gles-surface' && inputs.firmware_frame_probe != 'gles-mmu' && inputs.firmware_frame_probe != 'gles-mmu-fault') || inputs.firmware_cpu_only) }}
         run: |
           set -euo pipefail
           if [[ -f build/firmware-frame-bridge/evidence/simulator-engine.json ]]; then
@@ -279,6 +281,8 @@ jobs:
             firmware-frame-bridge.log
             firmware-simulator-cpu.log
             build/firmware-frame-bridge/evidence/
+            build/firmware-frame-bridge/*.rom
+            build/firmware-frame-bridge/selected-rom-preflight.o
             build/firmware-simulator-cpu/evidence/
           retention-days: 7
           if-no-files-found: error

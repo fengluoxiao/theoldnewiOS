@@ -78,3 +78,18 @@ User 还通过 `0x00500000` 别名写入请求页，并核对另两个别名，�
 所选 ROM 在构建独立引擎前先由 Xcode clang 只做汇编与布局断言检查；
 此预检不链接、不执行。Windows Zig 的汇编和 ELF relocation 检查也
 只是局部证据，不能替代真实 Xcode/iOS27 运行。
+
+`gles-mmu-fault` 使用同一源文件的可选扩展，wrapper 仅定义
+`ONIOS_MMU_FAULTS` 后 include 基线；回执同时记录 wrapper 和实际实现
+的源码哈希。关闭扩展后的本地 `.text` 和 relocation 与 run583 基线
+一致，不能把这个局部检查当成新增原生运行。
+
+此扩展按顺序验证 ARM/User 缺页读取、Thumb/User 缺页读取、ARM/User
+只读页写入。Abort handler 使用预先初始化的独立 banked stack，核对
+三次故障的精确 `LR_abt-8`、`SPSR.T/mode`、`DFAR` 与 `DFSR` 状态，
+再更新 PTE、完成屏障并清 TLB，以 `subs pc,lr,#8` 恢复状态并重试。
+User 侧必须读到真实数据、写入真实目标并观察准确异常计数1/2/3，才
+分别输出 F/T/W；驱动要求完整 `MFTWPH`，`MPH` 无法替代。
+
+全部故障及修复都是作者程序自身的普通内存操作，不涉及固件、系统
+保护或 PC 跳过。它补的是异常恢复覆盖，不表示已经找到生产错误。

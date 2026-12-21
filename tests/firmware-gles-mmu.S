@@ -30,6 +30,35 @@
         .equ MMU_ALIAS_SENTINEL,      0xa63d19b7
         .equ BUFFER_CANARY,           0x83d2cf61
 
+#ifdef ONIOS_MMU_FAULTS
+        .equ FAULT_A_VA,              0x0049a000
+        .equ FAULT_B_VA,              0x0049b000
+        .equ FAULT_C_VA,              0x0049c000
+        .equ FAULT_A_PA,              0x0800b000
+        .equ FAULT_B_PA,              0x08009000
+        .equ FAULT_C_PA,              0x08008000
+        .equ ABT_STACK,               0x0800b000
+        .equ FAULT_COUNT_PA,          0x08008800
+        .equ FAULT_A_MAGIC,           0x51a67d29
+        .equ FAULT_B_MAGIC,           0x7b20c45e
+        .equ FAULT_C_MAGIC,           0x39d18a64
+        .equ FAULT_A_PTE,             L2_PA + ((FAULT_A_VA >> 12) & 255)*4
+        .equ FAULT_B_PTE,             L2_PA + ((FAULT_B_VA >> 12) & 255)*4
+        .equ FAULT_C_PTE,             L2_PA + ((FAULT_C_VA >> 12) & 255)*4
+.if (L1_PA + 16384 > FAULT_C_PA) || (FAULT_COUNT_PA < FAULT_C_PA + 4)
+.error "fault data/counter overlap live translation tables or data word"
+.endif
+.if (FAULT_COUNT_PA + 4 > FAULT_C_PA + 4096) || (FAULT_B_PA + 4096 > ABT_STACK - 4096)
+.error "fault counter or Abort stack physical extent"
+.endif
+.if (ABT_STACK > FAULT_A_PA) || (FAULT_A_PA + 4096 > SPILL_PA)
+.error "Abort stack, fault data and spill physical extents overlap"
+.endif
+.if (FAULT_A_VA < USER_STACK + 4096) || ((FAULT_C_VA >> 20) != 4)
+.error "fault VA must be separate and in the existing coarse table"
+.endif
+#endif
+
 /* TTBCR.N=0 short descriptors: L1 is 16 KiB, each coarse L2 is 1 KiB.
  * Reject layout drift before native engine compilation. Stacks grow down. */
 .if (L1_PA & 0x3fff) || (L2_PA & 0x3ff) || (ALIAS_L2_PA & 0x3ff)
@@ -115,7 +144,11 @@ _start:
         b       .Lexception
         b       .Lexception
         b       .Lexception
+#ifdef ONIOS_MMU_FAULTS
+        b       .Ldata_abort
+#else
         b       .Lexception
+#endif
         b       .Lexception
         b       .Lexception
         b       .Lexception
@@ -176,6 +209,10 @@ _start:
         bne     .Lfailure
         mov     r0, #'M'
         bl      .Lputc
+
+#ifdef ONIOS_MMU_FAULTS
+        bl      .Lrun_fault_checks
+#endif
 
         /* The PING magic distinguishes an answered trap from a silent no-op. */
         ldr     r0, =QC_GLES_PING
@@ -332,6 +369,10 @@ _start:
         ldr     r0, =(QCALL_PA | 0x32)
         str     r0, [r4]
 
+#ifdef ONIOS_MMU_FAULTS
+        bl      .Linit_fault_state
+#endif
+
         mov     r0, #0
         mcr     p15, 0, r0, c13, c0, 0  @ FCSEIDR: no FCSE VA rewrite
         mcr     p15, 0, r0, c13, c0, 1  @ ContextIDR/ASID=0
@@ -446,6 +487,142 @@ _start:
         mov     r0, #7                  @ SYS_READC host-owned quit barrier
         svc     0x123456
         b       .Lfailure_halt
+
+#ifdef ONIOS_MMU_FAULTS
+/* Setup remains in PL1 with MMU off. ABT has its own banked stack.
+ * A/B start as invalid small pages. C is present but read-only at PL0. */
+.Linit_fault_state:
+        ldr     r0, =0x1d7
+        msr     cpsr_c, r0
+        ldr     sp, =ABT_STACK
+        ldr     r0, =0x1d3
+        msr     cpsr_c, r0
+        ldr     r0, =FAULT_COUNT_PA
+        mov     r1, #0
+        str     r1, [r0]
+        ldr     r0, =FAULT_C_PA
+        str     r1, [r0]
+        ldr     r0, =FAULT_A_PA
+        ldr     r1, =FAULT_A_MAGIC
+        str     r1, [r0]
+        ldr     r0, =FAULT_B_PA
+        ldr     r1, =FAULT_B_MAGIC
+        str     r1, [r0]
+        ldr     r0, =FAULT_C_PTE
+        ldr     r1, =(FAULT_C_PA | 0x22) @ AP=2: privileged RW, User RO
+        str     r1, [r0]
+        bx      lr
+
+.Lrun_fault_checks:
+        push    {r4-r8, lr}
+        ldr     r6, =FAULT_A_VA
+.Larm_fault_load:
+        ldr     r0, [r6]
+        ldr     r1, =FAULT_A_MAGIC
+        cmp     r0, r1
+        bne     .Lfailure
+        ldr     r0, =FAULT_COUNT_PA
+        ldr     r0, [r0]
+        cmp     r0, #1
+        bne     .Lfailure
+        mov     r0, #'F'
+        bl      .Lputc
+
+        ldr     r0, =.Lthumb_fault_checks
+        orr     r0, r0, #1
+        blx     r0
+        ldr     r0, =FAULT_COUNT_PA
+        ldr     r0, [r0]
+        cmp     r0, #2
+        bne     .Lfailure
+        mov     r0, #'T'
+        bl      .Lputc
+
+        ldr     r6, =FAULT_C_VA
+        ldr     r0, =FAULT_C_MAGIC
+.Larm_fault_store:
+        str     r0, [r6]
+        ldr     r1, [r6]
+        cmp     r0, r1
+        bne     .Lfailure
+        ldr     r0, =FAULT_COUNT_PA
+        ldr     r0, [r0]
+        cmp     r0, #3
+        bne     .Lfailure
+        mov     r0, #'W'
+        bl      .Lputc
+        pop     {r4-r8, pc}
+
+/* Validate the exact faulting instruction/address, update the PTE, then use
+ * architectural retry. No guest instruction, PC or result is substituted. */
+.Ldata_abort:
+        push    {r0-r12, lr}
+        mrs     r4, spsr
+        and     r0, r4, #0x1f
+        cmp     r0, #0x10
+        bne     .Lfailure
+        ldr     r5, =FAULT_COUNT_PA
+        ldr     r6, [r5]
+        cmp     r6, #3
+        bhs     .Lfailure
+        ldr     r7, =.Lfault_contract
+        add     r7, r7, r6, lsl #5
+        ldr     r0, [r7, #0]
+        bic     r0, r0, #1              @ strip a possible Thumb ELF tag
+        sub     r1, lr, #8
+        cmp     r1, r0
+        bne     .Lfailure
+        and     r0, r4, #0x20
+        ldr     r1, [r7, #4]
+        cmp     r0, r1
+        bne     .Lfailure
+        mrc     p15, 0, r0, c5, c0, 0   @ DFSR low4: translation/permission
+        and     r0, r0, #0xf
+        ldr     r1, [r7, #8]
+        cmp     r0, r1
+        bne     .Lfailure
+        mrc     p15, 0, r0, c6, c0, 0   @ DFAR names the user access
+        ldr     r1, [r7, #12]
+        cmp     r0, r1
+        bne     .Lfailure
+        ldr     r0, [r7, #16]
+        ldr     r1, [r7, #20]
+        str     r0, [r1]
+        mov     r0, #0
+        mcr     p15, 0, r0, c7, c10, 4  @ finish PTE store
+        mcr     p15, 0, r0, c8, c7, 0   @ invalidate translation/rights
+        mcr     p15, 0, r0, c7, c5, 4
+        add     r6, r6, #1
+        str     r6, [r5]
+        pop     {r0-r12, lr}
+        subs    pc, lr, #8              @ restores SPSR, including User T
+
+        .thumb
+        .thumb_func
+.Lthumb_fault_checks:
+        push    {r6, lr}
+        ldr     r6, =FAULT_B_VA
+.Lthumb_fault_load:
+        ldr     r0, [r6]
+        ldr     r1, =FAULT_B_MAGIC
+        cmp     r0, r1
+        bne     .Lthumb_fault_failure
+        pop     {r6, pc}
+.Lthumb_fault_failure:
+        ldr     r0, =.Lfailure
+        bx      r0
+        .align  2
+        .arm
+
+/* Row: PC, SPSR.T, DFSR low4, DFAR, new PTE, PTE address, two reserved. */
+.Lfault_contract:
+        .word .Larm_fault_load, 0, 7, FAULT_A_VA
+        .word (FAULT_A_PA | 0x32), FAULT_A_PTE, 0, 0
+        .word .Lthumb_fault_load, 0x20, 7, FAULT_B_VA
+        .word (FAULT_B_PA | 0x32), FAULT_B_PTE, 0, 0
+        .word .Larm_fault_store, 0, 15, FAULT_C_VA
+        .word (FAULT_C_PA | 0x32), FAULT_C_PTE, 0, 0
+#endif
 
         .ltorg
 .Lcolors:
