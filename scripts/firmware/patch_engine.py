@@ -710,6 +710,8 @@ static void tcg_out_tcti_brcond(TCGContext *s, TCGType type, TCGCond cond,
     tcti_out_label(s, label);
 }
 
+static bool tcti_fast_alignment(MemOp opc, bool *is_aligned);
+
 static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
                                    TCGReg data, TCGReg addr, MemOpIdx oi)
 {
