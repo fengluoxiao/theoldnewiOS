@@ -15,15 +15,16 @@ on:
         type: boolean
         default: false
       firmware_cpu_integration:
-        description: Build native macOS TCTI and run handwritten ARM ROM checks (requires Xcode minutes)
+        description: Compare selected native interpreters with handwritten ARM CPU and LCD fixtures on Xcode27
         type: boolean
         default: false
       firmware_tcg_backend:
-        description: Select the no-JIT firmware CPU interpreter
+        description: Select the no-JIT interpreter; both is for internal ROM comparison only
         type: choice
         options:
           - tcti
           - tci
+          - both
         default: tcti
       service_diagnostics_only:
         description: Diagnose native iOS27 services without app installation or interpreter compilation
@@ -182,16 +183,16 @@ jobs:
         if: ${{ inputs.firmware_cpu_integration }}
         run: |
           set -euo pipefail
-          for package in meson ninja pkg-config glib pixman openssl@3 coreutils; do
+          for package in meson ninja pkg-config glib pixman openssl@3 coreutils libffi; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
-      - name: Build native TCTI and execute handwritten ARM ROMs
+      - name: Execute same-source interpreter CPU and LCD comparisons
         if: ${{ inputs.firmware_cpu_integration }}
         run: |
           set -euo pipefail
-          python3 -u scripts/firmware/cpu_integration_check.py --work build/firmware/cpu-integration 2>&1 | tee firmware-cpu-integration.log
+          python3 -u scripts/firmware/cpu_integration_check.py --work build/firmware/cpu-integration --backend '${{ inputs.firmware_tcg_backend || 'tcti' }}' --extended 2>&1 | tee firmware-cpu-integration.log
       - name: Execute the production EAGL adapter in the iOS27 Simulator
-        if: ${{ inputs.firmware_eagl_only }}
+        if: ${{ always() && inputs.firmware_eagl_only }}
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/graphics_check.py --work build/firmware/graphics-check 2>&1 | tee firmware-eagl-check.log
