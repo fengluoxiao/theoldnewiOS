@@ -18,6 +18,13 @@ on:
         description: Execute an authored ARM LCD ROM through the iOS27 QEMU and screen-copy path without firmware
         type: boolean
         default: false
+      firmware_frame_probe:
+        description: Authored frame fixture, used only with firmware_frame_bridge_only
+        type: choice
+        options:
+          - lcd
+          - gles-surface
+        default: lcd
       firmware_cpu_integration:
         description: Compare selected native interpreters with handwritten ARM CPU and LCD fixtures on Xcode27
         type: boolean
@@ -183,6 +190,7 @@ jobs:
             /scripts/firmware/frame_bridge_check.py
             /scripts/firmware/backend_fixtures.py
             /scripts/firmware/simulator_cpu_check.py
+            /scripts/firmware/gles_fixture_contract.py
             /scripts/firmware/simulator_engine.py
             /scripts/firmware/graphics_check.py
             /scripts/firmware/patch_engine.py
@@ -201,14 +209,19 @@ jobs:
             /firmware/ios/FramePool.h
             /tests/firmware-backend-display.S
             /tests/firmware-backend-cpu.S
+            /tests/firmware-gles-surface.S
+            /tests/firmware-gles-wire.c
             /tests/firmware-frame-host.m
             /tests/firmware-cpu-host.m
             /tests/firmware-frame-screenshot.c
             /tests/firmware-frame-bridge-check.py
+            /tests/firmware-simulator-cpu-check.py
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Check frame evidence rejection controls before native execution
-        run: python3 tests/firmware-frame-bridge-check.py
+        run: |
+          python3 tests/firmware-frame-bridge-check.py
+          python3 tests/firmware-simulator-cpu-check.py
       - name: Install source build tools
         run: |
           set -euo pipefail
@@ -233,10 +246,10 @@ jobs:
           if [[ "${{ inputs.firmware_cpu_only }}" == "true" ]]; then
             python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge --build-engine-only 2>&1 | tee firmware-frame-bridge.log
           else
-            python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge 2>&1 | tee firmware-frame-bridge.log
+            python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge --fixture "${{ inputs.firmware_frame_probe || 'lcd' }}" 2>&1 | tee firmware-frame-bridge.log
           fi
       - name: Execute authored CPU checks in a fresh iOS app with the same native engine
-        if: ${{ always() }}
+        if: ${{ always() && (inputs.firmware_frame_probe != 'gles-surface' || inputs.firmware_cpu_only) }}
         run: |
           set -euo pipefail
           if [[ -f build/firmware-frame-bridge/evidence/simulator-engine.json ]]; then

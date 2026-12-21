@@ -32,6 +32,12 @@ Windows 上的解析、源码和判据检查仅是工具逻辑证据。只有实
 iOS 27 应用执行完成才能算本项通过；即使通过，也只覆盖这段作者程序，
 不证明完整固件启动、SpringBoard、物理设备性能或白苹果问题已经修复。
 
+run579 的原始宿主已完成这 28 项检查及正常退出/join，但把执行标记
+装箱为 JSON 整数 `1`，使当时的 strict checker 步骤失败。原始报告保留
+失败；独立复核单独记录。新宿主显式输出布尔值，校验器只对这个兼容
+字段接受 `true` 或精确整数 `1`；完整结果、整数退出码零和所有
+started/exited/joined 布尔字段仍严格校验，不能用普通 truthiness 通过。
+
 只重跑此项时，内部任务同时设置 `firmware_frame_bridge_only` 和
 `firmware_cpu_only`。前一步使用 `frame_bridge_check.py --build-engine-only`
 准备独立引擎，帧报告明确为 `compiled-only`，所有客体/应用/帧执行标记

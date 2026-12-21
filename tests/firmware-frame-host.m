@@ -37,9 +37,11 @@ extern void qemu_ios_ui_quit(void);
 @property(nonatomic, strong) UIView *guestView;
 @property(nonatomic, strong) CADisplayLink *displayLink;
 @property(nonatomic, copy) NSString *documents;
+@property(nonatomic, copy) NSString *fixtureKind;
 @property(nonatomic, copy) NSString *norPath;
 @property(nonatomic, copy) NSString *nandPath;
 @property(nonatomic, strong) NSMutableString *semihost;
+@property(nonatomic, strong) NSMutableString *protocolPreamble;
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *frameLeases;
 @property(nonatomic, strong) NSDictionary *stageLease;
 @property(nonatomic) FirmwareFramePool framePool;
@@ -125,6 +127,11 @@ static BOOL FHState(FrameHostSceneDelegate *host, NSString *phase,
         @"slotReuseCount": @(host.slotReuseCount),
         @"slotAcquireFailures": @(host.slotAcquireFailures),
         @"semihost": host.semihost ?: @"",
+        @"fixtureKind": host.fixtureKind ?: @"lcd",
+        @"protocolPreamble": host.protocolPreamble ?: @"",
+        @"glesPresentProfile": [NSString stringWithUTF8String:(getenv("LT_GLES_PRESENT_PROF") ?: "")],
+        @"glesForegroundRequested": ([host.fixtureKind isEqualToString:@"gles-surface"] ? @YES : @NO),
+        @"guestUserSemihostingRequested": ([host.fixtureKind isEqualToString:@"gles-surface"] ? @YES : @NO),
         @"engineExited": @(host.engineReturned),
         @"engineExit": @(host.engineStatus),
         @"requestedAccel": @"tcg,thread=multi",
@@ -205,7 +212,9 @@ static void *FHEngineThread(void *opaque)
 {
     @autoreleasepool {
         FrameHostSceneDelegate *host = (__bridge FrameHostSceneDelegate *)opaque;
-        NSString *rom = [host.documents stringByAppendingPathComponent:@"display.rom"];
+        BOOL guestUserSemihosting = [host.fixtureKind isEqualToString:@"gles-surface"];
+        NSString *rom = [host.documents stringByAppendingPathComponent:
+            guestUserSemihosting ? @"gles-surface.rom" : @"display.rom"];
         NSArray<NSString *> *arguments = @[
             @"FrameBridgeHost", @"-M",
             [NSString stringWithFormat:
@@ -214,7 +223,8 @@ static void *FHEngineThread(void *opaque)
         @"-accel", @"tcg,thread=multi",
             @"-display", @"none", @"-monitor", @"none", @"-serial", @"none",
             @"-nic", @"none", @"-audio", @"driver=none",
-            @"-semihosting-config", @"enable=on,target=native,chardev=sh",
+            @"-semihosting-config",
+            guestUserSemihosting ? @"enable=on,userspace=on,target=native,chardev=sh" : @"enable=on,target=native,chardev=sh",
             @"-chardev", [NSString stringWithFormat:
                 @"socket,id=sh,fd=%d,server=off", host.qemuFD]
         ];
@@ -290,6 +300,28 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
 {
     struct timeval timeout = { .tv_sec = 120, .tv_usec = 0 };
     setsockopt(host.hostFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    if ([host.fixtureKind isEqualToString:@"gles-surface"]) {
+        const char preamble[] = "PH";
+        for (unsigned index = 0; index < sizeof(preamble) - 1; index++) {
+            char marker = 0;
+            if (recv(host.hostFD, &marker, 1, MSG_WAITALL) != 1) {
+                FHFail(host, [NSString stringWithFormat:@"invalid GLES protocol preamble byte %u", index]);
+                return;
+            }
+            if (marker == '!') { FHFail(host, @"guest rejected GLES protocol negotiation"); return; }
+            if (marker != preamble[index]) {
+                FHFail(host, [NSString stringWithFormat:@"invalid GLES protocol preamble byte %u", index]);
+                return;
+            }
+            @synchronized (host) { [host.protocolPreamble appendFormat:@"%c", marker]; }
+        }
+        FHLog(host, @"GLES protocol preamble verified: PH");
+        BOOL stateWritten;
+        @synchronized (host) {
+            stateWritten = FHState(host, @"protocol-ready", @"pending", 0, 0, 0, 0, 0, NO, nil);
+        }
+        if (!stateWritten) { FHFail(host, @"cannot write GLES protocol preamble state"); return; }
+    }
     const char expectedStages[] = "ABCDEFG";
     for (unsigned index = 0; index < sizeof(expectedStages) - 1; index++) {
         char marker = 0;
@@ -377,6 +409,8 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
     self.qemuFD = -1;
     self.engineStatus = -999;
     self.semihost = [NSMutableString string];
+    self.protocolPreamble = [NSMutableString string];
+    self.fixtureKind = [[NSBundle mainBundle].infoDictionary[@"ONIOSFixtureKind"] isEqualToString:@"gles-surface"] ? @"gles-surface" : @"lcd";
     self.frameLeases = [NSMutableArray array];
 }
 
@@ -390,15 +424,18 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
 - (void)startProbe
 {
     FHObservedFramePool = &_framePool;
-    NSString *bundleROM = [[NSBundle mainBundle] pathForResource:@"display" ofType:@"rom"];
-    if (!bundleROM) { FHFail(self, @"display.rom missing from app bundle"); return; }
+    BOOL glesSurface = [self.fixtureKind isEqualToString:@"gles-surface"];
+    NSString *romName = glesSurface ? @"gles-surface" : @"display";
+    NSString *romFilename = glesSurface ? @"gles-surface.rom" : @"display.rom";
+    NSString *bundleROM = [[NSBundle mainBundle] pathForResource:romName ofType:@"rom"];
+    if (!bundleROM) { FHFail(self, [NSString stringWithFormat:@"%@ missing from app bundle", romFilename]); return; }
     NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
                      [@"frame-host-" stringByAppendingString:NSUUID.UUID.UUIDString]];
     [[NSFileManager defaultManager] createDirectoryAtPath:tmp
                               withIntermediateDirectories:YES attributes:nil error:nil];
     self.norPath = [tmp stringByAppendingPathComponent:@"nor.bin"];
     self.nandPath = [tmp stringByAppendingPathComponent:@"nand"];
-    NSString *romPath = [self.documents stringByAppendingPathComponent:@"display.rom"];
+    NSString *romPath = [self.documents stringByAppendingPathComponent:romFilename];
     [[NSFileManager defaultManager] removeItemAtPath:romPath error:nil];
     if (![[NSFileManager defaultManager] copyItemAtPath:bundleROM toPath:romPath error:nil]) {
         FHFail(self, @"cannot copy display.rom into Documents"); return;
@@ -439,6 +476,14 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
         setenv("IT_TVOUT_READY", "1", 1) != 0) {
         FHFail(self, @"cannot set LCD/TV-out readiness flags");
         return;
+    }
+    if (glesSurface) {
+        if (setenv("LT_GLES_PRESENT_PROF", "1", 1) != 0) {
+            FHFail(self, @"cannot enable GLES present route profiling");
+            return;
+        }
+        qemu_ios_set_foreground(true);
+        FHLog(self, @"GLES fixture foreground enabled; LT_GLES_PRESENT_PROF=1");
     }
 
     int sockets[2] = {-1, -1};

@@ -18,6 +18,27 @@ def load_engine(p):
     if l.get('architecture')!='arm64' or l.get('platform')!=7 or not lp.is_file() or sha(lp)!=l.get('sha256'): raise RuntimeError('engine report library mismatch')
     return r,lp
 
+def validate_completion(state):
+    # The first native host boxed a C comparison as NSNumber(int), so its
+    # legitimate execution marker is JSON 1. Accept only that exact legacy
+    # form or true; all independent semantic/exit/join evidence remains strict.
+    if not isinstance(state, dict):
+        raise RuntimeError('CPU completion must be a state object')
+    execution = state.get('guestCodeExecuted')
+    executed = execution is True or (type(execution) is int and execution == 1)
+    if (state.get('phase') != 'completed' or state.get('result') != 'pass' or
+            state.get('semihost') != EXPECTED.decode() or
+            state.get('expectedSemihost') != EXPECTED.decode() or
+            type(state.get('engineExit')) is not int or state['engineExit'] != 0 or
+            state.get('engineExited') is not True or
+            state.get('engineJoined') is not True or
+            state.get('engineStarted') is not True or not executed or
+            state.get('appleFirmwareExecuted') is not False or
+            state.get('requestedAccel') != 'tcg,thread=multi'):
+        raise RuntimeError('CPU semantic completion failed: ' + json.dumps(state))
+    return state
+
+
 def derive(work,evidence):
     text=ORIGINAL.read_text(encoding='utf-8')
     old="""        mov     r0, #'E'\n        bl      .Lputc\n        mov     r0, #0x18                @ SYS_EXIT\n        ldr     r1, =0x20026             @ ADP_Stopped_ApplicationExit\n        svc     0x123456\n        b       .\n"""
@@ -57,7 +78,7 @@ def run_app(app,runtime,device,work,evidence,report):
             if p.is_file(): state=json.loads(p.read_text(encoding='utf-8'))
             if state and state.get('phase') in ('completed','failed'): break
             time.sleep(.2)
-        if not state or state.get('phase')!='completed' or state.get('result')!='pass' or state.get('semihost')!=EXPECTED.decode() or state.get('expectedSemihost')!=EXPECTED.decode() or type(state.get('engineExit')) is not int or state['engineExit']!=0 or state.get('engineExited') is not True or state.get('engineJoined') is not True or state.get('engineStarted') is not True or state.get('guestCodeExecuted') is not True or state.get('appleFirmwareExecuted') is not False or state.get('requestedAccel')!='tcg,thread=multi': raise RuntimeError('CPU semantic completion failed: '+json.dumps(state))
+        validate_completion(state)
         report.update(result='pass',guest_code_executed=True,ios27_application_tested=True,actual_cpu_tested=True,host_completion=state)
     finally:
         if docs:

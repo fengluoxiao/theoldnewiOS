@@ -49,7 +49,7 @@ static BOOL CPUWrite(CPUSceneDelegate *h, NSString *phase, NSString *result, NSS
         @"engineExited": @(h.engineReturned), @"engineExit": @(h.engineStatus),
         @"engineJoined": @(h.engineJoined),
         @"engineStarted": @(h.engineStarted),
-        @"guestCodeExecuted": @((h.stream.length > 0)), @"appleFirmwareExecuted": @NO,
+        @"guestCodeExecuted": (h.stream.length ? @YES : @NO), @"appleFirmwareExecuted": @NO,
         @"requestedAccel": @"tcg,thread=multi"
     } mutableCopy];
     if (reason.length) d[@"reason"] = reason;

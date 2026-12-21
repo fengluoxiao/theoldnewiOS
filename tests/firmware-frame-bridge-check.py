@@ -1,8 +1,10 @@
 """Verifier negative controls only; no guest execution or iOS runtime evidence."""
 import copy
+import ast
 from pathlib import Path
 import re
 import sys
+import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,7 +13,7 @@ import backend_fixtures as backend
 import frame_bridge_check as bridge
 
 
-def states_for(slots=(0, 1, 2, 0, 1, 2, 0)):
+def states_for(slots=(0, 1, 2, 0, 1, 2, 0), fixture_kind='lcd'):
     states, leases, previous, releases = [], [], {}, {}
     for index, ((stage, _), slot) in enumerate(zip(bridge.STAGES, slots)):
         prior = previous.get(slot)
@@ -35,6 +37,11 @@ def states_for(slots=(0, 1, 2, 0, 1, 2, 0)):
             'runtimeEnvironment': bridge.RUNTIME_ENVIRONMENT,
             'requestedAccel': 'tcg,thread=multi', 'serial': lease['serial'],
             'semihost': bridge.EXPECTED_STREAM[:index + 1],
+            'fixtureKind': fixture_kind,
+            'protocolPreamble': 'PH' if fixture_kind == 'gles-surface' else '',
+            'glesPresentProfile': '1' if fixture_kind == 'gles-surface' else '',
+            'glesForegroundRequested': fixture_kind == 'gles-surface',
+            'guestUserSemihostingRequested': fixture_kind == 'gles-surface',
             'framePoolSlots': 3, 'slotLease': copy.deepcopy(lease),
             'frameCount': len(leases), 'frameLeases': copy.deepcopy(leases),
             'slotReuseCount': sum(item['slotReused'] for item in leases),
@@ -58,22 +65,23 @@ class FrameVerifierTests(unittest.TestCase):
         self.assertGreater(len(bridge.STAGES), 2 * bridge.FRAME_POOL_SLOTS)
 
     def test_valid_three_slot_and_two_slot_recycling(self):
-        for slots in ((0, 1, 2, 0, 1, 2, 0), (0, 1, 0, 1, 0, 1, 0)):
-            states, final = states_for(slots)
-            leases = []
-            for state in states:
-                leases.append(bridge.validate_stage(state, state['stage'], leases))
-            bridge.validate_completion(final, leases)
+        for kind in ('lcd', 'gles-surface'):
+            for slots in ((0, 1, 2, 0, 1, 2, 0), (0, 1, 0, 1, 0, 1, 0)):
+                states, final = states_for(slots, kind)
+                leases = []
+                for state in states:
+                    leases.append(bridge.validate_stage(state, state['stage'], leases, kind))
+                bridge.validate_completion(final, leases, kind)
 
-    def reject_stage(self, change, index=3):
-        states, _ = states_for()
+    def reject_stage(self, change, index=3, fixture_kind='lcd'):
+        states, _ = states_for(fixture_kind=fixture_kind)
         leases = []
         for state in states[:index]:
-            leases.append(bridge.validate_stage(state, state['stage'], leases))
+            leases.append(bridge.validate_stage(state, state['stage'], leases, fixture_kind))
         bad = states[index]
         change(bad)
         with self.assertRaises(RuntimeError):
-            bridge.validate_stage(bad, bridge.STAGES[index][0], leases)
+            bridge.validate_stage(bad, bridge.STAGES[index][0], leases, fixture_kind)
 
     def test_reuse_without_new_provider_callback_fails(self):
         self.reject_stage(lambda state: state['slotLease'].update(providerReleasesBeforeAcquire=0))
@@ -111,7 +119,61 @@ class FrameVerifierTests(unittest.TestCase):
                                       (dict(final, engineExited=False), leases),
                                       (dict(final, engineExit=1), leases)):
             with self.assertRaises(RuntimeError):
-                bridge.validate_completion(bad_final, bad_leases)
+                bridge.validate_completion(bad_final, bad_leases, 'lcd')
+
+    def test_gles_wire_preamble_and_explicit_controls_are_required(self):
+        for field, value in (('fixtureKind', 'lcd'), ('protocolPreamble', ''),
+                             ('protocolPreamble', 'P'), ('glesPresentProfile', ''),
+                             ('glesForegroundRequested', False),
+                             ('glesForegroundRequested', 1),
+                             ('guestUserSemihostingRequested', False),
+                             ('guestUserSemihostingRequested', 1)):
+            self.reject_stage(lambda state, f=field, v=value: state.update({f: v}),
+                              fixture_kind='gles-surface')
+
+
+def runtime_rules():
+    # Read the actual fixed-source log grammar without invoking a compiler.
+    # The inputs below are explicitly synthetic parser controls, not GL evidence.
+    tree = ast.parse((ROOT / 'scripts/firmware/gles_fixture_contract.py').read_text(encoding='utf-8'))
+    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'verify')
+    report = next(node.value for node in ast.walk(function)
+                  if isinstance(node, ast.Assign) and any(
+                      isinstance(target, ast.Name) and target.id == 'report' for target in node.targets))
+    return {'runtime_log_contract': next(ast.literal_eval(value) for key, value in zip(report.keys, report.values)
+                                         if isinstance(key, ast.Constant) and key.value == 'runtime_log_contract')}
+
+
+class GLESRuntimeLogTests(unittest.TestCase):
+    UP = '[gles] host GL up: OpenGL ES-CM 1.1 / Synthetic renderer, present by IOSurface (guest-api=1)\n'
+    PROFILE = '[gles-present] path=mapped begin-ns 1 end-ns 2 calls 1 errors 0 retries 0 total-ns 1\n'
+
+    def verdict(self, text):
+        with tempfile.TemporaryDirectory(prefix='firmware-gles-log-control-') as directory:
+            root = Path(directory).resolve()
+            self.assertTrue(root.is_relative_to(Path(tempfile.gettempdir()).resolve()))
+            log = root / 'host.log'
+            log.write_text(text, encoding='utf-8')
+            return bridge.validate_gles_runtime(log, runtime_rules())
+
+    def test_actual_route_is_separate_from_context_advertisement(self):
+        for route in ('mapped', 'readback'):
+            self.verdict(self.UP + self.PROFILE.replace('path=mapped', 'path=' + route))
+
+    def test_initialization_or_selftest_alone_cannot_pass(self):
+        for text in (self.UP, '[FIRMWARE-GRAPHICS] native-es pass\n', self.PROFILE):
+            with self.assertRaises(RuntimeError):
+                self.verdict(text)
+
+    def test_bad_route_status_and_version_are_rejected(self):
+        cases = [self.UP + self.PROFILE.replace('path=mapped', 'path=' + path) for path in ('test', 'invalid')]
+        cases += [self.UP + self.PROFILE.replace('calls 1', 'calls 0'),
+                  self.UP + self.PROFILE.replace('errors 0', 'errors 1'),
+                  self.UP + self.PROFILE + '[gles] version mismatch\n',
+                  self.UP + self.UP + self.PROFILE]
+        for text in cases:
+            with self.assertRaises(RuntimeError):
+                self.verdict(text)
 
 
 if __name__ == '__main__':
