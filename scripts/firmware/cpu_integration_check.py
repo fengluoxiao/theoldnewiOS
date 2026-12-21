@@ -25,6 +25,13 @@ import json, os, pathlib, shutil, subprocess, sys, time
 args = sys.argv[1:]
 evidence = pathlib.Path(os.environ['OLDNEW_ROM_EVIDENCE'])
 machine = args[args.index('-M') + 1].split(',', 1)[0]
+# These ROMs exercise guest CPU/machine behavior only. The iPod's normal
+# default enables AMC media decoding, but this intentionally minimal native
+# QEMU build has no FFmpeg/libavcodec. Keep AMC registers and handshakes while
+# excluding unrelated codec requirements from the CPU integration contract.
+machine_arg = args.index('-M') + 1
+if machine == 'iPod-Touch' and 'amc-mode=' not in args[machine_arg]:
+    args[machine_arg] += ',amc-mode=handshake'
 stem = os.environ['OLDNEW_ROM_CASE'] + '-' + machine
 console = None
 for index, value in enumerate(args[:-1]):
