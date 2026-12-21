@@ -149,6 +149,20 @@ def _clean_environment(env: dict | None) -> dict:
     return result
 
 
+def _validate_libtool_ldflags(flags: list[str]) -> None:
+    # GNU libtool accepts a compiler's -target/-isysroot argument pairs, but
+    # requires the library search directory to be part of the same -L token.
+    # Validate before any dependency configure/build consumes shared LDFLAGS.
+    if any(flag == '-L' or flag.startswith('-L ') for flag in flags):
+        raise ValueError('libtool requires a joined library search flag: -L<directory>')
+
+
+def _target_link_flags(flags: list[str], prefix: Path, libraries=()) -> list[str]:
+    result = flags[:4] + ['-L' + str(prefix / 'lib'), *libraries]
+    _validate_libtool_ldflags(result)
+    return result
+
+
 def _toolchain(commands: _Commands) -> dict:
     def run(args, label):
         return commands.run(args, cwd=ROOT, label=label, timeout=60).strip()
@@ -747,7 +761,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
                         AR=tc['ar'], RANLIB=tc['ranlib'], NM=tc['nm'], STRIP=tc['strip'],
                         CFLAGS=shlex.join(flags), CXXFLAGS=shlex.join(flags),
                         OBJCFLAGS=shlex.join(flags), CPPFLAGS='-I' + shlex.quote(str(prefix / 'include')),
-                        LDFLAGS=shlex.join(flags[:4] + ['-L', str(prefix / 'lib')]),
+                        LDFLAGS=shlex.join(_target_link_flags(flags, prefix)),
                         PKG_CONFIG=tc['pkg-config'], PKG_CONFIG_PATH='',
                         PKG_CONFIG_LIBDIR=os.pathsep.join(map(str, (prefix / 'lib/pkgconfig', prefix / 'share/pkgconfig'))))
     dependencies = _build_dependencies(commands, owner, prefix, downloads, specs, tc, flags, key)
@@ -796,7 +810,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
                  '--cc=' + tc['clang'], '--cxx=' + tc['clang++'], '--objcc=' + tc['clang'],
                  '--extra-cflags=' + shlex.join(flags + ['-I' + str(prefix / 'include'), '-ferror-limit=0']),
                  '--extra-cxxflags=' + shlex.join(flags), '--extra-objcflags=' + shlex.join(flags),
-                 '--extra-ldflags=' + shlex.join(flags[:4] + ['-L' + str(prefix / 'lib'), '-lcrypto']),
+                 '--extra-ldflags=' + shlex.join(_target_link_flags(flags, prefix, ['-lcrypto'])),
                  '--enable-tcg', '--enable-pixman',
                  '--without-default-devices', '--with-devices-arm=frameprobe',
                  '--without-default-features', '--disable-docs', '--disable-tools',
@@ -923,6 +937,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
         'target': TARGET, 'backend': backend, 'backend_report': backend_report,
         'library': artifact, 'install_name': INSTALL_NAME, 'exports': exported,
         'toolchain': tc, 'recipe_key': key, 'recipe': recipe, 'prefix': str(prefix),
+        'target_link_flags': shlex.split(commands.env['LDFLAGS']),
         'work_dir': str(owner), 'dependencies': dependencies, 'qemu': qemu,
         'compiled_models': models,
         'qemu_subprojects': subprojects, 'configure_command': list(map(str, configure)),
