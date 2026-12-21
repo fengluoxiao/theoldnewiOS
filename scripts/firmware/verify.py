@@ -63,6 +63,10 @@ def verify(path, expected_commit=None):
             raise ValueError('The IPA does not match the requested source commit')
         if not receipt['interpreter'] or receipt['guest_boot_tested'] or receipt['guest_firmware_bundled']:
             raise ValueError('Unexpected build/test claims')
+        if receipt.get('upstream_boot_environment') != {
+                'IT_LCD_READY': '1', 'IT_TVOUT_READY': '1',
+                'semantics': 'unknown LCD/TV-out readiness reads; not full hardware modeling'}:
+            raise ValueError('Missing or mismatched generic iPod LCD/TV-out boot compatibility contract')
         keys = json.loads(package.read(root + 'FirmwareKeysN42.json'))
         key_receipt = receipt.get('public_firmware_keys', {})
         key_resource_sha256 = hashlib.sha256(package.read(root + 'FirmwareKeysN42.json')).hexdigest()

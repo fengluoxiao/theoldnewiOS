@@ -1890,12 +1890,13 @@ void onios_arm_abort_snapshot(CPUState *cs)
     path.write_text(text, encoding='utf-8')
     path = Path(source)/'contrib/ios-app/qemu-ios-entry.c'
     text = path.read_text(encoding='utf-8')
-    # Match the upstream embedded iPod boot contract (BootRecipe.iPod),
-    # independent of firmware version. Its TV-out shutdown handshakes are
-    # incomplete without this existing device-model compatibility option.
-    # This is not a complete TV-out implementation; leave that limitation clear.
-    text = replace(text, '    qemu_init(argc, argv);', '''    g_setenv("IT_TVOUT_READY", "1", TRUE);
-    fprintf(stderr, "[FIRMWARE-BOOT-CONTRACT] tvout-ready=1 model=upstream-compat\\n");
+    # Match the generic embedded iPod boot contract before any guest starts.
+    # The pinned LCD model documents a SpringBoard wait on otherwise unknown
+    # LCD/TV-out readiness registers; these existing flags satisfy that legacy
+    # handshake. They are a compatibility bridge, not a complete hardware model.
+    text = replace(text, '    qemu_init(argc, argv);', '''    g_setenv("IT_LCD_READY", "1", TRUE);
+    g_setenv("IT_TVOUT_READY", "1", TRUE);
+    fprintf(stderr, "[FIRMWARE-BOOT-CONTRACT] lcd-ready=1 tvout-ready=1 model=upstream-compat\\n");
     qemu_init(argc, argv);''')
     text = replace(text, '    qemu_init(argc, argv);', '''    /* Bounded upstream profiling; actual GL/frame activity, no guest tracing. */
     g_setenv("IT_GLES_PROF", "1", TRUE);
