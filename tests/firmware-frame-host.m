@@ -12,6 +12,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -90,15 +91,23 @@ static BOOL FHWriteJSON(FrameHostSceneDelegate *host, NSDictionary *value,
 static void FHLog(FrameHostSceneDelegate *host, NSString *line)
 {
     NSString *path = FHPath(host, @"frame-host.log");
-    NSString *record = [line stringByAppendingString:@"\n"];
-    NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
-    if (!handle) {
-        [record writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-        return;
+    NSData *record = [[line stringByAppendingString:@"\n"]
+                     dataUsingEncoding:NSUTF8StringEncoding];
+    if (!path || !record) return;
+    /* The engine also appends to this file through stderr. A separate
+     * seek-to-end/write pair can overwrite a concurrent engine record. */
+    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return;
+    const uint8_t *cursor = record.bytes;
+    size_t remaining = record.length;
+    while (remaining) {
+        ssize_t written = write(fd, cursor, remaining);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) break;
+        cursor += written;
+        remaining -= (size_t)written;
     }
-    [handle seekToEndOfFile];
-    [handle writeData:[record dataUsingEncoding:NSUTF8StringEncoding]];
-    [handle closeFile];
+    close(fd);
 }
 
 static BOOL FHState(FrameHostSceneDelegate *host, NSString *phase,
