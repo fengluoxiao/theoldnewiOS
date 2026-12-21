@@ -39,6 +39,22 @@ SUBPROJECTS = {
             'b6910bec11614980a21e46fbccc35934b671bd81'),
     'keycodemapdb': ('https://gitlab.com/qemu-project/keycodemapdb.git',
                    'f5772a62ec52591ff6870b7e8ef32482371f22c6'),
+    'berkeley-softfloat-3': ('https://gitlab.com/qemu-project/berkeley-softfloat-3.git',
+                            'b64af41c3276f97f0e181920400ee056b9c88037'),
+    'berkeley-testfloat-3': ('https://gitlab.com/qemu-project/berkeley-testfloat-3.git',
+                            'e7af9751d9f9fd3b47911f51a5cfd08af256a9ab'),
+}
+# These are the exact upstream QEMU Meson overlays named by patch_directory.
+# They describe configure-time test targets; they do not replace FP model code.
+UPSTREAM_BUILD_OVERLAYS = {
+    'berkeley-softfloat-3': {
+        'meson.build': '8104589664dc6ba779c1a213be5244c408c45f10f948a6bfd97a4cd2769a8776',
+        'meson_options.txt': '47c42c20a764882121e5249331b8bc86cf7732c3ef0962d3d201fd8cfef8f225',
+    },
+    'berkeley-testfloat-3': {
+        'meson.build': '66dfc76a49e9213074ef71d57e86ff8731aad2137cf97163aba7fdac65d65f23',
+        'meson_options.txt': '47c42c20a764882121e5249331b8bc86cf7732c3ef0962d3d201fd8cfef8f225',
+    },
 }
 DEPENDENCIES = {
     'libffi': ('3.8.3', 'ec4eced49619165c5a18a66b00a0a501250e74eb1b0e7b6547c8beabf95a98e2'),
@@ -377,6 +393,68 @@ def _git_checkout(commands: _Commands, directory: Path, repository: str, commit:
     if actual != commit or git(['status', '--porcelain', '--untracked-files=no'], 'git-status'):
         raise RuntimeError('Source checkout is not the exact clean pin: ' + str(directory))
     return {'repository': repository, 'commit': actual, 'path': str(directory)}
+
+
+def _subproject_manifest(source: Path) -> list[dict]:
+    """Validate all four wraps and all four overlays before fetching any wrap."""
+    plans = []
+    for name, (repository, commit) in SUBPROJECTS.items():
+        wrap = source / 'subprojects' / (name + '.wrap')
+        parser = configparser.ConfigParser()
+        parser.read(wrap, encoding='utf-8')
+        expected = {'url': repository, 'revision': commit, 'depth': '1'}
+        if name in UPSTREAM_BUILD_OVERLAYS:
+            expected['patch_directory'] = name
+        if parser.sections() != ['wrap-git'] or dict(parser['wrap-git']) != expected:
+            raise RuntimeError('Unreviewed QEMU subproject URL/revision/overlay contract: ' + name)
+        overlays = []
+        if name in UPSTREAM_BUILD_OVERLAYS:
+            directory = source / 'subprojects/packagefiles' / name
+            files = {str(path.relative_to(directory)).replace('\\', '/'): path
+                     for path in directory.rglob('*') if path.is_file()}
+            if set(files) != set(UPSTREAM_BUILD_OVERLAYS[name]) or any(path.is_symlink() for path in files.values()):
+                raise RuntimeError('Unexpected or missing upstream Meson overlay file: ' + name)
+            for leaf, expected_sha in UPSTREAM_BUILD_OVERLAYS[name].items():
+                path = files[leaf]
+                canonical = hashlib.sha256(path.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+                if canonical != expected_sha:
+                    raise RuntimeError('Pinned upstream Meson overlay digest mismatch: ' + str(path))
+                overlays.append({'name': leaf, 'source': str(path), 'source_sha256': _sha(path),
+                                 'canonical_git_sha256': canonical})
+        plans.append({'name': name, 'repository': repository, 'commit': commit,
+                      'wrap_sha256': _sha(wrap), 'patch_directory': expected.get('patch_directory'),
+                      'upstream_meson_overlay_files': overlays})
+    return plans
+
+
+def _copy_upstream_build_overlay(plan: dict, directory: Path) -> list[dict]:
+    reports = []
+    for item in plan['upstream_meson_overlay_files']:
+        source = Path(item['source'])
+        target = directory / item['name']
+        shutil.copyfile(source, target)
+        actual = _sha(target)
+        if actual != item['source_sha256']:
+            raise RuntimeError('Upstream build overlay changed during its byte-for-byte copy: ' + str(source))
+        reports.append(dict(item, destination=str(target), destination_sha256=actual,
+                            kind='upstream Meson build description; not model implementation'))
+    return reports
+
+
+def _prepare_qemu_subprojects(commands: _Commands, source: Path, owner: Path) -> list[dict]:
+    plans = _subproject_manifest(source)
+    reports = []
+    for plan in plans:
+        directory = source / 'subprojects' / plan['name']
+        report = _git_checkout(commands, directory, plan['repository'], plan['commit'], owner)
+        report.update(name=plan['name'], wrap_sha256=plan['wrap_sha256'],
+                      patch_directory=plan['patch_directory'],
+                      upstream_meson_overlay_files=_copy_upstream_build_overlay(plan, directory),
+                      purpose=('upstream configure-time FP test dependency; tests not executed'
+                               if plan['patch_directory'] else 'engine build dependency'))
+        reports.append(report)
+    _json(commands.evidence / 'qemu-subprojects.json', reports)
+    return reports
 
 
 def _package_name(value: str) -> str:
@@ -942,6 +1020,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
     inputs['scripts/firmware/simulator_engine.py'] = _sha(Path(__file__))
     recipe = {'schema': 1, 'target': TARGET, 'toolchain': tc, 'qemu_commit': QEMU_COMMIT,
               'dependencies': specs, 'patch_inputs': inputs, 'compiled_models': models,
+              'qemu_subproject_pins': SUBPROJECTS, 'upstream_build_overlay_pins': UPSTREAM_BUILD_OVERLAYS,
               'host_wheel_pins': {'downloaded': HOST_WHEELS, 'qemu_bundled': BUNDLED_HOST_WHEELS},
               'backend': backend, 'amc_mode': 'handshake'}
     key = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()
@@ -960,6 +1039,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
                         PIP_DISABLE_PIP_VERSION_CHECK='1')
     source = owner / 'sources/qemu'
     qemu = _git_checkout(commands, source, QEMU_REPOSITORY, QEMU_COMMIT, owner)
+    subprojects = _prepare_qemu_subprojects(commands, source, owner)
     host_wheels = _prepare_host_wheels(source, downloads, evidence)
     host_python = _preflight_host_python(commands, source, owner)
     flags = ['-target', TARGET, '-isysroot', tc['sdk_path'], '-O3', '-fPIC']
@@ -971,13 +1051,6 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
                         PKG_CONFIG=tc['pkg-config'], PKG_CONFIG_PATH='',
                         PKG_CONFIG_LIBDIR=os.pathsep.join(map(str, (prefix / 'lib/pkgconfig', prefix / 'share/pkgconfig'))))
     dependencies = _build_dependencies(commands, owner, prefix, downloads, specs, tc, flags, key)
-    subprojects = []
-    for name, (repository, commit) in SUBPROJECTS.items():
-        parser = configparser.ConfigParser()
-        parser.read(source / 'subprojects' / (name + '.wrap'), encoding='utf-8')
-        if parser['wrap-git'].get('url') != repository or parser['wrap-git'].get('revision') != commit:
-            raise RuntimeError('Unreviewed QEMU subproject pin: ' + name)
-        subprojects.append(_git_checkout(commands, source / 'subprojects' / name, repository, commit, owner))
     from patch_engine import patch_interpreter, patch_renderer, patch_tcti
     backend_report = {'backend': 'tci', 'kind': 'baseline; production uses TCTI'}
     if backend == 'tcti':
