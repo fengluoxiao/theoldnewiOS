@@ -82,16 +82,24 @@ def available_simulator(evidence=None):
             version = match.group(1).replace('-', '.') if match else ''
         match = re.search(r'\d+(?:\.\d+)*', version)
         return tuple(int(part) for part in match.group().split('.')) if match else ()
-    runtime = max(available_runtimes, key=version_key)
+    def runtime_key(item):
+        parts = version_key(item)
+        canonical = 'com.apple.CoreSimulator.SimRuntime.iOS-' + '-'.join(map(str, parts))
+        return parts, item.get('identifier') == canonical
+    runtime = max(available_runtimes, key=runtime_key)
+    default_iphone = next((item for item in device_types if item.get('name', '').startswith('iPhone') and
+                           item.get('productFamily') == 'iPhone'), None)
     observed_device_types = [device.get('deviceTypeIdentifier')
                              for device in devices.get(runtime['identifier'], [])
                              if device.get('deviceTypeIdentifier')]
-    iphone = next((item for identifier in observed_device_types for item in device_types
-                   if item.get('identifier') == identifier and
-                   item.get('name', '').startswith('iPhone')), None)
+    iphone = (default_iphone if default_iphone and
+              default_iphone.get('identifier') in observed_device_types else None)
     if iphone is None:
-        iphone = next((item for item in device_types if item.get('name', '').startswith('iPhone') and
-                       item.get('productFamily') == 'iPhone'), None)
+        iphone = next((item for identifier in observed_device_types for item in device_types
+                       if item.get('identifier') == identifier and
+                       item.get('name', '').startswith('iPhone')), None)
+    if iphone is None:
+        iphone = default_iphone
     if iphone is None:
         iphone = next((item for item in device_types if item.get('name', '').startswith('iPhone')), None)
     if iphone is None:
@@ -215,6 +223,19 @@ def valid_host_summary(text):
     return bool(match and match.group(1) == 'pass' and match.group(2) == '0')
 
 
+def _sample_owned_process(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return {'available': False, 'reason': 'launch PID was not parsed'}
+    try:
+        code, output, timed_out, total_bytes = bounded_command(
+            ['ps', '-p', str(pid), '-o', 'pid=,ppid=,stat=,%cpu=,%mem=,rss=,etime=,comm='],
+            timeout=5, output_limit=4096)
+        return {'available': code == 0, 'exit_code': code, 'timed_out': timed_out,
+                'output_bytes': total_bytes, 'tail': output}
+    except Exception as error:
+        return {'available': False, 'error': type(error).__name__ + ': ' + str(error)}
+
+
 def build_app(work, evidence):
     ios_sdk = command(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path'], timeout=30)[1].strip()
     sdk_match = re.search(r'iPhoneSimulator([0-9.]+)\.sdk$', ios_sdk)
@@ -280,6 +301,15 @@ def build_app(work, evidence):
         'DTPlatformName': 'iphonesimulator',
         'DTSDKName': 'iphonesimulator' + ios_sdk_version,
         'CFBundleSupportedPlatforms': ['iPhoneSimulator'],
+        'UIApplicationSceneManifest': {
+            'UIApplicationSupportsMultipleScenes': False,
+            'UISceneConfigurations': {
+                'UIWindowSceneSessionRoleApplication': [{
+                    'UISceneConfigurationName': 'EAGLHost',
+                    'UISceneDelegateClassName': 'EAGLHostSceneDelegate',
+                }],
+            },
+        },
     }
     with (app / 'Info.plist').open('wb') as stream:
         plistlib.dump(info, stream, fmt=plistlib.FMT_BINARY, sort_keys=True)
@@ -290,6 +320,7 @@ def build_app(work, evidence):
         'xcode_sdk': ios_sdk,
         'bundle_identifier': SIM_BUNDLE,
         'binary_sha256': sha256(executable),
+        'info_plist_sha256': sha256(app / 'Info.plist'),
         'source_sha256': hashes,
         'allocator_shim_sha256': sha256(shim),
         'allocator_shim': 'g_new0/g_free map to calloc/free; only two allocator call sites',
@@ -311,19 +342,47 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
     report['simulator'] = {'udid': udid, 'device_type': device_type['name'],
                            'runtime': runtime['identifier'], 'runtime_version': runtime.get('version'),
                            'physical_device': False}
+    lifecycle = {'udid': udid, 'runtime': runtime['identifier'],
+                 'device_type': device_type['name'], 'events': []}
+    lifecycle_started = time.monotonic()
+
+    def lifecycle_event(name, **details):
+        lifecycle['events'].append({
+            'event': name,
+            'elapsed_seconds': round(time.monotonic() - lifecycle_started, 3),
+            **details,
+        })
+        save_json(evidence / 'eagl-host-lifecycle.json', lifecycle)
+
+    lifecycle_event('simulator-created')
     stage = 'boot'
     try:
         command(['xcrun', 'simctl', 'boot', udid], timeout=90)
+        lifecycle_event('simctl-boot-requested')
+        stage = 'open-simulator'
+        developer = Path(command(['xcode-select', '-p'], timeout=20)[1].strip())
+        simulator_app = developer / 'Applications' / 'Simulator.app'
+        if not simulator_app.is_dir():
+            raise RuntimeError('Selected Xcode Simulator.app is missing: ' + str(simulator_app))
+        command(['open', '-a', simulator_app, '--args', '-CurrentDeviceUDID', udid], timeout=30)
+        lifecycle['simulator_app'] = str(simulator_app)
+        lifecycle_event('simulator-gui-opened-for-owned-udid')
         stage = 'bootstatus'
         command(['xcrun', 'simctl', 'bootstatus', udid, '-b'], timeout=180)
+        lifecycle_event('bootstatus-complete')
         stage = 'readiness'
         wait_until_responsive(udid, evidence, report, timeout=360)
+        lifecycle_event('owned-device-responsive')
         stage = 'install'
         command(['xcrun', 'simctl', 'install', udid, app], timeout=120)
+        lifecycle_event('app-install-complete')
         stage = 'get-app-container'
         _, app_container_text = command(['xcrun', 'simctl', 'get_app_container', udid, SIM_BUNDLE, 'data'],
                                         timeout=30)
-        log_path = Path(app_container_text.strip()) / 'Documents' / 'eagl-host-selftest.log'
+        lifecycle_event('app-container-resolved')
+        app_documents = Path(app_container_text.strip()) / 'Documents'
+        log_path = app_documents / 'eagl-host-selftest.log'
+        app_lifecycle_path = app_documents / 'eagl-host-lifecycle.json'
         try:
             log_path.unlink()
         except FileNotFoundError:
@@ -332,6 +391,11 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
         returncode, launch_output = command(['xcrun', 'simctl', 'launch', udid, SIM_BUNDLE],
                                             timeout=45, check=False)
         (evidence / 'simctl-launch.log').write_text(launch_output, encoding='utf-8')
+        pid_match = re.search(r':\s*(\d+)\s*$', launch_output.strip())
+        if pid_match:
+            lifecycle['launch_pid'] = int(pid_match.group(1))
+        lifecycle_event('simctl-launch-returned', exit_code=returncode,
+                        launch_output_tail=launch_output[-4096:])
         if returncode:
             raise RuntimeError('simctl launch failed: ' + launch_output[-5000:])
         stage = 'selftest'
@@ -344,8 +408,37 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
             time.sleep(0.2)
         else:
             text = log_path.read_text(encoding='utf-8', errors='replace') if log_path.is_file() else ''
+            if log_path.is_file():
+                shutil.copyfile(log_path, evidence / 'eagl-host-selftest.log')
+            if app_lifecycle_path.is_file():
+                shutil.copyfile(app_lifecycle_path, evidence / 'eagl-host-app-lifecycle.json')
+                try:
+                    lifecycle['app_lifecycle'] = json.loads(
+                        app_lifecycle_path.read_text(encoding='utf-8', errors='replace'))
+                except (OSError, ValueError):
+                    lifecycle['app_lifecycle_parse_failed'] = True
+            lifecycle['selftest'] = {
+                'completed': False,
+                'log_exists': log_path.is_file(),
+                'log_bytes': log_path.stat().st_size if log_path.is_file() else 0,
+            }
+            if lifecycle.get('launch_pid'):
+                lifecycle['process_sample'] = _sample_owned_process(lifecycle['launch_pid'])
+            lifecycle_event('selftest-deadline-expired')
             raise RuntimeError('Simulator did not produce the EAGL self-test completion record.\n' + text[-10000:])
         shutil.copyfile(log_path, evidence / 'eagl-host-selftest.log')
+        if app_lifecycle_path.is_file():
+            shutil.copyfile(app_lifecycle_path, evidence / 'eagl-host-app-lifecycle.json')
+            try:
+                lifecycle['app_lifecycle'] = json.loads(
+                    app_lifecycle_path.read_text(encoding='utf-8', errors='replace'))
+            except (OSError, ValueError):
+                lifecycle['app_lifecycle_parse_failed'] = True
+        lifecycle['selftest'] = {
+            'completed': True, 'log_exists': True, 'log_bytes': log_path.stat().st_size,
+            'host_summary_passed': valid_host_summary(text),
+        }
+        lifecycle_event('selftest-summary-observed')
         required = ('native-api=1', 'native-api=2', 'native-es1 ', 'native-es2 ',
                     'surface-ready-mask=0x')
         missing = [token for token in required if token not in text]
@@ -371,6 +464,8 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
             'execution': 'iOS 27 Simulator host only; no physical device, guest, firmware, or IPA',
             'log_sha256': sha256(evidence / 'eagl-host-selftest.log'),
         }
+        lifecycle['selftest']['accepted'] = True
+        lifecycle_event('selftest-accepted')
     except BaseException as error:
         # Preserve the operation that actually failed. In particular, a stuck
         # simctl install must not be reported as a later cleanup timeout.
@@ -379,6 +474,8 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
             'type': type(error).__name__,
             'error': str(error),
         }
+        lifecycle['failure'] = {'stage': stage, 'type': type(error).__name__, 'error': str(error)}
+        lifecycle_event('failure-recorded')
         try:
             collect_simulator_failure_diagnostics(udid, evidence, report)
         except Exception as diagnostic_error:
@@ -401,6 +498,8 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
                 })
         if cleanup_errors:
             report['simulator']['cleanup_errors'] = cleanup_errors
+            lifecycle['cleanup_errors'] = cleanup_errors
+        lifecycle_event('owned-simulator-cleanup-finished')
 
 
 def main():
