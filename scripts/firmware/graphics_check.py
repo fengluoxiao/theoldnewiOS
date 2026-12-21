@@ -60,6 +60,47 @@ def save_json(path, payload):
     Path(path).write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
 
 
+def check_eagl_verdict(work, evidence, compiler=None):
+    """Execute extracted production verdict control flow, with no GL/iOS calls."""
+    work, evidence = Path(work), Path(evidence)
+    source = ROOT / 'firmware/engine/eagl-context.c'
+    fixture = ROOT / 'tests/firmware-eagl-verdict.c'
+    functions = re.findall(r'(?ms)^int onios_eagl_selftest\(void\)\n\{.*?^\}',
+                           source.read_text(encoding='utf-8'))
+    if len(functions) != 1:
+        raise RuntimeError('Expected one exact production EAGL self-test function.')
+    include = work / 'production-eagl-verdict.inc'
+    include.write_text(functions[0] + '\n', encoding='utf-8')
+    executable = work / ('eagl-verdict-check.exe' if platform.system() == 'Windows' else 'eagl-verdict-check')
+    args = list(compiler or ['xcrun', '--sdk', 'macosx', 'clang'])
+    args += ['-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
+             '-DONIOS_EAGL_VERDICT_FUNCTION="' + include.resolve().as_posix() + '"',
+             str(fixture), '-o', str(executable)]
+    code, output = command(args, timeout=120, check=False)
+    (evidence / 'eagl-verdict-compile.log').write_text(output, encoding='utf-8')
+    if code:
+        raise RuntimeError('Production EAGL verdict fixture compilation failed:\n' + output[-5000:])
+    code, output = command([executable], timeout=10, check=False)
+    (evidence / 'eagl-verdict-check.log').write_text(output, encoding='utf-8')
+    expected = 'PASS production EAGL verdict control flow: 16 cases; no GPU/iOS/guest executed'
+    if code or output.strip() != expected:
+        raise RuntimeError('Production EAGL success/failure contract failed:\n' + output[-5000:])
+    report = {
+        'passed': True, 'combinations': 16,
+        'host_platform': platform.system(), 'host_machine': platform.machine(),
+        'compile_command': args,
+        'core_return_contract': 'ES1 and ES2 successful: 0; otherwise nonzero',
+        'mapped_surface_results_do_not_change_core_verdict': True,
+        'both_apis_always_executed': True,
+        'source_sha256': sha256(source), 'fixture_sha256': sha256(fixture),
+        'extracted_function_sha256': sha256(include),
+        'gpu_tested': False, 'ios_application_tested': False,
+        'guest_code_executed': False, 'apple_firmware_executed': False,
+    }
+    save_json(evidence / 'eagl-verdict.json', report)
+    return report
+
+
 def inspect_toolchain(developer_dir, source):
     """Inspect one local Xcode 27 toolchain without changing global selection."""
     developer_dir = Path(developer_dir).resolve()
@@ -301,16 +342,48 @@ def bounded_command(args, timeout, output_limit=65536):
 
 
 def valid_host_summary(text):
-    """Accept only one complete, final passing EAGL host summary."""
-    lines = [line for line in text.splitlines() if line.startswith('[EAGL-HOST] result=')]
-    if len(lines) != 1 or not text.strip() or text.strip().splitlines()[-1] != lines[0]:
+    """Accept one complete final summary with internally consistent ES1/ES2 evidence."""
+    lines = text.splitlines()
+    summaries = [line for line in lines if line.startswith('[EAGL-HOST] result=')]
+    if len(summaries) != 1 or not lines or lines[-1] != summaries[0]:
         return False
-    match = re.fullmatch(
+    summary = re.fullmatch(
         r'\[EAGL-HOST\] result=(pass|fail) core=(-?\d+) '
-        r'surface-ready-mask=0x[0-9a-fA-F]+ '
-        r'iosurface-success-mask=0x[0-9a-fA-F]+ '
-        r'fallback-readback-mask=0x[0-9a-fA-F]+', lines[0])
-    return bool(match and match.group(1) == 'pass' and match.group(2) == '0')
+        r'surface-ready-mask=0x([0-9a-fA-F]+) '
+        r'iosurface-success-mask=0x([0-9a-fA-F]+) '
+        r'fallback-readback-mask=0x([0-9a-fA-F]+)', summaries[0])
+    if not summary or summary.group(1) != 'pass' or summary.group(2) != '0':
+        return False
+    try:
+        ready_mask, success_mask, fallback_mask = (int(summary.group(i), 16) for i in (3, 4, 5))
+    except ValueError:
+        return False
+    if any(mask < 0 or mask > 0x3 for mask in (ready_mask, success_mask, fallback_mask)):
+        return False
+    if ready_mask != success_mask or fallback_mask != ((~success_mask) & 0x3):
+        return False
+
+    api_lines = re.findall(
+        r'^\[FIRMWARE-GRAPHICS\] native-api=([12]) renderer=(.+) version=(.+)$', text, re.M)
+    if len(api_lines) != 2 or {api for api, _, _ in api_lines} != {'1', '2'}:
+        return False
+    core_lines = re.findall(
+        r'^\[FIRMWARE-GRAPHICS\] native-es([12]) shared=([01]) isolated=([01]) '
+        r'state=([01]) pixels=([01]) shaders=([01]) result=(pass|fail)$', text, re.M)
+    if len(core_lines) != 2 or {row[0] for row in core_lines} != {'1', '2'}:
+        return False
+    if any(row[1:6] != ('1', '1', '1', '1', '1') or row[6] != 'pass' for row in core_lines):
+        return False
+
+    surface_lines = re.findall(
+        r'^\[FIRMWARE-GRAPHICS\] native-es([12]) IOSurface BGRA/origin/stride/resize '
+        r'result=(pass|fallback-readback)$', text, re.M)
+    if len(surface_lines) != 2 or {row[0] for row in surface_lines} != {'1', '2'}:
+        return False
+    observed_success = sum(1 << (int(api) - 1) for api, status in surface_lines if status == 'pass')
+    observed_fallback = sum(1 << (int(api) - 1) for api, status in surface_lines
+                            if status == 'fallback-readback')
+    return observed_success == success_mask and observed_fallback == fallback_mask
 
 
 def _sample_owned_process(pid):
@@ -621,6 +694,7 @@ def main():
         report['toolchain'] = toolchain
         report['xcode'] = toolchain['selected']['xcode']
         report['iphonesimulator_sdk'] = toolchain['selected']['sdk_version']
+        report['verdict_contract'] = check_eagl_verdict(work, evidence)
         runtime, device_type = available_simulator(evidence)
         app, build_report = build_app(work, evidence)
         report['build'] = build_report

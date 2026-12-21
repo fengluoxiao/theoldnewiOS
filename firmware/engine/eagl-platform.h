@@ -15,6 +15,8 @@ bool onios_eagl_create(unsigned api, void *share, void **output);
 int onios_eagl_set_current(void *context);
 void onios_eagl_release(void *context);
 void *onios_eagl_get_proc(const char *name);
+/* Core ES1/ES2 checks return 0 on success, nonzero on failure. IOSurface
+ * availability is reported separately; unsupported mapping uses readback. */
 int onios_eagl_selftest(void);
 void *onios_eagl_surface_create(void *context, unsigned width, unsigned height);
 void onios_eagl_surface_release(void *surface);

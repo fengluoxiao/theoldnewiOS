@@ -298,5 +298,5 @@ int onios_eagl_selftest(void)
 {
     bool es1 = native_test(1), es2 = native_test(2);
     native_surface_test(1); native_surface_test(2);
-    return es1 && es2;
+    return es1 && es2 ? 0 : -1;
 }
