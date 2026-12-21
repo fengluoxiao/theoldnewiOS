@@ -13,7 +13,9 @@ import plistlib
 import re
 import shutil
 import subprocess
+import tempfile
 import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 SIM_BUNDLE = 'com.fengluoxiao.oldnewios.eagl-host-probe'
@@ -55,19 +57,41 @@ def save_json(path, payload):
     Path(path).write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
 
 
-def available_simulator():
+def available_simulator(evidence=None):
     _, runtime_json = command(['xcrun', 'simctl', 'list', 'runtimes', '--json'],
                               timeout=30)
     runtimes = json.loads(runtime_json).get('runtimes', [])
-    runtime = next((item for item in runtimes if item.get('isAvailable') and
-                    re.search(r'iOS[- ]27(?:[.-]|$)', item.get('identifier', '') + ' ' +
-                              item.get('version', ''))), None)
-    if runtime is None:
+    available_runtimes = [item for item in runtimes if item.get('isAvailable') and
+                          re.search(r'iOS[- ]27(?:[.-]|$)', item.get('identifier', '') + ' ' +
+                                    item.get('version', ''))]
+    if not available_runtimes:
         raise RuntimeError('Xcode 27 has no available iOS 27 Simulator runtime.')
     _, device_json = command(['xcrun', 'simctl', 'list', 'devicetypes', '--json'], timeout=30)
     device_types = json.loads(device_json).get('devicetypes', [])
-    iphone = next((item for item in device_types if item.get('name', '').startswith('iPhone') and
-                   item.get('productFamily') == 'iPhone'), None)
+    _, devices_json = command(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'],
+                              timeout=30)
+    devices = json.loads(devices_json).get('devices', {})
+    if evidence is not None:
+        save_json(evidence / 'simulator-runtimes.json', {'runtimes': runtimes})
+        save_json(evidence / 'simulator-device-types.json', {'devicetypes': device_types})
+        save_json(evidence / 'simulator-devices-before.json', {'devices': devices})
+    def version_key(item):
+        version = item.get('version', '')
+        if not version:
+            match = re.search(r'iOS[- ](\d+(?:[.-]\d+)*)', item.get('identifier', ''))
+            version = match.group(1).replace('-', '.') if match else ''
+        match = re.search(r'\d+(?:\.\d+)*', version)
+        return tuple(int(part) for part in match.group().split('.')) if match else ()
+    runtime = max(available_runtimes, key=version_key)
+    observed_device_types = [device.get('deviceTypeIdentifier')
+                             for device in devices.get(runtime['identifier'], [])
+                             if device.get('deviceTypeIdentifier')]
+    iphone = next((item for identifier in observed_device_types for item in device_types
+                   if item.get('identifier') == identifier and
+                   item.get('name', '').startswith('iPhone')), None)
+    if iphone is None:
+        iphone = next((item for item in device_types if item.get('name', '').startswith('iPhone') and
+                       item.get('productFamily') == 'iPhone'), None)
     if iphone is None:
         iphone = next((item for item in device_types if item.get('name', '').startswith('iPhone')), None)
     if iphone is None:
@@ -75,8 +99,128 @@ def available_simulator():
     return runtime, iphone
 
 
+def wait_until_responsive(udid, evidence, report, timeout=360):
+    """Wait for this new simulator's own launchd IPC to answer, with a hard cap."""
+    started = time.monotonic()
+    deadline = started + timeout
+    observations = []
+    attempt = 0
+    while time.monotonic() < deadline:
+        attempt += 1
+        record = {'attempt': attempt}
+        remaining = max(0.1, deadline - time.monotonic())
+        try:
+            _, output = command(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'],
+                                timeout=min(15, remaining))
+            state = next((device.get('state') for group in json.loads(output).get('devices', {}).values()
+                          for device in group if device.get('udid') == udid), None)
+            record['device_state'] = state
+        except Exception as error:
+            record['device_state_error'] = type(error).__name__ + ': ' + str(error)
+            state = None
+        remaining = deadline - time.monotonic()
+        if state == 'Booted' and remaining > 0:
+            try:
+                code, output = command(['xcrun', 'simctl', 'spawn', udid, 'launchctl', 'list'],
+                                       timeout=min(12, remaining), check=False)
+                record['launchctl_exit_code'] = code
+                if code == 0:
+                    record['responsive'] = True
+                    observations.append(record)
+                    report['simulator']['readiness'] = {
+                        'passed': True, 'probe': 'simctl spawn <owned-udid> launchctl list',
+                        'timeout_seconds': timeout,
+                        'elapsed_seconds': round(time.monotonic() - started, 3),
+                        'attempts': observations,
+                    }
+                    save_json(evidence / 'simulator-readiness.json', report['simulator']['readiness'])
+                    return
+            except Exception as error:
+                record['launchctl_error'] = type(error).__name__ + ': ' + str(error)
+        record.setdefault('responsive', False)
+        observations.append(record)
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(3, remaining))
+    readiness = {
+        'passed': False, 'probe': 'simctl spawn <owned-udid> launchctl list',
+        'timeout_seconds': timeout, 'elapsed_seconds': round(time.monotonic() - started, 3),
+        'attempts': observations,
+    }
+    report['simulator']['readiness'] = readiness
+    save_json(evidence / 'simulator-readiness.json', readiness)
+    raise TimeoutError('Owned iOS 27 Simulator did not become responsive within 360 seconds.')
+
+
+def collect_simulator_failure_diagnostics(udid, evidence, report):
+    """Record bounded read-only service state for the owned simulator only."""
+    commands = [
+        ('failure-devices', ['xcrun', 'simctl', 'list', 'devices', 'available', '--json'], 12),
+        ('failure-installd', ['xcrun', 'simctl', 'spawn', udid, 'launchctl', 'print',
+                             'system/com.apple.mobile.installd'], 12),
+        ('failure-host-log', ['log', 'show', '--style', 'compact', '--last', '3m', '--predicate',
+                              'process == "CoreSimulatorService" OR process == "launchd_sim" OR '
+                              'process == "simdiskimaged" OR process == "installd"'], 12),
+    ]
+    records = []
+    for name, args, timeout in commands:
+        record = {'name': name, 'command': list(map(str, args))}
+        try:
+            code, output, timed_out, total_bytes = bounded_command(args, timeout=timeout)
+            record['exit_code'] = code
+            record['timed_out'] = timed_out
+            record['output_bytes'] = total_bytes
+            record['truncated'] = total_bytes > len(output.encode('utf-8'))
+        except Exception as error:
+            record.update(exit_code=None, error=type(error).__name__ + ': ' + str(error))
+            output = str(error)
+        (evidence / (name + '.log')).write_text(output, encoding='utf-8')
+        records.append(record)
+        if name == 'failure-devices' and record.get('exit_code') == 0 and not record.get('truncated'):
+            try:
+                save_json(evidence / 'simulator-devices-after.json', json.loads(output))
+            except (TypeError, ValueError):
+                record['json_parse_failed'] = True
+    report['simulator']['failure_diagnostics'] = records
+
+
+def bounded_command(args, timeout, output_limit=65536):
+    """Run a read-only service probe with bounded in-memory and retained output."""
+    with tempfile.TemporaryFile() as sink:
+        process = subprocess.Popen(list(map(str, args)), stdout=sink, stderr=subprocess.STDOUT)
+        timed_out = False
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            process.kill()
+            process.wait(timeout=5)
+        sink.seek(0, 2)
+        total_bytes = sink.tell()
+        sink.seek(max(0, total_bytes - output_limit))
+        output = sink.read(output_limit).decode('utf-8', errors='replace')
+    return (None if timed_out else process.returncode), output, timed_out, total_bytes
+
+
+def valid_host_summary(text):
+    """Accept only one complete, final passing EAGL host summary."""
+    lines = [line for line in text.splitlines() if line.startswith('[EAGL-HOST] result=')]
+    if len(lines) != 1 or not text.strip() or text.strip().splitlines()[-1] != lines[0]:
+        return False
+    match = re.fullmatch(
+        r'\[EAGL-HOST\] result=(pass|fail) core=(-?\d+) '
+        r'surface-ready-mask=0x[0-9a-fA-F]+ '
+        r'iosurface-success-mask=0x[0-9a-fA-F]+ '
+        r'fallback-readback-mask=0x[0-9a-fA-F]+', lines[0])
+    return bool(match and match.group(1) == 'pass' and match.group(2) == '0')
+
+
 def build_app(work, evidence):
     ios_sdk = command(['xcrun', '--sdk', 'iphonesimulator', '--show-sdk-path'], timeout=30)[1].strip()
+    sdk_match = re.search(r'iPhoneSimulator([0-9.]+)\.sdk$', ios_sdk)
+    if not sdk_match:
+        raise RuntimeError('Could not extract the selected iPhone Simulator SDK version.')
+    ios_sdk_version = sdk_match.group(1)
     clang = command(['xcrun', '--sdk', 'iphonesimulator', '-f', 'clang'], timeout=30)[1].strip()
     app = work / APP_NAME
     app.mkdir(parents=True, exist_ok=True)
@@ -134,7 +278,7 @@ def build_app(work, evidence):
         'LSRequiresIPhoneOS': True,
         'UIDeviceFamily': [1],
         'DTPlatformName': 'iphonesimulator',
-        'DTSDKName': 'iphonesimulator27.0',
+        'DTSDKName': 'iphonesimulator' + ios_sdk_version,
         'CFBundleSupportedPlatforms': ['iPhoneSimulator'],
     }
     with (app / 'Info.plist').open('wb') as stream:
@@ -160,6 +304,10 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
     _, udid = command(['xcrun', 'simctl', 'create', 'OldNewiOS EAGL host check',
                        device_type['identifier'], runtime['identifier']], timeout=60)
     udid = udid.strip()
+    try:
+        uuid.UUID(udid)
+    except (ValueError, AttributeError) as error:
+        raise RuntimeError('simctl create did not return a valid owned UDID; refusing device operations.') from error
     report['simulator'] = {'udid': udid, 'device_type': device_type['name'],
                            'runtime': runtime['identifier'], 'runtime_version': runtime.get('version'),
                            'physical_device': False}
@@ -168,6 +316,8 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
         command(['xcrun', 'simctl', 'boot', udid], timeout=90)
         stage = 'bootstatus'
         command(['xcrun', 'simctl', 'bootstatus', udid, '-b'], timeout=180)
+        stage = 'readiness'
+        wait_until_responsive(udid, evidence, report, timeout=360)
         stage = 'install'
         command(['xcrun', 'simctl', 'install', udid, app], timeout=120)
         stage = 'get-app-container'
@@ -197,8 +347,10 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
             raise RuntimeError('Simulator did not produce the EAGL self-test completion record.\n' + text[-10000:])
         shutil.copyfile(log_path, evidence / 'eagl-host-selftest.log')
         required = ('native-api=1', 'native-api=2', 'native-es1 ', 'native-es2 ',
-                    'result=pass', 'surface-ready-mask=0x')
+                    'surface-ready-mask=0x')
         missing = [token for token in required if token not in text]
+        if not valid_host_summary(text):
+            missing.append('one exact final [EAGL-HOST] result=pass core=0 summary')
         surfaces = re.findall(r'native-es([12]) IOSurface BGRA/origin/stride/resize result=([^\s]+)', text)
         if len(surfaces) != 2 or any(status not in ('pass', 'fallback-readback') for _, status in surfaces):
             missing.append('one explicit IOSurface pass/fallback record for ES1 and ES2')
@@ -227,6 +379,11 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
             'type': type(error).__name__,
             'error': str(error),
         }
+        try:
+            collect_simulator_failure_diagnostics(udid, evidence, report)
+        except Exception as diagnostic_error:
+            report['simulator']['diagnostic_collection_error'] = (
+                type(diagnostic_error).__name__ + ': ' + str(diagnostic_error))
         raise
     finally:
         cleanup_errors = []
@@ -272,7 +429,7 @@ def main():
         'apple_firmware_executed': False,
     }
     try:
-        runtime, device_type = available_simulator()
+        runtime, device_type = available_simulator(evidence)
         app, build_report = build_app(work, evidence)
         report['build'] = build_report
         run_simulator(app, runtime, device_type, work, evidence, report)
