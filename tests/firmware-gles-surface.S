@@ -94,6 +94,14 @@ _start:
         ldr     sp, =USER_STACK
         ldr     r0, =0x1d0              @ User mode, A/I/F masked, ARM state
         msr     cpsr_c, r0
+        /* Observe the state, rather than assuming the mode switch worked. */
+        mrs     r0, cpsr
+        and     r0, r0, #0x1f
+        cmp     r0, #0x10
+        bne     .Lfailure
+        ldr     r0, =USER_STACK
+        cmp     sp, r0
+        bne     .Lfailure
 
         /* The PING magic distinguishes an answered trap from a silent no-op. */
         ldr     r0, =QC_GLES_PING
