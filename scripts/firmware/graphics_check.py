@@ -163,10 +163,14 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
     report['simulator'] = {'udid': udid, 'device_type': device_type['name'],
                            'runtime': runtime['identifier'], 'runtime_version': runtime.get('version'),
                            'physical_device': False}
+    stage = 'boot'
     try:
         command(['xcrun', 'simctl', 'boot', udid], timeout=90)
+        stage = 'bootstatus'
         command(['xcrun', 'simctl', 'bootstatus', udid, '-b'], timeout=180)
+        stage = 'install'
         command(['xcrun', 'simctl', 'install', udid, app], timeout=120)
+        stage = 'get-app-container'
         _, app_container_text = command(['xcrun', 'simctl', 'get_app_container', udid, SIM_BUNDLE, 'data'],
                                         timeout=30)
         log_path = Path(app_container_text.strip()) / 'Documents' / 'eagl-host-selftest.log'
@@ -174,11 +178,13 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
             log_path.unlink()
         except FileNotFoundError:
             pass
+        stage = 'launch'
         returncode, launch_output = command(['xcrun', 'simctl', 'launch', udid, SIM_BUNDLE],
                                             timeout=45, check=False)
         (evidence / 'simctl-launch.log').write_text(launch_output, encoding='utf-8')
         if returncode:
             raise RuntimeError('simctl launch failed: ' + launch_output[-5000:])
+        stage = 'selftest'
         started = time.monotonic()
         while time.monotonic() - started < 60:
             if log_path.is_file():
@@ -213,11 +219,31 @@ def run_simulator(app, runtime, device_type, work, evidence, report):
             'execution': 'iOS 27 Simulator host only; no physical device, guest, firmware, or IPA',
             'log_sha256': sha256(evidence / 'eagl-host-selftest.log'),
         }
+    except BaseException as error:
+        # Preserve the operation that actually failed. In particular, a stuck
+        # simctl install must not be reported as a later cleanup timeout.
+        report['simulator']['failure'] = {
+            'stage': stage,
+            'type': type(error).__name__,
+            'error': str(error),
+        }
+        raise
     finally:
-        command(['xcrun', 'simctl', 'terminate', udid, SIM_BUNDLE],
-                timeout=20, check=False)
-        command(['xcrun', 'simctl', 'shutdown', udid], timeout=45, check=False)
-        command(['xcrun', 'simctl', 'delete', udid], timeout=45, check=False)
+        cleanup_errors = []
+        for operation, args, timeout in (
+                ('terminate', ['xcrun', 'simctl', 'terminate', udid, SIM_BUNDLE], 10),
+                ('shutdown', ['xcrun', 'simctl', 'shutdown', udid], 20),
+                ('delete', ['xcrun', 'simctl', 'delete', udid], 20)):
+            try:
+                command(args, timeout=timeout, check=False)
+            except Exception as error:
+                cleanup_errors.append({
+                    'operation': operation,
+                    'type': type(error).__name__,
+                    'error': str(error),
+                })
+        if cleanup_errors:
+            report['simulator']['cleanup_errors'] = cleanup_errors
 
 
 def main():

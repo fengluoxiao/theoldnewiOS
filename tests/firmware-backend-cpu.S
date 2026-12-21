@@ -57,9 +57,8 @@ _start:
         mov     r2, #'c'
         bl      .Lcheck
         mov     r0, #1
-        mov     r1, r0, ror #1
-        ldr     r0, =0x80000000
-        mov     r1, r0
+        mov     r0, r0, ror #1
+        ldr     r1, =0x80000000
         mov     r2, #'d'
         bl      .Lcheck
 
