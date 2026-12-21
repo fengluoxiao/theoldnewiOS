@@ -14,6 +14,10 @@ on:
         description: Build and execute the production native EAGL self-test in an iOS27 Simulator without guest firmware
         type: boolean
         default: false
+      firmware_frame_bridge_only:
+        description: Execute an authored ARM LCD ROM through the iOS27 QEMU and screen-copy path without firmware
+        type: boolean
+        default: false
       firmware_cpu_integration:
         description: Compare selected native interpreters with handwritten ARM CPU and LCD fixtures on Xcode27
         type: boolean
@@ -89,7 +93,7 @@ defaults:
     shell: bash
 jobs:
   firmware-device:
-    if: ${{ inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_cpu_integration && !inputs.firmware_eagl_only }}
+    if: ${{ !inputs.firmware_frame_bridge_only && inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_cpu_integration && !inputs.firmware_eagl_only }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -166,8 +170,83 @@ jobs:
             build/firmware/cpu-integration/evidence/
           retention-days: 7
           if-no-files-found: ignore
+  simulator-frame-bridge:
+    if: ${{ inputs.firmware_frame_bridge_only }}
+    runs-on: xcode-27
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/xcode-version.sh
+            /scripts/firmware/frame_bridge_check.py
+            /scripts/firmware/simulator_engine.py
+            /scripts/firmware/graphics_check.py
+            /scripts/firmware/patch_engine.py
+            /scripts/firmware/tci_dispatch.py
+            /scripts/firmware/tcti_call_contract.py
+            /firmware/sources.json
+            /firmware/dependencies.json
+            /firmware/engine/tci-dispatch.inc
+            /firmware/engine/eagl-context.c
+            /firmware/engine/eagl-platform.h
+            /firmware/engine/eagl-surface.inc
+            /firmware/engine/frame-copy.inc
+            /firmware/engine/scheduling.c
+            /firmware/engine/devices.json
+            /firmware/engine/tcti/
+            /firmware/ios/FramePool.h
+            /tests/firmware-backend-display.S
+            /tests/firmware-frame-host.m
+            /tests/firmware-frame-screenshot.c
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Install source build tools
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config coreutils; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Cache isolated simulator source dependencies
+        id: frame-deps-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            build/firmware-frame-bridge/downloads
+            build/firmware-frame-bridge/simulator-deps/*/.simulator-engine-owner
+            build/firmware-frame-bridge/simulator-deps/*/stamp-*.json
+            build/firmware-frame-bridge/prefix-ios27-simulator
+          key: ios27-frame-simulator-deps-v2-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/simulator_engine.py', 'scripts/firmware/frame_bridge_check.py', 'scripts/firmware/patch_engine.py', 'scripts/firmware/tci_dispatch.py', 'scripts/firmware/tcti_call_contract.py', 'firmware/engine/tcti/**', 'firmware/engine/tci-dispatch.inc', 'firmware/engine/eagl*', 'firmware/engine/frame-copy.inc', 'firmware/engine/scheduling.c', 'firmware/engine/devices.json') }}
+          restore-keys: ios27-frame-simulator-deps-v2-
+      - name: Execute authored ROM through the actual iOS frame path
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/frame_bridge_check.py --work build/firmware-frame-bridge 2>&1 | tee firmware-frame-bridge.log
+      - name: Keep checked source archives and dependency products after a later failure
+        if: ${{ always() && steps.frame-deps-cache.outputs.cache-primary-key != '' && steps.frame-deps-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            build/firmware-frame-bridge/downloads
+            build/firmware-frame-bridge/simulator-deps/*/.simulator-engine-owner
+            build/firmware-frame-bridge/simulator-deps/*/stamp-*.json
+            build/firmware-frame-bridge/prefix-ios27-simulator
+          key: ${{ steps.frame-deps-cache.outputs.cache-primary-key }}
+      - name: Preserve exact build, pixel and simulator screenshot evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-frame-bridge-${{ github.sha }}
+          path: |
+            firmware-frame-bridge.log
+            build/firmware-frame-bridge/evidence/
+          retention-days: 7
+          if-no-files-found: error
   firmware-cpu-contracts:
-    if: ${{ inputs.firmware_cpu_only || inputs.firmware_cpu_integration || inputs.firmware_eagl_only }}
+    if: ${{ !inputs.firmware_frame_bridge_only && (inputs.firmware_cpu_only || inputs.firmware_cpu_integration || inputs.firmware_eagl_only) }}
     runs-on: xcode-27
     timeout-minutes: 50
     steps:
@@ -211,7 +290,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   native-service-diagnostics:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && inputs.service_diagnostics_only }}
+    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && inputs.service_diagnostics_only }}
     runs-on: xcode-27
     timeout-minutes: 8
     steps:
@@ -230,7 +309,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   original-runloop-native:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
+    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -291,7 +370,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   original-runloop-execute:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
+    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
     needs: original-runloop-native
     runs-on: xcode-27
     timeout-minutes: 20
@@ -332,7 +411,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   native-backend-metadata:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
+    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -354,7 +433,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   original-uikit-sdk:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
+    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -392,7 +471,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   public-native-apps:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -555,7 +634,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
+    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:
