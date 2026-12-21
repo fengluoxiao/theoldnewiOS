@@ -200,16 +200,51 @@ def verify(path, expected_commit=None):
                     address.get('address_undefined_sanitizers') is not True or \
                     address.get('guest_code_executed') is not False:
                 raise ValueError('Missing TCTI 32-bit guest-address widening evidence')
+            selector = performance.get('tcti_selector_contract', {})
+            if selector != {
+                    'register_pairs': 256,
+                    'declared_memory_tables': 458,
+                    'selector_table_variants': 302,
+                    'covered_selector_tables': 274,
+                    'generated_leaf_entries_verified': 117248,
+                    'generated_mmu_entries_verified': 408,
+                    'selector_native_cases': 99090432,
+                    'mmu_indices': 32, 'target_page_bits': [10, 12, 14],
+                    'operand_widths': [32, 64],
+                    'endianness': ['little', 'big'],
+                    'atomicity_variants': 6,
+                    'split_ul_combinations': 'independent flag for 64-bit operations',
+                    'selected_leaf_emitted_once': True,
+                    'stream_words': 2, 'memopidx_preserved': True,
+                    'source': 'production selector + alignment + memory emission',
+                    'host_native_probe': 'passed',
+                    'pre_fix_negative_control': 'rejected',
+                    'pre_fix_negative_control_exit': 2,
+                    'address_undefined_sanitizers': True,
+                    'source_hashes': {
+                        'selector_body_sha256': '62493b7784b11666a157b82918f05245c04ea765cd4e43b42782d99dc0d2c3e9',
+                        'emitter_body_sha256': '7fa6e30da0bae0416f3982768af3bed6b451921b07f39ad405397376f397e94b',
+                        'include/exec/memop.h': 'ea2f57dd65129137281774b657c8d4dd80d60f3ba0eb1bc81500b3a1fc77339e',
+                        'include/exec/memopidx.h': 'a1cc840ff85e0bf59aaeb16e68e7a1f3dac8b0df38e205250e175c013c01b3aa',
+                    },
+                    'guest_code_executed': False} or \
+                    selector.get('selected_leaf_emitted_once') is not True or \
+                    selector.get('memopidx_preserved') is not True or \
+                    selector.get('address_undefined_sanitizers') is not True or \
+                    selector.get('guest_code_executed') is not False:
+                raise ValueError('Missing or stale native TCTI memory selector/emitter evidence')
             for source_path in (
                     'scripts/firmware/tcti_call_contract.py',
                     'scripts/firmware/tcti_scalar_contract.py',
                     'scripts/firmware/tcti_native_contracts.py',
                     'scripts/firmware/tcti_memory_contract.py',
                     'scripts/firmware/tcti_address_contract.py',
+                    'scripts/firmware/tcti_selector_contract.py',
                     'scripts/firmware/tcti_frame_contract.py',
                     'tests/firmware-tcti-call.c', 'tests/firmware-tcti-scalar.c',
                     'tests/firmware-tcti-memory.c', 'tests/firmware-tcti-frame.c',
                     'tests/firmware-tcti-address.c',
+                    'tests/firmware-tcti-selector.c',
                     'firmware/engine/tcti/aarch64-tcti/tcti_memory.py',
                     'firmware/engine/tcti/aarch64-tcti/tcti-layout.h'):
                 expected_hash = hashlib.sha256(

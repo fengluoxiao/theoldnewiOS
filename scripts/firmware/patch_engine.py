@@ -442,11 +442,11 @@ def patch_tcti_qemu11_target(source, backend, vendor):
 #define MO_BEQ MO_BEUQ
 #endif
 ''' + memop_macros + r'''
-static void *tcti_select_qemu_gadget(bool store, bool fast, bool aligned,
+static const void *tcti_select_qemu_gadget(bool store, bool fast, bool aligned,
                                      bool i32, MemOp opc, unsigned mmu_idx,
                                      TCGReg data, TCGReg addr)
 {
-    void *gadget = NULL;
+    const void *gadget = NULL;
 #define LD_FAST(name, width) (gadget = aligned ? \
         (*gadget_qemu_ld_##name##_aligned_##width##_by_mmu[mmu_idx])[data][addr] : \
         (*gadget_qemu_ld_##name##_unaligned_##width##_by_mmu[mmu_idx])[data][addr])
@@ -729,51 +729,20 @@ static void tcg_out_tcti_qemu_ldst(TCGContext *s, bool store, TCGType type,
                                    TCGReg data, TCGReg addr, MemOpIdx oi)
 {
     MemOp opc = get_memop(oi);
+    unsigned mmu_idx = get_mmuidx(oi);
+    bool is_i32 = type == TCG_TYPE_I32;
+    bool is_aligned = false;
+    bool fast = mmu_idx < TCTI_TLB_FAST_MMU_INDICES &&
+                TARGET_PAGE_BITS == TCTI_TLB_PAGE_BITS &&
+                tcti_fast_alignment(opc, &is_aligned);
     if (!store && (opc & MO_SIZE) == MO_64 && (opc & MO_SIGN)) {
         opc &= ~MO_SIGN;
-        oi = make_memop_idx(opc, get_mmuidx(oi));
+        oi = make_memop_idx(opc, mmu_idx);
     }
-    unsigned a_bits = memop_alignment_bits(opc);
-    unsigned s_bits = opc & MO_SIZE;
-    void *gadget = NULL;
-    if (!store && type == TCG_TYPE_I32) {
-        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
-        case -32: LD_MEMOP_HANDLER(gadget, oi, off32_i32, a_bits, s_bits); break;
-        case -48: LD_MEMOP_HANDLER(gadget, oi, off48_i32, a_bits, s_bits); break;
-        case -64: LD_MEMOP_HANDLER(gadget, oi, off64_i32, a_bits, s_bits); break;
-        case -96: LD_MEMOP_HANDLER(gadget, oi, off96_i32, a_bits, s_bits); break;
-        case -128: LD_MEMOP_HANDLER(gadget, oi, off128_i32, a_bits, s_bits); break;
-        default: LD_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i32); break;
-        }
-    } else if (!store) {
-        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
-        case -32: LD_MEMOP_HANDLER(gadget, oi, off32_i64, a_bits, s_bits); break;
-        case -48: LD_MEMOP_HANDLER(gadget, oi, off48_i64, a_bits, s_bits); break;
-        case -64: LD_MEMOP_HANDLER(gadget, oi, off64_i64, a_bits, s_bits); break;
-        case -96: LD_MEMOP_HANDLER(gadget, oi, off96_i64, a_bits, s_bits); break;
-        case -128: LD_MEMOP_HANDLER(gadget, oi, off128_i64, a_bits, s_bits); break;
-        default: LD_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i64); break;
-        }
-    } else if (type == TCG_TYPE_I32) {
-        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
-        case -32: ST_MEMOP_HANDLER(gadget, oi, off32_i32, a_bits, s_bits); break;
-        case -48: ST_MEMOP_HANDLER(gadget, oi, off48_i32, a_bits, s_bits); break;
-        case -64: ST_MEMOP_HANDLER(gadget, oi, off64_i32, a_bits, s_bits); break;
-        case -96: ST_MEMOP_HANDLER(gadget, oi, off96_i32, a_bits, s_bits); break;
-        case -128: ST_MEMOP_HANDLER(gadget, oi, off128_i32, a_bits, s_bits); break;
-        default: ST_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i32); break;
-        }
-    } else {
-        switch (TLB_MASK_TABLE_OFS(get_mmuidx(oi))) {
-        case -32: ST_MEMOP_HANDLER(gadget, oi, off32_i64, a_bits, s_bits); break;
-        case -48: ST_MEMOP_HANDLER(gadget, oi, off48_i64, a_bits, s_bits); break;
-        case -64: ST_MEMOP_HANDLER(gadget, oi, off64_i64, a_bits, s_bits); break;
-        case -96: ST_MEMOP_HANDLER(gadget, oi, off96_i64, a_bits, s_bits); break;
-        case -128: ST_MEMOP_HANDLER(gadget, oi, off128_i64, a_bits, s_bits); break;
-        default: ST_MEMOP_LOOKUP(gadget, oi, slowpath_off0_i64); break;
-        }
-    }
-    tcg_out_binary_gadget(s, gadget, data, addr);
+    const void *gadget = tcti_select_qemu_gadget(store, fast, is_aligned,
+                                           is_i32, opc, mmu_idx, data, addr);
+    /* The selector already resolved the register table to a leaf address. */
+    tcg_out_nullary_gadget(s, gadget);
     tcg_out64(s, (uint64_t)oi);
 }
 
@@ -803,9 +772,10 @@ static bool tcti_fast_alignment(MemOp opc, bool *is_aligned)
         opc &= ~MO_SIGN;
         oi = make_memop_idx(opc, mmu_idx);
     }
-    void *gadget = tcti_select_qemu_gadget(store, fast, is_aligned,
+    const void *gadget = tcti_select_qemu_gadget(store, fast, is_aligned,
                                            is_i32, opc, mmu_idx, data, addr);
-    tcg_out_binary_gadget(s, gadget, data, addr);
+    /* The selector already resolved the register table to a leaf address. */
+    tcg_out_nullary_gadget(s, gadget);
     tcg_out64(s, (uint64_t)oi);''',
         'tcg_out_op_l': '''tcg_out_nullary_gadget(s, gadget_br); tcti_out_label(s, l0);''',
         'tcg_out_op_p': '''

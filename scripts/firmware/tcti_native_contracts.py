@@ -17,11 +17,13 @@ def prepare_tcti_native_contracts(source, root, work):
     from tcti_memory_contract import prepare as prepare_memory
     from tcti_frame_contract import prepare as prepare_frame
     from tcti_address_contract import prepare as prepare_address
+    from tcti_selector_contract import prepare as prepare_selector
 
     call_contract = prepare_call(source, work / 'tcti-call-contract')
     scalar_include, scalar_contract = prepare_scalar(source, work)
     memory_include, memory_contract = prepare_memory(source, work)
     address_include, address_contract = prepare_address(source, work)
+    selector_include, selector_contract = prepare_selector(source, work)
     frame_include = prepare_frame(source, work)
     frame_contract = {
         'base': 'start-of-allocation',
@@ -37,6 +39,7 @@ def prepare_tcti_native_contracts(source, root, work):
         'scalar': (scalar_include, scalar_contract, work / 'tcti-scalar-check'),
         'memory': (memory_include, memory_contract, work / 'tcti-memory-check'),
         'address': (address_include, address_contract, work / 'tcti-address-check'),
+        'selector': (selector_include, selector_contract, work / 'tcti-selector-check'),
         'frame': (frame_include, frame_contract, work / 'tcti-frame-check'),
     }
 
@@ -112,6 +115,28 @@ def run_tcti_native_contracts(source, root, work, env):
                            address_undefined_sanitizers=True,
                            guest_code_executed=False)
 
+    selector_include, selector, selector_binary = prepared['selector']
+    selector_command = ['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64',
+                        '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-O2',
+                        '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
+                        '-DTCTI_SELECTOR_GENERATED="' + str(selector_include) + '"',
+                        root / 'tests/firmware-tcti-selector.c']
+    negative_binary = work / 'tcti-selector-before-check'
+    _run(selector_command + ['-DTCTI_SELECTOR_NEGATIVE_CONTROL=1',
+                             '-o', negative_binary], env)
+    negative = subprocess.run([str(negative_binary)], env=env)
+    if negative.returncode != 2:
+        raise RuntimeError('Pre-fix memory selector negative control must reject with exit 2; got '
+                           + str(negative.returncode))
+    print('TCTI pre-fix memory selector negative control: rejected with exit 2.', flush=True)
+    _run(selector_command + ['-o', selector_binary], env)
+    _run([selector_binary], env)
+    selector_receipt = dict(selector, host_native_probe='passed',
+                            pre_fix_negative_control='rejected',
+                            pre_fix_negative_control_exit=negative.returncode,
+                            address_undefined_sanitizers=True,
+                            guest_code_executed=False)
+
     frame_include, frame, frame_binary = prepared['frame']
     _run(['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-std=c11',
           '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
@@ -121,6 +146,7 @@ def run_tcti_native_contracts(source, root, work, env):
     frame_receipt = dict(frame)
     return {'call': call_receipt, 'scalar': scalar_receipt,
             'memory': memory_receipt, 'address': address_receipt,
+            'selector': selector_receipt,
             'frame': frame_receipt}
 
 

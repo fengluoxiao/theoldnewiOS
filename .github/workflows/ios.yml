@@ -90,7 +90,7 @@ jobs:
   firmware-device:
     if: ${{ inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_cpu_integration && !inputs.firmware_eagl_only }}
     runs-on: xcode-27
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       OLDNEW_FIRMWARE_TCG_BACKEND: ${{ inputs.firmware_tcg_backend || 'tcti' }}
     steps:
@@ -112,10 +112,12 @@ jobs:
           key: ios27-firmware-deps-v1-${{ hashFiles('firmware/dependencies.json', 'scripts/firmware/build.py') }}
           restore-keys: ios27-firmware-deps-v1-
       - name: Build the pinned interpreter and device app
+        id: firmware_build
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/build.py 2>&1 | tee firmware-build.log
       - name: Preserve exact build evidence and new IPA if available
+        id: package_upload
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -141,6 +143,28 @@ jobs:
             build/firmware/sources
             build/firmware/prefix
           key: ios27-firmware-deps-v1-${{ hashFiles('firmware/dependencies.json', 'scripts/firmware/build.py') }}
+      - name: Install post-package ARM ROM build dependencies
+        if: ${{ inputs.native_after_package && steps.firmware_build.outcome == 'success' && steps.package_upload.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config glib pixman openssl@3 coreutils; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Build native TCTI and execute handwritten ARM ROMs after IPA upload
+        if: ${{ inputs.native_after_package && steps.firmware_build.outcome == 'success' && steps.package_upload.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/cpu_integration_check.py --work build/firmware/cpu-integration 2>&1 | tee firmware-cpu-integration.log
+      - name: Preserve post-package ARM ROM evidence
+        if: ${{ always() && inputs.native_after_package }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-post-package-cpu-${{ github.sha }}
+          path: |
+            firmware-cpu-integration.log
+            build/firmware/cpu-integration/evidence/
+          retention-days: 7
+          if-no-files-found: ignore
   firmware-cpu-contracts:
     if: ${{ inputs.firmware_cpu_only || inputs.firmware_cpu_integration || inputs.firmware_eagl_only }}
     runs-on: xcode-27
