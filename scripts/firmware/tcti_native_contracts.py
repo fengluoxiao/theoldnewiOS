@@ -16,10 +16,12 @@ def prepare_tcti_native_contracts(source, root, work):
     from tcti_scalar_contract import prepare as prepare_scalar
     from tcti_memory_contract import prepare as prepare_memory
     from tcti_frame_contract import prepare as prepare_frame
+    from tcti_address_contract import prepare as prepare_address
 
     call_contract = prepare_call(source, work / 'tcti-call-contract')
     scalar_include, scalar_contract = prepare_scalar(source, work)
     memory_include, memory_contract = prepare_memory(source, work)
+    address_include, address_contract = prepare_address(source, work)
     frame_include = prepare_frame(source, work)
     frame_contract = {
         'base': 'start-of-allocation',
@@ -34,6 +36,7 @@ def prepare_tcti_native_contracts(source, root, work):
         'call': (call_contract, work / 'tcti-call-check'),
         'scalar': (scalar_include, scalar_contract, work / 'tcti-scalar-check'),
         'memory': (memory_include, memory_contract, work / 'tcti-memory-check'),
+        'address': (address_include, address_contract, work / 'tcti-address-check'),
         'frame': (frame_include, frame_contract, work / 'tcti-frame-check'),
     }
 
@@ -98,6 +101,17 @@ def run_tcti_native_contracts(source, root, work, env):
                           address_undefined_sanitizers=True,
                           guest_code_executed=False)
 
+    address_include, address, address_binary = prepared['address']
+    _run(['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-std=c11',
+          '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined',
+          '-fno-sanitize-recover=undefined',
+          '-DTCTI_ADDRESS_GENERATED="' + str(address_include) + '"',
+          root / 'tests/firmware-tcti-address.c', '-o', address_binary], env)
+    _run([address_binary], env)
+    address_receipt = dict(address, host_native_probe='passed',
+                           address_undefined_sanitizers=True,
+                           guest_code_executed=False)
+
     frame_include, frame, frame_binary = prepared['frame']
     _run(['xcrun', '--sdk', 'macosx', 'clang', '-arch', 'arm64', '-std=c11',
           '-Wall', '-Wextra', '-Werror', '-O2', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined',
@@ -106,7 +120,8 @@ def run_tcti_native_contracts(source, root, work, env):
     _run([frame_binary], env)
     frame_receipt = dict(frame)
     return {'call': call_receipt, 'scalar': scalar_receipt,
-            'memory': memory_receipt, 'frame': frame_receipt}
+            'memory': memory_receipt, 'address': address_receipt,
+            'frame': frame_receipt}
 
 
 if __name__ == '__main__':

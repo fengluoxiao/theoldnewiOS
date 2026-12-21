@@ -12,3 +12,7 @@
 - 用户已确认 Angry Birds 1.0 发射与双指缩放可用，不要反复把相反的离线现象当真机故障。
 - 用户不采集日志；自行复现、采集诊断。不要启动子代理。
 - 已交付 34b7ee0 的 Angry Birds 5.1.0 真机仍闪退，不能标成可用；Fruit Ninja 闪退未修；Jetpack Joyride 的 THE STASH 进入/返回与星星渲染需继续验证。
+
+- 2026-12-21 用户针对固件启动故障明确要求“swarm it，mega cook”，本轮已授权子代理并行只读/定向工作；该授权覆盖上一条禁止子代理。
+- 2026-12-21 `Firmware-host(25).log` 对应 iOS 27.2.1、提交 c7033b8、同一 34EB... NAND 目录，约40秒停在 iBoot staging 后，无kernel/root挂载/launchd。第一条TCTI返回 low bits 3 即 `TB_EXIT_REQUESTED`；这并不代表 guest iBoot TB 已执行。CPU约100%，首次 async CPU sample request 未观察到完成，QEMU realtime timer 无fire/ack。日志没有 panic 或异常栈；BQL死锁只是可能性，不可断言。`tb-age` 和 stream 字段未采样时无效，外层TB计数每128次发布。
+- 2026-12-21 固定QEMU `tcg/tcg-op-ldst.c::tci_extend_addr()` 仅在 `CONFIG_TCG_INTERPRETER` 下把 i32 guest memory address 零扩展到 i64；TCTI miss了同等guard，而TCTI gadget/helper均消耗64位地址。`patch_tcti_address_abi()` 已加入 TCI/TCTI共享guard，实际源码提取的8192例地址测试已接入原生runner。它是确定的通用ABI缺口，但 log25 尚不足证明它单独导致这次停滞。提交/IPA/真机验证待完成。

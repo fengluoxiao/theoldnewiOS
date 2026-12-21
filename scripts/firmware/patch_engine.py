@@ -281,6 +281,7 @@ def patch_tcti(source, root):
           flush=True)
 
     patch_tcti_qemu11_target(source, backend, vendor)
+    patch_tcti_address_abi(source)
     patch_tcti_scalar_movcond(source)
     patch_tcti_guest_progress(source)
     # Vector lowering is installed after the QEMU 11 target ABI adaptation.
@@ -399,6 +400,18 @@ def patch_tcti(source, root):
             'nominal_text_bytes': 26254396, 'compiled_units': len(gadget_sources),
             'qemu11_scalar_coverage': scalar_coverage,
             'qemu11_vector_coverage': vector_report}
+
+
+def patch_tcti_address_abi(source):
+    """Give both 64-bit interpreters the common zero-extended address ABI."""
+    path = Path(source) / 'tcg/tcg-op-ldst.c'
+    text = path.read_text(encoding='utf-8')
+    marker = ('static TCGTemp *tci_extend_addr(TCGTemp *addr)\n'
+              '{\n#ifdef CONFIG_TCG_INTERPRETER')
+    widened = ('static TCGTemp *tci_extend_addr(TCGTemp *addr)\n'
+               '{\n#if defined(CONFIG_TCG_INTERPRETER) || defined(CONFIG_TCG_THREADED_INTERPRETER)')
+    path.write_text(replace(text, marker, widened), encoding='utf-8')
+    print('TCTI guest-address ABI: I32 addresses zero-extend before 64-bit memory gadgets.', flush=True)
 
 
 def patch_tcti_qemu11_target(source, backend, vendor):

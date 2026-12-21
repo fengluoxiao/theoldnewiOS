@@ -190,14 +190,26 @@ def verify(path, expected_commit=None):
                     memory.get('address_undefined_sanitizers') is not True or \
                     memory.get('guest_code_executed') is not False:
                 raise ValueError('Missing native TCTI memory/TLB/alignment/helper evidence')
+            address = performance.get('tcti_address_contract', {})
+            if address.get('address_types') != ['I32', 'I64'] or \
+                    address.get('i32_address') != 'zero-extended before 64-bit fast/slow memory paths' or \
+                    address.get('i64_address') != 'unchanged' or \
+                    address.get('upper_half_poisoning') is not True or \
+                    address.get('address_native_cases') != 8192 or \
+                    address.get('host_native_probe') != 'passed' or \
+                    address.get('address_undefined_sanitizers') is not True or \
+                    address.get('guest_code_executed') is not False:
+                raise ValueError('Missing TCTI 32-bit guest-address widening evidence')
             for source_path in (
                     'scripts/firmware/tcti_call_contract.py',
                     'scripts/firmware/tcti_scalar_contract.py',
                     'scripts/firmware/tcti_native_contracts.py',
                     'scripts/firmware/tcti_memory_contract.py',
+                    'scripts/firmware/tcti_address_contract.py',
                     'scripts/firmware/tcti_frame_contract.py',
                     'tests/firmware-tcti-call.c', 'tests/firmware-tcti-scalar.c',
                     'tests/firmware-tcti-memory.c', 'tests/firmware-tcti-frame.c',
+                    'tests/firmware-tcti-address.c',
                     'firmware/engine/tcti/aarch64-tcti/tcti_memory.py',
                     'firmware/engine/tcti/aarch64-tcti/tcti-layout.h'):
                 expected_hash = hashlib.sha256(

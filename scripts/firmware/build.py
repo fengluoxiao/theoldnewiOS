@@ -350,6 +350,7 @@ def main():
     tcti_call_report = None
     tcti_scalar_report = None
     tcti_memory_report = None
+    tcti_address_report = None
     baseline_contract = fixed_contract = dispatch_contract = None
     patch_n72_bcm4325_common_cis(source)
     validate_n72_bcm4325_common_cis(source)
@@ -382,6 +383,7 @@ def main():
         tcti_call_report = native_contracts['call']
         tcti_scalar_report = native_contracts['scalar']
         tcti_memory_report = native_contracts['memory']
+        tcti_address_report = native_contracts['address']
         tcti_frame_report = native_contracts['frame']
         target_contract = (source / 'tcg/aarch64-tcti/tcg-target.c.inc').read_text(encoding='utf-8')
         for obsolete in ('INDEX_op_tci_', 'ffi_cif', 'tcg_out_op_rrr(s, INDEX_op_tci'):
@@ -747,6 +749,7 @@ def main():
         performance_receipt['tcti_call_contract'] = tcti_call_report
         performance_receipt['tcti_scalar_contract'] = tcti_scalar_report
         performance_receipt['tcti_memory_contract'] = tcti_memory_report
+        performance_receipt['tcti_address_contract'] = tcti_address_report
         performance_receipt['runtime_executable_code'] = False
         performance_receipt['guest_aot'] = False
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
@@ -855,6 +858,8 @@ def main():
                       ROOT/'tests/firmware-tcti-scalar.c',
                       ROOT/'scripts/firmware/tcti_memory_contract.py',
                       ROOT/'tests/firmware-tcti-memory.c',
+                      ROOT/'scripts/firmware/tcti_address_contract.py',
+                      ROOT/'tests/firmware-tcti-address.c',
                       ROOT/'scripts/firmware/tcti_frame_contract.py',
                       ROOT/'tests/firmware-tcti-frame.c',
                      ROOT/'firmware/ios/main.m']}
