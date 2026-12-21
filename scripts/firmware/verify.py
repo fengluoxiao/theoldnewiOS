@@ -104,6 +104,9 @@ def verify(path, expected_commit=None):
         graphics = receipt.get('graphics_backend', {})
         if graphics.get('executor') != 'chestnut-native-es' or graphics.get('platform') != 'EAGL' or graphics.get('api_versions') != [1, 2]:
             raise ValueError('Missing the shared native ES1/ES2 backend receipt')
+        if receipt.get('performance', {}).get('guest_frame_pixel_format') != \
+                'QEMU x8r8g8b8/BGRX; CoreGraphics byteOrder32Little + alphaNoneSkipFirst ignores X':
+            raise ValueError('Missing the guest LCD BGRX/CoreGraphics alpha contract')
         if receipt.get('guest_profile') != {
                 'enabled_by_default': False, 'tb_sampling_interval': 128,
                 'dump_interval_sample_batches': 1000,

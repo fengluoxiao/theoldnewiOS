@@ -5,6 +5,27 @@
 #include "../firmware/ios/FramePool.h"
 int main(void)
 {
+    /* The guest LCD publishes x8r8g8b8: little-endian B,G,R,X with X unused.
+     * The host CGImage must ignore X instead of treating zero as premultiplied
+     * alpha, which makes every otherwise bright guest pixel transparent. */
+    uint8_t bgrx[] = {0x33, 0x22, 0x11, 0x00};
+    CGDataProviderRef pixelProvider = CGDataProviderCreateWithData(NULL, bgrx, sizeof(bgrx), NULL);
+    assert(pixelProvider);
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGImageRef guestPixel = CGImageCreate(1, 1, 8, 32, 4, rgb,
+        kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst,
+        pixelProvider, NULL, false, kCGRenderingIntentDefault);
+    assert(guestPixel);
+    uint8_t rgba[4] = {0};
+    CGContextRef bitmap = CGBitmapContextCreate(rgba, 1, 1, 8, 4, rgb,
+        kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+    assert(bitmap);
+    CGContextSetBlendMode(bitmap, kCGBlendModeCopy);
+    CGContextDrawImage(bitmap, CGRectMake(0, 0, 1, 1), guestPixel);
+    assert(rgba[0] == 0x11 && rgba[1] == 0x22 && rgba[2] == 0x33 && rgba[3] == 0xff);
+    CGContextRelease(bitmap); CGImageRelease(guestPixel);
+    CGDataProviderRelease(pixelProvider); CGColorSpaceRelease(rgb);
+
     FirmwareFramePool pool = {0};
     CGDataProviderRef held[FIRMWARE_FRAME_SLOTS];
     for (unsigned i = 0; i < FIRMWARE_FRAME_SLOTS; i++) {

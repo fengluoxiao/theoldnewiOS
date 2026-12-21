@@ -603,7 +603,7 @@ static void *RunVM(void *opaque) {
     CGDataProviderRef provider = CGDataProviderCreateWithData(slot, slot->bytes, size, FirmwareFrameProviderRelease);
     if (!provider) { FirmwareFrameRelease(slot); return; }
     CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
-        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, provider, NULL, NO, kCGRenderingIntentDefault);
+        kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst, provider, NULL, NO, kCGRenderingIntentDefault);
     if (!image) { CGDataProviderRelease(provider); return; }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     self.guest.layer.contents = (__bridge id)image;

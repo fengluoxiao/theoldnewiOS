@@ -730,6 +730,7 @@ def main():
         'host_frame_pool': '3 immutable CoreGraphics pixel leases; bounded, no per-frame zero fill',
         'host_compiler_optimization': 'Meson optimization=3 verified on the selected TCG unit',
         'host_workers': ['TCG vCPU', 'native GLES', 'event-loop', 'UIKit main thread'],
+        'guest_frame_pixel_format': 'QEMU x8r8g8b8/BGRX; CoreGraphics byteOrder32Little + alphaNoneSkipFirst ignores X',
         'cpu_execution_threads': 1,
         'scheduling': 'TCG MTTCG: one worker per guest vCPU, independent QEMU event loop; vCPU requests user-interactive QoS; Darwin selects the physical core',
         'physical_core_selection': 'user-interactive QoS requests performance-class scheduling; no CPU affinity or performance-core guarantee',
