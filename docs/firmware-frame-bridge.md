@@ -5,7 +5,8 @@ MMIO 和 LCD，单独的 iOS 27 EAGL 检查覆盖了宿主图形适配器；两�
 执行 iOS 应用中的 QEMU 帧环、复制、CGImage 与实际屏幕呈现的完整路径。
 
 `frame_bridge_check.py` 独立构建一个 iOS 27 Simulator 测试宿主和解释器。
-默认使用产品当前的 TCTI；`--backend tci` 只作为明确标注的基线，不能
+默认使用产品当前的 TCTI 和 `tcg,thread=multi` 调度模式，客体仍为单核；
+`--backend tci` 只作为明确标注的基线，不能
 用它的结果宣称 TCTI 在 iOS 宿主内也已通过。
 它只执行已有的手写 `firmware-backend-display.S`，不载入 Apple 固件、
 系统组件、游戏 IPA 或准备器，不需要任何固件密钥，不改变签名、激活

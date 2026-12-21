@@ -176,6 +176,7 @@ def run_app(app, runtime, device, verifier, work, evidence, report):
             if (state.get('stage') != expected_stage or state.get('width') != 320 or state.get('height') != 480 or
                     state.get('pixelMatches') != 153600 or state.get('CGImage') is not True or
                     state.get('runtimeEnvironment') != RUNTIME_ENVIRONMENT or
+                    state.get('requestedAccel') != 'tcg,thread=multi' or
                     type(state.get('serial')) is not int or
                     state['serial'] <= serial):
                 raise RuntimeError('Invalid or out-of-order LCD frame evidence: ' + json.dumps(state))

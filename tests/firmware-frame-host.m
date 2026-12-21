@@ -116,6 +116,7 @@ static BOOL FHState(FrameHostSceneDelegate *host, NSString *phase,
         @"semihost": host.semihost ?: @"",
         @"engineExited": @(host.engineReturned),
         @"engineExit": @(host.engineStatus),
+        @"requestedAccel": @"tcg,thread=multi",
         @"runtimeEnvironment": @{@"IT_LCD_READY": lcdValue,
                                  @"IT_TVOUT_READY": tvoutValue}
     } mutableCopy];
@@ -168,13 +169,15 @@ static void *FHEngineThread(void *opaque)
             [NSString stringWithFormat:
                 @"iPod-Touch,bootrom=%@,nor=%@,nand=%@,amc-mode=handshake",
                 rom, host.norPath, host.nandPath],
-            @"-accel", @"tcg,thread=single",
+        @"-accel", @"tcg,thread=multi",
             @"-display", @"none", @"-monitor", @"none", @"-serial", @"none",
             @"-nic", @"none", @"-audio", @"driver=none",
             @"-semihosting-config", @"enable=on,target=native,chardev=sh",
             @"-chardev", [NSString stringWithFormat:
                 @"socket,id=sh,fd=%d,server=off", host.qemuFD]
         ];
+        FHLog(host, [@"engine args:\n" stringByAppendingString:
+                     [arguments componentsJoinedByString:@"\n"]]);
         char **argv = calloc(arguments.count + 1, sizeof(char *));
         if (!argv) {
             FHFail(host, @"cannot allocate engine arguments");

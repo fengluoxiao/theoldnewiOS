@@ -8,6 +8,7 @@ environment.  Device and macOS object caches are never consulted.
 from __future__ import annotations
 
 import configparser
+import email
 import hashlib
 import json
 import os
@@ -18,9 +19,12 @@ import shlex
 import shutil
 import struct
 import subprocess
+import sys
 import tarfile
 import time
+import tomllib
 import urllib.request
+import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -42,6 +46,40 @@ DEPENDENCIES = {
     'pixman': ('0.44.2', '6349061ce1a338ab6952b92194d1b0377472244208d47ff25bef86fc71973466'),
     'glib': ('2.82.5', '05c2031f9bdf6b5aba7a06ca84f0b4aced28b19bf1b50c6ab25cc675277cbc3f'),
     'openssl': ('3.6.3', '243a86649cf6f23eeb6a2ff2456e09e5d77dd9018a54d3d96b0c6bdd6ba6c7f1'),
+}
+HOST_WHEELS = {
+    'setuptools': {
+        'version': '84.2.1', 'archive': 'setuptools-84.2.1-py3-none-any.whl',
+        'url': 'https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl',
+        'sha256': 'ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2',
+        'size': 876263,
+    },
+    'wheel': {
+        'version': '0.48.0', 'archive': 'wheel-0.48.0-py3-none-any.whl',
+        'url': 'https://files.pythonhosted.org/packages/2e/29/69cfbb602cd91690c55d38ba9fe53e6a7e76a6fa647bf38f19c138d25449/wheel-0.48.0-py3-none-any.whl',
+        'sha256': '3217dcc807155e45db462d7ef2431f5ddda0d7273b700d05a67b271ceb1287ab',
+        'size': 33320,
+    },
+    'pip': {
+        'version': '26.3.1', 'archive': 'pip-26.3.1-py3-none-any.whl',
+        'url': 'https://files.pythonhosted.org/packages/81/58/267b69da183283de67d6f1567dca30b7725f556a5a96451a096e426097e4/pip-26.3.1-py3-none-any.whl',
+        'sha256': '5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb',
+        'size': 1951159,
+    },
+    'packaging': {
+        'version': '26.4', 'archive': 'packaging-26.4-py3-none-any.whl',
+        'url': 'https://files.pythonhosted.org/packages/ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl',
+        'sha256': '81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2',
+        'size': 140049,
+    },
+}
+BUNDLED_HOST_WHEELS = {
+    'meson': {'version': '1.10.0', 'archive': 'meson-1.10.0-py3-none-any.whl',
+              'sha256': '4b27aafce281e652dcb437b28007457411245d975c48b5db3a797d3e93ae1585', 'size': 1057029},
+    'pycotap': {'version': '1.3.1', 'archive': 'pycotap-1.3.1-py3-none-any.whl',
+               'sha256': '1c3a25b3ff89e48f4e00f1f71dbbc1642b4f65c65d416524d07e73492fff25ea', 'size': 5119},
+    'qemu.qmp': {'version': '0.0.5', 'archive': 'qemu_qmp-0.0.5-py3-none-any.whl',
+                 'sha256': 'e05782d6df5844b34e0d2f7c68693525da074deef7b641c1401dda6e4e3d6303', 'size': 72263},
 }
 EXPORTS = ('qemu_ios_main', 'qemu_ios_ui_ready', 'qemu_ios_ui_frame_size',
            'qemu_ios_ui_quit', 'qemu_ios_set_foreground',
@@ -176,7 +214,8 @@ def _toolchain(commands: _Commands) -> dict:
         raise RuntimeError('The selected Simulator SDK does not exist: ' + sdk)
     result = {'xcode': xcode, 'sdk_path': sdk, 'sdk_version': version,
               'sdk_build': sdk_build, 'target': TARGET, 'host': platform.platform(),
-              'host_machine': platform.machine(), 'developer_dir': commands.env.get('DEVELOPER_DIR')}
+              'host_machine': platform.machine(), 'developer_dir': commands.env.get('DEVELOPER_DIR'),
+              'python_executable': sys.executable, 'python_version': platform.python_version()}
     for name in ('clang', 'clang++', 'ar', 'ranlib', 'strip', 'nm', 'otool'):
         result[name] = run(['xcrun', '--sdk', 'iphonesimulator', '-f', name], 'tool-' + name.replace('+', 'p'))
     result['native_sdk_path'] = run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], 'native-sdk')
@@ -338,6 +377,161 @@ def _git_checkout(commands: _Commands, directory: Path, repository: str, commit:
     if actual != commit or git(['status', '--porcelain', '--untracked-files=no'], 'git-status'):
         raise RuntimeError('Source checkout is not the exact clean pin: ' + str(directory))
     return {'repository': repository, 'commit': actual, 'path': str(directory)}
+
+
+def _package_name(value: str) -> str:
+    return re.sub(r'[-_.]+', '-', value).lower()
+
+
+def _numeric_version_matches(version: str, requirement: str) -> bool:
+    """The reviewed wheel/TOML closure uses only simple >= and == constraints."""
+    match = re.fullmatch(r'\s*(>=|==)\s*(\d+(?:\.\d+)*)\s*', requirement)
+    if not match or not re.fullmatch(r'\d+(?:\.\d+)*', version):
+        raise RuntimeError('Unreviewed host wheel version constraint: ' + requirement)
+    actual = tuple(map(int, version.split('.')))
+    wanted = tuple(map(int, match[2].split('.')))
+    width = max(len(actual), len(wanted))
+    actual += (0,) * (width - len(actual))
+    wanted += (0,) * (width - len(wanted))
+    return actual >= wanted if match[1] == '>=' else actual == wanted
+
+
+def _inspect_host_wheel(path: Path, name: str, spec: dict, origin: str) -> dict:
+    if path.stat().st_size != spec['size'] or _sha(path) != spec['sha256']:
+        raise RuntimeError('Pinned host wheel size/SHA-256 mismatch: ' + str(path))
+    with zipfile.ZipFile(path) as wheel:
+        # pip/setuptools also carry vendored dependencies' dist-info trees.
+        # Only the wheel's own top-level distribution is its package identity.
+        metadata = [item for item in wheel.namelist()
+                    if re.fullmatch(r'[^/]+\.dist-info/METADATA', item)]
+        if len(metadata) != 1:
+            raise RuntimeError('Expected one wheel METADATA: ' + str(path))
+        data = wheel.read(metadata[0])
+        fields = email.message_from_bytes(data)
+    if _package_name(fields['Name'] or '') != _package_name(name) or fields['Version'] != spec['version']:
+        raise RuntimeError('Wheel name/version does not match its reviewed pin: ' + str(path))
+    requires_python = fields['Requires-Python']
+    if requires_python and not _numeric_version_matches(platform.python_version(), requires_python):
+        raise RuntimeError('Host Python is incompatible with the pinned wheel: ' + name)
+    return {'name': name, 'version': fields['Version'], 'path': str(path),
+            'sha256': spec['sha256'], 'size': spec['size'], 'origin': origin,
+            'metadata_sha256': hashlib.sha256(data).hexdigest(),
+            'requires_python': requires_python, 'requires_dist': fields.get_all('Requires-Dist', [])}
+
+
+def _host_wheel_closure(records: list[dict], groups: dict) -> list[dict]:
+    by_name = {_package_name(item['name']): item for item in records}
+    if len(by_name) != 7 or set(by_name) != {_package_name(name) for name in (*HOST_WHEELS, *BUNDLED_HOST_WHEELS)}:
+        raise RuntimeError('The reviewed host wheelhouse must contain exactly seven packages')
+    expected_groups = {'meson': {'meson', 'pycotap'},
+                       'tooling': {'qemu.qmp', 'qemu', 'setuptools', 'wheel', 'pip'}}
+    for group, names in expected_groups.items():
+        if set(groups[group]) != names:
+            raise RuntimeError('Pinned QEMU host dependency group changed: ' + group)
+        for name, constraints in groups[group].items():
+            if name == 'qemu':
+                if constraints != {'path': 'python/'}:
+                    raise RuntimeError('QEMU tooling must use only its pinned local Python source')
+                continue
+            record = by_name[_package_name(name)]
+            if not _numeric_version_matches(record['version'], constraints['accepted']):
+                raise RuntimeError('Pinned host wheel does not satisfy QEMU: ' + name)
+            if 'installed' in constraints and record['version'] != constraints['installed']:
+                raise RuntimeError('Pinned QEMU installed wheel version changed: ' + name)
+    edges = []
+    for record in records:
+        for requirement in record['requires_dist']:
+            dependency, separator, marker = requirement.partition(';')
+            if separator:
+                # Every reviewed marked requirement is an optional extra. No
+                # extras are requested. Reject unfamiliar marker semantics.
+                if re.search(r"\bextra\s*==\s*['\"][^'\"]+['\"]", marker) and not re.search(r'\bor\b', marker):
+                    continue
+                raise RuntimeError('Unreviewed active host wheel dependency marker: ' + requirement)
+            match = re.fullmatch(r'\s*([A-Za-z0-9_.-]+)\s*(>=|==)\s*(\d+(?:\.\d+)*)\s*', dependency)
+            if not match or _package_name(match[1]) not in by_name:
+                raise RuntimeError('Unresolved host wheel dependency: ' + requirement)
+            selected = by_name[_package_name(match[1])]
+            if not _numeric_version_matches(selected['version'], match[2] + match[3]):
+                raise RuntimeError('Unsatisfied host wheel dependency: ' + requirement)
+            edges.append({'from': record['name'], 'requires': requirement,
+                          'selected_name': selected['name'], 'selected_version': selected['version']})
+    return edges
+
+
+def _prepare_host_wheels(source: Path, downloads: Path, evidence: Path) -> dict:
+    wheelhouse = source / 'python/wheels'
+    for name, spec in HOST_WHEELS.items():
+        archive = _fetch_archive('host-python-' + name, spec, downloads)
+        shutil.copyfile(archive, wheelhouse / spec['archive'])
+    specs = {**BUNDLED_HOST_WHEELS, **HOST_WHEELS}
+    if {path.name for path in wheelhouse.glob('*.whl')} != {spec['archive'] for spec in specs.values()}:
+        raise RuntimeError('Unexpected unreviewed wheel in the QEMU offline wheelhouse')
+    records = [_inspect_host_wheel(wheelhouse / spec['archive'], name, spec,
+                                   'pinned-download' if name in HOST_WHEELS else 'pinned-qemu-tree')
+               for name, spec in specs.items()]
+    depfile = source / 'pythondeps.toml'
+    groups = tomllib.loads(depfile.read_text(encoding='utf-8'))
+    report = {'wheelhouse': str(wheelhouse), 'available_wheels': records,
+              'default_dependency_edges': _host_wheel_closure(records, groups),
+              'groups': {name: groups[name] for name in ('meson', 'tooling')},
+              'source_inputs': {name: _sha(source / name) for name in (
+                  'pythondeps.toml', 'python/scripts/mkvenv.py', 'python/setup.py', 'python/setup.cfg')},
+              'network_installation_allowed': False,
+              'scope': 'verified available wheels; actual installed distributions are recorded separately'}
+    _json(evidence / 'host-python-wheelhouse.json', report)
+    return report
+
+
+def _venv_python(directory: Path) -> Path:
+    return directory / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+
+
+def _host_python_snapshot(commands: _Commands, python: Path, cwd: Path, label: str) -> dict:
+    script = '''import hashlib, importlib.metadata as m, json, platform, sys
+packages = {}
+for name in ('meson', 'pycotap', 'qemu.qmp', 'setuptools', 'wheel', 'pip', 'packaging', 'qemu'):
+    try:
+        dist = m.distribution(name)
+        text = dist.read_text('METADATA') or ''
+        packages[name] = {'installed': True, 'version': dist.version,
+            'location': str(dist.locate_file('')),
+            'metadata_text_sha256': hashlib.sha256(text.encode()).hexdigest(),
+            'requires_dist': dist.requires or [], 'direct_url': dist.read_text('direct_url.json')}
+    except m.PackageNotFoundError:
+        packages[name] = {'installed': False}
+print(json.dumps({'executable': sys.executable, 'python_version': platform.python_version(),
+    'sys_prefix': sys.prefix, 'sys_base_prefix': sys.base_prefix, 'packages': packages,
+    'scope': 'actual host Python distributions, not iOS application or guest execution'}))
+'''
+    return json.loads(commands.run([python, '-B', '-c', script], cwd=cwd, label=label, timeout=60))
+
+
+def _preflight_host_python(commands: _Commands, source: Path, owner: Path) -> dict:
+    host = _host_python_snapshot(commands, Path(sys.executable), owner, 'host-python-before-preflight')
+    directory = owner / 'host-python-preflight'
+    if directory.exists():
+        shutil.rmtree(_inside(directory, owner))
+    mkvenv = source / 'python/scripts/mkvenv.py'
+    commands.run([sys.executable, '-B', mkvenv, 'create', directory],
+                 cwd=owner, label='host-python-mkvenv-create', timeout=120)
+    python = _venv_python(directory)
+    for group in ('meson', 'tooling'):
+        commands.run([python, '-B', mkvenv, 'ensuregroup', '--dir', source / 'python/wheels',
+                      source / 'pythondeps.toml', group], cwd=owner,
+                     label='host-python-ensure-' + group, timeout=180)
+    nested = _host_python_snapshot(commands, python, owner, 'host-python-preflight-installed')
+    # packaging is a dependency of the pinned fallback wheel, not an explicit
+    # upstream tooling item. An inherited older wheel may not require it.
+    missing = [name for name, value in nested['packages'].items()
+               if name != 'packaging' and not value['installed']]
+    if missing:
+        raise RuntimeError('Upstream host mkvenv did not provide required packages: ' + repr(missing))
+    report = {'passed': True, 'host': host, 'preflight_venv': nested,
+              'upstream_strategy': 'non-isolated; compatible system packages may be inherited',
+              'scope': 'host Python offline setup only; no compiler, engine, Simulator or guest executed'}
+    _json(commands.evidence / 'host-python-preflight.json', report)
+    return report
 
 
 def _meson_string(value) -> str:
@@ -748,6 +942,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
     inputs['scripts/firmware/simulator_engine.py'] = _sha(Path(__file__))
     recipe = {'schema': 1, 'target': TARGET, 'toolchain': tc, 'qemu_commit': QEMU_COMMIT,
               'dependencies': specs, 'patch_inputs': inputs, 'compiled_models': models,
+              'host_wheel_pins': {'downloaded': HOST_WHEELS, 'qemu_bundled': BUNDLED_HOST_WHEELS},
               'backend': backend, 'amc_mode': 'handshake'}
     key = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode()).hexdigest()
     leaf = TARGET + '-' + backend + '-' + key[:16]
@@ -756,6 +951,17 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
     _owned(prefix, key)
     downloads = work / 'downloads'
     downloads.mkdir(exist_ok=True)
+    # Resolve the entire offline host Python closure before compiling any
+    # target library. These settings affect this command environment only.
+    for name in ('PIP_INDEX_URL', 'PIP_EXTRA_INDEX_URL', 'PIP_FIND_LINKS',
+                 'PIP_TRUSTED_HOST', 'PIP_CONSTRAINT', 'PIP_REQUIREMENT', 'PIP_CONFIG_SETTINGS'):
+        commands.env.pop(name, None)
+    commands.env.update(PIP_CONFIG_FILE=os.devnull, PIP_NO_INDEX='1',
+                        PIP_DISABLE_PIP_VERSION_CHECK='1')
+    source = owner / 'sources/qemu'
+    qemu = _git_checkout(commands, source, QEMU_REPOSITORY, QEMU_COMMIT, owner)
+    host_wheels = _prepare_host_wheels(source, downloads, evidence)
+    host_python = _preflight_host_python(commands, source, owner)
     flags = ['-target', TARGET, '-isysroot', tc['sdk_path'], '-O3', '-fPIC']
     commands.env.update(CC=tc['clang'], CXX=tc['clang++'], OBJC=tc['clang'],
                         AR=tc['ar'], RANLIB=tc['ranlib'], NM=tc['nm'], STRIP=tc['strip'],
@@ -765,8 +971,6 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
                         PKG_CONFIG=tc['pkg-config'], PKG_CONFIG_PATH='',
                         PKG_CONFIG_LIBDIR=os.pathsep.join(map(str, (prefix / 'lib/pkgconfig', prefix / 'share/pkgconfig'))))
     dependencies = _build_dependencies(commands, owner, prefix, downloads, specs, tc, flags, key)
-    source = owner / 'sources/qemu'
-    qemu = _git_checkout(commands, source, QEMU_REPOSITORY, QEMU_COMMIT, owner)
     subprojects = []
     for name, (repository, commit) in SUBPROJECTS.items():
         parser = configparser.ConfigParser()
@@ -806,7 +1010,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
     build.mkdir()
     native_cc = shlex.join([tc['native_clang'], '-isysroot', tc['native_sdk_path']])
     configure = [source / 'configure', '--target-list=arm-softmmu', '--cpu=aarch64',
-                 '--cross-prefix=', '--host-cc=' + native_cc,
+                 '--cross-prefix=', '--host-cc=' + native_cc, '--python=' + sys.executable,
                  '--cc=' + tc['clang'], '--cxx=' + tc['clang++'], '--objcc=' + tc['clang'],
                  '--extra-cflags=' + shlex.join(flags + ['-I' + str(prefix / 'include'), '-ferror-limit=0']),
                  '--extra-cxxflags=' + shlex.join(flags), '--extra-objcflags=' + shlex.join(flags),
@@ -823,6 +1027,9 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
     else:
         configure.append('--enable-tcg-interpreter')
     commands.run(configure, cwd=build, label='qemu-configure')
+    host_python['configure_venv'] = _host_python_snapshot(
+        commands, _venv_python(build / 'pyvenv'), build, 'host-python-configure-installed')
+    _json(evidence / 'host-python-preflight.json', host_python)
     commands.run([tc['ninja'], '-C', build, 'reconfigure'], cwd=owner, label='qemu-reconfigure')
     config = (build / 'config-host.h').read_text(encoding='utf-8')
     devices = (build / 'arm-softmmu-config-devices.h').read_text(encoding='utf-8')
@@ -939,6 +1146,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
         'toolchain': tc, 'recipe_key': key, 'recipe': recipe, 'prefix': str(prefix),
         'target_link_flags': shlex.split(commands.env['LDFLAGS']),
         'work_dir': str(owner), 'dependencies': dependencies, 'qemu': qemu,
+        'host_python_wheelhouse': host_wheels, 'host_python': host_python,
         'compiled_models': models,
         'qemu_subprojects': subprojects, 'configure_command': list(map(str, configure)),
         'meson_build_options': options, 'configuration': configuration,
@@ -950,7 +1158,7 @@ def build_engine(work: Path, evidence: Path, env: dict | None = None,
         'commands_receipt': str(evidence / 'engine-build-commands.json'),
         'guest_inputs': 'none; authored-ROM construction is owned by the caller',
         'runtime_contract': {'machine': 'iPod-Touch', 'amc-mode': 'handshake',
-                             'accel': 'tcg,thread=single', 'display': 'none'},
+                             'accel': 'tcg,thread=multi', 'display': 'none'},
     }
     _json(evidence / 'simulator-engine.json', metadata)
     return library, metadata
