@@ -1,11 +1,13 @@
 """Verifier negative controls only; no guest execution or iOS runtime evidence."""
 import copy
 import ast
+import plistlib
 from pathlib import Path
 import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts/firmware'))
@@ -174,6 +176,63 @@ class GLESRuntimeLogTests(unittest.TestCase):
         for text in cases:
             with self.assertRaises(RuntimeError):
                 self.verdict(text)
+
+
+class PackagingTests(unittest.TestCase):
+    """Exercise real copy/plist/receipt code, mocking only native tool calls."""
+
+    def check_fixture(self, kind, stale_other=False):
+        with tempfile.TemporaryDirectory(prefix='firmware-packaging-control-') as directory:
+            root = Path(directory).resolve()
+            self.assertTrue(root.is_relative_to(Path(tempfile.gettempdir()).resolve()))
+            work, evidence = root / 'work', root / 'evidence'
+            work.mkdir()
+            evidence.mkdir()
+            library, rom = root / 'source.dylib', root / 'input.rom'
+            library.write_bytes(b'source-control marker; not an executable library')
+            rom.write_bytes(('selected fixture ' + kind).encode('ascii'))
+            expected = 'gles-surface.rom' if kind == 'gles-surface' else 'display.rom'
+            if stale_other:
+                app = work / 'FrameBridgeHost.app'
+                app.mkdir()
+                other = 'display.rom' if kind == 'gles-surface' else 'gles-surface.rom'
+                (app / other).write_bytes(b'stale unrelated fixture must never supply the receipt')
+
+            def command(args, **kwargs):
+                args = list(map(str, args))
+                if args == ['xcrun', '--sdk', 'iphonesimulator', '-f', 'clang']:
+                    return 0, 'source-control-clang\n'
+                self.assertEqual(args[0], 'codesign')
+                return 0, ''
+
+            def compile_control(args, log, timeout, env=None):
+                self.assertEqual(args[0], 'source-control-clang')
+                binary = Path(args[args.index('-o') + 1])
+                binary.write_bytes(b'source-control marker; not an executable app')
+                Path(log).write_text('Mocked compiler; no native code built or executed.', encoding='utf-8')
+                return ''
+
+            engine = {'sdk_path': str(root / 'unused-sdk'), 'sdk_version': '27.1',
+                      'source_dir': str(root / 'unused-qemu')}
+            with mock.patch.object(bridge.graphics, 'command', side_effect=command), \
+                    mock.patch.object(bridge, 'logged', side_effect=compile_control):
+                app, receipt = bridge.build_app(library, engine, rom, kind, work, evidence)
+            self.assertEqual((app / expected).read_bytes(), rom.read_bytes())
+            self.assertEqual(receipt['rom_sha256'], bridge.sha(rom))
+            self.assertEqual(receipt['rom_sha256'], bridge.sha(app / expected))
+            with (app / 'Info.plist').open('rb') as stream:
+                info = plistlib.load(stream)
+            self.assertEqual(info['ONIOSFixtureKind'], kind)
+
+    def test_lcd_selected_resource_and_receipt_agree(self):
+        self.check_fixture('lcd')
+
+    def test_gles_selected_resource_and_receipt_agree(self):
+        self.check_fixture('gles-surface')
+
+    def test_stale_other_resource_cannot_supply_the_hash(self):
+        for kind in ('lcd', 'gles-surface'):
+            self.check_fixture(kind, stale_other=True)
 
 
 if __name__ == '__main__':

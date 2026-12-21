@@ -85,7 +85,8 @@ def build_app(library, engine, rom, fixture_kind, work, evidence):
     embedded = frameworks / 'libFirmwareFrameProbe.dylib'
     shutil.copyfile(library, embedded)
     rom_name = 'gles-surface.rom' if fixture_kind == 'gles-surface' else 'display.rom'
-    shutil.copyfile(rom, app / rom_name)
+    bundled_rom = app / rom_name
+    shutil.copyfile(rom, bundled_rom)
     binary = app / 'FrameBridgeHost'
     source = ROOT / 'tests/firmware-frame-host.m'
     flags = ['-target', 'arm64-apple-ios27.0-simulator', '-isysroot', sdk, '-O2',
@@ -118,7 +119,8 @@ def build_app(library, engine, rom, fixture_kind, work, evidence):
     return app, {'binary_sha256': sha(binary), 'engine_sha256': sha(embedded),
                  'source_sha256': sha(source), 'frame_pool_sha256': sha(ROOT / 'firmware/ios/FramePool.h'),
                  'compile_command': list(map(str, compile_command)),
-                 'bundle_identifier': BUNDLE, 'rom_sha256': sha(app / 'display.rom')}
+                 'bundle_identifier': BUNDLE, 'rom_filename': rom_name,
+                 'rom_sha256': sha(bundled_rom)}
 
 
 def screenshot_verifier(work, evidence):

@@ -438,7 +438,7 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
     NSString *romPath = [self.documents stringByAppendingPathComponent:romFilename];
     [[NSFileManager defaultManager] removeItemAtPath:romPath error:nil];
     if (![[NSFileManager defaultManager] copyItemAtPath:bundleROM toPath:romPath error:nil]) {
-        FHFail(self, @"cannot copy display.rom into Documents"); return;
+        FHFail(self, [NSString stringWithFormat:@"cannot copy %@ into Documents", romFilename]); return;
     }
     NSMutableData *zero = [NSMutableData dataWithLength:1024u * 1024u];
     if (![zero writeToFile:self.norPath atomically:YES]) {

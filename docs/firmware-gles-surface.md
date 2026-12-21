@@ -44,6 +44,10 @@ self-test 的日志也不能代替实际 surface 呈现记录。
 所有任务仍使用公开仓库的 `xcode-27`。选择该夹具不等于本项已经通过，
 应以本轮实际报告和截图为准。
 
+打包前置检查会模拟编译器和签名器，实际执行两种夹具的复制、plist 和
+哈希回执逻辑，并故意放入旧的另一种 ROM，保证回执只对应本次选中的
+资源。这能检查资源闭包，不能证明原生编译、签名或应用启动。
+
 该范围只验证 direct CP15 wire 和 legacy context 0。它不证明新的
 context handle、真实应用 shim、CAEAGLLayer/CoreAnimation 生命周期、
 完整旧系统启动或白苹果问题已经修复，也不生成产品 IPA。
