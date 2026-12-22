@@ -46,7 +46,11 @@ def plan(report_path: Path, qemu_source: Path, output: Path) -> dict:
         "host_bridge": {
             "header": "firmware/engine/aarch64_host_bridge.h",
             "source": "firmware/engine/aarch64_host_bridge.c",
-            "required_before_qemu_entry": ["JIT provider ready", "ELF64 ROM loaded", "RAM bounds accepted"],
+            "required_before_qemu_entry": [
+                "JIT provider ready when TCG is used",
+                "QEMU-owned full system or validated ELF64 ROM",
+                "QEMU display/input/serial glue linked",
+            ],
         },
         "ios_sdk_target": "arm64-apple-ios27.0-simulator or arm64-apple-ios27.0",
         "guest_execution": False,

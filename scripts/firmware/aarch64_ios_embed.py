@@ -22,7 +22,7 @@ from pathlib import PurePosixPath
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = ("qemu_ios_main", "qemu_ios_bind_host_bridge",
            "qemu_ios_guest_started_cpu", "qemu_ios_guest_console_cpu",
-           "qemu_ios_guest_exit_cpu",
+           "qemu_ios_guest_serial", "qemu_ios_guest_exit_cpu",
            "onios_aarch64_host_create",
            "onios_aarch64_host_destroy", "onios_aarch64_host_load_elf",
            "onios_aarch64_host_prepare", "onios_aarch64_host_set_jit_ready",
@@ -30,7 +30,12 @@ EXPORTS = ("qemu_ios_main", "qemu_ios_bind_host_bridge",
            "onios_aarch64_host_semihost_writec",
            "onios_aarch64_host_guest_exit", "onios_aarch64_host_fail",
            "onios_aarch64_host_state", "onios_aarch64_host_entry",
-           "onios_aarch64_host_exit_status", "onios_aarch64_host_error")
+           "onios_aarch64_host_exit_status", "onios_aarch64_host_error",
+           "onios_aarch64_host_full_system",
+           "qemu_ios_ui_attach", "qemu_ios_ui_detach",
+           "qemu_ios_ui_display_info", "qemu_ios_ui_copy_frame",
+           "qemu_ios_ui_touch", "qemu_ios_ui_tablet_touch",
+           "qemu_ios_ui_home", "qemu_ios_ui_shutdown")
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -137,14 +142,15 @@ def compile_glue(build: Path, source: Path, compile_line: str, output_dir: Path)
     output_dir.mkdir(parents=True, exist_ok=True)
     objects = []
     paths = [ROOT / "firmware/engine/aarch64_qemu_entry.c",
-             ROOT / "firmware/engine/aarch64_host_bridge.c"]
+             ROOT / "firmware/engine/aarch64_host_bridge.c",
+             ROOT / "firmware/engine/aarch64_qemu_ui.c",
+             ROOT / "firmware/engine/aarch64_frame_snapshot.c"]
     for path in paths:
         if not path.is_file():
             raise RuntimeError("missing glue source: " + str(path))
         obj = output_dir / (path.stem + ".o")
         args = list(prefix) + ["-c", path, "-o", obj]
-        if path.name == "aarch64_host_bridge.c":
-            args += ["-I", ROOT / "firmware/engine"]
+        args += ["-I", ROOT / "firmware/engine"]
         run(args, build, capture=True)
         objects.append(obj)
     return objects
@@ -183,7 +189,7 @@ def relink(build: Path, source: Path, output: Path) -> dict:
         else:
             replacement.append(arg)
     exports = build / "aarch64-ios-exports.txt"
-    exports.write_text("".join("_" + name + "\\n" for name in EXPORTS), encoding="utf-8")
+    exports.write_text("".join("_" + name + "\n" for name in EXPORTS), encoding="utf-8")
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     final = replacement + ["-dynamiclib", "-o", output,
@@ -202,6 +208,13 @@ def relink(build: Path, source: Path, output: Path) -> dict:
         raise RuntimeError(
             "embedded dylib is not marked for iOS/iOS Simulator: " +
             (build_platform.group(0) if build_platform else "no platform load command"))
+    nm = run(["xcrun", "nm", "-gU", output], build)
+    defined = {line.split()[-1] for line in nm.splitlines() if line.split()}
+    missing_exports = [name for name in EXPORTS if "_" + name not in defined]
+    if missing_exports:
+        raise RuntimeError(
+            "embedded dylib is missing host exports: " +
+            ", ".join(missing_exports))
     report = {
         "schema": 1,
         "status": "iOS AArch64 dylib linked; guest not executed",
@@ -212,11 +225,12 @@ def relink(build: Path, source: Path, output: Path) -> dict:
         "ensured_link_inputs": ensured,
         "glue_objects": [str(path) for path in objects],
         "exports": EXPORTS,
+        "exports_verified": list(EXPORTS),
         "guest_execution": False,
         "ios_boot": False,
         "next_boundary": "embed this dylib in an iOS27 app and run the authored ROM through qemu_ios_main",
     }
-    (output.parent / "aarch64-ios-embed.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    (output.parent / "aarch64-ios-embed.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 
 if __name__ == "__main__":

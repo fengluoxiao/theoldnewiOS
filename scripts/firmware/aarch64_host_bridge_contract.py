@@ -20,8 +20,9 @@ def audit(output: Path) -> dict:
         "onios_aarch64_host_load_elf", "onios_aarch64_host_prepare",
         "onios_aarch64_host_guest_started", "onios_aarch64_host_semihost_writec",
         "onios_aarch64_host_guest_exit", "onios_aarch64_host_fail",
+        "onios_aarch64_host_full_system",
         "ONIOS_AARCH64_HOST_READY", "ONIOS_AARCH64_HOST_RUNNING",
-        "EM_AARCH64", "PT_LOAD",
+        "EM_AARCH64", "PT_LOAD", "full_system",
     ]
     checks = {name: name in header or name in source for name in required}
     checks.update({
@@ -33,6 +34,22 @@ def audit(output: Path) -> dict:
         "jit_gate_records_error": "host->error = -25" in source,
         "entry_checked": "entry_in_load" in source,
         "entry_executable_checked": "flags & 1u" in source,
+        "full_system_skips_ram_allocation": (
+            "if (!config->full_system) {" in source
+            and "host->ram = (uint8_t *)calloc" in source
+        ),
+        "full_system_rejects_elf_loader": (
+            "if (host && host->config.full_system) return -27;" in source
+        ),
+        "full_system_prepares_from_new": (
+            "if (host->state != ONIOS_AARCH64_HOST_NEW) return -20;" in source
+        ),
+        "full_system_accepts_tcg_pc": (
+            "if (!host->config.full_system &&" in source
+        ),
+        "full_system_query_exported": (
+            "bool onios_aarch64_host_full_system(" in header
+        ),
     })
     if not all(checks.values()):
         raise RuntimeError("AArch64 host bridge contract failed: " + ", ".join(k for k, v in checks.items() if not v))
@@ -45,6 +62,7 @@ def audit(output: Path) -> dict:
             "source": {"path": str(SOURCE), "sha256": sha(SOURCE)},
         },
         "state_order": ["NEW", "LOADED", "READY", "RUNNING", "EXITED/FAILED"],
+        "full_system_state_order": ["NEW", "READY", "RUNNING", "EXITED/FAILED"],
         "guest_execution_proven": False,
         "next_boundary": "wire this contract to the embedded qemu-system-aarch64 adapter and execute the authored ROM on xcode-27",
     }

@@ -37,6 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p build/aarch64-ios-simulator/evidence
+          mkdir -p build/aarch64-host-bridge-contract
           python3 scripts/firmware/aarch64_device_config_contract.py \
             --output build/aarch64-ios-simulator/evidence/aarch64-device-config-contract.json
           python3 scripts/firmware/aarch64_host_entry_contract.py \
@@ -44,6 +45,13 @@ jobs:
           python3 scripts/firmware/aarch64_host_bridge_contract.py \
             --output build/aarch64-ios-simulator/evidence/aarch64-host-bridge-contract.json
           python3 -m unittest -v tests.test_aarch64_ios_embed_inputs
+          python3 scripts/firmware/aarch64_qemu_ui_contract.py \
+            --output build/aarch64-host-bridge-contract/aarch64-qemu-ui-contract.json
+          clang -std=c11 -Wall -Wextra -Werror -pthread -Ifirmware/engine \
+            firmware/engine/aarch64_frame_snapshot.c \
+            tests/aarch64-frame-snapshot-test.c \
+            -o build/aarch64-host-bridge-contract/aarch64-frame-snapshot-test
+          build/aarch64-host-bridge-contract/aarch64-frame-snapshot-test
       - name: Build iPhoneSimulator27 AArch64 engine
         run: |
           set -euo pipefail
@@ -86,6 +94,7 @@ jobs:
             build/aarch64-ios-simulator/evidence/
             build/aarch64-ios-simulator/libAArch64System.dylib
             build/aarch64-ios-simulator/aarch64-ios-embed.json
+            build/aarch64-host-bridge-contract/
             build/aarch64-ios-simulator-host/AArch64Host.app/
             build/aarch64-ios-simulator-host/guest/firmware-arm64-guest.elf
             build/aarch64-ios-simulator-host/evidence/

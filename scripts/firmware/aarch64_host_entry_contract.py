@@ -32,7 +32,10 @@ def audit(output: Path) -> dict:
         'exports_bridge_binding': 'void qemu_ios_bind_host_bridge(' in aarch64_entry,
         'tcg_start_hook': 'void qemu_ios_guest_started_cpu(CPUState *cpu, uint64_t pc)' in aarch64_entry,
         'semihost_console_hook': 'void qemu_ios_guest_console_cpu(' in aarch64_entry,
+        'serial_hook': 'void qemu_ios_guest_serial(uint8_t byte)' in aarch64_entry,
         'semihost_exit_hook': 'void qemu_ios_guest_exit_cpu(' in aarch64_entry,
+        'display_input_ui_hooked': all(name in aarch64_entry for name in (
+            'qemu_ios_ui_attach();', 'qemu_ios_ui_detach();')),
         'owns_qemu_init_loop_cleanup': all(name in aarch64_entry for name in
                                            ('qemu_init(', 'qemu_main_loop()', 'qemu_cleanup(')),
         'does_not_call_host_exit': re.search(r'(?m)^\s*exit\s*\(', aarch64_entry) is None,
@@ -57,8 +60,10 @@ def audit(output: Path) -> dict:
             'separate AArch64 host entry exported from the embedded target',
             'one VM per app launch and no shared ARM32 QEMU global state',
             'AArch64 machine/ROM argument builder with explicit ELF64 entry and RAM contract',
+            'full-system mode where QEMU owns RAM/devices and accepts its first TCG PC',
             'semihost socket or console bridge with guest exit status and stream',
-            'qemu_ios_ui_ready/qemu_ios_ui_quit-equivalent callbacks for the AArch64 VM',
+            'PL011 serial and semihost console forwarding to the bound host',
+            'AArch64 display snapshot, touch/Home input and shutdown UI callbacks',
             'independent state/log schema; do not reuse ARM32 iPod machine fields',
         ],
         'aarch64_entry_checks': aarch64_checks,

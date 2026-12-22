@@ -94,10 +94,45 @@ int main(int argc, char **argv) {
     assert(onios_aarch64_host_guest_exit(host, 7) == 0);
     assert(onios_aarch64_host_state(host) == ONIOS_AARCH64_HOST_EXITED);
     assert(onios_aarch64_host_exit_status(host) == 7);
+    assert(!onios_aarch64_host_full_system(host));
     printf("AARCH64_HOST_BRIDGE_OK entry=0x%llx exit=%d\n",
            (unsigned long long)onios_aarch64_host_entry(host),
            onios_aarch64_host_exit_status(host));
     onios_aarch64_host_destroy(host);
+
+    /*
+     * Full-system mode must not reserve RAM from the descriptor: QEMU owns
+     * its 6 GiB guest allocation.  A deliberately huge descriptor proves the
+     * bridge never calls calloc(ram_size) or validates a RAM range.
+     */
+    struct onios_aarch64_host_config full = {
+        .ram_base = 0x40000000,
+        .ram_size = UINT64_MAX,
+        .translator_uses_jit = true,
+        .jit_ready = false,
+        .console = console,
+        .opaque = &console_byte,
+        .full_system = true,
+    };
+    struct onios_aarch64_host *system = NULL;
+    assert(onios_aarch64_host_create(&full, &system) == 0);
+    assert(onios_aarch64_host_full_system(system));
+    assert(onios_aarch64_host_load_elf(system, image_bytes, image_size) == -27);
+    assert(onios_aarch64_host_prepare(system) == -25);
+    assert(onios_aarch64_host_error(system) == -25);
+    assert(onios_aarch64_host_state(system) == ONIOS_AARCH64_HOST_NEW);
+    assert(onios_aarch64_host_set_jit_ready(system, true) == 0);
+    assert(onios_aarch64_host_prepare(system) == 0);
+    assert(onios_aarch64_host_state(system) == ONIOS_AARCH64_HOST_READY);
+    /* This PC is intentionally outside the unused descriptor RAM range. */
+    assert(onios_aarch64_host_guest_started(system, 0x000000000fe00000ULL) == 0);
+    assert(onios_aarch64_host_entry(system) == 0x000000000fe00000ULL);
+    assert(onios_aarch64_host_semihost_writec(system, 'S') == 0);
+    assert(console_byte == 'S');
+    assert(onios_aarch64_host_guest_exit(system, 0) == 0);
+    assert(onios_aarch64_host_state(system) == ONIOS_AARCH64_HOST_EXITED);
+    onios_aarch64_host_destroy(system);
+
     free(file_image);
     return 0;
 }

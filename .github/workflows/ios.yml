@@ -169,13 +169,19 @@ jobs:
             /scripts/firmware/patch_qemu_stikjit_universal.py
             /scripts/firmware/aarch64_host_entry_contract.py
             /scripts/firmware/aarch64_host_bridge_contract.py
+            /scripts/firmware/aarch64_qemu_ui_contract.py
             /firmware/engine/aarch64_host_bridge.h
             /firmware/engine/aarch64_host_bridge.c
+            /firmware/engine/aarch64_qemu_ui.h
+            /firmware/engine/aarch64_qemu_ui.c
+            /firmware/engine/aarch64_frame_snapshot.h
+            /firmware/engine/aarch64_frame_snapshot.c
             /docs/ios27-jit-provider-stikjit-20261222.md
             /scripts/firmware/stikjit_integration_contract.py
             /tests/firmware-arm64-guest.S
             /tests/firmware-arm64-guest.ld
             /tests/aarch64-host-bridge-test.c
+            /tests/aarch64-frame-snapshot-test.c
             /scripts/firmware/aarch64_guest_elf_contract.py
             /scripts/firmware/arm64_guest_fixture_contract.py
             /scripts/firmware/aarch64_ios_relink_plan.py
@@ -207,8 +213,11 @@ jobs:
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine -c firmware/engine/aarch64_host_bridge.c -o build/aarch64-host-bridge-contract/aarch64_host_bridge.o
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine firmware/engine/aarch64_host_bridge.c tests/aarch64-host-bridge-test.c -o build/aarch64-host-bridge-contract/aarch64-host-bridge-test
           build/aarch64-host-bridge-contract/aarch64-host-bridge-test build/aarch64-guest-elf-contract/firmware-arm64-guest.elf
+          clang -std=c11 -Wall -Wextra -Werror -pthread -Ifirmware/engine firmware/engine/aarch64_frame_snapshot.c tests/aarch64-frame-snapshot-test.c -o build/aarch64-host-bridge-contract/aarch64-frame-snapshot-test
+          build/aarch64-host-bridge-contract/aarch64-frame-snapshot-test
           python3 -u scripts/firmware/aarch64_host_entry_contract.py --output build/aarch64-host-entry-contract/contract.json
           python3 -u scripts/firmware/aarch64_host_bridge_contract.py --output build/aarch64-host-bridge-contract/contract.json
+          python3 -u scripts/firmware/aarch64_qemu_ui_contract.py --output build/aarch64-host-bridge-contract/aarch64-qemu-ui-contract.json
           python3 -u scripts/firmware/stikjit_integration_contract.py --output build/stikjit-integration-contract/contract.json
       - name: Execute authored ROM on standalone QEMU host
         run: |

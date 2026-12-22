@@ -1,10 +1,11 @@
 /*
  * iOS27 host-side contract for an embedded AArch64 guest.
  *
- * This layer owns guest image validation, RAM bounds, lifecycle and semihost
- * events. It deliberately contains no CPU implementation. A QEMU AArch64
- * adapter (or another translator) must call guest_started/guest_exit around its
- * own execution loop; the host must not treat image loading as guest execution.
+ * For ELF images, this layer owns image validation and RAM bounds. For a
+ * complete QEMU machine, QEMU owns RAM and this layer only tracks lifecycle
+ * and semihost events. It deliberately contains no CPU implementation. A
+ * QEMU AArch64 adapter (or another translator) must call guest_started toward
+ * guest_exit around its own execution loop. No guest instruction runs here.
  */
 #ifndef ONIOS_AARCH64_HOST_BRIDGE_H
 #define ONIOS_AARCH64_HOST_BRIDGE_H
@@ -37,6 +38,12 @@ struct onios_aarch64_host_config {
     onios_aarch64_console_fn console;
     onios_aarch64_state_fn state_changed;
     void *opaque;
+    /*
+     * Full-system QEMU owns RAM and devices itself.  In this mode the bridge
+     * owns no RAM and accepts the first CPU PC reported by TCG without an
+     * ELF loader or a RAM-range check.  Existing ELF tests leave this false.
+     */
+    bool full_system;
 };
 
 struct onios_aarch64_host;
@@ -49,12 +56,19 @@ void onios_aarch64_host_destroy(struct onios_aarch64_host *host);
 int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
                                 const void *image, size_t image_size);
 
-/* Mark the image ready for a translator. No guest instruction runs here. */
+/*
+ * Mark the image/system ready for a translator. No guest instruction runs
+ * here.  A full-system host skips load_elf() and calls prepare() from NEW.
+ */
 int onios_aarch64_host_prepare(struct onios_aarch64_host *host);
 /* A JIT translator may enter RUNNING only after its provider is ready. */
 int onios_aarch64_host_set_jit_ready(struct onios_aarch64_host *host, bool ready);
 
-/* Called only by the actual guest CPU adapter after its reset/entry executes. */
+/*
+ * Called only by the actual guest CPU adapter immediately before its first
+ * translated block executes.  A full_system bridge does not require the PC
+ * to belong to a separately allocated ELF RAM window.
+ */
 int onios_aarch64_host_guest_started(struct onios_aarch64_host *host,
                                      uint64_t pc);
 int onios_aarch64_host_semihost_writec(struct onios_aarch64_host *host,
@@ -67,6 +81,7 @@ enum onios_aarch64_host_state onios_aarch64_host_state(
 uint64_t onios_aarch64_host_entry(const struct onios_aarch64_host *host);
 int onios_aarch64_host_exit_status(const struct onios_aarch64_host *host);
 int onios_aarch64_host_error(const struct onios_aarch64_host *host);
+bool onios_aarch64_host_full_system(const struct onios_aarch64_host *host);
 
 #ifdef __cplusplus
 }

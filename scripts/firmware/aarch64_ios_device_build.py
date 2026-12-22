@@ -38,7 +38,7 @@ def run(args, cwd: Path, env: dict | None = None, capture: bool = True) -> str:
                             capture_output=capture, text=True, check=False)
     if result.returncode:
         raise RuntimeError("command failed: " + shlex.join(map(str, args)) +
-                           "\\n" + (result.stderr or result.stdout or "")[-6000:])
+                           "\n" + (result.stderr or result.stdout or "")[-6000:])
     return result.stdout if capture else ""
 
 def sha(path: Path) -> str:
@@ -142,7 +142,7 @@ static void gles_eagl_clip_plane(GLenum plane, const double equation[4])
         "reason": "shared ES1/ES2/ES3 renderer needs Apple versioned GLES declarations",
     }
     (evidence / "ios-gles-headers-patch.json").write_text(
-        json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+        json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 
 def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
@@ -234,6 +234,34 @@ def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
         text.replace(include, include_replacement, 1)
             .replace(exit_body, exit_replacement, 1),
         encoding="utf-8")
+
+    # 4. PL011 carries UEFI/DarwinBoot diagnostics that do not use Arm
+    #    semihosting. Route every transmitted byte to the same bound host
+    #    console without changing standalone QEMU's UART behavior.
+    pl011 = source / "hw/char/pl011.c"
+    pl011_text = pl011.read_text(encoding="utf-8")
+    pl011_include = '#include "trace.h"\n'
+    pl011_include_replacement = (
+        '#include "trace.h"\n'
+        '\n/* iOS27 embedded-host observation hook; weak for standalone QEMU. */\n'
+        'extern void qemu_ios_guest_serial(uint8_t byte) '
+        '__attribute__((weak_import));\n')
+    pl011_write = "    qemu_chr_fe_write_all(&s->chr, &data, 1);\n"
+    pl011_write_replacement = (
+        "    if (qemu_ios_guest_serial) {\n"
+        "        qemu_ios_guest_serial(data);\n"
+        "    }\n"
+        "    qemu_chr_fe_write_all(&s->chr, &data, 1);\n")
+    if pl011_text.count(pl011_include) != 1 or \
+            pl011_text.count(pl011_write) != 1:
+        raise RuntimeError(
+            "Expected one PL011 serial hook point; include=%d write=%d" %
+            (pl011_text.count(pl011_include), pl011_text.count(pl011_write)))
+    pl011.write_text(
+        pl011_text.replace(
+            pl011_include, pl011_include_replacement, 1).replace(
+                pl011_write, pl011_write_replacement, 1),
+        encoding="utf-8")
     report = {
         "schema": 1,
         "sources": {
@@ -246,6 +274,9 @@ def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
             "semihost_exit": {
                 "path": str(semihost), "sha256": sha(semihost),
             },
+            "pl011_serial": {
+                "path": str(pl011), "sha256": sha(pl011),
+            },
         },
         "behavior": (
             "the first TCG block, all semihost console writes and native "
@@ -254,10 +285,11 @@ def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
         ),
         "start_hook": "qemu_ios_guest_started_cpu",
         "console_hook": "qemu_ios_guest_console_cpu",
+        "serial_hook": "qemu_ios_guest_serial",
         "exit_hook": "qemu_ios_guest_exit_cpu",
     }
     (evidence / "embedded-semihost-exit-patch.json").write_text(
-        json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+        json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 
 def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
@@ -362,7 +394,7 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
         "guest_execution": False, "ios_boot": False,
         "next_boundary": "run aarch64_ios_embed.py against this iPhoneOS27 build, then place the dylib in a host app",
     }
-    (evidence / "aarch64-ios-device-build.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    (evidence / "aarch64-ios-device-build.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report
 
 if __name__ == "__main__":

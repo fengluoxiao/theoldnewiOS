@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#include "../firmware/engine/aarch64_host_bridge.h"
 #include <dlfcn.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -25,19 +26,6 @@ enum {
     HostBridgeRunning = 3,
     HostBridgeExited = 4,
     HostBridgeFailed = 5,
-};
-
-typedef void (*BridgeConsoleFn)(void *opaque, uint8_t byte);
-typedef void (*BridgeStateChangedFn)(void *opaque, int state);
-
-struct HostBridgeConfig {
-    uint64_t ram_base;
-    uint64_t ram_size;
-    bool translator_uses_jit;
-    bool jit_ready;
-    BridgeConsoleFn console;
-    BridgeStateChangedFn state_changed;
-    void *opaque;
 };
 
 @interface AArch64HostScene : UIResponder <UIWindowSceneDelegate>
@@ -204,7 +192,7 @@ static void *HostEngine(void *opaque)
             dlclose(handle);
             return NULL;
         }
-        struct HostBridgeConfig config = {
+        struct onios_aarch64_host_config config = {
             .ram_base = 0x40000000,
             .ram_size = 128u * 1024u * 1024u,
             .translator_uses_jit = true,
@@ -212,6 +200,7 @@ static void *HostEngine(void *opaque)
             .console = HostBridgeConsole,
             .state_changed = HostBridgeStateChanged,
             .opaque = (__bridge void *)host,
+            .full_system = false,
         };
         void *bridge = NULL;
         int bridgeStatus = createBridge(&config, &bridge);

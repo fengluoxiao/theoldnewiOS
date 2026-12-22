@@ -1,5 +1,6 @@
 #include "qemu/osdep.h"
 #include "aarch64_host_bridge.h"
+#include "aarch64_qemu_ui.h"
 #include "hw/core/cpu.h"
 #include "qemu/main-loop.h"
 #include "system/replay.h"
@@ -74,6 +75,20 @@ void qemu_ios_guest_console_cpu(CPUState *cpu, const uint8_t *bytes, size_t len)
     }
 }
 
+/*
+ * Called from PL011's transmit path.  UEFI and the guest kernel can report
+ * progress on the serial UART even though their diagnostics do not use Arm
+ * semihosting; this feeds the same host console callback as semihost output.
+ */
+void qemu_ios_guest_serial(uint8_t byte)
+{
+    if (qemu_ios_host &&
+        onios_aarch64_host_state(qemu_ios_host) ==
+            ONIOS_AARCH64_HOST_RUNNING) {
+        onios_aarch64_host_semihost_writec(qemu_ios_host, byte);
+    }
+}
+
 void qemu_ios_guest_exit_cpu(CPUState *cpu, int status)
 {
     if (qemu_ios_host) {
@@ -87,6 +102,7 @@ int qemu_ios_main(int argc, char **argv)
     int status;
 
     qemu_init(argc, argv);
+    (void)qemu_ios_ui_attach();
 
     bql_unlock();
     replay_mutex_unlock();
@@ -94,6 +110,7 @@ int qemu_ios_main(int argc, char **argv)
     replay_mutex_lock();
     bql_lock();
     status = qemu_main_loop();
+    qemu_ios_ui_detach();
     if (qemu_ios_host && qemu_ios_host_started &&
         onios_aarch64_host_state(qemu_ios_host) ==
             ONIOS_AARCH64_HOST_RUNNING) {
