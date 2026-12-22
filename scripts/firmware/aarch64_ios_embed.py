@@ -54,9 +54,12 @@ def find_link_command(lines: list[str], target: str) -> str:
     ``ninja -t commands`` is topologically ordered, not link-last: for this
     QEMU target post-link commands can follow the linker. Selecting the last
     line therefore selected a post-processing command and made the main object
-    undiscoverable. Require both a compiler-driver output argument and the
-    target basename, while excluding compile-only commands.
+    undiscoverable. On Darwin Meson makes ``qemu-system-*`` an entitlements
+    custom target around the compiler-produced ``*-unsigned`` executable, so
+    accept that compiler output as well. Require both an output argument and
+    one of those basenames, while excluding compile-only commands.
     """
+    output_names = {target, target + "-unsigned"}
     matches = []
     for line in lines:
         try:
@@ -66,11 +69,17 @@ def find_link_command(lines: list[str], target: str) -> str:
         if "-c" in tokens:
             continue
         for index, token in enumerate(tokens[:-1]):
-            if token == "-o" and Path(tokens[index + 1]).name == target:
+            if token == "-o" and Path(tokens[index + 1]).name in output_names:
                 matches.append(line)
                 break
     if not matches:
-        raise RuntimeError("No compiler-driver link command produces " + target)
+        candidates = [line for line in lines if target in line]
+        detail = "\n".join(candidates[-8:])[-6000:]
+        raise RuntimeError(
+            "No compiler-driver link command produces " +
+            " or ".join(sorted(output_names)) +
+            ("\nRelevant Ninja commands:\n" + detail if detail else
+             "\nNinja emitted no command mentioning " + target))
     return matches[-1]
 
 def is_system_main_object(token: str) -> bool:
