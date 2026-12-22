@@ -50,6 +50,25 @@ def _device_helpers():
     dep_src = inspect.getsource(se._build_dependencies)
     dep_src = dep_src.replace("iossimulator-arm64-xcrun", "ios64-xcrun")
     exec(dep_src, namespace)
+    def device_macho_object(data: bytes, label: str) -> dict:
+        import struct
+        if len(data) < 32 or struct.unpack_from('<I', data)[0] != 0xfeedfacf:
+            raise RuntimeError('Expected a thin 64-bit Mach-O object: ' + label)
+        _, cpu, _, filetype, count, command_bytes, _, _ = struct.unpack_from('<8I', data)
+        if cpu != 0x0100000c or filetype not in (1, 6):
+            raise RuntimeError('Expected arm64 relocatable/dylib input: ' + label)
+        cursor, platforms = 32, []
+        for _ in range(count):
+            command, size = struct.unpack_from('<II', data, cursor)
+            if size < 8 or cursor + size > 32 + command_bytes:
+                raise RuntimeError('Invalid Mach-O command size: ' + label)
+            if command == 0x32:
+                platforms.append(struct.unpack_from('<I', data, cursor + 8)[0])
+            cursor += size
+        if platforms != [2]:
+            raise RuntimeError('Expected only iOS device platform 2: ' + label + ' ' + repr(platforms))
+        return {'architecture': 'arm64', 'platform': 2, 'object_count': 1}
+    namespace['_macho_object'] = device_macho_object
     return se, namespace["_toolchain_device"], namespace["_build_dependencies"]
 
 def build(work: Path, evidence: Path) -> dict:
