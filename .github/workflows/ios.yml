@@ -152,6 +152,21 @@ jobs:
           python3 -u scripts/firmware/aarch64_host_entry_contract.py --output build/aarch64-host-entry-contract/contract.json
           python3 -u scripts/firmware/aarch64_host_bridge_contract.py --output build/aarch64-host-bridge-contract/contract.json
           python3 -u scripts/firmware/stikjit_integration_contract.py --output build/stikjit-integration-contract/contract.json
+      - name: Execute authored ROM on standalone QEMU host
+        run: |
+          set -euo pipefail
+          set +e
+          build/aarch64-engine/qemu-build/qemu-system-aarch64 \
+            -machine virt,virtualization=off -cpu max -m 128M -nographic \
+            -semihosting-config enable=on,target=native \
+            -kernel build/aarch64-guest-elf-contract/firmware-arm64-guest.elf \
+            > build/aarch64-guest-elf-contract/qemu-host-run.log 2>&1
+          status=$?
+          set -e
+          printf '{"schema":1,"status":%d,"scope":"standalone macOS QEMU guest execution; not iOS app evidence"}\n' "$status" > build/aarch64-guest-elf-contract/qemu-host-run.json
+          cat build/aarch64-guest-elf-contract/qemu-host-run.log
+          test "$status" -eq 0
+          grep -a -q ABC build/aarch64-guest-elf-contract/qemu-host-run.log
       - name: Preserve standalone AArch64 build evidence
         if: always()
         uses: actions/upload-artifact@v4

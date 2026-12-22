@@ -51,8 +51,9 @@ _start:
         mov     w0, #'C'
         bl      .Lputc
 
-        mov     x0, #0
-        mov     x1, #SYS_EXIT
+        /* Semihost ABI: x0 is the operation, x1 is its argument pointer. */
+        mov     x0, #SYS_EXIT
+        mov     x1, #0
         hlt     #0xf000
         b       .Lhalt
 
