@@ -56,6 +56,12 @@ def build(work: Path, evidence: Path) -> dict:
     actual = run(['git', 'rev-parse', 'HEAD'], source, evidence / 'git-rev-parse.log', 60).strip()
     if actual != QEMU_COMMIT:
         raise RuntimeError('Pinned QEMU commit mismatch: ' + actual)
+    # The pinned QEMU configure refuses --disable-download until every Meson
+    # subproject has been materialized. Download only the pinned public build
+    # dependencies from this checkout; this is still an independent target
+    # build and never touches firmware, keys, product sources or an app.
+    run(['meson', 'subprojects', 'download'], source,
+        evidence / 'meson-subprojects-download.log', 1800)
     if build_dir.exists():
         shutil.rmtree(build_dir)
     build_dir.mkdir()
