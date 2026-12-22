@@ -15,6 +15,7 @@ import platform
 import shutil
 import subprocess
 import time
+import os
 
 QEMU_URL = 'https://github.com/blake-lucas/qemu-ios.git'
 QEMU_COMMIT = 'caccc2bd009c066718695ef20ac83e3541c45fcb'
@@ -46,7 +47,6 @@ def build(work: Path, evidence: Path) -> dict:
     # target defaults to 27. Build this standalone target against macOS 26 SDK
     # availability so the source can be compiled; this does not alter the iOS27
     # app target and does not execute the legacy display backend.
-    import os
     os.environ['MACOSX_DEPLOYMENT_TARGET'] = '26.0'
     work, evidence = work.resolve(), evidence.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -72,6 +72,11 @@ def build(work: Path, evidence: Path) -> dict:
     if build_dir.exists():
         shutil.rmtree(build_dir)
     build_dir.mkdir()
+    openssl_prefix = subprocess.run(['brew', '--prefix', 'openssl@3'],
+                                    capture_output=True, text=True, check=True,
+                                    timeout=30).stdout.strip()
+    extra_cflags = '-O2 -mmacosx-version-min=26.0 -I%s/include' % openssl_prefix
+    extra_ldflags = '-L%s/lib' % openssl_prefix
     configure = [source / 'configure', '--target-list=aarch64-softmmu',
                  '--cpu=aarch64', '--enable-tcg', '--disable-werror',
                  '--disable-docs', '--disable-slirp', '--disable-guest-agent',
@@ -79,9 +84,10 @@ def build(work: Path, evidence: Path) -> dict:
                  '--disable-rust', '--disable-modules',
                  '-Dpvg=disabled',
                  '--enable-fdt=internal', '--audio-drv-list=',
-                 '--extra-cflags=-O2 -mmacosx-version-min=26.0',
-                 '--extra-cxxflags=-O2 -mmacosx-version-min=26.0',
-                 '--extra-objcflags=-O2 -mmacosx-version-min=26.0']
+                 '--extra-cflags=' + extra_cflags,
+                 '--extra-cxxflags=' + extra_cflags,
+                 '--extra-objcflags=' + extra_cflags,
+                 '--extra-ldflags=' + extra_ldflags]
     run(configure, build_dir, evidence / 'configure-aarch64.log', 1800)
     run(['ninja', '-C', build_dir, 'qemu-system-aarch64'], build_dir,
         evidence / 'ninja-aarch64.log', 3600)
