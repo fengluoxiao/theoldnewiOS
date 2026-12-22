@@ -83,6 +83,7 @@ int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
     for (uint16_t i = 0; i < phnum; ++i) {
         const uint8_t *ph = bytes + phoff + (uint64_t)i * phentsize;
         if (rd32(ph) != PT_LOAD) continue;
+        uint32_t flags = rd32(ph + 4);
         uint64_t offset = rd64(ph + 8), vaddr = rd64(ph + 16);
         uint64_t filesz = rd64(ph + 32), memsz = rd64(ph + 40);
         uint64_t file_end, guest_end;
@@ -93,7 +94,7 @@ int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
         memcpy(host->ram + dst, bytes + offset, (size_t)filesz);
         if (memsz > filesz) memset(host->ram + dst + filesz, 0, (size_t)(memsz - filesz));
         loaded = true;
-        if (entry >= vaddr && entry < guest_end) entry_in_load = true;
+        if (entry >= vaddr && entry < guest_end && (flags & 1u)) entry_in_load = true;
     }
     if (!loaded || !entry_in_load) return -17;
     host->entry = entry;
