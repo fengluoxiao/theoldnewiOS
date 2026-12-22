@@ -90,7 +90,8 @@ def build(work: Path, evidence: Path) -> dict:
     downloads.mkdir(exist_ok=True)
     wheels = se._prepare_host_wheels(source, downloads, evidence)
     host_python = se._preflight_host_python(commands, source, work)
-    flags = ["-target", TARGET, "-isysroot", tc["sdk_path"], "-O3", "-fPIC"]
+    flags = ["-target", TARGET, "-isysroot", tc["sdk_path"], "-O3", "-fPIC",
+             "-DGLES_SILENCE_DEPRECATION=1", "-Wno-deprecated-declarations"]
     prefix = work / "prefix-ios27-device"
     prefix.mkdir(parents=True, exist_ok=True)
     commands.env.update(CC=tc["clang"], CXX=tc["clang++"], OBJC=tc["clang"],
