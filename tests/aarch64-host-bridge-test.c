@@ -83,6 +83,7 @@ int main(int argc, char **argv) {
     assert(onios_aarch64_host_create(&config, &host) == 0);
     assert(onios_aarch64_host_load_elf(host, image_bytes, image_size) == 0);
     assert(onios_aarch64_host_prepare(host) == -25);
+    assert(onios_aarch64_host_error(host) == -25);
     assert(onios_aarch64_host_state(host) == ONIOS_AARCH64_HOST_LOADED);
     assert(onios_aarch64_host_set_jit_ready(host, true) == 0);
     assert(onios_aarch64_host_prepare(host) == 0);

@@ -104,7 +104,10 @@ int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
 
 int onios_aarch64_host_prepare(struct onios_aarch64_host *host) {
     if (!host || host->state != ONIOS_AARCH64_HOST_LOADED) return -20;
-    if (host->config.translator_uses_jit && !host->jit_ready) return -25;
+    if (host->config.translator_uses_jit && !host->jit_ready) {
+        host->error = -25;
+        return -25;
+    }
     transition(host, ONIOS_AARCH64_HOST_READY);
     return 0;
 }
@@ -118,10 +121,14 @@ int onios_aarch64_host_set_jit_ready(struct onios_aarch64_host *host, bool ready
 
 int onios_aarch64_host_guest_started(struct onios_aarch64_host *host, uint64_t pc) {
     uint64_t ram_end;
-    if (!host || host->state != ONIOS_AARCH64_HOST_READY ||
+    if (!host) return -21;
+    if (host->state != ONIOS_AARCH64_HOST_READY ||
         (host->config.translator_uses_jit && !host->jit_ready) ||
         !add_ok(host->config.ram_base, host->config.ram_size, &ram_end) ||
-        pc < host->config.ram_base || pc >= ram_end) return -21;
+        pc < host->config.ram_base || pc >= ram_end) {
+        host->error = -21;
+        return -21;
+    }
     host->pc = pc;
     transition(host, ONIOS_AARCH64_HOST_RUNNING);
     return 0;

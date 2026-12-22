@@ -30,6 +30,7 @@ def audit(output: Path) -> dict:
         "bounds_checked": "guest_end > ram_end" in source and "vaddr < host->config.ram_base" in source,
         "ram_overflow_checked": "add_ok(config->ram_base, config->ram_size" in source and "add_ok(host->config.ram_base, host->config.ram_size" in source,
         "jit_ready_gate": "translator_uses_jit && !host->jit_ready" in source and "onios_aarch64_host_set_jit_ready" in header,
+        "jit_gate_records_error": "host->error = -25" in source,
         "entry_checked": "entry_in_load" in source,
         "entry_executable_checked": "flags & 1u" in source,
     })
