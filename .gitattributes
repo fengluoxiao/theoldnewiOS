@@ -4,3 +4,4 @@
 *.yml text eol=lf
 *.rs text eol=lf
 *.swift text eol=lf
+tests/fixtures/unixnu-qemu-*-VirtioInput.cpp -text
