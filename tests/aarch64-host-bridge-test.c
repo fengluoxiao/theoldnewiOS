@@ -93,6 +93,9 @@ int main(int argc, char **argv) {
     assert(onios_aarch64_host_guest_exit(host, 7) == 0);
     assert(onios_aarch64_host_state(host) == ONIOS_AARCH64_HOST_EXITED);
     assert(onios_aarch64_host_exit_status(host) == 7);
+    printf("AARCH64_HOST_BRIDGE_OK entry=0x%llx exit=%d\n",
+           (unsigned long long)onios_aarch64_host_entry(host),
+           onios_aarch64_host_exit_status(host));
     onios_aarch64_host_destroy(host);
     free(file_image);
     return 0;
