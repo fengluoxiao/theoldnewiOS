@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Build the pinned standalone qemu-system-aarch64 target on Xcode27.
+
+This is an independent build-only milestone. It does not patch the engine,
+link an iOS app dylib, execute QEMU, load Apple firmware, read keys, or invoke
+the product firmware builder/preparer.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import time
+
+QEMU_URL = 'https://github.com/blake-lucas/qemu-ios.git'
+QEMU_COMMIT = 'caccc2bd009c066718695ef20ac83e3541c45fcb'
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run(args, cwd: Path, log: Path, timeout: int = 3600) -> str:
+    args = [str(x) for x in args]
+    log.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+    result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            timeout=timeout, check=False)
+    log.write_text(result.stdout, encoding='utf-8')
+    if result.returncode:
+        raise RuntimeError('command failed (%d), see %s\n%s' %
+                           (result.returncode, log, result.stdout[-5000:]))
+    return result.stdout
+
+
+def build(work: Path, evidence: Path) -> dict:
+    if platform.system() != 'Darwin' or platform.machine().lower() not in ('arm64', 'aarch64'):
+        raise RuntimeError('The AArch64 target build requires an Xcode27 Apple arm64 host')
+    work, evidence = work.resolve(), evidence.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    evidence.mkdir(parents=True, exist_ok=True)
+    source = work / 'qemu-source'
+    build_dir = work / 'qemu-build'
+    if not source.exists():
+        run(['git', 'clone', '--no-checkout', QEMU_URL, source], work,
+            evidence / 'git-clone.log', 1800)
+    run(['git', 'fetch', '--depth', '1', 'origin', QEMU_COMMIT], source,
+        evidence / 'git-fetch.log', 1800)
+    run(['git', 'checkout', '--force', QEMU_COMMIT], source,
+        evidence / 'git-checkout.log', 120)
+    actual = run(['git', 'rev-parse', 'HEAD'], source, evidence / 'git-rev-parse.log', 60).strip()
+    if actual != QEMU_COMMIT:
+        raise RuntimeError('Pinned QEMU commit mismatch: ' + actual)
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    build_dir.mkdir()
+    configure = [source / 'configure', '--target-list=aarch64-softmmu',
+                 '--cpu=aarch64', '--enable-tcg', '--disable-werror',
+                 '--disable-docs', '--disable-slirp', '--disable-guest-agent',
+                 '--disable-hvf', '--disable-cocoa', '--disable-plugins',
+                 '--disable-rust', '--disable-modules', '--disable-download',
+                 '--enable-fdt=internal', '--audio-drv-list=',
+                 '--extra-cflags=-O2', '--extra-cxxflags=-O2',
+                 '--extra-objcflags=-O2']
+    run(configure, build_dir, evidence / 'configure-aarch64.log', 1800)
+    run(['ninja', '-C', build_dir, 'qemu-system-aarch64'], build_dir,
+        evidence / 'ninja-aarch64.log', 3600)
+    binary = build_dir / 'qemu-system-aarch64'
+    if not binary.is_file():
+        raise RuntimeError('qemu-system-aarch64 was not produced')
+    file_output = run(['file', binary], build_dir, evidence / 'file-aarch64.log', 60).strip()
+    otool_output = run(['otool', '-hv', binary], build_dir,
+                       evidence / 'otool-header-aarch64.log', 60)
+    if 'Mach-O' not in file_output or 'arm64' not in file_output:
+        raise RuntimeError('AArch64 build is not an arm64 Mach-O: ' + file_output)
+    report = {
+        'schema': 1,
+        'status': 'compiled-only; qemu not executed; no iOS app dylib linked',
+        'scope': 'pinned qemu-system-aarch64 standalone target build on Xcode27',
+        'qemu_repository': QEMU_URL, 'qemu_commit': actual,
+        'configure_command': list(map(str, configure)),
+        'binary': {'path': str(binary), 'sha256': sha(binary),
+                   'size': binary.stat().st_size, 'file': file_output},
+        'mach_o_header': otool_output,
+        'apple_inputs': {'firmware': False, 'keys': False, 'trust_cache': False,
+                         'preparer': False, 'product_path': False},
+        'guest_execution': False, 'ios_simulator_execution': False,
+        'next_boundary': 'embed as a separate iOS27 Simulator dylib/host entry and run authored AArch64 ROM',
+    }
+    (evidence / 'aarch64-engine-build.json').write_text(
+        json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    return report
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--work', type=Path, default=Path('build/aarch64-engine'))
+    parser.add_argument('--evidence', type=Path, default=Path('build/aarch64-engine/evidence'))
+    args = parser.parse_args()
+    print(json.dumps(build(args.work, args.evidence), indent=2))

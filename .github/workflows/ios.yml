@@ -18,6 +18,10 @@ on:
         description: Execute an authored ARM LCD ROM through the iOS27 QEMU and screen-copy path without firmware
         type: boolean
         default: false
+      firmware_aarch64_build_only:
+        description: Build the pinned standalone qemu-system-aarch64 target without firmware or app packaging
+        type: boolean
+        default: false
       firmware_frame_probe:
         description: Authored frame fixture, used only with firmware_frame_bridge_only
         type: choice
@@ -101,6 +105,40 @@ defaults:
   run:
     shell: bash
 jobs:
+  aarch64-engine-build:
+    if: ${{ inputs.firmware_aarch64_build_only }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/xcode-version.sh
+            /scripts/firmware/aarch64_engine_build.py
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Install standalone AArch64 target build tools
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config glib pixman openssl@3; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Build pinned qemu-system-aarch64 target
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_engine_build.py --work build/aarch64-engine --evidence build/aarch64-engine/evidence | tee aarch64-engine-build.log
+      - name: Preserve standalone AArch64 build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-aarch64-engine-${{ github.sha }}
+          path: |
+            aarch64-engine-build.log
+            build/aarch64-engine/evidence/
+            build/aarch64-engine/qemu-build/qemu-system-aarch64
+          retention-days: 7
+          if-no-files-found: ignore
   firmware-device:
     if: ${{ !inputs.firmware_frame_bridge_only && inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_cpu_integration && !inputs.firmware_eagl_only }}
     runs-on: xcode-27
