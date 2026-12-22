@@ -89,6 +89,27 @@ def patch_ios_gles_headers(source: Path, evidence: Path) -> dict:
 #include <OpenGLES/ES2/glext.h>
 #include <OpenGLES/ES3/gl.h>
 #include <OpenGLES/ES3/glext.h>
+#ifndef GL_UNSIGNED_SHORT_4_4_4_4_REV
+#define GL_UNSIGNED_SHORT_4_4_4_4_REV 0x8365
+#endif
+#ifndef GL_UNSIGNED_SHORT_1_5_5_5_REV
+#define GL_UNSIGNED_SHORT_1_5_5_5_REV 0x8366
+#endif
+#ifndef GL_UNSIGNED_INT_8_8_8_8
+#define GL_UNSIGNED_INT_8_8_8_8 0x8035
+#endif
+#ifndef GL_UNSIGNED_INT_8_8_8_8_REV
+#define GL_UNSIGNED_INT_8_8_8_8_REV 0x8367
+#endif
+static void gles_eagl_clip_plane(GLenum plane, const double equation[4])
+{
+    const GLfloat values[4] = {
+        equation[0], equation[1], equation[2], equation[3],
+    };
+    glClipPlanef(plane, values);
+}
+#define glClipPlane(plane, equation) \
+    gles_eagl_clip_plane((plane), (equation))
 #endif'''
     if text.count(original) != 1:
         raise RuntimeError(
