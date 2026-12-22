@@ -139,6 +139,8 @@ jobs:
           clang=$(xcrun --sdk iphoneos -f clang)
           "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -fobjc-arc tests/aarch64_ios_host_contract.m -ldl -o build/aarch64-ios-device/aarch64-ios-host-contract
           file build/aarch64-ios-device/aarch64-ios-host-contract
+          "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -fobjc-arc tests/aarch64_ios_runtime_driver.m -ldl -o build/aarch64-ios-device/aarch64-ios-runtime-driver
+          file build/aarch64-ios-device/aarch64-ios-runtime-driver
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -150,6 +152,7 @@ jobs:
             build/aarch64-ios-device/aarch64-ios-embed.json
             build/aarch64-ios-device/aarch64-ios-dylib-contract.json
             build/aarch64-ios-device/aarch64-ios-host-contract
+            build/aarch64-ios-device/aarch64-ios-runtime-driver
           retention-days: 14
           if-no-files-found: warn
   aarch64-engine-build:
@@ -180,6 +183,7 @@ jobs:
             /scripts/firmware/aarch64_ios_embed.py
             /scripts/firmware/aarch64_ios_dylib_contract.py
             /tests/aarch64_ios_host_contract.m
+            /tests/aarch64_ios_runtime_driver.m
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Install standalone AArch64 target build tools
