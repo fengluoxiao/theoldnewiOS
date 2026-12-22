@@ -78,6 +78,9 @@ def inspect(compiler: str | None = None, output: Path | None = None) -> dict:
     completed = subprocess.run(command, capture_output=True, text=True)
     if completed.returncode:
         raise RuntimeError('AArch64 fixture assembly failed:\n' + completed.stderr[-4000:])
+    fixture_text = FIXTURE.read_text(encoding='utf-8')
+    if 'mov x0, #SYS_EXIT' not in fixture_text or 'ADP_STOPPED_APPLICATION_EXIT' not in fixture_text or '.Lexit:' not in fixture_text:
+        raise RuntimeError('A64 semihost exit parameter block is incomplete')
     report = {
         'schema': 1,
         'scope': 'authored AArch64 ELF64 assembly and relocation contract only; no QEMU/iOS/guest execution',
@@ -88,8 +91,8 @@ def inspect(compiler: str | None = None, output: Path | None = None) -> dict:
                     'source_contains_all': all(bytes([value]) in FIXTURE.read_bytes()
                                                for value in EXPECTED_MARKERS)},
         'semihost_exit_contract': {
-            'a64_operation_in_x0': 'mov x0, #SYS_EXIT' in FIXTURE.read_text(encoding='utf-8'),
-            'parameter_block': 'ADP_STOPPED_APPLICATION_EXIT' in FIXTURE.read_text(encoding='utf-8') and '.Lexit:' in FIXTURE.read_text(encoding='utf-8'),
+            'a64_operation_in_x0': 'mov x0, #SYS_EXIT' in fixture_text,
+            'parameter_block': 'ADP_STOPPED_APPLICATION_EXIT' in fixture_text and '.Lexit:' in fixture_text,
         },
         'current_engine_boundary': {
             'configured_target': 'arm-softmmu',
