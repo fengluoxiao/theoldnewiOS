@@ -318,7 +318,7 @@ static NSURL *IPSWRangeFetchMember(NSURL *url, NSURL *directory, NSString *name,
     } else ok = IPSWRangeInflate(partURL, finalURL, member, canceled, error);
     if (!ok) {
         BOOL wasCanceled = canceled && canceled();
-        if (!wasCanceled && error && *error && [(*error).domain isEqual:@"IPSWRange"] && ((*error).code == 35 || (*error).code == 30 || (*error).code == 29)) {
+        if (!wasCanceled && error && *error && [[*error domain] isEqual:@"IPSWRange"] && ([*error code] == 35 || [*error code] == 30 || [*error code] == 29)) {
             [NSFileManager.defaultManager removeItemAtURL:partURL error:nil];
             [NSFileManager.defaultManager removeItemAtURL:marksURL error:nil];
         }
