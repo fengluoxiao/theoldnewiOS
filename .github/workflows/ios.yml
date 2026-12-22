@@ -124,6 +124,7 @@ jobs:
             /docs/ios27-jit-provider-stikjit-20261222.md
             /scripts/firmware/stikjit_integration_contract.py
             /tests/firmware-arm64-guest.S
+            /tests/aarch64-host-bridge-test.c
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Install standalone AArch64 target build tools
@@ -141,6 +142,8 @@ jobs:
           set -euo pipefail
           mkdir -p build/aarch64-host-bridge-contract
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine -c firmware/engine/aarch64_host_bridge.c -o build/aarch64-host-bridge-contract/aarch64_host_bridge.o
+          clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine firmware/engine/aarch64_host_bridge.c tests/aarch64-host-bridge-test.c -o build/aarch64-host-bridge-contract/aarch64-host-bridge-test
+          build/aarch64-host-bridge-contract/aarch64-host-bridge-test
           python3 -u scripts/firmware/aarch64_host_entry_contract.py --output build/aarch64-host-entry-contract/contract.json
           python3 -u scripts/firmware/aarch64_host_bridge_contract.py --output build/aarch64-host-bridge-contract/contract.json
           python3 -u scripts/firmware/stikjit_integration_contract.py --output build/stikjit-integration-contract/contract.json
