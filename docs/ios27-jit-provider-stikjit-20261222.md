@@ -16,6 +16,11 @@ The pinned public source snapshots inspected on 2026-12-22 are:
 The source copies are preserved under
 `D:/OldNewiOS/outputs/firmware-research/stikjit/`.
 
+StikJIT is MPL-2.0 and StikDebug is AGPL-3.0. The host can depend on the
+StikJIT framework without copying StikDebug's app UI, but distribution must
+still preserve the applicable notices and source obligations. The project
+should not vendor either project blindly into the public IPA.
+
 ## QEMU trap compatibility
 
 The pinned QEMU source uses the older brk #0x69 trap in tcg/region.c. The
