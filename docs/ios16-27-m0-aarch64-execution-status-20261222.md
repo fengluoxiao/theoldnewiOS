@@ -24,3 +24,16 @@ Next milestone: embed the standalone binary as a separate iOS27 Simulator host
 library/entry, load the authored AArch64 ELF64 ROM, and verify A/B/C semihost
 output and guest exit. The existing ARM32 qemu_ios_main/iPod machine remains
 separate.
+
+## Follow-up contract on branch codex/firmware-crash-fix
+
+The branch now adds an ELF64 linker script for the authored ROM, an exact
+StikJIT universal trap patch (x16=1/0, brk #0xf00d), a host lifecycle bridge
+with a JIT-ready gate, and an xcode-27 workflow step that runs the ROM through
+standalone QEMU virt with ARM semihosting. The semihost exit block uses the A64
+two-word SYS_EXIT parameter block and ADP_Stopped_ApplicationExit.
+
+That run, when an authorized xcode-27 runner is available, proves only the
+AArch64 guest CPU/ROM path on the macOS QEMU host. It remains separate from an
+iOS27 Simulator dylib, StikJIT device acquisition, Apple firmware, XNU,
+launchd, or SpringBoard evidence.
