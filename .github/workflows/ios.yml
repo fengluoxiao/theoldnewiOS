@@ -131,6 +131,14 @@ jobs:
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/aarch64_ios_embed.py --build build/aarch64-ios-device/qemu-build --qemu-source build/aarch64-ios-device/sources/qemu --output build/aarch64-ios-device/libAArch64System.dylib
+      - name: Check iOS AArch64 dylib host contract
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_dylib_contract.py --output build/aarch64-ios-device/aarch64-ios-dylib-contract.json
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang=$(xcrun --sdk iphoneos -f clang)
+          "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -fobjc-arc tests/aarch64_ios_host_contract.m -ldl -o build/aarch64-ios-device/aarch64-ios-host-contract
+          file build/aarch64-ios-device/aarch64-ios-host-contract
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -140,6 +148,8 @@ jobs:
             build/aarch64-ios-device/evidence/
             build/aarch64-ios-device/libAArch64System.dylib
             build/aarch64-ios-device/aarch64-ios-embed.json
+            build/aarch64-ios-device/aarch64-ios-dylib-contract.json
+            build/aarch64-ios-device/aarch64-ios-host-contract
           retention-days: 14
           if-no-files-found: warn
   aarch64-engine-build:
@@ -168,6 +178,8 @@ jobs:
             /scripts/firmware/aarch64_ios_relink_plan.py
             /scripts/firmware/aarch64_semihost_contract.py
             /scripts/firmware/aarch64_ios_embed.py
+            /scripts/firmware/aarch64_ios_dylib_contract.py
+            /tests/aarch64_ios_host_contract.m
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Install standalone AArch64 target build tools
