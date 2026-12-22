@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Cross-build the minimal AArch64 QEMU core for the iPhoneOS27 SDK.
+
+This is the device-side counterpart to the standalone macOS target. It builds
+only the minimal ARM virt machine and an iOS AArch64 archive/dylib; it does not
+load Apple firmware or boot XNU. The resulting dylib is eligible for an IPA
+only after the host app runs the authored ROM successfully.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import inspect
+import json
+from pathlib import Path
+import os
+import platform
+import shlex
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+TARGET = "arm64-apple-ios27.0"
+
+def run(args, cwd: Path, env: dict | None = None, capture: bool = True) -> str:
+    result = subprocess.run([str(x) for x in args], cwd=cwd, env=env,
+                            capture_output=capture, text=True, check=False)
+    if result.returncode:
+        raise RuntimeError("command failed: " + shlex.join(map(str, args)) +
+                           "\\n" + (result.stderr or result.stdout or "")[-6000:])
+    return result.stdout if capture else ""
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def _device_helpers():
+    # Reuse the reviewed dependency recipes from the Simulator builder, changing
+    # only the SDK and OpenSSL target. The source text is checked into this
+    # repository; this avoids maintaining a second unreviewed dependency graph.
+    sys.path.insert(0, str(ROOT / "scripts/firmware"))
+    import simulator_engine as se
+    se.TARGET = TARGET
+    namespace = dict(se.__dict__)
+    namespace["TARGET"] = TARGET
+    tool_src = inspect.getsource(se._toolchain)
+    tool_src = tool_src.replace("def _toolchain(", "def _toolchain_device(")
+    tool_src = tool_src.replace("iphonesimulator", "iphoneos")
+    exec(tool_src, namespace)
+    dep_src = inspect.getsource(se._build_dependencies)
+    dep_src = dep_src.replace("iossimulator-arm64-xcrun", "ios64-xcrun")
+    exec(dep_src, namespace)
+    return se, namespace["_toolchain_device"], namespace["_build_dependencies"]
+
+def build(work: Path, evidence: Path) -> dict:
+    if platform.system() != "Darwin":
+        raise RuntimeError("iPhoneOS27 cross-build requires an Xcode27 macOS runner")
+    work, evidence = work.resolve(), evidence.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    evidence.mkdir(parents=True, exist_ok=True)
+    se, toolchain, build_dependencies = _device_helpers()
+    env = se._clean_environment(None)
+    commands = se._Commands(evidence, env)
+    tc = toolchain(commands)
+    specs = se._specifications()
+    source = work / "sources/qemu"
+    qemu = se._git_checkout(commands, source, se.QEMU_REPOSITORY, se.QEMU_COMMIT, work)
+    subprojects = se._prepare_qemu_subprojects(commands, source, work)
+    downloads = work / "downloads"
+    downloads.mkdir(exist_ok=True)
+    wheels = se._prepare_host_wheels(source, downloads, evidence)
+    host_python = se._prepare_host_python(commands, source, work)
+    flags = ["-target", TARGET, "-isysroot", tc["sdk_path"], "-O3", "-fPIC"]
+    prefix = work / "prefix-ios27-device"
+    prefix.mkdir(parents=True, exist_ok=True)
+    commands.env.update(CC=tc["clang"], CXX=tc["clang++"], OBJC=tc["clang"],
+                        AR=tc["ar"], RANLIB=tc["ranlib"], NM=tc["nm"],
+                        STRIP=tc["strip"], CFLAGS=shlex.join(flags),
+                        CXXFLAGS=shlex.join(flags), OBJCFLAGS=shlex.join(flags),
+                        CPPFLAGS="-I" + str(prefix / "include"),
+                        LDFLAGS=shlex.join(flags[:4] + ["-L" + str(prefix / "lib")]),
+                        PKG_CONFIG=tc["pkg-config"], PKG_CONFIG_PATH="",
+                        PKG_CONFIG_LIBDIR=os.pathsep.join((str(prefix / "lib/pkgconfig"),
+                                                           str(prefix / "share/pkgconfig"))))
+    recipe = hashlib.sha256((TARGET + se.QEMU_COMMIT + json.dumps(specs, sort_keys=True)).encode()).hexdigest()
+    dependencies = build_dependencies(commands, work, prefix, downloads, specs, tc, flags, recipe)
+    patch_script = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
+    patch_report = evidence / "stikjit-universal-patch.json"
+    run([sys.executable, patch_script, source / "tcg/region.c", "--output", patch_report], work)
+    build_dir = work / "qemu-build"
+    if build_dir.exists():
+        shutil.rmtree(build_dir)
+    build_dir.mkdir()
+    native_cc = shlex.join([tc["native_clang"], "-isysroot", tc["native_sdk_path"]])
+    configure = [source / "configure", "--target-list=aarch64-softmmu", "--cpu=aarch64",
+                 "--cross-prefix=", "--host-cc=" + native_cc, "--python=" + sys.executable,
+                 "--cc=" + tc["clang"], "--cxx=" + tc["clang++"], "--objcc=" + tc["clang"],
+                 "--extra-cflags=" + shlex.join(flags + ["-I" + str(prefix / "include")]),
+                 "--extra-cxxflags=" + shlex.join(flags), "--extra-objcflags=" + shlex.join(flags),
+                 "--extra-ldflags=" + shlex.join(flags[:4] + ["-L" + str(prefix / "lib"), "-lcrypto"]),
+                 "--enable-tcg", "--enable-pixman", "--without-default-devices",
+                 "--with-devices-arm=minimal", "--without-default-features", "--disable-docs",
+                 "--disable-tools", "--disable-guest-agent", "--disable-plugins", "--disable-hvf",
+                 "--disable-cocoa", "--disable-slirp", "--disable-rust", "--disable-modules",
+                 "--enable-fdt=internal", "--audio-drv-list=", "--disable-werror",
+                 "--disable-download"]
+    run(configure, build_dir, commands.env)
+    run([tc["meson"], "configure", build_dir, "-Doptimization=3",
+         "-Dtcg_interpreter=false", "-Dtcg_threaded_interpreter=false"], work, commands.env)
+    run([tc["ninja"], "-C", build_dir, "reconfigure"], work, commands.env)
+    run([tc["ninja"], "-C", build_dir, "libqemu-aarch64-softmmu.a"], work, commands.env)
+    archive = build_dir / "libqemu-aarch64-softmmu.a"
+    if not archive.is_file():
+        raise RuntimeError("iOS AArch64 archive was not produced")
+    report = {
+        "schema": 1, "status": "iOS AArch64 archive built; dylib relink not yet run",
+        "target": TARGET, "qemu_commit": se.QEMU_COMMIT,
+        "archive": {"path": str(archive), "sha256": sha(archive), "size": archive.stat().st_size},
+        "configure_command": list(map(str, configure)),
+        "toolchain": tc, "dependencies": dependencies, "qemu": qemu,
+        "qemu_subprojects": subprojects, "host_python": host_python,
+        "stikjit_patch": json.loads(patch_report.read_text(encoding="utf-8")),
+        "guest_execution": False, "ios_boot": False,
+        "next_boundary": "run aarch64_ios_embed.py against this iPhoneOS27 build, then place the dylib in a host app",
+    }
+    (evidence / "aarch64-ios-device-build.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    return report
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, default=Path("build/aarch64-ios-device"))
+    parser.add_argument("--evidence", type=Path, default=Path("build/aarch64-ios-device/evidence"))
+    args = parser.parse_args()
+    print(json.dumps(build(args.work, args.evidence), indent=2))
