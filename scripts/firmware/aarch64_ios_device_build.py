@@ -107,6 +107,11 @@ def build(work: Path, evidence: Path) -> dict:
     patch_script = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
     patch_report = evidence / "stikjit-universal-patch.json"
     run([sys.executable, patch_script, source / "tcg/region.c", "--output", patch_report], work)
+    # The pinned tree has a minimal config for aarch64-softmmu but not for the
+    # arm-softmmu selector used by configure's --with-devices-arm option. Add a
+    # tiny, reviewed ARM virt selector rather than silently pulling every board.
+    arm_minimal = source / "configs/devices/arm-softmmu/minimal.mak"
+    arm_minimal.write_text("# Generated for the iOS AArch64 virt build\\nCONFIG_ARM_VIRT=y\\n", encoding="utf-8")
     build_dir = work / "qemu-build"
     if build_dir.exists():
         shutil.rmtree(build_dir)
