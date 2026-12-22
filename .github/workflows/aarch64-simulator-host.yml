@@ -33,6 +33,16 @@ jobs:
             build/aarch64-ios-simulator/stamp-*.json
             build/aarch64-ios-simulator/prefix-ios27-simulator
           key: ios27-aarch64-simulator-deps-v1-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/simulator_engine.py', 'scripts/firmware/aarch64_ios_device_build.py', 'scripts/firmware/patch_qemu_stikjit_universal.py') }}
+      - name: Check static AArch64 contracts
+        run: |
+          set -euo pipefail
+          mkdir -p build/aarch64-ios-simulator/evidence
+          python3 scripts/firmware/aarch64_device_config_contract.py \
+            --output build/aarch64-ios-simulator/evidence/aarch64-device-config-contract.json
+          python3 scripts/firmware/aarch64_host_entry_contract.py \
+            --output build/aarch64-ios-simulator/evidence/aarch64-host-entry-contract.json
+          python3 scripts/firmware/aarch64_host_bridge_contract.py \
+            --output build/aarch64-ios-simulator/evidence/aarch64-host-bridge-contract.json
       - name: Build iPhoneSimulator27 AArch64 engine
         run: |
           set -euo pipefail

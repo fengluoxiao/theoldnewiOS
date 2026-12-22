@@ -24,6 +24,14 @@ ROOT = Path(__file__).resolve().parents[2]
 DEVICE_TARGET = "arm64-apple-ios27.0"
 SIMULATOR_TARGET = "arm64-apple-ios27.0-simulator"
 TARGET = DEVICE_TARGET
+MINIMAL_ARM_VIRT_CONFIG = """# Generated for the iOS AArch64 virt build.
+CONFIG_ARM_VIRT=y
+CONFIG_VIRTIO_PCI=y
+CONFIG_VIRTIO_BLK=y
+CONFIG_VIRTIO_INPUT=y
+CONFIG_USB_XHCI_PCI=y
+CONFIG_USB_HID=y
+"""
 
 def run(args, cwd: Path, env: dict | None = None, capture: bool = True) -> str:
     result = subprocess.run([str(x) for x in args], cwd=cwd, env=env,
@@ -300,7 +308,7 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
     # arm-softmmu selector used by configure's --with-devices-arm option. Add a
     # tiny, reviewed ARM virt selector rather than silently pulling every board.
     arm_minimal = source / "configs/devices/arm-softmmu/minimal.mak"
-    arm_minimal.write_text("# Generated for the iOS AArch64 virt build\\nCONFIG_ARM_VIRT=y\\n", encoding="utf-8")
+    arm_minimal.write_text(MINIMAL_ARM_VIRT_CONFIG, encoding="utf-8")
     build_dir = work / "qemu-build"
     if build_dir.exists():
         shutil.rmtree(build_dir)
