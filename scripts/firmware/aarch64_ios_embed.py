@@ -79,11 +79,8 @@ def relink(build: Path, source: Path, output: Path) -> dict:
     main = next((x for x in link if x.endswith("system_main.c.o") or x.endswith("system/main.c.o")), None)
     if main is None:
         raise RuntimeError("AArch64 link command has no system/main object")
-    compile_line = next((x for x in command_lines(build, "all")
+    compile_line = next((x for x in command_lines(build, "qemu-system-aarch64")
                          if "system/main.c" in x and " -c " in (" " + x + " ")), None)
-    if compile_line is None:
-        compile_line = next((x for x in command_lines(build, "qemu-system-aarch64")
-                             if "system/main.c" in x and " -c " in (" " + x + " ")), None)
     if compile_line is None:
         raise RuntimeError("Could not find system/main.c compile command")
     objects = compile_glue(build, source, compile_line, build / "aarch64-ios-glue")
