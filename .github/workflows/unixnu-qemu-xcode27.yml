@@ -2,6 +2,15 @@ name: UniXNU QEMU iPadOS 17 TCG boot (Xcode 27)
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex/unixnu-ci-embed
+    paths:
+      - .github/workflows/unixnu-qemu-xcode27.yml
+      - scripts/firmware/unixnu_qemu_contract.py
+      - scripts/firmware/unixnu_qemu_observe.py
+      - scripts/firmware/unixnu_qemu_prepare.py
+      - tests/test_firmware_unixnu_qemu.py
 
 permissions:
   contents: read
