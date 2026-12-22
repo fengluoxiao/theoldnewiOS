@@ -77,6 +77,7 @@ def build(work: Path, evidence: Path) -> dict:
                  '--disable-docs', '--disable-slirp', '--disable-guest-agent',
                  '--disable-hvf', '--disable-cocoa', '--disable-plugins',
                  '--disable-rust', '--disable-modules',
+                 '-Dpvg=disabled',
                  '--enable-fdt=internal', '--audio-drv-list=',
                  '--extra-cflags=-O2 -mmacosx-version-min=26.0',
                  '--extra-cxxflags=-O2 -mmacosx-version-min=26.0',
