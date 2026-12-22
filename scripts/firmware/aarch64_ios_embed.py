@@ -13,6 +13,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -157,8 +158,13 @@ def relink(build: Path, source: Path, output: Path) -> dict:
     otool = run(["otool", "-l", output], build)
     if "Mach-O" not in file_output or "arm64" not in file_output:
         raise RuntimeError("embedded dylib is not arm64 Mach-O: " + file_output)
-    if "PLATFORM" not in otool or "IOS" not in otool and "IOSSIMULATOR" not in otool:
-        raise RuntimeError("embedded dylib is not marked for iOS/iOS Simulator")
+    build_platform = re.search(r"\bplatform\s+(\d+)\b", otool)
+    # Load-command platform numbers from <mach-o/loader.h>: 2 is iOS and
+    # 7 is iOS Simulator.  otool prints the number, not the enum name.
+    if not build_platform or int(build_platform.group(1)) not in (2, 7):
+        raise RuntimeError(
+            "embedded dylib is not marked for iOS/iOS Simulator: " +
+            (build_platform.group(0) if build_platform else "no platform load command"))
     report = {
         "schema": 1,
         "status": "iOS AArch64 dylib linked; guest not executed",
