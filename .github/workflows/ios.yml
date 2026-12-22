@@ -22,6 +22,10 @@ on:
         description: Build the pinned standalone qemu-system-aarch64 target without firmware or app packaging
         type: boolean
         default: false
+      firmware_aarch64_device_dylib:
+        description: Cross-build the AArch64 QEMU core for iPhoneOS27 and relink an embedded dylib; no IPA until ROM boot proof
+        type: boolean
+        default: false
       firmware_frame_probe:
         description: Authored frame fixture, used only with firmware_frame_bridge_only
         type: choice
@@ -105,6 +109,39 @@ defaults:
   run:
     shell: bash
 jobs:
+  aarch64-device-engine-build:
+    if: ${{ inputs.firmware_aarch64_device_dylib }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Install AArch64 iOS build tools
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Build iPhoneOS27 AArch64 QEMU core
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_device_build.py --work build/aarch64-ios-device --evidence build/aarch64-ios-device/evidence | tee aarch64-ios-device-build.log
+      - name: Relink iOS AArch64 embedded dylib
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_embed.py --build build/aarch64-ios-device/qemu-build --qemu-source build/aarch64-ios-device/sources/qemu --output build/aarch64-ios-device/libAArch64System.dylib
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: OldNewiOS-aarch64-device-dylib-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            aarch64-ios-device-build.log
+            build/aarch64-ios-device/evidence/
+            build/aarch64-ios-device/libAArch64System.dylib
+            build/aarch64-ios-device/aarch64-ios-embed.json
+          retention-days: 14
+          if-no-files-found: warn
   aarch64-engine-build:
     if: ${{ inputs.firmware_aarch64_build_only }}
     runs-on: xcode-27

@@ -109,6 +109,9 @@ def build(work: Path, evidence: Path) -> dict:
          "-Dtcg_interpreter=false", "-Dtcg_threaded_interpreter=false"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "reconfigure"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "libqemu-aarch64-softmmu.a"], work, commands.env)
+    # Materialize the complete AArch64 link closure. The executable itself is
+    # not shipped; its link command is reused by aarch64_ios_embed.py.
+    run([tc["ninja"], "-C", build_dir, "qemu-system-aarch64"], work, commands.env)
     archive = build_dir / "libqemu-aarch64-softmmu.a"
     if not archive.is_file():
         raise RuntimeError("iOS AArch64 archive was not produced")
