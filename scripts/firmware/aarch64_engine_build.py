@@ -99,6 +99,16 @@ def build(work: Path, evidence: Path) -> dict:
                        evidence / 'otool-header-aarch64.log', 60)
     if 'Mach-O' not in file_output or 'arm64' not in file_output:
         raise RuntimeError('AArch64 build is not an arm64 Mach-O: ' + file_output)
+    # Keep the embedded-library boundary explicit.  QEMU build layouts differ
+    # between revisions, so discover archive targets without making a guessed
+    # target name a false success condition.  This does not link an iOS app.
+    target_listing = run(['ninja', '-C', build_dir, '-t', 'targets'], build_dir,
+                         evidence / 'ninja-targets.log', 120)
+    archive_targets = []
+    for line in target_listing.splitlines():
+        target = line.split(':', 1)[0].strip()
+        if target.endswith('.a') and ('qemu' in target or 'aarch64' in target):
+            archive_targets.append(target)
     report = {
         'schema': 1,
         'status': 'compiled-only; qemu not executed; no iOS app dylib linked',
@@ -107,6 +117,12 @@ def build(work: Path, evidence: Path) -> dict:
         'configure_command': list(map(str, configure)),
         'binary': {'path': str(binary), 'sha256': sha(binary),
                    'size': binary.stat().st_size, 'file': file_output},
+        'embedded_archive_discovery': {
+            'target_listing_sha256': hashlib.sha256(target_listing.encode()).hexdigest(),
+            'archive_targets': archive_targets,
+            'built': False,
+            'reason': 'archive target names are recorded first; no guessed archive is linked into iOS',
+        },
         'mach_o_header': otool_output,
         'apple_inputs': {'firmware': False, 'keys': False, 'trust_cache': False,
                          'preparer': False, 'product_path': False},

@@ -27,7 +27,7 @@ def audit(output: Path) -> dict:
     report = {
         'schema': 1,
         'scope': 'static AArch64 host-entry/interface contract; no QEMU, iOS app or guest execution',
-        'sources': {str(path.relative_to(ROOT)): {'sha256': sha(path), 'exists': path.is_file()}
+        'sources': {str(path.relative_to(ROOT)): {'sha256': sha(path) if path.is_file() else None, 'exists': path.is_file()}
                     for path in (ENTRY, IOS_ENTRY, FRAME_HOST, ROM)},
         'arm32_entry_contract': {
             'qemu_ios_main_declared': 'int qemu_ios_main(int argc, char **argv)' in ENTRY.read_text(errors='replace'),
