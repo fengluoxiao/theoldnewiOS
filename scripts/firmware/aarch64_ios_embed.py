@@ -17,6 +17,7 @@ import re
 import shlex
 import shutil
 import subprocess
+from pathlib import PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = ("qemu_ios_main", "qemu_ios_bind_host_bridge",
@@ -83,6 +84,41 @@ def find_link_command(lines: list[str], target: str) -> str:
              "\nNinja emitted no command mentioning " + target))
     return matches[-1]
 
+def link_input_targets(build: Path, link: list[str]) -> list[str]:
+    """Return Ninja targets for relative object/archive link inputs.
+
+    Building only ``libqemu-aarch64-softmmu.a`` leaves the other archives and
+    object bundles from the final executable link unbuilt.  Ninja can produce
+    those exact inputs without linking the standalone executable (whose
+    embedded hook symbols are intentionally unresolved).
+    """
+    targets = set()
+    for token in link:
+        if token.startswith(("-", "@")):
+            continue
+        posix = PurePosixPath(token)
+        if posix.is_absolute() or posix.suffix not in (".o", ".a"):
+            continue
+        if (build / token).is_file():
+            continue
+        targets.add(token)
+    return sorted(targets)
+
+def ensure_link_inputs(build: Path, link: list[str]) -> list[str]:
+    """Build every relative object/archive referenced by the final link."""
+    targets = link_input_targets(build, link)
+    if targets:
+        ninja = shutil.which("ninja")
+        if not ninja:
+            raise RuntimeError("ninja is required")
+        run([ninja, "-C", build, *targets], build)
+    missing = link_input_targets(build, link)
+    if missing:
+        raise RuntimeError(
+            "Ninja did not produce final-link inputs: " + ", ".join(missing[:24]) +
+            (" ..." if len(missing) > 24 else ""))
+    return targets
+
 def is_system_main_object(token: str) -> bool:
     normalized = token.replace("\\", "/")
     return (normalized.endswith("system_main.c.o") or
@@ -123,6 +159,7 @@ def relink(build: Path, source: Path, output: Path) -> dict:
     if main is None:
         raise RuntimeError(
             "AArch64 link command has no system/main object: " + link_line[-1800:])
+    ensured = ensure_link_inputs(build, link)
     compile_line = next((x for x in lines
                          if "system/main.c" in x and " -c " in (" " + x + " ")), None)
     if compile_line is None:
@@ -172,6 +209,7 @@ def relink(build: Path, source: Path, output: Path) -> dict:
         "output": {"path": str(output), "sha256": sha(output), "size": output.stat().st_size,
                    "file": file_output},
         "system_main_object": main,
+        "ensured_link_inputs": ensured,
         "glue_objects": [str(path) for path in objects],
         "exports": EXPORTS,
         "guest_execution": False,
