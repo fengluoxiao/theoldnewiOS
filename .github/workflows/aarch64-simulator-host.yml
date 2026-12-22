@@ -1,0 +1,60 @@
+name: Execute AArch64 guest on iOS27 Simulator
+
+on:
+  push:
+    branches:
+      - codex/firmware-crash-fix
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  aarch64-simulator-host:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Build iPhoneSimulator27 AArch64 engine
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_device_build.py \
+            --target-kind simulator \
+            --work build/aarch64-ios-simulator \
+            --evidence build/aarch64-ios-simulator/evidence \
+            | tee aarch64-ios-simulator-build.log
+      - name: Relink embedded Simulator dylib
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_embed.py \
+            --build build/aarch64-ios-simulator/qemu-build \
+            --qemu-source build/aarch64-ios-simulator/sources/qemu \
+            --output build/aarch64-ios-simulator/libAArch64System.dylib
+      - name: Execute authored guest in an iOS27 application
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_simulator_check.py \
+            --embed-report build/aarch64-ios-simulator/aarch64-ios-embed.json \
+            --work build/aarch64-ios-simulator-host \
+            | tee aarch64-ios-simulator-host.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aarch64-ios27-simulator-host-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            aarch64-ios-simulator-build.log
+            aarch64-ios-simulator-host.log
+            build/aarch64-ios-simulator/evidence/
+            build/aarch64-ios-simulator/libAArch64System.dylib
+            build/aarch64-ios-simulator/aarch64-ios-embed.json
+            build/aarch64-ios-simulator-host/evidence/
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,0 +1,232 @@
+#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef int (*QemuMainFn)(int argc, char **argv);
+
+@interface AArch64HostScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, copy) NSString *documents;
+@property(nonatomic, strong) NSMutableString *engineLog;
+@property(nonatomic, copy) NSString *failure;
+@property(nonatomic) pthread_t engineThread;
+@property(nonatomic) int engineStatus;
+@property(nonatomic) BOOL started;
+@property(nonatomic) BOOL returned;
+@property(nonatomic) BOOL joined;
+@end
+
+@interface AArch64HostApp : UIResponder <UIApplicationDelegate>
+@end
+
+static NSString *HostPath(AArch64HostScene *host, NSString *name)
+{
+    return [host.documents stringByAppendingPathComponent:name];
+}
+
+static void HostWriteState(AArch64HostScene *host, NSString *phase,
+                           NSString *result, NSString *reason)
+{
+    NSDictionary *state = @{
+        @"phase": phase ?: @"failed",
+        @"result": result ?: @"fail",
+        @"reason": reason ?: @"",
+        @"engine_returned": @(host.returned),
+        @"engine_exit_status": @(host.engineStatus),
+        @"engine_joined": @(host.joined),
+        @"guest_output": host.engineLog ?: @"",
+        @"guest_executed": @([host.engineLog containsString:@"ABC"]),
+        @"ios27_application_tested": @YES,
+        @"physical_device": @NO,
+        @"apple_firmware_executed": @NO,
+    };
+    NSData *data = [NSJSONSerialization dataWithJSONObject:state
+                                                   options:NSJSONWritingPrettyPrinted
+                                                     error:nil];
+    [data writeToFile:HostPath(host, @"aarch64-host-state.json")
+              atomically:YES];
+}
+
+static void HostReadEngineLog(AArch64HostScene *host)
+{
+    NSString *text = [NSString stringWithContentsOfFile:HostPath(host, @"aarch64-host.log")
+                                               encoding:NSUTF8StringEncoding
+                                                  error:nil];
+    @synchronized (host) {
+        host.engineLog = [(text ?: @"") mutableCopy];
+    }
+}
+
+static void *HostEngine(void *opaque)
+{
+    @autoreleasepool {
+        AArch64HostScene *host = (__bridge AArch64HostScene *)opaque;
+        NSString *log = HostPath(host, @"aarch64-host.log");
+        FILE *out = freopen(log.fileSystemRepresentation, "a", stdout);
+        FILE *err = freopen(log.fileSystemRepresentation, "a", stderr);
+        if (!out || !err) {
+            @synchronized (host) {
+                host.failure = @"cannot redirect QEMU console";
+                host.returned = YES;
+            }
+            return NULL;
+        }
+        setvbuf(stdout, NULL, _IOLBF, 0);
+        setvbuf(stderr, NULL, _IOLBF, 0);
+
+        NSString *library = [[NSBundle mainBundle].privateFrameworksPath
+            stringByAppendingPathComponent:@"libAArch64System.dylib"];
+        NSString *rom = [[NSBundle mainBundle] pathForResource:@"firmware-arm64-guest"
+                                                         ofType:@"elf"];
+        if (!rom) {
+            @synchronized (host) {
+                host.failure = @"firmware-arm64-guest.elf is missing";
+                host.returned = YES;
+            }
+            return NULL;
+        }
+
+        void *handle = dlopen(library.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
+        if (!handle) {
+            const char *error = dlerror();
+            @synchronized (host) {
+                host.failure = [NSString stringWithFormat:@"dlopen failed: %s",
+                                error ?: "unknown error"];
+                host.returned = YES;
+            }
+            return NULL;
+        }
+        QemuMainFn runQemu = (QemuMainFn)dlsym(handle, "qemu_ios_main");
+        if (!runQemu) {
+            @synchronized (host) {
+                host.failure = @"qemu_ios_main is not exported";
+                host.returned = YES;
+            }
+            dlclose(handle);
+            return NULL;
+        }
+
+        char *arguments[] = {
+            "qemu-system-aarch64", "-machine", "virt,virtualization=off",
+            "-cpu", "max", "-m", "128M", "-display", "none",
+            "-monitor", "none", "-serial", "none", "-nic", "none",
+            "-semihosting-config", "enable=on,target=native",
+            "-kernel", (char *)rom.fileSystemRepresentation, NULL,
+        };
+        int status = runQemu(19, arguments);
+        dlclose(handle);
+        @synchronized (host) {
+            host.engineStatus = status;
+            host.returned = YES;
+        }
+    }
+    return NULL;
+}
+
+static void HostFinish(AArch64HostScene *host)
+{
+    int joined = pthread_join(host.engineThread, NULL);
+    host.joined = joined == 0;
+    HostReadEngineLog(host);
+    BOOL outputOK = [host.engineLog containsString:@"ABC"];
+    if (host.failure.length) {
+        HostWriteState(host, @"failed", @"fail", host.failure);
+    } else if (joined != 0) {
+        HostWriteState(host, @"failed", @"fail",
+                       [NSString stringWithFormat:@"pthread_join failed: %d", joined]);
+    } else if (!host.returned || host.engineStatus != 0) {
+        HostWriteState(host, @"failed", @"fail",
+                       [NSString stringWithFormat:@"QEMU returned %d", host.engineStatus]);
+    } else if (!outputOK) {
+        HostWriteState(host, @"failed", @"fail",
+                       @"guest did not emit the authored ABC semihost marker");
+    } else {
+        HostWriteState(host, @"completed", @"pass", nil);
+    }
+}
+
+@implementation AArch64HostScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session
+      options:(UISceneConnectionOptions *)options
+{
+    (void)session;
+    (void)options;
+    if (![scene isKindOfClass:UIWindowScene.class]) {
+        return;
+    }
+    self.documents = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:self.documents
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:nil];
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [UIViewController new];
+    self.window.rootViewController.view.backgroundColor = UIColor.blackColor;
+    [self.window makeKeyAndVisible];
+    self.engineStatus = -999;
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene
+{
+    (void)scene;
+    if (self.started) {
+        return;
+    }
+    self.started = YES;
+    HostWriteState(self, @"running", @"pending", nil);
+    pthread_attr_t attributes;
+    int error = pthread_attr_init(&attributes);
+    if (!error) {
+        error = pthread_attr_setstacksize(&attributes, 8u * 1024u * 1024u);
+    }
+    if (!error) {
+        error = pthread_create(&_engineThread, &attributes, HostEngine,
+                               (__bridge void *)self);
+    }
+    pthread_attr_destroy(&attributes);
+    if (error) {
+        HostWriteState(self, @"failed", @"fail",
+                       [NSString stringWithFormat:@"pthread_create failed: %d", error]);
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        @autoreleasepool {
+            HostFinish(self);
+        }
+    });
+}
+@end
+
+@implementation AArch64HostApp
+- (BOOL)application:(UIApplication *)application
+    didFinishLaunchingWithOptions:(NSDictionary *)options
+{
+    (void)application;
+    (void)options;
+    return YES;
+}
+- (UISceneConfiguration *)application:(UIApplication *)application
+    configurationForConnectingSceneSession:(UISceneSession *)session
+                                   options:(UISceneConnectionOptions *)options
+{
+    (void)application;
+    (void)options;
+    UISceneConfiguration *configuration =
+        [[UISceneConfiguration alloc] initWithName:@"AArch64Host"
+                                      sessionRole:session.role];
+    configuration.delegateClass = AArch64HostScene.class;
+    return configuration;
+}
+@end
+
+int main(int argc, char *argv[])
+{
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil,
+                                 NSStringFromClass(AArch64HostApp.class));
+    }
+}

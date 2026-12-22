@@ -21,7 +21,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-TARGET = "arm64-apple-ios27.0"
+DEVICE_TARGET = "arm64-apple-ios27.0"
+SIMULATOR_TARGET = "arm64-apple-ios27.0-simulator"
+TARGET = DEVICE_TARGET
 
 def run(args, cwd: Path, env: dict | None = None, capture: bool = True) -> str:
     result = subprocess.run([str(x) for x in args], cwd=cwd, env=env,
@@ -71,6 +73,11 @@ def _device_helpers():
     namespace['_macho_object'] = device_macho_object
     se._macho_object = device_macho_object
     return se, namespace["_toolchain_device"], namespace["_build_dependencies"]
+
+def _simulator_helpers():
+    sys.path.insert(0, str(ROOT / "scripts/firmware"))
+    import simulator_engine as se
+    return se, se._toolchain, se._build_dependencies
 
 def patch_ios_gles_headers(source: Path, evidence: Path) -> dict:
     renderer = source / "hw/arm/gles-host.c"
@@ -161,13 +168,19 @@ def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
         json.dumps(report, indent=2) + "\\n", encoding="utf-8")
     return report
 
-def build(work: Path, evidence: Path) -> dict:
+def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
     if platform.system() != "Darwin":
-        raise RuntimeError("iPhoneOS27 cross-build requires an Xcode27 macOS runner")
+        raise RuntimeError("iOS27 cross-build requires an Xcode27 Apple host")
+    if target_kind not in ("device", "simulator"):
+        raise ValueError("target_kind must be device or simulator")
+    target = DEVICE_TARGET if target_kind == "device" else SIMULATOR_TARGET
     work, evidence = work.resolve(), evidence.resolve()
     work.mkdir(parents=True, exist_ok=True)
     evidence.mkdir(parents=True, exist_ok=True)
-    se, toolchain, build_dependencies = _device_helpers()
+    if target_kind == "device":
+        se, toolchain, build_dependencies = _device_helpers()
+    else:
+        se, toolchain, build_dependencies = _simulator_helpers()
     env = se._clean_environment(None)
     commands = se._Commands(evidence, env)
     tc = toolchain(commands)
@@ -181,9 +194,9 @@ def build(work: Path, evidence: Path) -> dict:
     downloads.mkdir(exist_ok=True)
     wheels = se._prepare_host_wheels(source, downloads, evidence)
     host_python = se._preflight_host_python(commands, source, work)
-    flags = ["-target", TARGET, "-isysroot", tc["sdk_path"], "-O3", "-fPIC",
+    flags = ["-target", target, "-isysroot", tc["sdk_path"], "-O3", "-fPIC",
              "-DGLES_SILENCE_DEPRECATION=1", "-Wno-deprecated-declarations"]
-    prefix = work / "prefix-ios27-device"
+    prefix = work / ("prefix-ios27-" + target_kind)
     prefix.mkdir(parents=True, exist_ok=True)
     commands.env.update(CC=tc["clang"], CXX=tc["clang++"], OBJC=tc["clang"],
                         AR=tc["ar"], RANLIB=tc["ranlib"], NM=tc["nm"],
@@ -194,7 +207,7 @@ def build(work: Path, evidence: Path) -> dict:
                         PKG_CONFIG=tc["pkg-config"], PKG_CONFIG_PATH="",
                         PKG_CONFIG_LIBDIR=os.pathsep.join((str(prefix / "lib/pkgconfig"),
                                                            str(prefix / "share/pkgconfig"))))
-    recipe = hashlib.sha256((TARGET + se.QEMU_COMMIT + json.dumps(specs, sort_keys=True)).encode()).hexdigest()
+    recipe = hashlib.sha256((target + se.QEMU_COMMIT + json.dumps(specs, sort_keys=True)).encode()).hexdigest()
     dependencies = build_dependencies(commands, work, prefix, downloads, specs, tc, flags, recipe)
     patch_script = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
     patch_report = evidence / "stikjit-universal-patch.json"
@@ -236,7 +249,7 @@ def build(work: Path, evidence: Path) -> dict:
         raise RuntimeError("iOS AArch64 archive was not produced")
     report = {
         "schema": 1, "status": "iOS AArch64 archive built; dylib relink not yet run",
-        "target": TARGET, "qemu_commit": se.QEMU_COMMIT,
+        "target": target, "target_kind": target_kind, "qemu_commit": se.QEMU_COMMIT,
         "archive": {"path": str(archive), "sha256": sha(archive), "size": archive.stat().st_size},
         "configure_command": list(map(str, configure)),
         "toolchain": tc, "dependencies": dependencies, "qemu": qemu,
@@ -254,5 +267,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, default=Path("build/aarch64-ios-device"))
     parser.add_argument("--evidence", type=Path, default=Path("build/aarch64-ios-device/evidence"))
+    parser.add_argument("--target-kind", choices=("device", "simulator"), default="device")
     args = parser.parse_args()
-    print(json.dumps(build(args.work, args.evidence), indent=2))
+    print(json.dumps(build(args.work, args.evidence, args.target_kind), indent=2))
