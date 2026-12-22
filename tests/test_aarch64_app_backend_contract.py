@@ -149,6 +149,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             'attributesOfFileSystemForPath',
             'NSOperationQueue *workers', 'ftruncate(descriptor',
             'IPSWRangeHashAt(descriptor', 'Customer Erase Install (IPSW)',
+            'bootable', 'AEA decryption',
         ):
             self.assertIn(fragment, RANGE_DOWNLOADER)
         self.assertIn('range-fetching', IPSW_TASKS)
@@ -170,7 +171,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('file=fat:', BACKEND)
         self.assertIn('@\"-display\", @\"none\"', BACKEND)
         self.assertIn('ONFModernBlockdev(@\"os\", @\"dmg\"', BACKEND)
-        self.assertIn('ONFModernBlockdev(@\"systemos\", @\"raw\"', BACKEND)
+        self.assertIn('ONFModernBlockdev(@\"systemos\", @\"dmg\"', BACKEND)
 
     def test_frame_and_multitouch_are_connected_to_host_view(self):
         self.assertIn('qemu_ios_ui_display_info', BACKEND)

@@ -46,9 +46,14 @@
         IPSWGenerationManager *manager=IPSWGenerationManager.shared;
         BOOL modern = IPSWRequiredComponents(self.record).count > 0;
         BOOL componentsReady = [self.record[@"state"] isEqual:@"components-downloaded"];
+        NSData *receiptData = modern ? [NSData dataWithContentsOfURL:[[self.record[@"folder"] URLByAppendingPathComponent:@"modern-components.json"] standardizedFileURL]] : nil;
+        NSDictionary *receipt = receiptData ? [NSJSONSerialization JSONObjectWithData:receiptData options:0 error:nil] : nil;
+        BOOL needsAEA = [receipt[@"requiresAEAKeyService"] boolValue];
         titleText = self.summary[@"error"] ? @"无法读取清单" : manager.busy ? @"正在准备旧版设备" : modern && componentsReady ? @"UniXNU 输入组件已下载" : modern ? @"现代 iOS 系统准备器尚未接通" : @"手机端设备准备";
         detailText = self.summary[@"error"] ?: (modern
-            ? @"已按 IPSW BuildManifest 选择并验证 Apple ZIP 成员；AEA 解密、UniXNU payload/ESP 生成及 format-2 清单尚未实现，因此不会标记为可启动设备。"
+            ? (componentsReady
+                ? (needsAEA ? @"已按 Apple ZIP CRC 校验所需成员；OS/SystemOS 是 AEA1 加密卷，仍需 Apple WKMS/AEA 解密和 UniXNU payload/ESP/format-2 生成。当前不可启动。" : @"已按 Apple ZIP CRC 校验所需成员；仍需 UniXNU payload/ESP/format-2 生成。当前不可启动。")
+                : @"已按 IPSW BuildManifest 选择 Customer Erase 成员；AEA 解密、UniXNU payload/ESP 生成及 format-2 清单尚未实现，因此不会标记为可启动设备。")
             : (manager.message ?: @"点击下方生成设备，完成后返回主页启动。"));
         cell.accessoryType = UITableViewCellAccessoryNone;
     } else {

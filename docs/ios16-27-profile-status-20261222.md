@@ -6,8 +6,8 @@ the full-system route:
 | profile | product/build | architecture | kernel/XNU input | status in OldNewFirmware |
 | --- | --- | --- | --- | --- |
 | `ipados-17.7.11-21H461` | `iPad7,1` / `21H461` | arm64 | XNU `10063.141.1` | upstream QEMU recipe exists; no OldNewFirmware App boot proof |
-| `ipados-26.5.2-23F84` | `iPad17,3` / `23F84` | arm64e | XNU `12377.121.6` | profile only; no App input generation or launch proof |
-| `ipados-27.0.1-24A446` | `iPad17,3` / `24A446` | arm64e | XNU `12377.121.6` plus 27-specific patch/fileset rules | profile only; no App input generation or launch proof |
+| `ipados-26.5.2-23F84` | `iPad17,3` / `23F84` | arm64e | XNU `12377.121.6` | app can select/download IPSW members by Range; no AEA decrypt, format-2 generation or launch proof |
+| `ipados-27.0.1-24A446` | `iPad17,3` / `24A446` | arm64e | XNU `12377.121.6` plus 27-specific patch/fileset rules | app can select/download IPSW members by Range; no AEA decrypt, format-2 generation or launch proof |
 
 The 17.7.11 workflow consumes a matching Apple kernelcache, closed Apple
 prelink roots, ADT, static/System trust caches, DarwinBoot payload and OS /
@@ -21,7 +21,7 @@ evidence. A valid claim for each profile still requires a matching generated
 format-2 directory, an iOS 27 host build, a QEMU run, and evidence that the
 guest reaches `launchd` and `SpringBoard`.
 
-The firmware app catalog now exposes the Apple CDN URLs for all three profiles
+The firmware app catalog exposes the Apple CDN URLs for all three profiles
 and records the exact UniXNU component keys (`KernelCache`, `DeviceTree`,
 `StaticTrustCache`, `Cryptex1,SystemTrustCache`, `OS`, and
 `Cryptex1,SystemOS`). Modern entries use HTTP Range requests to inspect the
@@ -42,6 +42,15 @@ Customer Install` identity for that board; the app filter explicitly excludes
 it so recovery-only members cannot be mistaken for the full OS input set.
 The range probe proves only CDN ZIP/manifest access and identity matching, not
 that all multi-gigabyte members have been downloaded or decrypted.
+
+The first bytes of the selected volume members were also checked through the
+same range path. In 17.7.11, `OS` is a plain stored DMG and
+`Cryptex1,SystemOS` is a deflated plain DMG. In 26.5.2 and 27.0.1, both
+volume members begin with `AEA1` and carry `com.apple.wkms.url` plus WKMS
+authentication metadata. The App therefore saves those AEA members as
+encrypted inputs and refuses to pass them to QEMU until a legal AEA key/decrypt
+step produces a verified plain DMG. The current code deliberately does not
+invent or log Apple keys.
 
 Source: UniXNU commit `62815157e9bd44a910fa8c727ad0f631d834796f`,
 `profiles/os/*/profile.toml`, inspected 2026-12-22.

@@ -310,12 +310,12 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
     NSDictionary *display = manifest[@"display"] ?: @{};
     if (display[@"width"]) ONFModernReadInteger(display[@"width"], 320, 4096, &width);
     if (display[@"height"]) ONFModernReadInteger(display[@"height"], 320, 4096, &height);
-    // IPSW OS members are compressed UDIF containers. QEMU's built-in `dmg`
-    // block driver exposes their logical disk sectors directly, with native
-    // LZFSE decoding through the iOS Compression shim. SystemOS is a raw APFS
-    // container and stays on the ordinary raw block driver.
+    // IPSW OS and SystemOS members are UDIF containers. AEA decryption (when
+    // present) restores the original DMG wrapper; it does not turn the image
+    // into a raw APFS disk. QEMU's DMG driver exposes logical sectors and uses
+    // the iOS Compression shim for the IPSW's LZFSE-compressed chunks.
     NSString *osBlockdev = ONFModernBlockdev(@"os", @"dmg", os.path, error);
-    NSString *systemBlockdev = ONFModernBlockdev(@"systemos", @"raw", systemOS.path, error);
+    NSString *systemBlockdev = ONFModernBlockdev(@"systemos", @"dmg", systemOS.path, error);
     if (!osBlockdev || !systemBlockdev) return nil;
     return @[
         @"OldNewFirmware",
