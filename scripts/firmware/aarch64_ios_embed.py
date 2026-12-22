@@ -18,14 +18,14 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-GLUE_NAMES = ("qemu-ios-entry.c", "qemu-ios-ui.c", "qemu-macos-extras.c")
-EXPORTS = ("qemu_ios_main", "qemu_ios_ui_ready", "qemu_ios_ui_frame_size",
-           "qemu_ios_ui_quit", "qemu_ios_ui_frame", "qemu_ios_ui_touch",
-           "qemu_ios_ui_touch2", "qemu_ios_ui_button", "qemu_ios_set_foreground",
-           "qemu_ios_ui_guest_shutdown_confirmed", "qemu_ios_ui_storage_failed",
-           "onios_aarch64_host_create", "onios_aarch64_host_load_elf",
-           "onios_aarch64_host_prepare", "onios_aarch64_host_guest_started",
-           "onios_aarch64_host_guest_exit")
+EXPORTS = ("qemu_ios_main", "onios_aarch64_host_create",
+           "onios_aarch64_host_destroy", "onios_aarch64_host_load_elf",
+           "onios_aarch64_host_prepare", "onios_aarch64_host_set_jit_ready",
+           "onios_aarch64_host_guest_started",
+           "onios_aarch64_host_semihost_writec",
+           "onios_aarch64_host_guest_exit", "onios_aarch64_host_fail",
+           "onios_aarch64_host_state", "onios_aarch64_host_entry",
+           "onios_aarch64_host_exit_status", "onios_aarch64_host_error")
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -57,8 +57,8 @@ def compile_glue(build: Path, source: Path, compile_line: str, output_dir: Path)
         raise RuntimeError("Could not identify system/main.c in compile command")
     output_dir.mkdir(parents=True, exist_ok=True)
     objects = []
-    paths = [source / "contrib/ios-app" / name for name in GLUE_NAMES]
-    paths.append(ROOT / "firmware/engine/aarch64_host_bridge.c")
+    paths = [ROOT / "firmware/engine/aarch64_qemu_entry.c",
+             ROOT / "firmware/engine/aarch64_host_bridge.c"]
     for path in paths:
         if not path.is_file():
             raise RuntimeError("missing glue source: " + str(path))
@@ -127,7 +127,7 @@ def relink(build: Path, source: Path, output: Path) -> dict:
         "exports": EXPORTS,
         "guest_execution": False,
         "ios_boot": False,
-        "next_boundary": "embed this dylib in an iOS27 app, load the authored ROM, and verify the first guest frame/exit",
+        "next_boundary": "embed this dylib in an iOS27 app and run the authored ROM through qemu_ios_main",
     }
     (output.parent / "aarch64-ios-embed.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
     return report

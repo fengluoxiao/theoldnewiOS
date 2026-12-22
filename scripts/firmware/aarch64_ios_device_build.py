@@ -109,6 +109,37 @@ def patch_ios_gles_headers(source: Path, evidence: Path) -> dict:
         json.dumps(report, indent=2) + "\\n", encoding="utf-8")
     return report
 
+def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
+    semihost = source / "semihosting/arm-compat-semi.c"
+    text = semihost.read_text(encoding="utf-8")
+    include = '#else\n#include "qemu/cutils.h"\n'
+    include_replacement = (
+        '#else\n#include "qemu/cutils.h"\n#include "system/runstate.h"\n')
+    exit_body = "        gdb_exit(ret);\n        exit(ret);\n"
+    exit_replacement = (
+        "        gdb_exit(ret);\n"
+        "        if (semihosting_get_target() == SEMIHOSTING_TARGET_NATIVE) {\n"
+        "            qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);\n"
+        "            return;\n"
+        "        }\n"
+        "        exit(ret);\n")
+    if text.count(include) != 1 or text.count(exit_body) != 1:
+        raise RuntimeError(
+            "Expected one native semihost return point; include=%d exit=%d" %
+            (text.count(include), text.count(exit_body)))
+    semihost.write_text(
+        text.replace(include, include_replacement, 1).replace(
+            exit_body, exit_replacement, 1),
+        encoding="utf-8")
+    report = {
+        "schema": 1,
+        "source": str(semihost),
+        "behavior": "native SYS_EXIT requests QEMU shutdown instead of terminating its iOS host",
+    }
+    (evidence / "embedded-semihost-exit-patch.json").write_text(
+        json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    return report
+
 def build(work: Path, evidence: Path) -> dict:
     if platform.system() != "Darwin":
         raise RuntimeError("iPhoneOS27 cross-build requires an Xcode27 macOS runner")
@@ -123,6 +154,7 @@ def build(work: Path, evidence: Path) -> dict:
     source = work / "sources/qemu"
     qemu = se._git_checkout(commands, source, se.QEMU_REPOSITORY, se.QEMU_COMMIT, work)
     gles_headers = patch_ios_gles_headers(source, evidence)
+    semihost_exit = patch_embedded_semihost_exit(source, evidence)
     subprojects = se._prepare_qemu_subprojects(commands, source, work)
     downloads = work / "downloads"
     downloads.mkdir(exist_ok=True)
@@ -189,6 +221,7 @@ def build(work: Path, evidence: Path) -> dict:
         "toolchain": tc, "dependencies": dependencies, "qemu": qemu,
         "qemu_subprojects": subprojects, "host_python": host_python,
         "ios_gles_headers": gles_headers,
+        "embedded_semihost_exit": semihost_exit,
         "stikjit_patch": json.loads(patch_report.read_text(encoding="utf-8")),
         "guest_execution": False, "ios_boot": False,
         "next_boundary": "run aarch64_ios_embed.py against this iPhoneOS27 build, then place the dylib in a host app",
