@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Relink an iOS27 AArch64 QEMU build into an embedded dylib.
+
+The input build must already have been configured for an iOS SDK and
+aarch64-softmmu. This script never relinks a macOS executable into an iOS
+library: it checks the SDK/platform Mach-O header after linking and fails if
+the target is wrong. It does not execute the dylib or claim a guest boot.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import platform
+import shlex
+import shutil
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[2]
+GLUE_NAMES = ("qemu-ios-entry.c", "qemu-ios-ui.c", "qemu-macos-extras.c")
+EXPORTS = ("qemu_ios_main", "qemu_ios_ui_ready", "qemu_ios_ui_frame_size",
+           "qemu_ios_ui_quit", "qemu_ios_ui_frame", "qemu_ios_ui_touch",
+           "qemu_ios_ui_touch2", "qemu_ios_ui_button", "qemu_ios_set_foreground",
+           "qemu_ios_ui_guest_shutdown_confirmed", "qemu_ios_ui_storage_failed",
+           "onios_aarch64_host_create", "onios_aarch64_host_load_elf",
+           "onios_aarch64_host_prepare", "onios_aarch64_host_guest_started",
+           "onios_aarch64_host_guest_exit")
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def run(args, cwd: Path, capture: bool = True) -> str:
+    result = subprocess.run([str(x) for x in args], cwd=cwd,
+                            capture_output=capture, text=True, check=False)
+    if result.returncode:
+        raise RuntimeError("command failed: " + shlex.join(map(str, args)) +
+                           "\n" + (result.stderr or result.stdout or "")[-5000:])
+    return result.stdout if capture else ""
+
+def command_lines(build: Path, target: str) -> list[str]:
+    ninja = shutil.which("ninja")
+    if not ninja:
+        raise RuntimeError("ninja is required")
+    text = run([ninja, "-C", build, "-t", "commands", target], build)
+    return [line for line in text.splitlines() if line.strip()]
+
+def compile_glue(build: Path, source: Path, compile_line: str, output_dir: Path) -> list[Path]:
+    tokens = shlex.split(compile_line)
+    if "-c" not in tokens:
+        raise RuntimeError("QEMU compile command has no -c: " + compile_line)
+    compiler = tokens[0]
+    prefix = tokens[:tokens.index("-c")]
+    suffix = tokens[tokens.index("-c") + 1:]
+    source_arg = next((x for x in suffix if x.endswith("system/main.c")), None)
+    if source_arg is None:
+        raise RuntimeError("Could not identify system/main.c in compile command")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    objects = []
+    paths = [source / "contrib/ios-app" / name for name in GLUE_NAMES]
+    paths.append(ROOT / "firmware/engine/aarch64_host_bridge.c")
+    for path in paths:
+        if not path.is_file():
+            raise RuntimeError("missing glue source: " + str(path))
+        obj = output_dir / (path.stem + ".o")
+        args = list(prefix) + ["-c", path, "-o", obj]
+        if path.name == "aarch64_host_bridge.c":
+            args += ["-I", ROOT / "firmware/engine"]
+        run(args, build, capture=True)
+        objects.append(obj)
+    return objects
+
+def relink(build: Path, source: Path, output: Path) -> dict:
+    if platform.system() != "Darwin":
+        raise RuntimeError("iOS dylib relink requires an Xcode27 macOS runner")
+    lines = command_lines(build, "qemu-system-aarch64")
+    link_line = lines[-1]
+    link = shlex.split(link_line)
+    main = next((x for x in link if x.endswith("system_main.c.o") or x.endswith("system/main.c.o")), None)
+    if main is None:
+        raise RuntimeError("AArch64 link command has no system/main object")
+    compile_line = next((x for x in command_lines(build, "all")
+                         if "system/main.c" in x and " -c " in (" " + x + " ")), None)
+    if compile_line is None:
+        compile_line = next((x for x in command_lines(build, "qemu-system-aarch64")
+                             if "system/main.c" in x and " -c " in (" " + x + " ")), None)
+    if compile_line is None:
+        raise RuntimeError("Could not find system/main.c compile command")
+    objects = compile_glue(build, source, compile_line, build / "aarch64-ios-glue")
+    replacement = []
+    skip = False
+    for arg in link:
+        if skip:
+            skip = False
+            continue
+        if arg == "-o":
+            skip = True
+            continue
+        if arg == main:
+            replacement.extend(map(str, objects))
+        elif arg in ("-pie", "-Wl,-pie"):
+            continue
+        elif arg.startswith("@"):
+            continue
+        else:
+            replacement.append(arg)
+    exports = build / "aarch64-ios-exports.txt"
+    exports.write_text("".join("_" + name + "\\n" for name in EXPORTS), encoding="utf-8")
+    output = output.resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    final = replacement + ["-dynamiclib", "-o", output,
+                           "-install_name", "@rpath/" + output.name,
+                           "-Wl,-undefined,dynamic_lookup",
+                           "-Wl,-exported_symbols_list," + str(exports)]
+    run(final, build)
+    file_output = run(["file", output], build).strip()
+    otool = run(["otool", "-l", output], build)
+    if "Mach-O" not in file_output or "arm64" not in file_output:
+        raise RuntimeError("embedded dylib is not arm64 Mach-O: " + file_output)
+    if "PLATFORM" not in otool or "IOS" not in otool and "IOSSIMULATOR" not in otool:
+        raise RuntimeError("embedded dylib is not marked for iOS/iOS Simulator")
+    report = {
+        "schema": 1,
+        "status": "iOS AArch64 dylib linked; guest not executed",
+        "source": str(source), "build": str(build),
+        "output": {"path": str(output), "sha256": sha(output), "size": output.stat().st_size,
+                   "file": file_output},
+        "system_main_object": main,
+        "glue_objects": [str(path) for path in objects],
+        "exports": EXPORTS,
+        "guest_execution": False,
+        "ios_boot": False,
+        "next_boundary": "embed this dylib in an iOS27 app, load the authored ROM, and verify the first guest frame/exit",
+    }
+    (output.parent / "aarch64-ios-embed.json").write_text(json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    return report
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--build", type=Path, required=True)
+    p.add_argument("--qemu-source", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    a = p.parse_args()
+    print(json.dumps(relink(a.build.resolve(), a.qemu_source.resolve(), a.output), indent=2))

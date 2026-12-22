@@ -130,6 +130,7 @@ jobs:
             /scripts/firmware/arm64_guest_fixture_contract.py
             /scripts/firmware/aarch64_ios_relink_plan.py
             /scripts/firmware/aarch64_semihost_contract.py
+            /scripts/firmware/aarch64_ios_embed.py
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Install standalone AArch64 target build tools

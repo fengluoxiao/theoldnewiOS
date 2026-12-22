@@ -5,6 +5,12 @@ replace only the system/main.c link object with the iOS entry/UI glue while
 retaining the same AArch64 archive closure. The relink plan emitted by the
 workflow records that exact object and link command.
 
+The first executable relink tool is
+scripts/firmware/aarch64_ios_embed.py. It consumes an already cross-configured
+iOS AArch64 QEMU build, compiles the iOS glue and host bridge with the same
+compile flags, replaces system/main.c in the real link command, and rejects a
+macOS-platform Mach-O after linking.
+
 The host-side sequence is:
 
 1. The iOS host obtains JIT readiness from StikJIT/StikDebug when the selected
