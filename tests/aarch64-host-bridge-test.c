@@ -1,6 +1,8 @@
 #include "aarch64_host_bridge.h"
 
 #include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -45,11 +47,33 @@ static size_t make_image(uint8_t *image, size_t capacity) {
     return 0x104;
 }
 
-int main(void) {
+static uint8_t *read_file(const char *path, size_t *size) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return NULL;
+    if (fseek(file, 0, SEEK_END) != 0) { fclose(file); return NULL; }
+    long length = ftell(file);
+    if (length <= 0 || fseek(file, 0, SEEK_SET) != 0) { fclose(file); return NULL; }
+    uint8_t *data = (uint8_t *)malloc((size_t)length);
+    if (!data || fread(data, 1, (size_t)length, file) != (size_t)length) {
+        free(data); fclose(file); return NULL;
+    }
+    fclose(file);
+    *size = (size_t)length;
+    return data;
+}
+
+int main(int argc, char **argv) {
     uint8_t image[0x110];
+    size_t image_size = make_image(image, sizeof(image));
+    uint8_t *file_image = NULL;
+    if (argc > 1) {
+        file_image = read_file(argv[1], &image_size);
+        assert(file_image != NULL);
+    }
+    const void *image_bytes = file_image ? (const void *)file_image : (const void *)image;
     struct onios_aarch64_host_config config = {
         .ram_base = 0x40000000,
-        .ram_size = 0x1000,
+        .ram_size = 0x1000000,
         .translator_uses_jit = true,
         .jit_ready = false,
         .console = console,
@@ -57,17 +81,19 @@ int main(void) {
     };
     struct onios_aarch64_host *host = NULL;
     assert(onios_aarch64_host_create(&config, &host) == 0);
-    assert(onios_aarch64_host_load_elf(host, image, make_image(image, sizeof(image))) == 0);
+    assert(onios_aarch64_host_load_elf(host, image_bytes, image_size) == 0);
     assert(onios_aarch64_host_prepare(host) == -25);
     assert(onios_aarch64_host_state(host) == ONIOS_AARCH64_HOST_LOADED);
     assert(onios_aarch64_host_set_jit_ready(host, true) == 0);
     assert(onios_aarch64_host_prepare(host) == 0);
-    assert(onios_aarch64_host_guest_started(host, 0x40000000) == 0);
+    assert(onios_aarch64_host_entry(host) == 0x40000000);
+    assert(onios_aarch64_host_guest_started(host, onios_aarch64_host_entry(host)) == 0);
     assert(onios_aarch64_host_semihost_writec(host, 'A') == 0);
     assert(console_byte == 'A');
     assert(onios_aarch64_host_guest_exit(host, 7) == 0);
     assert(onios_aarch64_host_state(host) == ONIOS_AARCH64_HOST_EXITED);
     assert(onios_aarch64_host_exit_status(host) == 7);
     onios_aarch64_host_destroy(host);
+    free(file_image);
     return 0;
 }
