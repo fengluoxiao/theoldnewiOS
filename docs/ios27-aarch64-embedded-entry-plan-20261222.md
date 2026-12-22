@@ -11,6 +11,11 @@ iOS AArch64 QEMU build, compiles the iOS glue and host bridge with the same
 compile flags, replaces system/main.c in the real link command, and rejects a
 macOS-platform Mach-O after linking.
 
+The device-side cross-build entry is
+scripts/firmware/aarch64_ios_device_build.py. It selects the iPhoneOS27 SDK,
+the minimal AArch64 virt machine, and the JIT TCG backend. Its output is still
+only a dylib candidate until the authored ROM runs inside an iOS27 host app.
+
 The host-side sequence is:
 
 1. The iOS host obtains JIT readiness from StikJIT/StikDebug when the selected
