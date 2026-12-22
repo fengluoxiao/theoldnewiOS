@@ -28,8 +28,8 @@
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 8 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"手机内完成 IPSW 校验、解密、HFS 卷编辑和 NAND 生成；需要时通过解释器运行钥匙包和首次初始化。iPhoneOS 3–iOS 7 按机型配方处理，实际启动结果单独验证。";
-    if (section == 2) return @"生成成功后设备会出现在主页，不需要电脑或手动组装目录。可取消时保留原始 IPSW 和未完成文件。";
+    if (section == 1) return @"旧版 iPhoneOS 3–iOS 7 仍走原机型 preparer；UniXNU iPadOS 17/26/27 仅按 BuildManifest 通过 HTTP Range 取必要成员。目前不解密 AEA、不生成 ESP 或 format-2 系统目录。";
+    if (section == 2) return @"下载、CRC 校验和 IPSW 解包状态不会等同于可启动设备。用户取消或系统中断会保留已完成组件分块，供之后续传。";
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -44,13 +44,18 @@
         detailText = [value isKindOfClass:NSString.class] ? value : [value description];
     } else if (indexPath.section == 1) {
         IPSWGenerationManager *manager=IPSWGenerationManager.shared;
-        titleText = self.summary[@"error"] ? @"无法读取清单" : manager.busy ? @"正在生成设备" : @"手机端设备准备";
-        detailText = self.summary[@"error"] ?: manager.message ?: @"点击下方生成设备，完成后返回主页启动。";
+        BOOL modern = IPSWRequiredComponents(self.record).count > 0;
+        BOOL componentsReady = [self.record[@"state"] isEqual:@"components-downloaded"];
+        titleText = self.summary[@"error"] ? @"无法读取清单" : manager.busy ? @"正在准备旧版设备" : modern && componentsReady ? @"UniXNU 输入组件已下载" : modern ? @"现代 iOS 系统准备器尚未接通" : @"手机端设备准备";
+        detailText = self.summary[@"error"] ?: (modern
+            ? @"已按 IPSW BuildManifest 选择并验证 Apple ZIP 成员；AEA 解密、UniXNU payload/ESP 生成及 format-2 清单尚未实现，因此不会标记为可启动设备。"
+            : (manager.message ?: @"点击下方生成设备，完成后返回主页启动。"));
         cell.accessoryType = UITableViewCellAccessoryNone;
     } else {
-        titleText = IPSWGenerationManager.shared.busy ? @"取消生成" : @"在手机上生成设备";
-        detailText = IPSWGenerationManager.shared.busy ? @"保留 IPSW 和未完成的设备文件" : @"解密、初始化并写入本机固件库";
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        BOOL modern = IPSWRequiredComponents(self.record).count > 0;
+        titleText = IPSWGenerationManager.shared.busy ? @"取消生成" : modern ? @"format-2 生成器未就绪" : @"在手机上生成设备";
+        detailText = IPSWGenerationManager.shared.busy ? @"保留 IPSW 和未完成的设备文件" : modern ? @"当前只验证/下载 IPSW 成员，不生成可启动固件" : @"解密、初始化并写入本机固件库";
+        cell.accessoryType = modern ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
     }
     UILabel *titleLabel = [UILabel new];
     titleLabel.text = titleText;
@@ -92,7 +97,13 @@
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 2) {
         if(IPSWGenerationManager.shared.busy)atomic_store(&PreparationCanceled,true);
-        else [IPSWGenerationManager.shared generate:self.record];
+        else if (IPSWRequiredComponents(self.record).count) {
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"现代系统输入尚未准备完成"
+                message:@"已下载的 UniXNU IPSW 组件不能直接启动。AEA 解密、匹配 profile 的 DarwinBoot/ESP/ADT/trust policy 和 format-2 镜像生成仍需实现。"
+                preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:alert animated:YES completion:nil];
+        } else [IPSWGenerationManager.shared generate:self.record];
     }
 }
 @end
@@ -201,7 +212,10 @@
             NSURL *folder = item[@"folder"];
             BOOL extracted = [NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"extracted"].path];
             BOOL downloaded = [NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"firmware.ipsw"].path];
-            cell.detailTextLabel.text = extracted ? @"已解压 · 点击查看设备准备" : downloaded ? @"IPSW 已保留 · 点击校验并解压" : @"下载未完成 · 点击继续";
+            NSString *state = item[@"state"];
+            if ([state isEqual:@"components-downloaded"]) cell.detailTextLabel.text = @"UniXNU 必需成员已下载并做 ZIP CRC 校验 · 尚不可启动";
+            else if (extracted && IPSWRequiredComponents(item).count) cell.detailTextLabel.text = @"IPSW 清单已读取 · 点击查看现代准备状态";
+            else cell.detailTextLabel.text = extracted ? @"已解压 · 点击查看设备准备" : downloaded ? @"IPSW 已保留 · 点击校验并解压" : @"下载未完成 · 点击继续";
             cell.imageView.image = [UIImage systemImageNamed:extracted ? @"archivebox" : @"arrow.down.doc"];
         }
     }

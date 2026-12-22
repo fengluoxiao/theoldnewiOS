@@ -22,6 +22,9 @@ INFO = (ROOT / "ios/Config/Info.plist").read_text(encoding="utf-8")
 SOURCES = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 CATALOG = json.loads((ROOT / "firmware/ios/FirmwareCatalog.json").read_text(encoding="utf-8"))
 COMPONENT_PLAN = (ROOT / "firmware/ios/IPSWRequiredComponents.inc").read_text(encoding="utf-8")
+RANGE_DOWNLOADER = (ROOT / "firmware/ios/IPSWRangeDownload.inc").read_text(encoding="utf-8")
+IPSW_TASKS = (ROOT / "firmware/ios/IPSWTasks.inc").read_text(encoding="utf-8")
+IPSW_DOWNLOAD_UI = (ROOT / "firmware/ios/IPSWDownloads.inc").read_text(encoding="utf-8")
 
 
 class AArch64AppBackendContractTests(unittest.TestCase):
@@ -124,7 +127,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
 
     def test_modern_catalog_has_unixnu_component_plan(self):
         required = ["KernelCache", "DeviceTree", "StaticTrustCache",
-                    "Cryptex1,SystemTrustCache", "OS", "SystemOS"]
+                    "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS"]
         modern = [item for item in CATALOG["firmwares"]
                   if int(str(item.get("version", "0")).split(".", 1)[0]) >= 17]
         self.assertEqual(len(modern), 3)
@@ -133,6 +136,25 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             self.assertTrue(item["url"].startswith("https://updates.cdn-apple.com/"))
         self.assertIn("IPSWRequiredComponents", COMPONENT_PLAN)
         self.assertIn("Cryptex1,SystemTrustCache", COMPONENT_PLAN)
+        self.assertIn("Cryptex1,SystemOS", COMPONENT_PLAN)
+
+    def test_apple_component_downloader_is_range_bounded_and_resumable(self):
+        for fragment in (
+            'forHTTPHeaderField:@"Range"', 'Content-Range', 'statusCode != 206', 'If-Range',
+            'archive changed during range acquisition', '0x06064b50',
+            'Customer Erase Install (IPSW)', 'crc32(crc,',
+            'IPSWRangeSHA256', '32ull << 20', 'pendingChunks',
+            'workers.maxConcurrentOperationCount = 2',
+            'writeToURL:marksURL options:NSDataWritingAtomic',
+            'attributesOfFileSystemForPath',
+            'NSOperationQueue *workers', 'ftruncate(descriptor',
+            'IPSWRangeHashAt(descriptor', 'Customer Erase Install (IPSW)',
+        ):
+            self.assertIn(fragment, RANGE_DOWNLOADER)
+        self.assertIn('range-fetching', IPSW_TASKS)
+        self.assertIn('beginComponentDownload:item', IPSW_TASKS)
+        self.assertIn('format-2 生成器未就绪', IPSW_DOWNLOAD_UI)
+        self.assertIn('AEA 解密', IPSW_DOWNLOAD_UI)
 
     def test_qemu_storage_input_and_display_arguments_are_real_devices(self):
         for argument in (

@@ -13,7 +13,7 @@ static NSArray<NSString *> *IPSWRequiredComponents(NSDictionary *record) {
     NSString *version = [record[@"version"] isKindOfClass:NSString.class] ? record[@"version"] : @"";
     if (version.doubleValue >= 17.0)
         return @[@"KernelCache", @"DeviceTree", @"StaticTrustCache",
-                 @"Cryptex1,SystemTrustCache", @"OS", @"SystemOS"];
+                 @"Cryptex1,SystemTrustCache", @"OS", @"Cryptex1,SystemOS"];
     return @[];
 }
 

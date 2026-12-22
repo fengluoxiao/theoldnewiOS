@@ -3,6 +3,7 @@
 #import "IPSWArchive.inc"
 #import "IPSWTaskScheduler.inc"
 #import "IPSWRequiredComponents.inc"
+#import "IPSWRangeDownload.inc"
 
 static NSString * const IPSWChanged = @"IPSWTaskChanged";
 static NSString * const IPSWSessionID = @"com.fengluoxiao.oldnewios.firmware.downloads";
@@ -66,6 +67,7 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
 @property(nonatomic) NSTimeInterval lastDownloadUpdate;
 + (instancetype)shared;
 - (void)beginDownload:(NSDictionary *)metadata;
+- (void)beginComponentDownload:(NSDictionary *)metadata;
 - (void)extractRecord:(NSDictionary *)record;
 - (void)importURL:(NSURL *)source;
 - (void)cancel;
@@ -194,7 +196,8 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
 }
 - (void)resumePending {
     for (NSDictionary *item in IPSWRecords()) {
-        if (![item[@"resumeAutomatically"] boolValue] || ![@[@"downloaded", @"verifying", @"extracting", @"paused"] containsObject:item[@"state"]]) continue;
+        if (![item[@"resumeAutomatically"] boolValue] || ![@[@"downloaded", @"verifying", @"extracting", @"paused", @"range-fetching"] containsObject:item[@"state"]]) continue;
+        if (IPSWRequiredComponents(item).count && [item[@"componentFetch"] boolValue]) { [self beginComponentDownload:item]; return; }
         if ([NSFileManager.defaultManager fileExistsAtPath:[item[@"folder"] URLByAppendingPathComponent:@"firmware.ipsw"].path]) {
             [self extractRecord:item]; return;
         }
@@ -211,12 +214,16 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
     [self endPermission:!error];
     if (paused) [self scheduleRecovery];
     else [BGTaskScheduler.sharedScheduler cancelTaskRequestWithIdentifier:IPSWProcessingID];
-    [self publish:paused ? @"系统暂停了后台处理；IPSW 已保留，将在后台获准或返回应用后恢复。" :
-        error ? error.localizedDescription : @"解压完成 · 清单已校验。点击已下载固件查看设备准备状态。" fraction:error ? self.fraction : 1];
+    NSString *successMessage = [self.record[@"componentFetch"] boolValue]
+        ? @"UniXNU 必需 IPSW 成员已按 ZIP CRC 校验并保存；AEA 解密和 format-2 设备准备仍待完成。"
+        : @"解压完成 · 清单已校验。点击已下载固件查看设备准备状态。";
+    [self publish:paused ? @"系统暂停了后台处理；IPSW 组件已保留，将在后台获准或返回应用后恢复。" :
+        error ? error.localizedDescription : successMessage fraction:error ? self.fraction : 1];
     [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareSourcesChanged" object:nil];
 }
 - (void)beginDownload:(NSDictionary *)metadata {
     if (self.busy) return;
+    if (IPSWRequiredComponents(metadata).count) { [self beginComponentDownload:metadata]; return; }
     NSURL *url = [NSURL URLWithString:metadata[@"url"] ?: @""];
     if (!AppleIPSWURL(url) || ![url.path.pathExtension.lowercaseString isEqual:@"ipsw"]) {
         [self publish:@"请输入苹果 CDN 的 HTTPS IPSW 链接" fraction:0]; return;
@@ -238,6 +245,33 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
     self.download = resume ? [self.session downloadTaskWithResumeData:resume] : [self.session downloadTaskWithURL:url];
     self.download.taskDescription = folder.lastPathComponent;
     [self publish:@"正在从苹果服务器下载…" fraction:0]; [self.download resume];
+}
+- (void)beginComponentDownload:(NSDictionary *)metadata {
+    if (self.busy) return;
+    NSURL *url = [NSURL URLWithString:metadata[@"url"] ?: @""];
+    if (!IPSWRangeAppleURL(url)) { [self publish:@"IPSW 组件下载只接受 Apple CDN HTTPS 地址" fraction:0]; return; }
+    NSMutableDictionary *item = [metadata mutableCopy];
+    NSURL *folder = item[@"folder"];
+    if (!folder) {
+        folder = [IPSWLibrary() URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES]; NSError *createError = nil;
+        if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:NO attributes:nil error:&createError]) { [self publish:createError.localizedDescription ?: @"无法创建 IPSW 组件目录" fraction:0]; return; }
+    }
+    item[@"folder"] = folder; item[@"componentFetch"] = @YES; item[@"requiredComponents"] = IPSWRequiredComponents(item);
+    [self adopt:item]; self.busy = self.processing = YES; self.record[@"resumeAutomatically"] = @YES; [self saveState:@"range-fetching"];
+    [self beginPermission]; [self publish:@"正在读取 IPSW ZIP 目录并按 Range 下载 UniXNU 组件…" fraction:0];
+    NSDictionary *requestRecord = self.record.copy; NSURL *requestFolder = self.folder; NSString *generation = self.generation;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSError *error = nil;
+        NSDictionary *receipt = IPSWRangeDownloadComponents(requestRecord, requestFolder, ^BOOL { return self.canceled || self.interrupted; }, ^(NSString *phase, uint64_t done, uint64_t total) {
+            dispatch_async(dispatch_get_main_queue(), ^{ if ([generation isEqual:self.generation] && self.busy) [self publish:IPSWByteProgress(phase, done, total) fraction:total ? (double)done / total : 0]; });
+        }, &error);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![generation isEqual:self.generation]) return;
+            self.processing = NO;
+            if (receipt && !error) { self.record[@"resumeAutomatically"] = @NO; [self saveState:@"components-downloaded"]; }
+            [self finish:error ?: ((self.canceled || self.interrupted) ? Failure(@"IPSW 组件下载已停止；已完成分块会保留以便续传。") : nil)];
+        });
+    });
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task willPerformHTTPRedirection:(NSHTTPURLResponse *)response
         newRequest:(NSURLRequest *)request completionHandler:(void (^)(NSURLRequest *))completionHandler {
