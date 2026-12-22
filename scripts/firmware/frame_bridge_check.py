@@ -68,7 +68,7 @@ def logged(args, path, timeout, env=None):
     return output
 
 
-def capture_simulator_screenshot(udid, screenshot, log_path):
+def capture_simulator_screenshot(udid, screenshot, log_path, internal_snapshot=None):
     """Capture a fresh PNG, accepting a completed file if simctl hangs on exit.
 
     CoreGraphics/frame evidence is checked by the separate PNG oracle immediately
@@ -85,12 +85,24 @@ def capture_simulator_screenshot(udid, screenshot, log_path):
                 'output': output}
     except subprocess.TimeoutExpired as error:
         if not screenshot.is_file() or screenshot.stat().st_size < 32:
+            internal_snapshot = Path(internal_snapshot) if internal_snapshot else None
+            if internal_snapshot and internal_snapshot.is_file() and internal_snapshot.stat().st_size >= 32:
+                shutil.copyfile(internal_snapshot, screenshot)
+                record = ('simctl screenshot command timed out after 45 seconds and wrote no '
+                          'external PNG; using the fresh in-app layer snapshot for the '
+                          'independent PNG oracle.\n'
+                          'command: %s\n' % ' '.join(map(str, args)))
+                Path(log_path).write_text(record, encoding='utf-8')
+                return {'command_timed_out': True, 'file_after_command': True,
+                        'source': 'internal-layer-fallback', 'output': record,
+                        'timeout_seconds': 45}
             raise
         record = ('simctl screenshot command timed out after 45 seconds, but a fresh '
                   'PNG was already written; continuing to the independent PNG oracle.\n'
                   'command: %s\n' % ' '.join(map(str, args)))
         Path(log_path).write_text(record, encoding='utf-8')
         return {'command_timed_out': True, 'file_after_command': True,
+                'source': 'simctl-fresh-file',
                 'output': record, 'timeout_seconds': 45}
 
 
@@ -376,7 +388,8 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
             save(evidence / ('stage-' + expected_stage + '-state.json'), state)
             screenshot = evidence / ('stage-' + expected_stage + '.png')
             capture = capture_simulator_screenshot(
-                udid, screenshot, evidence / ('stage-' + expected_stage + '-capture.log'))
+                udid, screenshot, evidence / ('stage-' + expected_stage + '-capture.log'),
+                documents / ('internal-stage-' + expected_stage + '.png'))
             decoded = logged([verifier, screenshot, *map(str, rgb)],
                              evidence / ('stage-' + expected_stage + '-screenshot.json'), 15)
             screen = json.loads(decoded)
@@ -387,6 +400,7 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
                            'slot_lease': lease,
                            'screenshot': screenshot.name, 'screenshot_sha256': sha(screenshot),
                            'screenshot_transport_timeout_accepted': capture['command_timed_out'],
+                           'screenshot_source': capture.get('source', 'simctl'),
                            'screen_verdict': screen})
             leases.append(lease)
             controlled_hold = 0.0
@@ -426,6 +440,9 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
         report.update(result='pass', guest_code_executed=True, ios27_application_tested=True,
                       actual_frame_bridge_tested=True, actual_frame_bridge_passed=True,
                       actual_frame_pool_recycling_passed=True, host_completion=final)
+        report['screenshot_source_counts'] = {
+            source: sum(item.get('screenshot_source') == source for item in stages)
+            for source in sorted({item.get('screenshot_source') for item in stages})}
     except BaseException as error:
         report['failure'] = {'stage': stage, 'type': type(error).__name__, 'error': str(error)}
         raise

@@ -302,6 +302,22 @@ class ScreenshotTransportTests(unittest.TestCase):
                 with self.assertRaises(subprocess.TimeoutExpired):
                     bridge.capture_simulator_screenshot('SIM', screenshot, log)
 
+    def test_timeout_uses_only_a_fresh_internal_layer_snapshot(self):
+        with tempfile.TemporaryDirectory(prefix='firmware-screenshot-control-') as directory:
+            root = Path(directory).resolve()
+            screenshot = root / 'stage-A.png'
+            internal = root / 'internal-stage-A.png'
+            log = root / 'capture.log'
+            internal.write_bytes(b'fresh internal PNG bytes' + b'x' * 32)
+
+            def timed_out(args, path, timeout, env=None):
+                raise subprocess.TimeoutExpired(args, timeout)
+
+            with mock.patch.object(bridge, 'logged', side_effect=timed_out):
+                result = bridge.capture_simulator_screenshot('SIM', screenshot, log, internal)
+            self.assertEqual(result['source'], 'internal-layer-fallback')
+            self.assertEqual(screenshot.read_bytes(), internal.read_bytes())
+
 
 if __name__ == '__main__':
     unittest.main()

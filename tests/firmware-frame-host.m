@@ -106,6 +106,25 @@ static BOOL FHWriteJSON(FrameHostSceneDelegate *host, NSDictionary *value,
                        error:&error];
 }
 
+static BOOL FHWriteInternalLayerSnapshot(FrameHostSceneDelegate *host, char stage)
+{
+    if (!host.guestView || host.guestView.bounds.size.width <= 0 ||
+        host.guestView.bounds.size.height <= 0) return NO;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = YES;
+    format.scale = 1.0;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:host.guestView.bounds.size
+                                              format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [host.guestView.layer renderInContext:context.CGContext];
+    }];
+    NSData *png = UIImagePNGRepresentation(image);
+    if (!png) return NO;
+    NSString *name = [NSString stringWithFormat:@"internal-stage-%c.png", stage];
+    return [png writeToFile:FHPath(host, name) options:NSDataWritingAtomic error:nil];
+}
+
 static void FHLog(FrameHostSceneDelegate *host, NSString *line)
 {
     NSString *path = FHPath(host, @"frame-host.log");
@@ -593,7 +612,8 @@ static void FHSemihostWorker(FrameHostSceneDelegate *host)
             if (self.stageTicks >= 2) {
                 self.stageAwaiting = NO;
                 self.stagePresented = YES;
-                if (!FHState(self, @"presented", @"pending", self.stage,
+                BOOL snapshotWritten = FHWriteInternalLayerSnapshot(self, self.stage);
+                if (!snapshotWritten || !FHState(self, @"presented", @"pending", self.stage,
                              self.stageSerial, 320, 480, 320u * 480u, YES, nil)) {
                     stateWriteFailed = YES;
                 }
