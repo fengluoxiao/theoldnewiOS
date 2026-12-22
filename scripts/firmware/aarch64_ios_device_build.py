@@ -72,6 +72,43 @@ def _device_helpers():
     se._macho_object = device_macho_object
     return se, namespace["_toolchain_device"], namespace["_build_dependencies"]
 
+def patch_ios_gles_headers(source: Path, evidence: Path) -> dict:
+    renderer = source / "hw/arm/gles-host.c"
+    text = renderer.read_text(encoding="utf-8")
+    original = '''#else
+#include <OpenGLES/ES1/gl.h>
+#include <OpenGLES/ES1/glext.h>
+#endif'''
+    replacement = '''#else
+#include <OpenGLES/ES1/gl.h>
+#include <OpenGLES/ES1/glext.h>
+/* The shared renderer validates ES2/ES3 enums and entry points even when
+ * the active guest context is ES1. Apple's SDK keeps those declarations in
+ * the versioned headers instead of the generic GLES headers. */
+#include <OpenGLES/ES2/gl.h>
+#include <OpenGLES/ES2/glext.h>
+#include <OpenGLES/ES3/gl.h>
+#include <OpenGLES/ES3/glext.h>
+#endif'''
+    if text.count(original) != 1:
+        raise RuntimeError(
+            "Expected one iOS ES1 include block in hw/arm/gles-host.c, found " +
+            str(text.count(original)))
+    renderer.write_text(text.replace(original, replacement), encoding="utf-8")
+    report = {
+        "schema": 1,
+        "source": str(renderer),
+        "headers": [
+            "OpenGLES/ES1/gl.h", "OpenGLES/ES1/glext.h",
+            "OpenGLES/ES2/gl.h", "OpenGLES/ES2/glext.h",
+            "OpenGLES/ES3/gl.h", "OpenGLES/ES3/glext.h",
+        ],
+        "reason": "shared ES1/ES2/ES3 renderer needs Apple versioned GLES declarations",
+    }
+    (evidence / "ios-gles-headers-patch.json").write_text(
+        json.dumps(report, indent=2) + "\\n", encoding="utf-8")
+    return report
+
 def build(work: Path, evidence: Path) -> dict:
     if platform.system() != "Darwin":
         raise RuntimeError("iPhoneOS27 cross-build requires an Xcode27 macOS runner")
@@ -85,6 +122,7 @@ def build(work: Path, evidence: Path) -> dict:
     specs = se._specifications()
     source = work / "sources/qemu"
     qemu = se._git_checkout(commands, source, se.QEMU_REPOSITORY, se.QEMU_COMMIT, work)
+    gles_headers = patch_ios_gles_headers(source, evidence)
     subprojects = se._prepare_qemu_subprojects(commands, source, work)
     downloads = work / "downloads"
     downloads.mkdir(exist_ok=True)
@@ -150,6 +188,7 @@ def build(work: Path, evidence: Path) -> dict:
         "configure_command": list(map(str, configure)),
         "toolchain": tc, "dependencies": dependencies, "qemu": qemu,
         "qemu_subprojects": subprojects, "host_python": host_python,
+        "ios_gles_headers": gles_headers,
         "stikjit_patch": json.loads(patch_report.read_text(encoding="utf-8")),
         "guest_execution": False, "ios_boot": False,
         "next_boundary": "run aarch64_ios_embed.py against this iPhoneOS27 build, then place the dylib in a host app",
