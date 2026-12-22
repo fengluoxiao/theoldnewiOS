@@ -130,8 +130,10 @@ def build(work: Path, evidence: Path) -> dict:
                  "--enable-fdt=internal", "--audio-drv-list=", "--disable-werror",
                  "--disable-download"]
     run(configure, build_dir, commands.env)
-    run([tc["meson"], "configure", build_dir, "-Doptimization=3",
-         "-Dtcg_interpreter=false", "-Dtcg_threaded_interpreter=false"], work, commands.env)
+    # The pinned QEMU exposes optimization as a Meson option; its TCG JIT is
+    # selected by the aarch64-softmmu target and does not expose a
+    # tcg_threaded_interpreter option in this revision.
+    run([tc["meson"], "configure", build_dir, "-Doptimization=3"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "reconfigure"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "libqemu-aarch64-softmmu.a"], work, commands.env)
     # Materialize the complete AArch64 link closure. The executable itself is
