@@ -73,6 +73,7 @@ static NSURL *Component(NSURL *root, id relative, BOOL directory, NSError **erro
 }
 
 #import "BootProfile.inc"
+#import "ModernFirmwareBackend.inc"
 
 static NSDictionary *Validate(NSURL *root, NSError **error) {
     NSURL *manifestURL = Component(root, @"firmware.json", NO, error);
@@ -84,6 +85,9 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
         if (object) *error = Failure(@"firmware.json 必须为对象"); return nil;
     }
     NSDictionary *manifest = object;
+    if ([manifest[@"format"] isEqual:@2]) {
+        return ONFModernValidateManifest(root, manifest, error) ? manifest : nil;
+    }
     if (![manifest[@"format"] isEqual:@1]) {
         *error = Failure(@"不支持的 firmware.json 格式"); return nil;
     }
@@ -203,6 +207,7 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) NSMutableDictionary<NSValue *, NSNumber *> *contacts;
 @property(nonatomic) CGRect guestRect;
 @property(nonatomic) CGSize nativeSize;
+@property(nonatomic) ONFModernBackend *modernBackend;
 - (void)releaseTouches;
 @end
 
@@ -228,9 +233,8 @@ static void *RunVM(void *opaque) {
     NSNumber *slot = self.contacts[key];
     CGPoint point = [touch locationInView:self];
     if (!slot && phase == QEMU_IOS_TOUCH_BEGIN && CGRectContainsPoint(self.guestRect, point)) {
-        // Upstream currently exposes two contacts. Do not report full host touch
-        // capacity until the digitizer protocol and generic slot API are extended.
-        for (int i = 0; i < 2; i++) {
+        NSUInteger maximum = self.modernBackend ? self.modernBackend.maximumContacts : 2;
+        for (NSUInteger i = 0; i < maximum; i++) {
             if (![self.contacts.allValues containsObject:@(i)]) {
                 slot = @(i); self.contacts[key] = slot; break;
             }
@@ -239,7 +243,10 @@ static void *RunVM(void *opaque) {
     if (!slot || CGRectIsEmpty(self.guestRect)) return;
     double x = fmin(1, fmax(0, (point.x - self.guestRect.origin.x) / self.guestRect.size.width));
     double y = fmin(1, fmax(0, (point.y - self.guestRect.origin.y) / self.guestRect.size.height));
-    if (slot.intValue == 0) qemu_ios_ui_touch(0, phase, x, y);
+    if (self.modernBackend) {
+        [self.modernBackend touchSlot:slot.unsignedIntValue action:(enum onios_aarch64_touch_action)phase
+                         normalizedX:x normalizedY:y];
+    } else if (slot.intValue == 0) qemu_ios_ui_touch(0, phase, x, y);
     else qemu_ios_ui_touch2(phase, x, y);
     if (phase == QEMU_IOS_TOUCH_END) [self.contacts removeObjectForKey:key];
 }
@@ -256,8 +263,15 @@ static void *RunVM(void *opaque) {
     for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_END];
 }
 - (void)releaseTouches {
-    if ([self.contacts.allValues containsObject:@0]) qemu_ios_ui_touch(0, QEMU_IOS_TOUCH_END, 0, 0);
-    if ([self.contacts.allValues containsObject:@1]) qemu_ios_ui_touch2(QEMU_IOS_TOUCH_END, 0, 0);
+    if (self.modernBackend) {
+        for (NSNumber *slot in self.contacts.allValues) {
+            [self.modernBackend touchSlot:slot.unsignedIntValue action:ONIOS_AARCH64_TOUCH_CANCEL
+                             normalizedX:0 normalizedY:0];
+        }
+    } else {
+        if ([self.contacts.allValues containsObject:@0]) qemu_ios_ui_touch(0, QEMU_IOS_TOUCH_END, 0, 0);
+        if ([self.contacts.allValues containsObject:@1]) qemu_ios_ui_touch2(QEMU_IOS_TOUCH_END, 0, 0);
+    }
     [self.contacts removeAllObjects];
 }
 @end
@@ -268,6 +282,7 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) UILabel *status;
 @property(nonatomic) GuestView *guest;
 @property(nonatomic) FirmwareDeviceSkin *skin;
+@property(nonatomic, strong) ONFModernBackend *modernBackend;
 @property(nonatomic) CADisplayLink *displayLink;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL paused;
@@ -307,9 +322,13 @@ static void *RunVM(void *opaque) {
     self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton];
     UIBarButtonItem *home = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"]
         style:UIBarButtonItemStylePlain target:self action:@selector(home)]; home.accessibilityLabel = @"Home";
-    UIBarButtonItem *install = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.down"]
-        style:UIBarButtonItemStylePlain target:self action:@selector(importIPA)]; install.accessibilityLabel = @"导入 IPA 并安装";
-    self.navigationItem.leftBarButtonItems = @[home,install];
+    if (self.modernBackend) {
+        self.navigationItem.leftBarButtonItems = @[home];
+    } else {
+        UIBarButtonItem *install = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.down"]
+            style:UIBarButtonItemStylePlain target:self action:@selector(importIPA)]; install.accessibilityLabel = @"导入 IPA 并安装";
+        self.navigationItem.leftBarButtonItems = @[home,install];
+    }
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -395,7 +414,7 @@ static void *RunVM(void *opaque) {
     fprintf(stderr, "[HOST-VM-STOPPED] status=%s\n", [notification.object description].UTF8String);
 }
 - (void)memoryWarning:(NSNotification *)notification {
-    fprintf(stderr, "[HOST-MEMORY-WARNING] vm-ready=%d serial=%llu\n", qemu_ios_ui_ready(), (unsigned long long)self.serial);
+    fprintf(stderr, "[HOST-MEMORY-WARNING] vm-ready=%d serial=%llu\n", [self guestReady], (unsigned long long)self.serial);
     fflush(stderr);
 }
 - (void)refresh {
@@ -485,78 +504,82 @@ static void *RunVM(void *opaque) {
         });
     });
 }
+- (BOOL)guestReady {
+    return self.modernBackend ? self.modernBackend.isRunning : qemu_ios_ui_ready();
+}
 - (void)start:(NSURL *)folder {
-    if(IPSWGenerationManager.shared.busy) { [self error:Failure(@"正在准备设备，请等待生成结束")];return; }
+    if (IPSWGenerationManager.shared.busy) { [self error:Failure(@"正在准备设备，请等待生成结束")]; return; }
     if (self.started) {
-        if (self.poweredOff && !self.engineEnded && [folder isEqual:self.activeFolder]) {
+        if (self.modernBackend && self.engineEnded) {
+            self.started = NO; self.engineEnded = NO; self.modernBackend = nil;
+            self.poweredOff = YES; self.paused = NO;
+        } else if (self.poweredOff && !self.engineEnded && [folder isEqual:self.activeFolder] && !self.modernBackend) {
             onios_set_host_foreground(true);
-            if (!onios_power_on()) { [self error:Failure(@"设备暂时无法再次上电，请稍后重试")];return; }
-            self.restarting=YES;self.poweredOff=NO;self.paused=NO;self.serial=0;
-            self.homeScroll.hidden=YES;self.skin.hidden=NO;
-            self.shutdownButton.enabled=self.pauseButton.enabled=YES;
-            self.shutdownButton.title=@"关机";[self runtimeChrome];
-            self.guest.layer.contents=nil;
+            if (!onios_power_on()) { [self error:Failure(@"设备暂时无法再次上电，请稍后重试")]; return; }
+            self.restarting = YES; self.poweredOff = NO; self.paused = NO; self.serial = 0;
+            self.homeScroll.hidden = YES; self.skin.hidden = NO;
+            self.shutdownButton.enabled = self.pauseButton.enabled = YES;
+            self.shutdownButton.title = @"关机"; [self runtimeChrome];
+            self.guest.layer.contents = nil;
             [@"Power-on requested for retained device\n" writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
-            UIApplication.sharedApplication.idleTimerDisabled=YES;
-            self.displayLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
+            UIApplication.sharedApplication.idleTimerDisabled = YES;
+            self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
             [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             return;
+        } else {
+            [self error:Failure(self.poweredOff ? @"当前引擎保留的是另一台设备。切换设备仍需重开宿主；原设备可以直接再次启动。" :"当前引擎已经运行；若已异常退出，需要重开宿主。正常关机后可直接再次启动原设备。")];
+            return;
         }
-        [self error:Failure(self.poweredOff ? @"当前引擎保留的是另一台设备。切换设备仍需重开宿主；原设备可以直接再次启动。" :
-            @"当前引擎已经运行；若已异常退出，需要重开宿主。正常关机后可直接再次启动原设备。")];return;
     }
     NSError *error = nil;
     NSDictionary *manifest = Validate(folder, &error);
     if (!manifest) { [self error:error]; return; }
-    BOOL prepared=PreparationOwnsDevice(folder);
-    if(!prepared && atomic_load(&FirmwareEngineClaimed)) { [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")];return; }
-    if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
-    unsigned codecs = onios_codec_mask();
-    fprintf(stderr, "[FIRMWARE-PREFLIGHT] interpreter=1 codecs=%u required-codecs=31 tb-size-mib=64\n", codecs);
-    if (codecs != 31) { [self error:Failure(@"媒体解码组件不完整，无法启动此固件")]; return; }
-    NSDictionary *profile = FirmwareBootProfile(folder, manifest, &error);
-    if (!profile) { [self error:error]; return; }
-    NSString *machine = FirmwareMachine(folder, manifest, profile);
-    fprintf(stderr, "[FIRMWARE-BOOT-PROFILE] source=%s arguments=%s nor=persistent-instance\n",
-            [profile[@"source"] UTF8String], [profile[@"arguments"] UTF8String]);
-    // One engine invocation; no external executable, shell, JIT or host jailbreak.
-    NSMutableArray<NSString *> *arguments = [NSMutableArray arrayWithObject:@"OldNewFirmware"];
-    for (NSString *property in profile[@"globals"] ?: @[]) {
-        [arguments addObjectsFromArray:@[@"-global", property]];
+    BOOL modern = [manifest[@"format"] isEqual:@2];
+    BOOL prepared = !modern && PreparationOwnsDevice(folder);
+    if (!modern && !prepared && atomic_load(&FirmwareEngineClaimed)) {
+        [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")]; return;
     }
-    [arguments addObjectsFromArray:@[@"-M", machine, @"-accel", @"tcg,thread=multi,tb-size=64",
-        @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
-        @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown",
-        @"-trace", @"enable=ipod_touch_fmss_stats_log"]];
-    [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    fprintf(stderr, "[FIRMWARE-ARGS]\n%s\n", [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
-    NSLog(@"Starting firmware: %@; interpreter=1", manifest[@"name"]);
-    if(prepared) {
-        onios_set_host_foreground(true);
-        if(!PreparationLaunch(folder,manifest)){[self error:Failure(@"生成设备未处于已确认停机状态，详情见运行日志")];return;}
+
+    NSMutableArray<NSString *> *arguments = nil;
+    NSDictionary *profile = nil;
+    NSString *machine = manifest[@"machine"];
+    if (modern) {
+        arguments = [ONFModernQEMUArguments(folder, manifest, &error) mutableCopy];
+        if (!arguments) { [self error:error ?: Failure(@"无法生成 AArch64 QEMU 参数")]; return; }
     } else {
-    if(atomic_exchange(&FirmwareEngineClaimed,true)){[self error:Failure(@"解释器已被另一台设备占用")];return;}
-    pthread_attr_t attr; pthread_attr_init(&attr);
-    pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_t thread;
-    void *context = (__bridge_retained void *)arguments;
-    int result = pthread_create(&thread, &attr, RunVM, context);
-    pthread_attr_destroy(&attr);
-    if (result) { CFBridgingRelease(context); [self error:Failure(@"无法创建解释执行线程")]; return; }
+        if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
+        unsigned codecs = onios_codec_mask();
+        fprintf(stderr, "[FIRMWARE-PREFLIGHT] interpreter=1 codecs=%u required-codecs=31 tb-size-mib=64\n", codecs);
+        if (codecs != 31) { [self error:Failure(@"媒体解码组件不完整，无法启动此固件")]; return; }
+        profile = FirmwareBootProfile(folder, manifest, &error);
+        if (!profile) { [self error:error]; return; }
+        machine = FirmwareMachine(folder, manifest, profile);
+        fprintf(stderr, "[FIRMWARE-BOOT-PROFILE] source=%s arguments=%s nor=persistent-instance\n",
+                [profile[@"source"] UTF8String], [profile[@"arguments"] UTF8String]);
+        arguments = [NSMutableArray arrayWithObject:@"OldNewFirmware"];
+        for (NSString *property in profile[@"globals"] ?: @[]) {
+            [arguments addObjectsFromArray:@[@"-global", property]];
+        }
+        [arguments addObjectsFromArray:@[@"-M", machine, @"-accel", @"tcg,thread=multi,tb-size=64",
+            @"-display", @"none", @"-monitor", @"none", @"-serial", @"stdio",
+            @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown",
+            @"-trace", @"enable=ipod_touch_fmss_stats_log"]];
     }
-    self.started = YES;
-    self.activeFolder=folder;
+    [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", modern ? "aarch64-qemu-virt" : "arm32-legacy",
+            [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
+
+    self.started = YES; self.engineEnded = NO; self.shuttingDown = NO; self.poweredOff = NO; self.paused = NO;
+    self.activeFolder = folder; self.serial = 0;
     self.guestVersion = [manifest[@"osVersion"] isKindOfClass:NSString.class] ? manifest[@"osVersion"] : nil;
-    UIApplication.sharedApplication.idleTimerDisabled = YES;
-    self.homeScroll.hidden = YES;
-    self.pauseButton = [[UIBarButtonItem alloc] initWithTitle:@"暂停"
-        style:UIBarButtonItemStylePlain target:self action:@selector(togglePause)];
-    self.shutdownButton = [[UIBarButtonItem alloc] initWithTitle:@"关机"
-        style:UIBarButtonItemStylePlain target:self action:@selector(shutdown)];
+    UIApplication.sharedApplication.idleTimerDisabled = YES; self.homeScroll.hidden = YES;
+    self.pauseButton = [[UIBarButtonItem alloc] initWithTitle:@"暂停" style:UIBarButtonItemStylePlain
+        target:self action:@selector(togglePause)];
+    self.shutdownButton = [[UIBarButtonItem alloc] initWithTitle:@"关机" style:UIBarButtonItemStylePlain
+        target:self action:@selector(shutdown)];
     [self runtimeChrome];
     self.guest = [GuestView new];
-    self.skin = [[FirmwareDeviceSkin alloc] initWithScreen:self.guest machine:manifest[@"machine"]];
+    self.skin = [[FirmwareDeviceSkin alloc] initWithScreen:self.guest machine:machine];
     self.skin.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.skin];
     [NSLayoutConstraint activateConstraints:@[
@@ -566,40 +589,130 @@ static void *RunVM(void *opaque) {
         [self.skin.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]]];
     self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame)];
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-    dispatch_async(dispatch_get_main_queue(),^{ [self.view layoutIfNeeded];
-        fprintf(stderr,"[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f\n",
-            class_getName(self.class),self.guest.superview==self.skin,(unsigned long)self.navigationItem.title.length,
-            (unsigned long)self.navigationItem.rightBarButtonItems.count,self.skin.enclosure.size.width);
+
+    if (modern) {
+        ONFModernBackend *backend = [[ONFModernBackend alloc] initWithJITReady:NO];
+        NSDictionary *display = [manifest[@"display"] isKindOfClass:NSDictionary.class]
+            ? manifest[@"display"] : @{};
+        if ([display[@"maximumContacts"] respondsToSelector:@selector(unsignedIntegerValue)])
+            backend.maximumContacts = [display[@"maximumContacts"] integerValue];
+        __weak typeof(self) weakSelf = self;
+        backend.stateChanged = ^(enum onios_aarch64_host_state state) {
+            fprintf(stderr, "[AARCH64-HOST-STATE] state=%d\n", state);
+            if (state == ONIOS_AARCH64_HOST_RUNNING) {
+                weakSelf.status.text = @"AArch64 虚拟机已开始执行，正在启动原始系统…";
+            }
+        };
+        backend.stopped = ^(NSError *stopError) {
+            [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareEngineStopped"
+                object:stopError ?: @0];
+        };
+        self.modernBackend = backend;
+        self.guest.modernBackend = backend;
+        __weak ONFModernBackend *weakBackend = backend;
+        self.skin.runtimeReady = ^BOOL { return weakBackend.isRunning; };
+        self.skin.buttonHandler = ^(NSUInteger button, BOOL down) {
+            if (!down) return;
+            if (button == QEMU_IOS_BUTTON_HOME) { [weakBackend home]; return; }
+            if (button == QEMU_IOS_BUTTON_POWER) { [weakSelf shutdown]; return; }
+            fprintf(stderr, "[AARCH64-INPUT] host volume key %lu is not mapped by the current guest VirtioInput driver\n",
+                    (unsigned long)button);
+        };
+        if (![backend startWithArguments:arguments error:&error]) {
+            self.started = NO; self.modernBackend = nil; self.guest.modernBackend = nil;
+            [self.displayLink invalidate]; self.displayLink = nil;
+            [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
+            self.homeScroll.hidden = NO; UIApplication.sharedApplication.idleTimerDisabled = NO;
+            [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
+            [self refresh]; [self error:error ?: Failure(@"无法启动 AArch64 QEMU")]; return;
+        }
+        [self runtimeChrome];
+    } else if (prepared) {
+        onios_set_host_foreground(true);
+        if (!PreparationLaunch(folder, manifest)) {
+            [self.displayLink invalidate]; self.displayLink = nil; [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
+            self.started = NO; self.homeScroll.hidden = NO; UIApplication.sharedApplication.idleTimerDisabled = NO;
+            [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
+            [self error:Failure(@"生成设备未处于已确认停机状态，详情见运行日志")]; return;
+        }
+    } else {
+        if (atomic_exchange(&FirmwareEngineClaimed, true)) {
+            [self.displayLink invalidate]; self.displayLink = nil; [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
+            self.started = NO; self.homeScroll.hidden = NO; UIApplication.sharedApplication.idleTimerDisabled = NO;
+            [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
+            [self error:Failure(@"解释器已被另一台设备占用")]; return;
+        }
+        pthread_attr_t attr; pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 8 * 1024 * 1024);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_t thread; void *context = (__bridge_retained void *)arguments;
+        int result = pthread_create(&thread, &attr, RunVM, context);
+        pthread_attr_destroy(&attr);
+        if (result) {
+            CFBridgingRelease(context); atomic_store(&FirmwareEngineClaimed, false);
+            [self.displayLink invalidate]; self.displayLink = nil; [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
+            self.started = NO; self.homeScroll.hidden = NO; UIApplication.sharedApplication.idleTimerDisabled = NO;
+            [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
+            [self error:Failure(@"无法创建解释执行线程")]; return;
+        }
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [self.view layoutIfNeeded];
+        fprintf(stderr, "[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f backend=%s\n",
+            class_getName(self.class), self.guest.superview == self.skin, (unsigned long)self.navigationItem.title.length,
+            (unsigned long)self.navigationItem.rightBarButtonItems.count, self.skin.enclosure.size.width,
+            modern ? "aarch64-qemu-virt" : "arm32-legacy");
     });
 }
 - (void)frame {
     if (self.restarting) {
-        int state=onios_power_on_status();
-        if (state==1) return;
-        self.restarting=NO;
-        if (state<0) { [self poweredDown];[self error:Failure(@"设备冷复位未完成，已保持关机状态；原固件与存档保留。")];return; }
+        int state = onios_power_on_status();
+        if (state == 1) return;
+        self.restarting = NO;
+        if (state < 0) { [self poweredDown]; [self error:Failure(@"设备冷复位未完成，已保持关机状态；原固件与存档保留。")]; return; }
     }
-    if (!self.poweredOff && qemu_ios_ui_ready() && qemu_ios_ui_guest_shutdown_confirmed()) {
-        [self poweredDown];return;
+    BOOL modern = self.modernBackend != nil;
+    if (!modern && !self.poweredOff && qemu_ios_ui_ready() && qemu_ios_ui_guest_shutdown_confirmed()) {
+        [self poweredDown]; return;
     }
-    if (!qemu_ios_ui_ready() || self.paused || !onios_frame_changed(self.serial)) return;
+    if (![self guestReady] || self.paused) return;
+
+    uint32_t modernWidth = 0, modernHeight = 0, modernStride = 0, modernSerial = 0;
+    if (modern) {
+        if (![self.modernBackend displayInfoWidth:&modernWidth height:&modernHeight
+                                           stride:&modernStride serial:&modernSerial] ||
+            (uint64_t)modernWidth * modernHeight * 4 > SIZE_MAX || modernSerial == (uint32_t)self.serial) return;
+    } else if (!onios_frame_changed(self.serial)) {
+        return;
+    }
+
     static FirmwareFramePool pool;
     static CGColorSpaceRef colors;
     static dispatch_once_t colorOnce;
     dispatch_once(&colorOnce, ^{ colors = CGColorSpaceCreateDeviceRGB(); });
-    int width = 0, height = 0;
-    qemu_ios_ui_frame_size(&width, &height);
+    int width = modern ? (int)modernWidth : 0;
+    int height = modern ? (int)modernHeight : 0;
+    if (!modern) qemu_ios_ui_frame_size(&width, &height);
     if (width <= 0 || height <= 0 || (size_t)width > SIZE_MAX / 4 / (size_t)height) return;
-    size_t size = (size_t)width * height * 4;
+    size_t size = (size_t)width * (size_t)height * 4;
     FirmwareFrameSlot *slot = FirmwareFrameAcquire(&pool, size);
     if (!slot) { self.frameBusy++; return; }
     uint64_t serial = self.serial;
     double began = CACurrentMediaTime();
-    if (!onios_copy_frame(slot->bytes, slot->capacity, &width, &height, &serial)) {
-        FirmwareFrameRelease(slot); return;
+    BOOL copiedOK = NO;
+    if (modern) {
+        uint32_t frameWidth = 0, frameHeight = 0, frameStride = 0, frameSerial = 0;
+        int bytes = [self.modernBackend copyFrameInto:slot->bytes capacity:slot->capacity
+            width:&frameWidth height:&frameHeight stride:&frameStride serial:&frameSerial];
+        copiedOK = bytes > 0 && frameWidth == modernWidth && frameHeight == modernHeight &&
+                   frameStride == frameWidth * 4 && modernStride == frameStride &&
+                   (size_t)bytes == (size_t)frameStride * (size_t)frameHeight;
+        if (copiedOK) { width = (int)frameWidth; height = (int)frameHeight; serial = frameSerial; }
+    } else {
+        copiedOK = onios_copy_frame(slot->bytes, slot->capacity, &width, &height, &serial);
     }
+    if (!copiedOK) { FirmwareFrameRelease(slot); return; }
     double copied = CACurrentMediaTime();
-    size = (size_t)width * height * 4;
+    size = (size_t)width * (size_t)height * 4;
     CGDataProviderRef provider = CGDataProviderCreateWithData(slot, slot->bytes, size, FirmwareFrameProviderRelease);
     if (!provider) { FirmwareFrameRelease(slot); return; }
     CGImageRef image = CGImageCreate(width, height, 8, 32, width * 4, colors,
@@ -607,28 +720,25 @@ static void *RunVM(void *opaque) {
     if (!image) { CGDataProviderRelease(provider); return; }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     self.guest.layer.contents = (__bridge id)image;
-    self.guest.nativeSize = CGSizeMake(width,height);
+    self.guest.nativeSize = CGSizeMake(width, height);
     [CATransaction commit];
     self.serial = serial;
     atomic_store_explicit(&PresentedSerial, serial, memory_order_relaxed);
     CGImageRelease(image); CGDataProviderRelease(provider);
-    self.frameCount++;
-    self.frameCopyTime += copied - began;
-    double now = CACurrentMediaTime();
-    self.frameImageTime += now - copied;
+    self.frameCount++; self.frameCopyTime += copied - began;
+    double now = CACurrentMediaTime(); self.frameImageTime += now - copied;
     if (!self.frameReportAt) self.frameReportAt = began;
     if (now - self.frameReportAt >= 5) {
-        fprintf(stderr, "[HOST-PRESENT] submissions=%llu interval-ms=%.1f copy-avg-ms=%.3f image-avg-ms=%.3f pool-busy=%llu\n",
-            (unsigned long long)self.frameCount, (now - self.frameReportAt)*1000,
-            self.frameCopyTime*1000/self.frameCount, self.frameImageTime*1000/self.frameCount,
-            (unsigned long long)self.frameBusy);
-        self.frameCount = self.frameBusy = 0; self.frameCopyTime = self.frameImageTime = 0;
-        self.frameReportAt = now;
+        fprintf(stderr, "[HOST-PRESENT] backend=%s submissions=%llu interval-ms=%.1f copy-avg-ms=%.3f image-avg-ms=%.3f pool-busy=%llu\n",
+            modern ? "aarch64-qemu-virt" : "arm32-legacy", (unsigned long long)self.frameCount,
+            (now - self.frameReportAt) * 1000, self.frameCopyTime * 1000 / self.frameCount,
+            self.frameImageTime * 1000 / self.frameCount, (unsigned long long)self.frameBusy);
+        self.frameCount = self.frameBusy = 0; self.frameCopyTime = self.frameImageTime = 0; self.frameReportAt = now;
     }
     CGSize bounds = self.guest.bounds.size;
     CGFloat scale = fmin(bounds.width / width, bounds.height / height);
     self.guest.guestRect = CGRectMake((bounds.width - width * scale) / 2, (bounds.height - height * scale) / 2,
-                                    width * scale, height * scale);
+                                      width * scale, height * scale);
 }
 - (void)poweredDown {
     self.shuttingDown=NO;self.poweredOff=YES;self.paused=YES;
@@ -646,16 +756,19 @@ static void *RunVM(void *opaque) {
     fprintf(stderr,"[HOST-SHUTDOWN] guest-confirmed=1 retained-machine=1 can-power-on-again=1\n");
 }
 - (void)togglePause {
-    if (!qemu_ios_ui_ready() || self.shuttingDown) return;
+    if (![self guestReady] || self.shuttingDown) return;
     [self.guest releaseTouches]; [self.skin releaseButtons];
-    self.paused = !self.paused;
-    if (self.paused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
+    BOOL nextPaused = !self.paused;
+    if (self.modernBackend) {
+        if (!(nextPaused ? [self.modernBackend pause] : [self.modernBackend resume])) return;
+    } else if (nextPaused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
+    self.paused = nextPaused;
     self.pauseButton.title = self.paused ? @"继续" : @"暂停";
     self.pauseButton.image = [UIImage systemImageNamed:self.paused ? @"play.fill" : @"pause.fill"];
     self.pauseButton.accessibilityLabel = self.pauseButton.title;
 }
 - (void)importIPA {
-    if (!qemu_ios_ui_ready() || self.shuttingDown || self.installer.busy) return;
+    if (![self guestReady] || self.modernBackend || self.shuttingDown || self.installer.busy) return;
     self.ipaPicker = YES;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:
         @[[UTType typeWithFilenameExtension:@"ipa"] ?: UTTypeZIP] asCopy:NO];
@@ -663,7 +776,7 @@ static void *RunVM(void *opaque) {
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { self.ipaPicker = NO; }
 - (void)installIPA:(NSURL *)url {
-    if (!qemu_ios_ui_ready() || self.shuttingDown || self.installer.busy) return;
+    if (![self guestReady] || self.modernBackend || self.shuttingDown || self.installer.busy) return;
     if (self.paused) { self.paused = NO; qemu_ios_ui_resume(); [self runtimeChrome]; }
     self.installer = [GuestIPAInstaller new]; self.shutdownButton.enabled = NO; self.pauseButton.enabled = NO;
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"安装 IPA" message:@"正在准备…"
@@ -685,17 +798,22 @@ static void *RunVM(void *opaque) {
     [self presentViewController:progress animated:YES completion:^{ [self.installer installURL:url guestVersion:self.guestVersion]; }];
 }
 - (void)shutdown {
-    if (!qemu_ios_ui_ready() || self.shuttingDown || self.installer.busy) return;
+    if (![self guestReady] || self.shuttingDown || self.installer.busy) return;
     [self.guest releaseTouches]; [self.skin releaseButtons];
-    if (self.paused) { qemu_ios_ui_resume(); self.paused = NO; self.pauseButton.title = @"暂停"; }
-    int mode = qemu_ios_ui_shutdown();
-    fprintf(stderr, "[HOST-SHUTDOWN] request-mode=%d\n", mode);
-    if (!mode) { [self error:Failure(@"系统暂时无法关机，请稍后再试。")]; return; }
+    if (self.paused) {
+        BOOL resumed = self.modernBackend ? [self.modernBackend resume] : (qemu_ios_ui_resume(), YES);
+        if (!resumed) { [self error:Failure(@"系统无法恢复运行，暂时不能关机。")]; return; }
+        self.paused = NO; self.pauseButton.title = @"暂停";
+    }
+    BOOL accepted = self.modernBackend ? [self.modernBackend shutdown] : qemu_ios_ui_shutdown() != 0;
+    fprintf(stderr, "[HOST-SHUTDOWN backend=%s] accepted=%d\n", self.modernBackend ? "aarch64-qemu-virt" : "arm32-legacy", accepted);
+    if (!accepted) { [self error:Failure(@"系统暂时无法关机，请稍后再试。")]; return; }
     self.shuttingDown = YES; self.shutdownButton.title = @"关机中";
     self.shutdownButton.enabled = self.pauseButton.enabled = NO;
 }
 - (void)home {
-    if (!qemu_ios_ui_ready()) return;
+    if (![self guestReady]) return;
+    if (self.modernBackend) { [self.modernBackend home]; return; }
     qemu_ios_ui_button(QEMU_IOS_BUTTON_HOME, true);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         qemu_ios_ui_button(QEMU_IOS_BUTTON_HOME, false);
@@ -703,11 +821,27 @@ static void *RunVM(void *opaque) {
 }
 - (void)background {
     [self.guest releaseTouches]; [self.skin releaseButtons];
+    if (self.modernBackend) {
+        if (!self.poweredOff && !self.paused && [self.modernBackend pause]) {
+            self.paused = YES; self.pauseButton.title = @"继续";
+            self.pauseButton.image = [UIImage systemImageNamed:@"play.fill"];
+            self.pauseButton.accessibilityLabel = @"继续";
+        }
+        return;
+    }
     onios_set_host_foreground(false);
     qemu_ios_set_foreground(false);
     if (!self.poweredOff && qemu_ios_ui_ready()) qemu_ios_ui_pause();
 }
 - (void)foreground {
+    if (self.modernBackend) {
+        if (self.paused && !self.poweredOff && [self.modernBackend resume]) {
+            self.paused = NO; self.pauseButton.title = @"暂停";
+            self.pauseButton.image = [UIImage systemImageNamed:@"pause.fill"];
+            self.pauseButton.accessibilityLabel = @"暂停";
+        }
+        return;
+    }
     onios_set_host_foreground(true);
     if (!IPSWGenerationManager.shared.busy && !self.poweredOff && !self.restarting) {
         qemu_ios_set_foreground(true);

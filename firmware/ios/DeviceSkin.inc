@@ -37,6 +37,8 @@
 @property(nonatomic) BOOL flat;
 @property(nonatomic) BOOL ring;
 @property(nonatomic) CGFloat scale;
+@property(nonatomic, copy) BOOL (^runtimeReady)(void);
+@property(nonatomic, copy) void (^buttonHandler)(NSUInteger button, BOOL down);
 - (instancetype)initWithScreen:(UIView *)screen machine:(NSString *)machine;
 - (void)releaseButtons;
 @end
@@ -66,15 +68,24 @@
     return self;
 }
 - (void)buttonDown:(FirmwareHardwareButton *)button {
+    if (self.buttonHandler) {
+        if ((self.runtimeReady && !self.runtimeReady()) || [self.held containsIndex:button.tag]) return;
+        [self.held addIndex:button.tag]; self.buttonHandler((NSUInteger)button.tag, YES); return;
+    }
     if (!qemu_ios_ui_ready() || qemu_ios_ui_paused() || [self.held containsIndex:button.tag]) return;
     [self.held addIndex:button.tag]; qemu_ios_ui_button((int)button.tag, true);
 }
 - (void)buttonUp:(FirmwareHardwareButton *)button {
     if (![self.held containsIndex:button.tag]) return;
-    [self.held removeIndex:button.tag]; qemu_ios_ui_button((int)button.tag, false);
+    [self.held removeIndex:button.tag];
+    if (self.buttonHandler) self.buttonHandler((NSUInteger)button.tag, NO);
+    else qemu_ios_ui_button((int)button.tag, false);
 }
 - (void)releaseButtons {
-    [self.held enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) { qemu_ios_ui_button((int)index, false); }];
+    [self.held enumerateIndexesUsingBlock:^(NSUInteger index, BOOL *stop) {
+        if (self.buttonHandler) self.buttonHandler(index, NO);
+        else qemu_ios_ui_button((int)index, false);
+    }];
     [self.held removeAllIndexes]; for (UIControl *button in self.buttons) button.highlighted = NO;
 }
 - (void)place:(NSInteger)index center:(CGPoint)center capSize:(CGSize)capSize {

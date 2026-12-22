@@ -127,6 +127,11 @@ def main():
     public_key_report = validate_public_firmware_keys()
     commit = run(['git', 'rev-parse', 'HEAD'], capture=True).strip()
     engine_name = 'libOldFirmware-' + commit[:7] + '.dylib'
+    aarch64_dylib = os.environ.get('OLDNEW_AARCH64_DYLIB', '').strip()
+    if aarch64_dylib:
+        aarch64_dylib = str(Path(aarch64_dylib).resolve())
+        if not Path(aarch64_dylib).is_file():
+            raise SystemExit('OLDNEW_AARCH64_DYLIB does not point to a file: ' + aarch64_dylib)
     class_namespace = 'ONFW_' + commit[:7] + '_'
     host_classes = {}
     for leaf in (ROOT/'firmware/ios').iterdir():
@@ -697,6 +702,8 @@ def main():
     app = out / 'Payload/OldNewFirmware.app'
     (app / 'Frameworks').mkdir(parents=True, exist_ok=True)
     shutil.copy2(library, app / 'Frameworks'/engine_name)
+    if aarch64_dylib:
+        shutil.copy2(aarch64_dylib, app / 'Frameworks/libAArch64System.dylib')
     shutil.copy2(preparer_resource/'PreparationCatalog.json', app/'PreparationCatalog.json')
     (app/'GuestTools').mkdir(exist_ok=True)
     for path in preparer_resource.iterdir():
@@ -757,6 +764,9 @@ def main():
         performance_receipt['runtime_executable_code'] = False
         performance_receipt['guest_aot'] = False
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
+                   aarch64_backend={'resource': 'Frameworks/libAArch64System.dylib' if aarch64_dylib else None,
+                                    'source': aarch64_dylib or None, 'embedded': bool(aarch64_dylib),
+                                    'guest_execution_proven': False, 'ios_boot_proven': False},
                    preparer={'library':'linked:oldnew-preparer','catalog':'PreparationCatalog.json',
                              'guest_tools':'GuestTools/','entries':len(build_preparation_catalog(preparer_source)['entries']),
                              'guest_boot_verified':False},
@@ -890,6 +900,8 @@ def main():
             shutil.copy2(path, licenses/('proxy-libintl-' + filename))
     # Ad-hoc signing requests no JIT, platform, debugger or memory entitlements.
     run(['codesign', '--force', '--sign', '-', app/'Frameworks'/engine_name])
+    if aarch64_dylib:
+        run(['codesign', '--force', '--sign', '-', app/'Frameworks/libAArch64System.dylib'])
     run(['codesign', '--force', '--sign', '-', app])
     run(['codesign', '--verify', '--deep', '--strict', app])
     run(['ditto', '-c', '-k', '--keepParent', 'Payload', 'OldNewFirmware.ipa'], cwd=out)
