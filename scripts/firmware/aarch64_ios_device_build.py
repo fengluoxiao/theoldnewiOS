@@ -45,6 +45,49 @@ def run(args, cwd: Path, env: dict | None = None, capture: bool = True) -> str:
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
+def build_apple_lzfse_shim(tc: dict, prefix: Path, flags: list[str],
+                           work: Path, env: dict[str, str]) -> dict:
+    """Expose iOS Compression.framework under QEMU's liblzfse API."""
+    source = ROOT / "firmware/engine/apple_lzfse_shim.c"
+    include = prefix / "include"
+    library = prefix / "lib"
+    pkgconfig = library / "pkgconfig"
+    include.mkdir(parents=True, exist_ok=True)
+    pkgconfig.mkdir(parents=True, exist_ok=True)
+    header = include / "lzfse.h"
+    header.write_text(
+        "#ifndef ONIOS_LZFSE_H\n#define ONIOS_LZFSE_H\n"
+        "#include <stddef.h>\n#include <stdint.h>\n"
+        "#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
+        "size_t lzfse_decode_buffer(uint8_t *, size_t, const uint8_t *, "
+        "size_t, void *);\n"
+        "#ifdef __cplusplus\n}\n#endif\n#endif\n",
+        encoding="utf-8",
+    )
+    obj = work / "apple_lzfse_shim.o"
+    archive = library / "liblzfse.a"
+    run([tc["clang"], *flags, "-I", include, "-c", source, "-o", obj],
+        work, env)
+    run([tc["ar"], "rcs", archive, obj], work, env)
+    pc = pkgconfig / "lzfse.pc"
+    pc.write_text(
+        f"prefix={prefix}\nlibdir=${{prefix}}/lib\n"
+        f"includedir=${{prefix}}/include\n\n"
+        "Name: lzfse\n"
+        "Description: Apple Compression.framework LZFSE bridge\n"
+        "Version: 1.0.0\n"
+        "Libs: -L${libdir} -llzfse\n"
+        "Cflags: -I${includedir}\n",
+        encoding="utf-8",
+    )
+    return {
+        "source": str(source), "source_sha256": sha(source),
+        "header": str(header), "library": str(archive),
+        "library_sha256": sha(archive), "pkgconfig": str(pc),
+        "implementation": "native iOS Compression.framework",
+        "algorithm": "COMPRESSION_LZFSE",
+    }
+
 def _device_helpers():
     # Reuse the reviewed dependency recipes from the Simulator builder, changing
     # only the SDK and OpenSSL target. The source text is checked into this
@@ -334,6 +377,7 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
                                                            str(prefix / "share/pkgconfig"))))
     recipe = hashlib.sha256((target + se.QEMU_COMMIT + json.dumps(specs, sort_keys=True)).encode()).hexdigest()
     dependencies = build_dependencies(commands, work, prefix, downloads, specs, tc, flags, recipe)
+    lzfse_shim = build_apple_lzfse_shim(tc, prefix, flags, work, commands.env)
     patch_script = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
     patch_report = evidence / "stikjit-universal-patch.json"
     run([sys.executable, patch_script, source / "tcg/region.c", "--output", patch_report], work)
@@ -352,7 +396,8 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
                  "--cc=" + tc["clang"], "--cxx=" + tc["clang++"], "--objcc=" + tc["clang"],
                  "--extra-cflags=" + shlex.join(flags + ["-I" + str(prefix / "include")]),
                  "--extra-cxxflags=" + shlex.join(flags), "--extra-objcflags=" + shlex.join(flags),
-                 "--extra-ldflags=" + shlex.join(flags[:4] + ["-L" + str(prefix / "lib"), "-lcrypto"]),
+                 "--extra-ldflags=" + shlex.join(flags[:4] +
+                     ["-L" + str(prefix / "lib"), "-lcrypto", "-framework", "Compression"]),
                  "--enable-tcg", "--enable-pixman", "--without-default-devices",
                  "--with-devices-arm=minimal", "--without-default-features", "--disable-docs",
                  "--disable-tools", "--disable-guest-agent", "--disable-plugins", "--disable-hvf",
@@ -388,6 +433,7 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
         "archive": {"path": str(archive), "sha256": sha(archive), "size": archive.stat().st_size},
         "configure_command": list(map(str, configure)),
         "toolchain": tc, "dependencies": dependencies, "qemu": qemu,
+        "apple_lzfse_shim": lzfse_shim,
         "qemu_subprojects": subprojects, "host_python": host_python,
         "ios_gles_headers": gles_headers,
         "embedded_semihost_exit": semihost_exit,

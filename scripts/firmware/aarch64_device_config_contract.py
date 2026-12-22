@@ -58,7 +58,19 @@ def audit(output: Path) -> dict:
             'run([tc["ninja"], "-C", build_dir, "qemu-system-aarch64"]'
             not in source
         ),
-        "enables_in_process_dmg_reader": '"--enable-dmg"' in source,
+        "enables_in_process_dmg_reader": (
+            '"--enable-dmg"' in source and
+            '"-framework", "Compression"' in source and
+            "build_apple_lzfse_shim" in source
+        ),
+        "lzfse_shim_uses_native_compression": (
+            "compression_decode_buffer" in
+            (ROOT / "firmware/engine/apple_lzfse_shim.c").read_text(
+                encoding="utf-8")
+            and "COMPRESSION_LZFSE" in
+            (ROOT / "firmware/engine/apple_lzfse_shim.c").read_text(
+                encoding="utf-8")
+        ),
     }
     if not all(checks.values()):
         failed = [name for name, passed in checks.items() if not passed]
