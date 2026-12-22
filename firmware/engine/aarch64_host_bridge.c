@@ -40,7 +40,8 @@ static void transition(struct onios_aarch64_host *host, enum onios_aarch64_host_
 int onios_aarch64_host_create(const struct onios_aarch64_host_config *config,
                               struct onios_aarch64_host **out_host) {
     if (!config || !out_host || !config->ram_size) return -1;
-    if (sizeof(size_t) < sizeof(uint64_t) && config->ram_size > (uint64_t)SIZE_MAX) return -1;
+    const uint64_t max_size = (uint64_t)(size_t)-1;
+    if (config->ram_size > max_size) return -1;
     uint64_t ram_end;
     if (!add_ok(config->ram_base, config->ram_size, &ram_end)) return -1;
     (void)ram_end;
