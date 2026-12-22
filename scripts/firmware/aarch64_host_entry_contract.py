@@ -36,6 +36,11 @@ def audit(output: Path) -> dict:
         'owns_qemu_init_loop_cleanup': all(name in aarch64_entry for name in
                                            ('qemu_init(', 'qemu_main_loop()', 'qemu_cleanup(')),
         'does_not_call_host_exit': re.search(r'(?m)^\s*exit\s*\(', aarch64_entry) is None,
+        'does_not_link_standalone_qemu_executable': (
+            'run([tc["ninja"], "-C", build_dir, "qemu-system-aarch64"]'
+            not in (ROOT / 'scripts/firmware/aarch64_ios_device_build.py').read_text(
+                encoding='utf-8', errors='replace')
+        ),
     }
     report = {
         'schema': 1,

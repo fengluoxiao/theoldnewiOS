@@ -23,6 +23,16 @@ jobs:
           for package in meson ninja pkg-config; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
+      - name: Restore isolated AArch64 Simulator dependencies
+        id: aarch64-deps-cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: |
+            build/aarch64-ios-simulator/downloads
+            build/aarch64-ios-simulator/stamp-*.json
+            build/aarch64-ios-simulator/prefix-ios27-simulator
+          key: ios27-aarch64-simulator-deps-v1-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/simulator_engine.py', 'scripts/firmware/aarch64_ios_device_build.py', 'scripts/firmware/patch_qemu_stikjit_universal.py') }}
       - name: Build iPhoneSimulator27 AArch64 engine
         run: |
           set -euo pipefail
@@ -45,6 +55,16 @@ jobs:
             --embed-report build/aarch64-ios-simulator/aarch64-ios-embed.json \
             --work build/aarch64-ios-simulator-host \
             | tee aarch64-ios-simulator-host.log
+      - name: Save isolated AArch64 Simulator dependencies
+        if: ${{ always() && steps.aarch64-deps-cache.outputs.cache-primary-key != '' && steps.aarch64-deps-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        continue-on-error: true
+        with:
+          path: |
+            build/aarch64-ios-simulator/downloads
+            build/aarch64-ios-simulator/stamp-*.json
+            build/aarch64-ios-simulator/prefix-ios27-simulator
+          key: ${{ steps.aarch64-deps-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:

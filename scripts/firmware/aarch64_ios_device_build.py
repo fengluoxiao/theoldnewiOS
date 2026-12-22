@@ -325,12 +325,22 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
     run([tc["meson"], "configure", build_dir, "-Doptimization=3"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "reconfigure"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "libqemu-aarch64-softmmu.a"], work, commands.env)
-    # Materialize the complete AArch64 link closure. The executable itself is
-    # not shipped; its link command is reused by aarch64_ios_embed.py.
-    run([tc["ninja"], "-C", build_dir, "qemu-system-aarch64"], work, commands.env)
     archive = build_dir / "libqemu-aarch64-softmmu.a"
     if not archive.is_file():
         raise RuntimeError("iOS AArch64 archive was not produced")
+    # The standalone executable is never shipped. Its link edge is queried by
+    # aarch64_ios_embed.py, which relinks the same object closure with
+    # aarch64_qemu_entry.c and aarch64_host_bridge.c replacing system/main.c.
+    # Linking the uninstrumented executable here would fail because the three
+    # embedded hooks have no implementation in that temporary target.
+    link_commands = run(
+        [tc["ninja"], "-C", build_dir, "-t", "commands",
+         "qemu-system-aarch64"],
+        work,
+        commands.env,
+    )
+    if "system_main.c.o" not in link_commands:
+        raise RuntimeError("AArch64 link closure has no system/main object")
     report = {
         "schema": 1, "status": "iOS AArch64 archive built; dylib relink not yet run",
         "target": target, "target_kind": target_kind, "qemu_commit": se.QEMU_COMMIT,
