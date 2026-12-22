@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Static contract for the separate AArch64 iOS host entry.
+
+This does not execute QEMU or compile an iOS app. It prevents the standalone
+qemu-system-aarch64 CLI from being mistaken for an embeddable frame dylib.
+"""
+from __future__ import annotations
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+ENTRY = ROOT / 'firmware/engine/init-guard.c'
+IOS_ENTRY = ROOT / 'engine/contrib/ios-app/qemu-ios-entry.c'
+FRAME_HOST = ROOT / 'tests/firmware-frame-host.m'
+ROM = ROOT / 'tests/firmware-arm64-guest.S'
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def audit(output: Path) -> dict:
+    entry = IOS_ENTRY.read_text(encoding='utf-8', errors='replace') if IOS_ENTRY.is_file() else ''
+    host = FRAME_HOST.read_text(encoding='utf-8', errors='replace')
+    report = {
+        'schema': 1,
+        'scope': 'static AArch64 host-entry/interface contract; no QEMU, iOS app or guest execution',
+        'sources': {str(path.relative_to(ROOT)): {'sha256': sha(path), 'exists': path.is_file()}
+                    for path in (ENTRY, IOS_ENTRY, FRAME_HOST, ROM)},
+        'arm32_entry_contract': {
+            'qemu_ios_main_declared': 'int qemu_ios_main(int argc, char **argv)' in ENTRY.read_text(errors='replace'),
+            'ios_entry_defines_qemu_ios_main': 'int qemu_ios_main(int argc, char **argv)' in entry,
+            'frame_host_calls_qemu_ios_main': 'qemu_ios_main(' in host,
+            'frame_host_machine_is_arm32': 'iPod-Touch' in host,
+        },
+        'aarch64_entry_requirements': [
+            'separate AArch64 host entry exported from the embedded target',
+            'one VM per app launch and no shared ARM32 QEMU global state',
+            'AArch64 machine/ROM argument builder with explicit ELF64 entry and RAM contract',
+            'semihost socket or console bridge with guest exit status and stream',
+            'qemu_ios_ui_ready/qemu_ios_ui_quit-equivalent callbacks for the AArch64 VM',
+            'independent state/log schema; do not reuse ARM32 iPod machine fields',
+        ],
+        'ready': False,
+        'reason': 'The standalone qemu-system-aarch64 binary is a CLI build; current iOS entry/frame host is ARM32-specific and no AArch64 dylib entry is linked.',
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    return report
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=Path('build/aarch64-host-entry-contract/contract.json'))
+    args = parser.parse_args()
+    print(json.dumps(audit(args.output), indent=2))
