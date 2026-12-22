@@ -21,5 +21,13 @@ evidence. A valid claim for each profile still requires a matching generated
 format-2 directory, an iOS 27 host build, a QEMU run, and evidence that the
 guest reaches `launchd` and `SpringBoard`.
 
+The firmware app catalog now exposes the Apple CDN URLs for all three profiles
+and records the UniXNU component plan (`KernelCache`, `DeviceTree`, both trust
+cache members, `OS`, and `SystemOS`) beside each entry. The current background
+transfer still preserves the complete IPSW archive; the component list is used
+to drive preparation and prevents the UI from treating a downloaded archive as
+a bootable image. Range-only member extraction remains a separate preparation
+step because the OS/SystemOS members can be multi-gigabyte AEA/DMG payloads.
+
 Source: UniXNU commit `62815157e9bd44a910fa8c727ad0f631d834796f`,
 `profiles/os/*/profile.toml`, inspected 2026-12-22.
