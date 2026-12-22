@@ -81,6 +81,37 @@
       "url": "https://secure-appldnld.apple.com/iOS9.3.5/031-73646-20160825-6A30DE4E-6711-11E6-9738-343834D2D062/iPhone5,2_9.3.5_13G36_Restore.ipsw",
       "size": 1697843650,
       "sha256": "c190b7b80508f425bf17957afea92a8bfc12d9aca3bfe57e3ecc431681f7b868"
+    },
+    {
+      "device": "iPad7,1",
+      "name": "iPad Pro 12.9-inch (2nd gen)",
+      "board": "j120ap",
+      "version": "17.7.11",
+      "build": "21H461",
+      "url": "https://updates.cdn-apple.com/2025SpringFCS/fullrestores/122-77166/DCA6CFE8-90E9-4B92-880D-3DE171798E40/iPad_Pro_HFR_17.7.11_21H461_Restore.ipsw",
+      "size": 6835124840,
+      "profile": "ipados-17.7.11-21H461",
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "SystemOS"]
+    },
+    {
+      "device": "iPad17,3",
+      "name": "iPad (A16)",
+      "board": "j820ap",
+      "version": "26.5.2",
+      "build": "23F84",
+      "url": "https://updates.cdn-apple.com/2026SpringFCS/fullrestores/140-25976/000BB0A6-045B-47FF-AE4E-D8BF722E24FD/iPad17,1,iPad17,2,iPad17,3,iPad17,4_26.5.2_23F84_Restore.ipsw",
+      "profile": "ipados-26.5.2-23F84",
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "SystemOS"]
+    },
+    {
+      "device": "iPad17,3",
+      "name": "iPad (A16)",
+      "board": "j820ap",
+      "version": "27.0.1",
+      "build": "24A446",
+      "url": "https://updates.cdn-apple.com/2026FallFCS/6074e110-d48d-40c2-b0e8-b611520941a3/iPad17,1,iPad17,2,iPad17,3,iPad17,4_27.0.1_24A446_Restore.ipsw",
+      "profile": "ipados-27.0.1-24A446",
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "SystemOS"]
     }
   ]
 }

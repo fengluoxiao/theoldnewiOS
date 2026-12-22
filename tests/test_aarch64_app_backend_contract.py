@@ -20,6 +20,8 @@ JIT_PATCHER = (ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py").read_t
 ENTITLEMENTS = (ROOT / "ios/Config/OldNewiOS.entitlements").read_text(encoding="utf-8")
 INFO = (ROOT / "ios/Config/Info.plist").read_text(encoding="utf-8")
 SOURCES = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
+CATALOG = json.loads((ROOT / "firmware/ios/FirmwareCatalog.json").read_text(encoding="utf-8"))
+COMPONENT_PLAN = (ROOT / "firmware/ios/IPSWRequiredComponents.inc").read_text(encoding="utf-8")
 
 
 class AArch64AppBackendContractTests(unittest.TestCase):
@@ -119,6 +121,18 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertEqual(runtimes['legacy_arm32']['cpu_backend'], 'tcg-threaded-interpreter')
         self.assertTrue(runtimes['modern_aarch64_full_system']['host_tcg_jit'])
         self.assertFalse(runtimes['modern_aarch64_full_system']['guest_aot'])
+
+    def test_modern_catalog_has_unixnu_component_plan(self):
+        required = ["KernelCache", "DeviceTree", "StaticTrustCache",
+                    "Cryptex1,SystemTrustCache", "OS", "SystemOS"]
+        modern = [item for item in CATALOG["firmwares"]
+                  if int(str(item.get("version", "0")).split(".", 1)[0]) >= 17]
+        self.assertEqual(len(modern), 3)
+        for item in modern:
+            self.assertEqual(item["components"], required)
+            self.assertTrue(item["url"].startswith("https://updates.cdn-apple.com/"))
+        self.assertIn("IPSWRequiredComponents", COMPONENT_PLAN)
+        self.assertIn("Cryptex1,SystemTrustCache", COMPONENT_PLAN)
 
     def test_qemu_storage_input_and_display_arguments_are_real_devices(self):
         for argument in (

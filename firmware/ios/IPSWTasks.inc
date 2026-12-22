@@ -2,6 +2,7 @@
 #import <BackgroundTasks/BackgroundTasks.h>
 #import "IPSWArchive.inc"
 #import "IPSWTaskScheduler.inc"
+#import "IPSWRequiredComponents.inc"
 
 static NSString * const IPSWChanged = @"IPSWTaskChanged";
 static NSString * const IPSWSessionID = @"com.fengluoxiao.oldnewios.firmware.downloads";
@@ -230,6 +231,8 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
         }
     }
     item[@"folder"] = folder; [self adopt:item]; self.busy = YES;
+    NSArray *required = IPSWRequiredComponents(self.record);
+    if (required.count) self.record[@"requiredComponents"] = required;
     self.record[@"resumeAutomatically"] = @YES; [self saveState:@"downloading"];
     NSData *resume = [NSData dataWithContentsOfURL:[folder URLByAppendingPathComponent:@"download.resume"]];
     self.download = resume ? [self.session downloadTaskWithResumeData:resume] : [self.session downloadTaskWithURL:url];

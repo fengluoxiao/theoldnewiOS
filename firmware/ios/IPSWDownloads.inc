@@ -25,7 +25,7 @@
 }
 - (void)generationChanged:(NSNotification *)notification { [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 7 : 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 8 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 1) return @"手机内完成 IPSW 校验、解密、HFS 卷编辑和 NAND 生成；需要时通过解释器运行钥匙包和首次初始化。iPhoneOS 3–iOS 7 按机型配方处理，实际启动结果单独验证。";
@@ -37,8 +37,8 @@
     NSString *titleText = nil;
     NSString *detailText = nil;
     if (indexPath.section == 0) {
-        NSArray *keys = @[@"version", @"build", @"product", @"boards", @"target", @"publicKeys", @"nandEpoch"];
-        NSArray *titles = @[@"iOS 版本", @"Build", @"IPSW 产品类型", @"设备板号", @"QEMU 目标配方", @"公开密钥覆盖", @"NAND epoch (SCEP)"];
+        NSArray *keys = @[@"version", @"build", @"product", @"boards", @"target", @"publicKeys", @"nandEpoch", @"components"];
+        NSArray *titles = @[@"iOS 版本", @"Build", @"IPSW 产品类型", @"设备板号", @"QEMU 目标配方", @"公开密钥覆盖", @"NAND epoch (SCEP)", @"UniXNU 所需组件"];
         id value = self.summary[keys[indexPath.row]] ?: self.summary[@"error"] ?: @"未知";
         titleText = titles[indexPath.row];
         detailText = [value isKindOfClass:NSString.class] ? value : [value description];
@@ -178,7 +178,7 @@
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     return section == 0 ? @"返回或切换页面不会停止任务。下载支持后台；解压被系统暂停时保留 IPSW，之后恢复。" :
-        section == 1 ? @"下载样本覆盖 iPhoneOS 3 至 iOS 9，不代表这些设备均已支持启动。" : nil;
+        section == 1 ? @"旧版样本覆盖 iPhoneOS 3 至 iOS 9；UniXNU 目标另外列出 iPadOS 17/26/27 所需的 KernelCache、DeviceTree、trust cache、OS 和 SystemOS。下载或解压 IPSW 仍不等于系统已准备好启动。" : nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
@@ -190,8 +190,12 @@
         NSDictionary *item = (indexPath.section == 1 ? self.catalog : self.records)[indexPath.row];
         cell.textLabel.text = [NSString stringWithFormat:@"%@ · iOS %@", item[@"name"] ?: @"IPSW", item[@"version"] ?: @"未知"];
         if (indexPath.section == 1) {
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@", item[@"build"],
-                [NSByteCountFormatter stringFromByteCount:[item[@"size"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]];
+            NSString *size = [item[@"size"] respondsToSelector:@selector(longLongValue)]
+                ? [NSByteCountFormatter stringFromByteCount:[item[@"size"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]
+                : @"Apple CDN · 大小以服务器响应为准";
+            NSArray *components = [item[@"components"] isKindOfClass:NSArray.class] ? item[@"components"] : nil;
+            NSString *needed = components.count ? [NSString stringWithFormat:@"\nUniXNU组件：%@", [components componentsJoinedByString:@", " ]] : @"";
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@%@", item[@"build"], size, needed];
             cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle"];
         } else {
             NSURL *folder = item[@"folder"];

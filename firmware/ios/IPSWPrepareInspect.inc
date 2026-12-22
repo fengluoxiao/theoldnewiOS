@@ -1,6 +1,7 @@
 // GPL-2.0-or-later. Reads restore identity and cross-checks public keys; never boots or decrypts a guest.
 #import "FirmwareProfiles.inc"
 #import "FirmwareKeyCoverage.inc"
+#import "IPSWRequiredComponents.inc"
 
 static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **error) {
     NSURL *extracted = [record[@"folder"] URLByAppendingPathComponent:@"extracted" isDirectory:YES];
@@ -98,11 +99,13 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
             @"rootfs":@"不适用", @"baseband":@"不适用", @"matchedComponents":@[], @"missingComponents":@[], @"duplicateAliases":@[] };
         keySummary = status;
     }
+    NSArray *requiredComponents = IPSWRequiredComponents(record);
     return @{ @"version":version, @"build":buildNumber,
         @"product":products.count ? [products componentsJoinedByString:@"、"] : product,
         @"boards":boards.count ? [[boards.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@"、"] : @"清单未声明",
         @"target":targets.count ? [targets componentsJoinedByString:@"、"] : @"未识别板号",
         @"identityCount":@([identities isKindOfClass:NSArray.class] ? [identities count] : 0),
         @"publicKeys":keySummary, @"keyCoverage":keyCoverage,
-        @"nandEpoch":epochText };
+        @"nandEpoch":epochText,
+        @"components":requiredComponents.count ? [requiredComponents componentsJoinedByString:@", " ] : IPSWRequiredComponentsSummary(record) };
 }
