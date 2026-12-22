@@ -76,7 +76,7 @@ def build(work: Path, evidence: Path) -> dict:
                                     capture_output=True, text=True, check=True,
                                     timeout=30).stdout.strip()
     extra_cflags = '-O2 -mmacosx-version-min=26.0 -I%s/include' % openssl_prefix
-    extra_ldflags = '-L%s/lib' % openssl_prefix
+    extra_ldflags = '-L%s/lib -lcrypto' % openssl_prefix
     configure = [source / 'configure', '--target-list=aarch64-softmmu',
                  '--cpu=aarch64', '--enable-tcg', '--disable-werror',
                  '--disable-docs', '--disable-slirp', '--disable-guest-agent',
