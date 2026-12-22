@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import subprocess
 import unittest
 from unittest import mock
 
@@ -268,6 +269,38 @@ class PackagingTests(unittest.TestCase):
     def test_stale_other_resource_cannot_supply_the_hash(self):
         for kind in EXPECTED_FIXTURES:
             self.check_fixture(kind, stale_other=True)
+
+
+class ScreenshotTransportTests(unittest.TestCase):
+    def test_fresh_png_survives_simctl_exit_timeout(self):
+        with tempfile.TemporaryDirectory(prefix='firmware-screenshot-control-') as directory:
+            root = Path(directory).resolve()
+            screenshot, log = root / 'stage-A.png', root / 'capture.log'
+            screenshot.write_bytes(b'stale image must be removed first')
+
+            def timed_out(args, path, timeout, env=None):
+                self.assertEqual(args[0:4], ['xcrun', 'simctl', 'io', 'SIM'])
+                self.assertEqual(timeout, 45)
+                screenshot.write_bytes(b'fresh png bytes from simctl' + b'x' * 32)
+                raise subprocess.TimeoutExpired(args, timeout)
+
+            with mock.patch.object(bridge, 'logged', side_effect=timed_out):
+                result = bridge.capture_simulator_screenshot('SIM', screenshot, log)
+            self.assertTrue(result['command_timed_out'])
+            self.assertEqual(screenshot.read_bytes(), b'fresh png bytes from simctl' + b'x' * 32)
+            self.assertIn('fresh PNG', log.read_text(encoding='utf-8'))
+
+    def test_timeout_without_a_fresh_file_still_fails(self):
+        with tempfile.TemporaryDirectory(prefix='firmware-screenshot-control-') as directory:
+            root = Path(directory).resolve()
+            screenshot, log = root / 'stage-A.png', root / 'capture.log'
+
+            def timed_out(args, path, timeout, env=None):
+                raise subprocess.TimeoutExpired(args, timeout)
+
+            with mock.patch.object(bridge, 'logged', side_effect=timed_out):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    bridge.capture_simulator_screenshot('SIM', screenshot, log)
 
 
 if __name__ == '__main__':

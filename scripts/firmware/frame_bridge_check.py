@@ -13,6 +13,7 @@ import platform
 import plistlib
 import re
 import shutil
+import subprocess
 import time
 import uuid
 
@@ -65,6 +66,32 @@ def logged(args, path, timeout, env=None):
     if code:
         raise RuntimeError('Command failed (%d), see %s:\n%s' % (code, path, output[-5000:]))
     return output
+
+
+def capture_simulator_screenshot(udid, screenshot, log_path):
+    """Capture a fresh PNG, accepting a completed file if simctl hangs on exit.
+
+    CoreGraphics/frame evidence is checked by the separate PNG oracle immediately
+    afterwards. A timeout is retained as evidence instead of turning an already
+    written fresh PNG into a guest execution failure. Stale files are removed
+    before invoking simctl, so this cannot reuse an earlier stage image.
+    """
+    screenshot = Path(screenshot)
+    screenshot.unlink(missing_ok=True)
+    args = ['xcrun', 'simctl', 'io', udid, 'screenshot', '--type=png', screenshot]
+    try:
+        output = logged(args, log_path, 45)
+        return {'command_timed_out': False, 'file_after_command': screenshot.is_file(),
+                'output': output}
+    except subprocess.TimeoutExpired as error:
+        if not screenshot.is_file() or screenshot.stat().st_size < 32:
+            raise
+        record = ('simctl screenshot command timed out after 45 seconds, but a fresh '
+                  'PNG was already written; continuing to the independent PNG oracle.\n'
+                  'command: %s\n' % ' '.join(map(str, args)))
+        Path(log_path).write_text(record, encoding='utf-8')
+        return {'command_timed_out': True, 'file_after_command': True,
+                'output': record, 'timeout_seconds': 45}
 
 
 def preflight_rom(fixture_kind, work, evidence):
@@ -348,8 +375,8 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
             serial = state['serial']
             save(evidence / ('stage-' + expected_stage + '-state.json'), state)
             screenshot = evidence / ('stage-' + expected_stage + '.png')
-            logged(['xcrun', 'simctl', 'io', udid, 'screenshot', '--type=png', screenshot],
-                   evidence / ('stage-' + expected_stage + '-capture.log'), 45)
+            capture = capture_simulator_screenshot(
+                udid, screenshot, evidence / ('stage-' + expected_stage + '-capture.log'))
             decoded = logged([verifier, screenshot, *map(str, rgb)],
                              evidence / ('stage-' + expected_stage + '-screenshot.json'), 15)
             screen = json.loads(decoded)
@@ -359,6 +386,7 @@ def run_app(app, runtime, device, verifier, work, evidence, report, fixture_kind
             stages.append({'stage': expected_stage, 'serial': serial, 'guest_pixels_matched': 153600,
                            'slot_lease': lease,
                            'screenshot': screenshot.name, 'screenshot_sha256': sha(screenshot),
+                           'screenshot_transport_timeout_accepted': capture['command_timed_out'],
                            'screen_verdict': screen})
             leases.append(lease)
             controlled_hold = 0.0
