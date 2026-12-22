@@ -357,7 +357,7 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
                  "--with-devices-arm=minimal", "--without-default-features", "--disable-docs",
                  "--disable-tools", "--disable-guest-agent", "--disable-plugins", "--disable-hvf",
                  "--disable-cocoa", "--disable-slirp", "--disable-rust", "--disable-modules",
-                 "--enable-fdt=internal", "--audio-drv-list=", "--disable-werror",
+                 "--enable-fdt=internal", "--enable-dmg", "--audio-drv-list=", "--disable-werror",
                  "--disable-download"]
     run(configure, build_dir, commands.env)
     # The pinned QEMU exposes optimization as a Meson option; its TCG JIT is

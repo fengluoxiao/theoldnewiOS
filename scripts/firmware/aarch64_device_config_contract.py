@@ -58,6 +58,7 @@ def audit(output: Path) -> dict:
             'run([tc["ninja"], "-C", build_dir, "qemu-system-aarch64"]'
             not in source
         ),
+        "enables_in_process_dmg_reader": '"--enable-dmg"' in source,
     }
     if not all(checks.values()):
         failed = [name for name, passed in checks.items() if not passed]
