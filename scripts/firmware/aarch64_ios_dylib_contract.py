@@ -11,7 +11,10 @@ def sha(path: Path) -> str:
 
 def audit(output: Path) -> dict:
     text = SOURCE.read_text(encoding="utf-8")
-    required = ["dlopen", "onios_aarch64_host_create", "onios_aarch64_host_prepare",
+    required = ["dlopen", "qemu_ios_main", "qemu_ios_bind_host_bridge",
+                "qemu_ios_guest_started_cpu", "qemu_ios_guest_console_cpu",
+                "qemu_ios_guest_exit_cpu",
+                "onios_aarch64_host_create", "onios_aarch64_host_prepare",
                 "onios_aarch64_host_guest_started", "onios_aarch64_host_guest_exit",
                 "AARCH64_IOS_DYLIB_LOADED"]
     checks = {item: item in text for item in required}

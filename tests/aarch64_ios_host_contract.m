@@ -8,6 +8,9 @@ int main(int argc, char **argv) {
         void *handle = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
         if (!handle) { fprintf(stderr, "dlopen failed: %s\\n", dlerror()); return 3; }
         const char *symbols[] = {
+            "qemu_ios_main", "qemu_ios_bind_host_bridge",
+            "qemu_ios_guest_started_cpu", "qemu_ios_guest_console_cpu",
+            "qemu_ios_guest_exit_cpu",
             "onios_aarch64_host_create", "onios_aarch64_host_load_elf",
             "onios_aarch64_host_prepare", "onios_aarch64_host_guest_started",
             "onios_aarch64_host_guest_exit", "onios_aarch64_host_entry",

@@ -138,69 +138,115 @@ static void gles_eagl_clip_plane(GLenum plane, const double equation[4])
     return report
 
 def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
+    # 1. Mark RUNNING at the real TCG execution boundary, immediately before
+    #    the first translated guest block is entered.
+    cpu_exec = source / "accel/tcg/cpu-exec.c"
+    cpu_text = cpu_exec.read_text(encoding="utf-8")
+    cpu_include = '#include "internal-common.h"\n'
+    cpu_include_replacement = (
+        cpu_include +
+        '\n/* iOS27 embedded-host observation hook; weak for standalone QEMU. */\n'
+        'extern void qemu_ios_guest_started_cpu(CPUState *cpu, uint64_t pc) '
+        '__attribute__((weak_import));\n')
+    cpu_call = (
+        "    qemu_thread_jit_execute();\n"
+        "    ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);\n")
+    cpu_call_replacement = (
+        "    qemu_thread_jit_execute();\n"
+        "    if (qemu_ios_guest_started_cpu) {\n"
+        "        qemu_ios_guest_started_cpu(cpu, (uint64_t)log_pc(cpu, itb));\n"
+        "    }\n"
+        "    ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);\n")
+    if cpu_text.count(cpu_include) != 1 or cpu_text.count(cpu_call) != 1:
+        raise RuntimeError(
+            "Expected one TCG execution hook point; include=%d call=%d" %
+            (cpu_text.count(cpu_include), cpu_text.count(cpu_call)))
+    cpu_exec.write_text(
+        cpu_text.replace(cpu_include, cpu_include_replacement, 1)
+                .replace(cpu_call, cpu_call_replacement, 1),
+        encoding="utf-8")
+
+    # 2. Route every semihost console write (WRITEC, WRITE0 and fd 1/2 WRITE)
+    #    through one callback at QEMU's common console_write() path.
+    syscalls = source / "semihosting/syscalls.c"
+    syscalls_text = syscalls.read_text(encoding="utf-8")
+    syscalls_include = '#include "semihosting/syscalls.h"\n'
+    syscalls_include_replacement = (
+        syscalls_include +
+        '\n/* iOS27 embedded-host observation hook; weak for standalone QEMU. */\n'
+        'extern void qemu_ios_guest_console_cpu(CPUState *cs, '
+        'const uint8_t *bytes, size_t len) __attribute__((weak_import));\n')
+    console_call = (
+        "    ret = qemu_semihosting_console_write(ptr, len);\n"
+        "    unlock_user(ptr, buf, 0);\n")
+    console_call_replacement = (
+        "    if (qemu_ios_guest_console_cpu) {\n"
+        "        qemu_ios_guest_console_cpu(cs, (const uint8_t *)ptr, len);\n"
+        "    }\n"
+        "    ret = qemu_semihosting_console_write(ptr, len);\n"
+        "    unlock_user(ptr, buf, 0);\n")
+    if (syscalls_text.count(syscalls_include) != 1 or
+            syscalls_text.count(console_call) != 1):
+        raise RuntimeError(
+            "Expected one semihost console hook point; include=%d call=%d" %
+            (syscalls_text.count(syscalls_include),
+             syscalls_text.count(console_call)))
+    syscalls.write_text(
+        syscalls_text.replace(syscalls_include, syscalls_include_replacement, 1)
+                      .replace(console_call, console_call_replacement, 1),
+        encoding="utf-8")
+
+    # 3. Report the guest exit to the bridge and preserve its code in QEMU's
+    #    shutdown status instead of terminating the iOS host with exit().
     semihost = source / "semihosting/arm-compat-semi.c"
     text = semihost.read_text(encoding="utf-8")
     include = '#else\n#include "qemu/cutils.h"\n'
     include_replacement = (
         '#else\n#include "qemu/cutils.h"\n#include "system/runstate.h"\n'
         '/* Weak iOS-host hooks keep standalone QEMU builds unchanged. */\n'
-        'extern void qemu_ios_guest_console(uint8_t byte) '
-        '__attribute__((weak_import));\n'
-        'extern void qemu_ios_guest_exit(int status) '
+        'extern void qemu_ios_guest_exit_cpu(CPUState *cs, int status) '
         '__attribute__((weak_import));\n')
-    writec = (
-        "    case TARGET_SYS_WRITEC:\n"
-        "        /*\n"
-        "         * FIXME: the byte to be written is in a uint64_t slot,\n"
-        "         * which means this is wrong for a big-endian guest.\n"
-        "         */\n"
-        "        semihost_sys_write_gf(cs, common_semi_dead_cb,\n"
-        "                              &console_out_gf, args, 1);\n"
-        "        break;\n")
-    writec_replacement = (
-        "    case TARGET_SYS_WRITEC:\n"
-        "        /*\n"
-        "         * FIXME: the byte to be written is in a uint64_t slot,\n"
-        "         * which means this is wrong for a big-endian guest.\n"
-        "         */\n"
-        "        if (qemu_ios_guest_console) {\n"
-        "            uint8_t guest_byte = 0;\n"
-        "            if (cpu_memory_rw_debug(cs, args, &guest_byte, 1, false) == 0) {\n"
-        "                qemu_ios_guest_console(guest_byte);\n"
-        "            }\n"
-        "        }\n"
-        "        semihost_sys_write_gf(cs, common_semi_dead_cb,\n"
-        "                              &console_out_gf, args, 1);\n"
-        "        break;\n")
     exit_body = "        gdb_exit(ret);\n        exit(ret);\n"
     exit_replacement = (
         "        gdb_exit(ret);\n"
-        "        if (qemu_ios_guest_exit) {\n"
-        "            qemu_ios_guest_exit(ret);\n"
+        "        if (qemu_ios_guest_exit_cpu) {\n"
+        "            qemu_ios_guest_exit_cpu(cs, (int)ret);\n"
         "        }\n"
         "        if (semihosting_get_target() == SEMIHOSTING_TARGET_NATIVE) {\n"
-        "            qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);\n"
+        "            qemu_system_shutdown_request_with_code(\n"
+        "                SHUTDOWN_CAUSE_GUEST_SHUTDOWN, (int)ret);\n"
         "            return;\n"
         "        }\n"
         "        exit(ret);\n")
-    if text.count(include) != 1 or text.count(exit_body) != 1 or text.count(writec) != 1:
+    if text.count(include) != 1 or text.count(exit_body) != 1:
         raise RuntimeError(
-            "Expected one semihost hook point; include=%d exit=%d writec=%d" %
-            (text.count(include), text.count(exit_body), text.count(writec)))
+            "Expected one semihost exit hook point; include=%d exit=%d" %
+            (text.count(include), text.count(exit_body)))
     semihost.write_text(
         text.replace(include, include_replacement, 1)
-            .replace(writec, writec_replacement, 1)
             .replace(exit_body, exit_replacement, 1),
         encoding="utf-8")
     report = {
         "schema": 1,
-        "source": str(semihost),
+        "sources": {
+            "cpu_exec": {
+                "path": str(cpu_exec), "sha256": sha(cpu_exec),
+            },
+            "semihost_syscalls": {
+                "path": str(syscalls), "sha256": sha(syscalls),
+            },
+            "semihost_exit": {
+                "path": str(semihost), "sha256": sha(semihost),
+            },
+        },
         "behavior": (
-            "SYS_WRITEC and native SYS_EXIT notify the bound iOS host bridge; "
-            "SYS_EXIT requests QEMU shutdown instead of terminating its host"
+            "the first TCG block, all semihost console writes and native "
+            "SYS_EXIT notify the bound iOS host bridge; SYS_EXIT requests "
+            "QEMU shutdown with the guest code instead of terminating its host"
         ),
-        "console_hook": "qemu_ios_guest_console",
-        "exit_hook": "qemu_ios_guest_exit",
+        "start_hook": "qemu_ios_guest_started_cpu",
+        "console_hook": "qemu_ios_guest_console_cpu",
+        "exit_hook": "qemu_ios_guest_exit_cpu",
     }
     (evidence / "embedded-semihost-exit-patch.json").write_text(
         json.dumps(report, indent=2) + "\\n", encoding="utf-8")

@@ -19,7 +19,8 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = ("qemu_ios_main", "qemu_ios_bind_host_bridge",
-           "qemu_ios_guest_console", "qemu_ios_guest_exit",
+           "qemu_ios_guest_started_cpu", "qemu_ios_guest_console_cpu",
+           "qemu_ios_guest_exit_cpu",
            "onios_aarch64_host_create",
            "onios_aarch64_host_destroy", "onios_aarch64_host_load_elf",
            "onios_aarch64_host_prepare", "onios_aarch64_host_set_jit_ready",

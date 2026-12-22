@@ -8,11 +8,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ENTRY = ROOT / 'firmware/engine/init-guard.c'
 IOS_ENTRY = ROOT / 'engine/contrib/ios-app/qemu-ios-entry.c'
+AARCH64_ENTRY = ROOT / 'firmware/engine/aarch64_qemu_entry.c'
 FRAME_HOST = ROOT / 'tests/firmware-frame-host.m'
 ROM = ROOT / 'tests/firmware-arm64-guest.S'
 
@@ -23,12 +25,23 @@ def sha(path: Path) -> str:
 
 def audit(output: Path) -> dict:
     entry = IOS_ENTRY.read_text(encoding='utf-8', errors='replace') if IOS_ENTRY.is_file() else ''
+    aarch64_entry = AARCH64_ENTRY.read_text(encoding='utf-8', errors='replace')
     host = FRAME_HOST.read_text(encoding='utf-8', errors='replace')
+    aarch64_checks = {
+        'defines_qemu_ios_main': 'int qemu_ios_main(int argc, char **argv)' in aarch64_entry,
+        'exports_bridge_binding': 'void qemu_ios_bind_host_bridge(' in aarch64_entry,
+        'tcg_start_hook': 'void qemu_ios_guest_started_cpu(CPUState *cpu, uint64_t pc)' in aarch64_entry,
+        'semihost_console_hook': 'void qemu_ios_guest_console_cpu(' in aarch64_entry,
+        'semihost_exit_hook': 'void qemu_ios_guest_exit_cpu(' in aarch64_entry,
+        'owns_qemu_init_loop_cleanup': all(name in aarch64_entry for name in
+                                           ('qemu_init(', 'qemu_main_loop()', 'qemu_cleanup(')),
+        'does_not_call_host_exit': re.search(r'(?m)^\s*exit\s*\(', aarch64_entry) is None,
+    }
     report = {
         'schema': 1,
         'scope': 'static AArch64 host-entry/interface contract; no QEMU, iOS app or guest execution',
         'sources': {str(path.relative_to(ROOT)): {'sha256': sha(path) if path.is_file() else None, 'exists': path.is_file()}
-                    for path in (ENTRY, IOS_ENTRY, FRAME_HOST, ROM)},
+                    for path in (ENTRY, IOS_ENTRY, AARCH64_ENTRY, FRAME_HOST, ROM)},
         'arm32_entry_contract': {
             'qemu_ios_main_declared': 'int qemu_ios_main(int argc, char **argv)' in ENTRY.read_text(errors='replace'),
             'ios_entry_defines_qemu_ios_main': 'int qemu_ios_main(int argc, char **argv)' in entry,
@@ -43,8 +56,11 @@ def audit(output: Path) -> dict:
             'qemu_ios_ui_ready/qemu_ios_ui_quit-equivalent callbacks for the AArch64 VM',
             'independent state/log schema; do not reuse ARM32 iPod machine fields',
         ],
-        'ready': False,
-        'reason': 'The standalone qemu-system-aarch64 binary is a CLI build; current iOS entry/frame host is ARM32-specific and no AArch64 dylib entry is linked.',
+        'aarch64_entry_checks': aarch64_checks,
+        'implementation_ready': all(aarch64_checks.values()),
+        'guest_execution_proven': False,
+        'reason': ('The embedded AArch64 entry and QEMU->bridge hooks are present; '
+                   'actual execution still requires an xcode-27 Simulator/device run.'),
     }
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=2, sort_keys=True) + '\n', encoding='utf-8')

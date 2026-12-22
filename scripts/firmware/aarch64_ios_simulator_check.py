@@ -25,8 +25,9 @@ EXPECTED = "ABC"
 EXPORTS = (
     "qemu_ios_main",
     "qemu_ios_bind_host_bridge",
-    "qemu_ios_guest_console",
-    "qemu_ios_guest_exit",
+    "qemu_ios_guest_started_cpu",
+    "qemu_ios_guest_console_cpu",
+    "qemu_ios_guest_exit_cpu",
     "onios_aarch64_host_create",
     "onios_aarch64_host_destroy",
     "onios_aarch64_host_load_elf",
