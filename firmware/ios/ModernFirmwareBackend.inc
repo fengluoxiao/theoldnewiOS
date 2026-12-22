@@ -18,11 +18,10 @@ static NSString * const ONFModernErrorDomain = @"com.fengluoxiao.oldnewios.firmw
 
 typedef int (*ONFModernRunFunction)(int, char **);
 typedef void (*ONFModernBindFunction)(struct onios_aarch64_host *);
+typedef int (*ONFModernCancelJITFunction)(void);
 typedef int (*ONFModernHostCreateFunction)(const struct onios_aarch64_host_config *,
                                            struct onios_aarch64_host **);
 typedef void (*ONFModernHostDestroyFunction)(struct onios_aarch64_host *);
-typedef int (*ONFModernHostSetJITFunction)(struct onios_aarch64_host *, bool);
-typedef int (*ONFModernHostPrepareFunction)(struct onios_aarch64_host *);
 typedef enum onios_aarch64_host_state (*ONFModernHostStateFunction)(
     const struct onios_aarch64_host *);
 typedef int (*ONFModernHostExitFunction)(const struct onios_aarch64_host *);
@@ -39,10 +38,9 @@ typedef int (*ONFModernSimpleUIFunction)(void);
 typedef struct {
     ONFModernRunFunction run;
     ONFModernBindFunction bind;
+    ONFModernCancelJITFunction cancelJITStart;
     ONFModernHostCreateFunction hostCreate;
     ONFModernHostDestroyFunction hostDestroy;
-    ONFModernHostSetJITFunction hostSetJIT;
-    ONFModernHostPrepareFunction hostPrepare;
     ONFModernHostStateFunction hostState;
     ONFModernHostExitFunction hostExit;
     ONFModernHostErrorFunction hostError;
@@ -60,11 +58,13 @@ typedef struct {
 
 @interface ONFModernBackend : NSObject
 @property(nonatomic) NSInteger maximumContacts;
-@property(nonatomic) BOOL jitReady;
+@property(nonatomic) BOOL debuggerAttached;
 @property(nonatomic, copy) void (^stateChanged)(enum onios_aarch64_host_state state);
 @property(nonatomic, copy) void (^stopped)(NSError *error);
-- (instancetype)initWithJITReady:(BOOL)ready;
+- (instancetype)initWithDebuggerAttached:(BOOL)attached;
 - (BOOL)startWithArguments:(NSArray<NSString *> *)arguments error:(NSError **)error;
+- (BOOL)isJITPrepared;
+- (BOOL)cancelPendingJITStart;
 - (BOOL)isReady;
 - (BOOL)isRunning;
 - (BOOL)displayInfoWidth:(uint32_t *)width height:(uint32_t *)height
@@ -90,6 +90,7 @@ typedef struct {
     pthread_mutex_t lock;
     atomic_bool running;
     atomic_bool ready;
+    atomic_bool jitPrepared;
     BOOL started;
     __unsafe_unretained ONFModernBackend *owner;
     char consoleLine[1024];
@@ -272,10 +273,11 @@ static NSURL *ONFModernRuntimeVariables(NSURL *root, NSURL *templateURL,
     return live;
 }
 
-static NSString *ONFModernBlockdev(NSString *node, NSString *path, NSError **error)
+static NSString *ONFModernBlockdev(NSString *node, NSString *format,
+                                   NSString *path, NSError **error)
 {
     NSDictionary *nodeDescription = @{
-        @"driver": @"raw",
+        @"driver": format,
         @"node-name": node,
         @"read-only": @YES,
         @"file": @{@"driver": @"file", @"filename": path,
@@ -308,8 +310,12 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
     NSDictionary *display = manifest[@"display"] ?: @{};
     if (display[@"width"]) ONFModernReadInteger(display[@"width"], 320, 4096, &width);
     if (display[@"height"]) ONFModernReadInteger(display[@"height"], 320, 4096, &height);
-    NSString *osBlockdev = ONFModernBlockdev(@"os", os.path, error);
-    NSString *systemBlockdev = ONFModernBlockdev(@"systemos", systemOS.path, error);
+    // IPSW OS members are compressed UDIF containers. QEMU's built-in `dmg`
+    // block driver exposes their logical disk sectors directly, with native
+    // LZFSE decoding through the iOS Compression shim. SystemOS is a raw APFS
+    // container and stays on the ordinary raw block driver.
+    NSString *osBlockdev = ONFModernBlockdev(@"os", @"dmg", os.path, error);
+    NSString *systemBlockdev = ONFModernBlockdev(@"systemos", @"raw", systemOS.path, error);
     if (!osBlockdev || !systemBlockdev) return nil;
     return @[
         @"OldNewFirmware",
@@ -365,10 +371,9 @@ static BOOL ONFModernLoadAPI(ONFModernSession *session, NSString *path, NSError 
     if (!runSymbol) { dlclose(handle); return NO; }
     api.run = (ONFModernRunFunction)runSymbol;
     ONFW_LOAD(bind, ONFModernBindFunction, "qemu_ios_bind_host_bridge");
+    ONFW_LOAD(cancelJITStart, ONFModernCancelJITFunction, "qemu_ios_cancel_jit_start");
     ONFW_LOAD(hostCreate, ONFModernHostCreateFunction, "onios_aarch64_host_create");
     ONFW_LOAD(hostDestroy, ONFModernHostDestroyFunction, "onios_aarch64_host_destroy");
-    ONFW_LOAD(hostSetJIT, ONFModernHostSetJITFunction, "onios_aarch64_host_set_jit_ready");
-    ONFW_LOAD(hostPrepare, ONFModernHostPrepareFunction, "onios_aarch64_host_prepare");
     ONFW_LOAD(hostState, ONFModernHostStateFunction, "onios_aarch64_host_state");
     ONFW_LOAD(hostExit, ONFModernHostExitFunction, "onios_aarch64_host_exit_status");
     ONFW_LOAD(hostError, ONFModernHostErrorFunction, "onios_aarch64_host_error");
@@ -407,6 +412,9 @@ static void ONFModernStateChanged(void *opaque, enum onios_aarch64_host_state st
         state == ONIOS_AARCH64_HOST_RUNNING, memory_order_release);
     atomic_store_explicit(&session->ready,
         state == ONIOS_AARCH64_HOST_RUNNING, memory_order_release);
+    if (state == ONIOS_AARCH64_HOST_READY || state == ONIOS_AARCH64_HOST_RUNNING) {
+        atomic_store_explicit(&session->jitPrepared, true, memory_order_release);
+    }
     ONFModernBackend *owner = session->owner;
     if (!owner) return;
     void (^callback)(enum onios_aarch64_host_state) = owner.stateChanged;
@@ -421,17 +429,18 @@ static void *ONFModernVMThreadEntry(void *opaque);
     NSArray<NSString *> *_arguments;
 }
 
-- (instancetype)init { return [self initWithJITReady:NO]; }
-- (instancetype)initWithJITReady:(BOOL)ready
+- (instancetype)init { return [self initWithDebuggerAttached:NO]; }
+- (instancetype)initWithDebuggerAttached:(BOOL)attached
 {
     if (!(self = [super init])) return nil;
-    _jitReady = ready;
+    _debuggerAttached = attached;
     _maximumContacts = 10;
     _session = calloc(1, sizeof(*_session));
     if (!_session) return nil;
     pthread_mutex_init(&_session->lock, NULL);
     atomic_init(&_session->running, false);
     atomic_init(&_session->ready, false);
+    atomic_init(&_session->jitPrepared, false);
     return self;
 }
 - (void)dealloc
@@ -480,19 +489,29 @@ static void *ONFModernVMThreadEntry(void *opaque);
     _session->started = YES;
     pthread_mutex_unlock(&_session->lock);
     if (![self loadLibraryError:error]) goto failed;
-    BOOL ready = self.jitReady;
+    BOOL debuggerAttached = self.debuggerAttached;
 #if TARGET_OS_SIMULATOR
     // Simulator apps are signed for executable memory by the host runtime.
-    ready = YES;
+    debuggerAttached = YES;
 #endif
-    if (!ready) {
-        if (error) *error = ONFModernFailure(@"AArch64 TCG 需要宿主 JIT 准备",
-            @"请先完成 StikJIT/StikDebug 的通用 JIT 准备；未准备时不会执行客体指令", 52);
+    if (!debuggerAttached) {
+        if (error) *error = ONFModernFailure(@"AArch64 TCG 需要已附加的 StikDebug",
+            @"QEMU 尚未创建 TCG 区域；未准备的客体不会执行", 52);
         goto failed;
     }
+#if !TARGET_OS_SIMULATOR
+    if (!ONFStikDebugDebuggerAttached()) {
+        if (error) *error = ONFModernFailure(@"StikDebug 已脱离宿主进程",
+            @"已取消本次 QEMU 启动，不会执行客体指令", 52);
+        goto failed;
+    }
+#endif
     struct onios_aarch64_host_config config = {
         .translator_uses_jit = true,
-        .jit_ready = ready,
+        // TCG creates its real executable region on the VM thread. Its
+        // prepare+detach callback sets this gate only after the debugger has
+        // handled the universal.js breakpoints.
+        .jit_ready = false,
         .full_system = true,
         .console = ONFModernConsoleByte,
         .state_changed = ONFModernStateChanged,
@@ -506,14 +525,6 @@ static void *ONFModernVMThreadEntry(void *opaque);
     }
     _session->owner = self;
     _session->api.bind(_session->bridge);
-    if (_session->api.hostSetJIT(_session->bridge, ready) != 0 ||
-        _session->api.hostPrepare(_session->bridge) != 0) {
-        if (error) *error = ONFModernFailure(@"AArch64 引擎未通过 JIT/启动准备",
-            [NSString stringWithFormat:@"state=%d error=%d",
-             _session->api.hostState(_session->bridge),
-             _session->api.hostError(_session->bridge)], 54);
-        goto failed;
-    }
     _arguments = [arguments copy];
     pthread_attr_t attributes;
     result = pthread_attr_init(&attributes);
@@ -558,6 +569,18 @@ static void *ONFModernVMThreadEntry(void *opaque)
 
 - (BOOL)isReady { return atomic_load_explicit(&_session->ready, memory_order_acquire); }
 - (BOOL)isRunning { return atomic_load_explicit(&_session->running, memory_order_acquire); }
+- (BOOL)isJITPrepared
+{
+    return atomic_load_explicit(&_session->jitPrepared, memory_order_acquire);
+}
+- (BOOL)cancelPendingJITStart
+{
+    pthread_mutex_lock(&_session->lock);
+    int (*cancel)(void) = _session->handle ? _session->api.cancelJITStart : NULL;
+    int result = cancel ? cancel() : -1;
+    pthread_mutex_unlock(&_session->lock);
+    return result == 0;
+}
 
 - (void)display:(void (^)(ONFModernDisplayInfoFunction function))block
 {
@@ -647,7 +670,7 @@ static void *ONFModernVMThreadEntry(void *opaque)
     ONFModernAPI api = _session->api;
     struct onios_aarch64_host *bridge = _session->bridge;
     pthread_mutex_unlock(&_session->lock);
-    fprintf(stderr, "[MODERN-VM-START] argc=%lu full-system=1 jit=1\n",
+    fprintf(stderr, "[MODERN-VM-START] argc=%lu full-system=1 debugger-attached=1 jit-region-pending=1\n",
             (unsigned long)arguments.count);
     runStatus = api.run((int)arguments.count, argv);
     if (_session->consoleLength) {

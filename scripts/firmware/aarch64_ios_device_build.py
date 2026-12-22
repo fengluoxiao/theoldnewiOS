@@ -21,8 +21,8 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-DEVICE_TARGET = "arm64-apple-ios27.0"
-SIMULATOR_TARGET = "arm64-apple-ios27.0-simulator"
+DEVICE_TARGET = "arm64-apple-ios16.0"
+SIMULATOR_TARGET = "arm64-apple-ios16.0-simulator"
 TARGET = DEVICE_TARGET
 MINIMAL_ARM_VIRT_CONFIG = """# Generated for the iOS AArch64 virt build.
 CONFIG_ARM_VIRT=y
@@ -359,8 +359,8 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
                  "--enable-fdt=internal", "--audio-drv-list=", "--disable-werror",
                  "--disable-download"]
     run(configure, build_dir, commands.env)
-    # The pinned QEMU exposes optimization as a Meson option; its TCG JIT is
-    # selected by the aarch64-softmmu target and does not expose a
+    # The pinned QEMU exposes optimization as a Meson option; its host-side
+    # native TCG JIT is selected by the aarch64-softmmu target and does not expose a
     # tcg_threaded_interpreter option in this revision.
     run([tc["meson"], "configure", build_dir, "-Doptimization=3"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "reconfigure"], work, commands.env)

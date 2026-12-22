@@ -13,8 +13,6 @@ typedef void (*BindBridgeFn)(void *host);
 typedef int (*CreateBridgeFn)(const void *config, void **host);
 typedef void (*DestroyBridgeFn)(void *host);
 typedef int (*LoadElfFn)(void *host, const void *image, size_t size);
-typedef int (*SetJitReadyFn)(void *host, bool ready);
-typedef int (*PrepareBridgeFn)(void *host);
 typedef int (*BridgeStateFn)(const void *host);
 typedef int (*BridgeExitFn)(const void *host);
 typedef int (*BridgeErrorFn)(const void *host);
@@ -156,24 +154,22 @@ static void *HostEngine(void *opaque)
         QemuMainFn runQemu = (QemuMainFn)dlsym(handle, "qemu_ios_main");
         BindBridgeFn bindBridge =
             (BindBridgeFn)dlsym(handle, "qemu_ios_bind_host_bridge");
+        int (*jitRegionsReady)(void) =
+            (int (*)(void))dlsym(handle, "qemu_ios_jit_regions_ready");
         CreateBridgeFn createBridge =
             (CreateBridgeFn)dlsym(handle, "onios_aarch64_host_create");
         DestroyBridgeFn destroyBridge =
             (DestroyBridgeFn)dlsym(handle, "onios_aarch64_host_destroy");
         LoadElfFn loadElf =
             (LoadElfFn)dlsym(handle, "onios_aarch64_host_load_elf");
-        SetJitReadyFn setJitReady =
-            (SetJitReadyFn)dlsym(handle, "onios_aarch64_host_set_jit_ready");
-        PrepareBridgeFn prepareBridge =
-            (PrepareBridgeFn)dlsym(handle, "onios_aarch64_host_prepare");
         BridgeStateFn bridgeState =
             (BridgeStateFn)dlsym(handle, "onios_aarch64_host_state");
         BridgeExitFn bridgeExit =
             (BridgeExitFn)dlsym(handle, "onios_aarch64_host_exit_status");
         BridgeErrorFn bridgeError =
             (BridgeErrorFn)dlsym(handle, "onios_aarch64_host_error");
-        if (!runQemu || !bindBridge || !createBridge || !destroyBridge ||
-            !loadElf || !setJitReady || !prepareBridge || !bridgeState ||
+        if (!runQemu || !bindBridge || !jitRegionsReady || !createBridge ||
+            !destroyBridge || !loadElf || !bridgeState ||
             !bridgeExit || !bridgeError) {
             @synchronized (host) {
                 host.failure = @"AArch64 QEMU or host-bridge symbol is missing";
@@ -204,22 +200,11 @@ static void *HostEngine(void *opaque)
         };
         void *bridge = NULL;
         int bridgeStatus = createBridge(&config, &bridge);
-        if (!bridgeStatus) {
-            bridgeStatus = loadElf(bridge, image.bytes, image.length);
-        }
-        if (!bridgeStatus) {
-            /* This is the iOS27 Simulator proof: TCG's executable mapping is
-             * available to this process. A physical-device provider must keep
-             * jit_ready false until StikJIT reports region preparation. */
-            bridgeStatus = setJitReady(bridge, true);
-        }
-        if (!bridgeStatus) {
-            bridgeStatus = prepareBridge(bridge);
-        }
+        if (!bridgeStatus) bridgeStatus = loadElf(bridge, image.bytes, image.length);
         if (bridgeStatus) {
             @synchronized (host) {
                 host.failure = [NSString stringWithFormat:
-                    @"host bridge rejected ELF/JIT preparation: %d", bridgeStatus];
+                    @"host bridge rejected ELF preparation: %d", bridgeStatus];
                 host.bridgeState = bridgeState(bridge);
                 host.bridgeError = bridgeError(bridge);
                 host.returned = YES;

@@ -5,6 +5,7 @@
 #include "qemu/main-loop.h"
 #include "system/replay.h"
 #include "system/system.h"
+#include <pthread.h>
 
 int (*qemu_main)(void);
 
@@ -19,6 +20,9 @@ int (*qemu_main)(void);
  */
 static struct onios_aarch64_host *qemu_ios_host;
 static bool qemu_ios_host_started;
+static pthread_mutex_t qemu_ios_jit_gate_lock = PTHREAD_MUTEX_INITIALIZER;
+/* 0=pending, 1=actual QEMU region ready, 2=host timed out/cancelled. */
+static int qemu_ios_jit_gate;
 
 static void qemu_ios_note_started(CPUState *cpu, uint64_t known_pc)
 {
@@ -45,6 +49,73 @@ void qemu_ios_bind_host_bridge(struct onios_aarch64_host *host)
 {
     qemu_ios_host = host;
     qemu_ios_host_started = false;
+    pthread_mutex_lock(&qemu_ios_jit_gate_lock);
+    qemu_ios_jit_gate = 0;
+    pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+}
+
+/*
+ * Called by the embedded QEMU tcg_region_init() hook only after its native
+ * executable buffer allocation and (on iOS 26+) universal.js prepare/detach
+ * breakpoints have returned. This is the sole transition that opens the host
+ * bridge's JIT gate; app-side URL acceptance or debugger attachment alone is
+ * not sufficient.
+ */
+int qemu_ios_jit_regions_ready(void)
+{
+    int result;
+    pthread_mutex_lock(&qemu_ios_jit_gate_lock);
+    if (!qemu_ios_host) {
+        pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+        return -30;
+    }
+    if (qemu_ios_jit_gate == 2) {
+        pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+        return -33;
+    }
+    if (qemu_ios_jit_gate == 1) {
+        enum onios_aarch64_host_state state =
+            onios_aarch64_host_state(qemu_ios_host);
+        result = state == ONIOS_AARCH64_HOST_READY ||
+                 state == ONIOS_AARCH64_HOST_RUNNING ? 0 : -31;
+        pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+        return result;
+    }
+    result = onios_aarch64_host_set_jit_ready(qemu_ios_host, true);
+    if (result != 0) {
+        onios_aarch64_host_fail(qemu_ios_host, result);
+        pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+        return result;
+    }
+    result = onios_aarch64_host_prepare(qemu_ios_host);
+    if (result != 0) {
+        onios_aarch64_host_fail(qemu_ios_host, result);
+        pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+        return result;
+    }
+    qemu_ios_jit_gate = 1;
+    pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+    return 0;
+}
+
+/* Called by the host if QEMU has not completed its real region protocol in the
+ * bounded start window. A late region callback then cannot open the gate. */
+int qemu_ios_cancel_jit_start(void)
+{
+    int result = 0;
+    pthread_mutex_lock(&qemu_ios_jit_gate_lock);
+    if (qemu_ios_jit_gate == 1) {
+        result = 1; /* region callback won the race; guest start may continue */
+    } else if (qemu_ios_jit_gate == 2) {
+        result = 0;
+    } else if (!qemu_ios_host) {
+        result = -30;
+    } else {
+        qemu_ios_jit_gate = 2;
+        result = onios_aarch64_host_fail(qemu_ios_host, -33);
+    }
+    pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+    return result;
 }
 
 /*
@@ -102,6 +173,14 @@ int qemu_ios_main(int argc, char **argv)
     int status;
 
     qemu_init(argc, argv);
+    /* Do not enter the QEMU run loop unless the real TCG code region completed
+     * the debugger protocol and opened the host bridge gate. */
+    if (qemu_ios_host &&
+        onios_aarch64_host_state(qemu_ios_host) != ONIOS_AARCH64_HOST_READY) {
+        status = onios_aarch64_host_fail(qemu_ios_host, -32);
+        qemu_cleanup(status);
+        return status ? status : -32;
+    }
     (void)qemu_ios_ui_attach();
 
     bql_unlock();

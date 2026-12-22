@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 import unittest
+import json
+import importlib.util
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,6 +14,12 @@ SKIN = (ROOT / "firmware/ios/DeviceSkin.inc").read_text(encoding="utf-8")
 BUILDER = (ROOT / "scripts/firmware/build.py").read_text(encoding="utf-8")
 UI = (ROOT / "firmware/engine/aarch64_qemu_ui.h").read_text(encoding="utf-8")
 UI_SOURCE = (ROOT / "firmware/engine/aarch64_qemu_ui.c").read_text(encoding="utf-8")
+QEMU_ENTRY = (ROOT / "firmware/engine/aarch64_qemu_entry.c").read_text(encoding="utf-8")
+JIT_HANDSHAKE = (ROOT / "firmware/ios/StikDebugHandshake.inc").read_text(encoding="utf-8")
+JIT_PATCHER = (ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py").read_text(encoding="utf-8")
+ENTITLEMENTS = (ROOT / "ios/Config/OldNewiOS.entitlements").read_text(encoding="utf-8")
+INFO = (ROOT / "ios/Config/Info.plist").read_text(encoding="utf-8")
+SOURCES = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 
 
 class AArch64AppBackendContractTests(unittest.TestCase):
@@ -23,12 +32,93 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('qemu_ios_main', BACKEND)
 
     def test_jit_readiness_is_not_inferred_from_app_launch(self):
-        self.assertIn('initWithJITReady:NO', MAIN)
-        self.assertIn('ready = YES;', BACKEND)
+        self.assertIn('initWithDebuggerAttached:debuggerAttached', MAIN)
+        self.assertIn('debuggerAttached = YES;', BACKEND)
         self.assertIn('#if TARGET_OS_SIMULATOR', BACKEND)
-        self.assertIn('if (!ready)', BACKEND)
-        self.assertIn('onios_aarch64_host_set_jit_ready', BACKEND)
-        self.assertNotIn('TARGET_OS_SIMULATOR\n#endif\n    if (!ready)', BACKEND)
+        self.assertIn('if (!debuggerAttached)', BACKEND)
+        self.assertIn('.jit_ready = false', BACKEND)
+        self.assertNotIn('_session->api.hostPrepare(', BACKEND)
+        self.assertNotIn('_session->api.hostSetJIT(', BACKEND)
+        self.assertIn('qemu_ios_jit_regions_ready', QEMU_ENTRY)
+        self.assertIn('onios_aarch64_host_set_jit_ready(qemu_ios_host, true)', QEMU_ENTRY)
+        self.assertIn('onios_aarch64_host_prepare(qemu_ios_host)', QEMU_ENTRY)
+
+    def test_stikdebug_url_is_only_a_request_and_checks_attachment(self):
+        self.assertIn('get-task-allow', JIT_HANDSHAKE)
+        self.assertIn('csops(getpid(), ONFCSOpsStatus', JIT_HANDSHAKE)
+        self.assertIn('ONFCSFlagDebugged', JIT_HANDSHAKE)
+        self.assertIn('KERN_PROC_PID', JIT_HANDSHAKE)
+        for item in ('bundle-id', 'pid', 'script-name'):
+            self.assertIn(f'queryItemWithName:@"{item}"', JIT_HANDSHAKE)
+        self.assertIn('ONFStikDebugScriptName = @"universal.js"', JIT_HANDSHAKE)
+        self.assertIn('openURL:url options:@{}', JIT_HANDSHAKE)
+        self.assertIn('if (opened) return;', JIT_HANDSHAKE)
+        self.assertIn('ONFStikDebugDebuggerAttached()', JIT_HANDSHAKE)
+        self.assertIn('ONFStikDebugSupportsURL()', JIT_HANDSHAKE)
+        self.assertIn('iOS 16–17.3 不支持 StikDebug URL', JIT_HANDSHAKE)
+        self.assertIn('等待 AltJIT/外部调试器附加', MAIN)
+        self.assertIn('if (!ONFStikDebugSupportsURL())', JIT_HANDSHAKE)
+        self.assertIn('beginWaitWithCompletion:completion', JIT_HANDSHAKE)
+        self.assertIn('CACurrentMediaTime() + 60.0', JIT_HANDSHAKE)
+        self.assertIn('UIApplicationDidBecomeActiveNotification', JIT_HANDSHAKE)
+        self.assertIn('<key>get-task-allow</key>\n\t<true/>', ENTITLEMENTS)
+        self.assertIn('<string>stikdebug</string>', INFO)
+
+    def test_qemu_readiness_follows_real_tcg_region_protocol(self):
+        self.assertIn('brk #0xf00d', JIT_PATCHER)
+        self.assertIn('break_detach_jit_debugger();', JIT_PATCHER)
+        self.assertIn('tcg_region_initial_alloc__locked(&tcg_init_ctx);', JIT_PATCHER)
+        self.assertIn('qemu_ios_jit_regions_ready', JIT_PATCHER)
+        self.assertIn('after": ["prepare breakpoint returned", "detach breakpoint returned"', JIT_PATCHER)
+        self.assertIn('onios_aarch64_host_state(qemu_ios_host) != ONIOS_AARCH64_HOST_READY', QEMU_ENTRY)
+        self.assertLess(QEMU_ENTRY.index('onios_aarch64_host_state(qemu_ios_host) != ONIOS_AARCH64_HOST_READY'),
+                        QEMU_ENTRY.index('status = qemu_main_loop();'))
+
+    def test_guest_gate_follows_prepared_region_and_simulator_bypass_is_explicit(self):
+        patcher_path = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
+        spec = importlib.util.spec_from_file_location("stikjit_patcher", patcher_path)
+        patcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(patcher)
+        fixture = (
+            '#include "host/cpuinfo.h"\n' + patcher.OLD + '\n'
+            'static void alloc_region(void) {\n' + patcher.OLD_CALL + '\n}\n'
+            'static void tcg_region_init(void) {\n' + patcher.REGION_INIT + '\n'
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            source = Path(scratch) / "region.c"
+            source.write_text(fixture, encoding="utf-8")
+            report = patcher.patch(source)
+            patched = source.read_text(encoding="utf-8")
+        self.assertTrue(report['ready_callback_present'])
+        prepare = patched.index('break_prepare_jit_region(buf_rx, size);')
+        detach = patched.index('break_detach_jit_debugger();')
+        region_init = patched.index('tcg_region_initial_alloc__locked(&tcg_init_ctx);')
+        callback = patched.index('if (qemu_ios_jit_regions_ready) {')
+        self.assertLess(prepare, detach)
+        self.assertLess(detach, region_init)
+        self.assertLess(region_init, callback)
+
+        gate = MAIN.split('BOOL debuggerAttached = NO;', 1)[1].split(
+            '[[arguments componentsJoinedByString:', 1)[0]
+        self.assertIn('#if TARGET_OS_SIMULATOR', gate)
+        simulator = gate.split('#if TARGET_OS_SIMULATOR', 1)[1].split('#else', 1)[0]
+        device = gate.split('#else', 1)[1].split('#endif', 1)[0]
+        self.assertIn('debuggerAttached = modern;', simulator)
+        self.assertIn('ONFStikDebugDebuggerAttached()', device)
+        backend_simulator = BACKEND.split('#if TARGET_OS_SIMULATOR', 1)[1].split('#endif', 1)[0]
+        self.assertIn('debuggerAttached = YES;', backend_simulator)
+
+    def test_host_tcg_jit_and_legacy_interpreter_are_distinct(self):
+        host = SOURCES['host']
+        runtimes = SOURCES['runtime_backends']
+        self.assertEqual(host['minimum_ios'], '16.0')
+        self.assertTrue(host['host_tcg_jit'])
+        self.assertFalse(host['guest_aot'])
+        self.assertFalse(host['dynamic_codesigning'])
+        self.assertFalse(runtimes['legacy_arm32']['host_tcg_jit'])
+        self.assertEqual(runtimes['legacy_arm32']['cpu_backend'], 'tcg-threaded-interpreter')
+        self.assertTrue(runtimes['modern_aarch64_full_system']['host_tcg_jit'])
+        self.assertFalse(runtimes['modern_aarch64_full_system']['guest_aot'])
 
     def test_qemu_storage_input_and_display_arguments_are_real_devices(self):
         for argument in (
@@ -43,6 +133,8 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             self.assertIn(argument, BACKEND)
         self.assertIn('file=fat:', BACKEND)
         self.assertIn('@\"-display\", @\"none\"', BACKEND)
+        self.assertIn('ONFModernBlockdev(@\"os\", @\"dmg\"', BACKEND)
+        self.assertIn('ONFModernBlockdev(@\"systemos\", @\"raw\"', BACKEND)
 
     def test_frame_and_multitouch_are_connected_to_host_view(self):
         self.assertIn('qemu_ios_ui_display_info', BACKEND)

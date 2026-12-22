@@ -17,6 +17,7 @@
 #import "FramePool.h"
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
+#import "StikDebugHandshake.inc"
 
 extern int onios_interpreter(void);
 extern unsigned onios_codec_mask(void);
@@ -283,6 +284,8 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) GuestView *guest;
 @property(nonatomic) FirmwareDeviceSkin *skin;
 @property(nonatomic, strong) ONFModernBackend *modernBackend;
+@property(nonatomic, strong) ONFStikDebugHandshake *stikDebugHandshake;
+@property(nonatomic) BOOL modernDebuggerAttachedForLaunch;
 @property(nonatomic) CADisplayLink *displayLink;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL paused;
@@ -293,6 +296,7 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) BOOL engineEnded;
 @property(nonatomic) BOOL poweredOff;
 @property(nonatomic) BOOL restarting;
+@property(nonatomic) NSUInteger modernJITWaitGeneration;
 @property(nonatomic) NSURL *activeFolder;
 @property(nonatomic) BOOL ipaPicker;
 @property(nonatomic) NSString *guestVersion;
@@ -565,6 +569,40 @@ static void *RunVM(void *opaque) {
             @"-audio", @"driver=none", @"-nic", @"none", @"-no-shutdown",
             @"-trace", @"enable=ipod_touch_fmss_stats_log"]];
     }
+
+    BOOL debuggerAttached = NO;
+#if TARGET_OS_SIMULATOR
+    // Simulator's signed process is granted executable-memory access by the
+    // simulator host and does not use StikDebug or the device trap protocol.
+    debuggerAttached = modern;
+#else
+    if (modern && !self.modernDebuggerAttachedForLaunch) {
+        if (!self.stikDebugHandshake) self.stikDebugHandshake = [ONFStikDebugHandshake new];
+        self.status.text = ONFStikDebugSupportsURL()
+            ? @"正在请求 StikDebug 附加…"
+            : @"iOS 16–17.3：等待 AltJIT/外部调试器附加…";
+        [self.stikDebugHandshake requestJITWithCompletion:^(BOOL attached, NSError *jitError) {
+            if (!attached) {
+                self.status.text = jitError.localizedDescription ?: @"StikDebug 请求失败";
+                [self error:jitError ?: Failure(@"StikDebug 未附加到宿主进程")];
+                return;
+            }
+            self.modernDebuggerAttachedForLaunch = YES;
+            self.status.text = @"StikDebug 已附加，正在准备 QEMU 原生 TCG 区域…";
+            [self start:folder];
+        }];
+        return;
+    }
+    debuggerAttached = modern && self.modernDebuggerAttachedForLaunch &&
+        ONFStikDebugDebuggerAttached();
+#endif
+    if (modern && !debuggerAttached) {
+        self.modernDebuggerAttachedForLaunch = NO;
+        [self error:Failure(@"StikDebug 调试器已脱离，QEMU 尚未启动")];
+        return;
+    }
+    if (modern) self.modernDebuggerAttachedForLaunch = NO;
+
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
     fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", modern ? "aarch64-qemu-virt" : "arm32-legacy",
             [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
@@ -591,7 +629,8 @@ static void *RunVM(void *opaque) {
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 
     if (modern) {
-        ONFModernBackend *backend = [[ONFModernBackend alloc] initWithJITReady:NO];
+        ONFModernBackend *backend = [[ONFModernBackend alloc]
+            initWithDebuggerAttached:debuggerAttached];
         NSDictionary *display = [manifest[@"display"] isKindOfClass:NSDictionary.class]
             ? manifest[@"display"] : @{};
         if ([display[@"maximumContacts"] respondsToSelector:@selector(unsignedIntegerValue)])
@@ -626,6 +665,22 @@ static void *RunVM(void *opaque) {
             [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
             [self refresh]; [self error:error ?: Failure(@"无法启动 AArch64 QEMU")]; return;
         }
+        NSUInteger jitWaitGeneration = ++self.modernJITWaitGeneration;
+        __weak typeof(self) weakSelf = self;
+        __weak ONFModernBackend *weakStartedBackend = backend;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
+            dispatch_get_main_queue(), ^{
+                FirmwareController *strongSelf = weakSelf;
+                ONFModernBackend *startedBackend = weakStartedBackend;
+                if (!strongSelf || !startedBackend ||
+                    strongSelf.modernJITWaitGeneration != jitWaitGeneration ||
+                    strongSelf.modernBackend != startedBackend ||
+                    strongSelf.engineEnded || startedBackend.isJITPrepared) return;
+                if (![startedBackend cancelPendingJITStart]) return;
+                strongSelf.status.text = @"QEMU 原生 TCG prepare/detach 超时；客体没有开始执行。";
+                [strongSelf error:Failure(
+                    @"QEMU 的原生 TCG JIT 区域未在 60 秒内完成 universal.js prepare/detach。客体尚未进入执行；请检查 StikDebug 配对后重试。")];
+            });
         [self runtimeChrome];
     } else if (prepared) {
         onios_set_host_foreground(true);

@@ -1,6 +1,17 @@
 # 固件模式（实验阶段）
 
-宿主仅 iOS27，CPU 使用 QEMU TCI 解释执行，无 JIT、客体 AOT 或额外签名权限。
+运行范围分为两条独立后端。iPhoneOS 3–7 的 ARM32 兼容路径继续使用 QEMU TCTI
+threaded interpreter，不启用宿主 JIT，也不生成客体 AOT。format-2 AArch64 全系统
+路径使用 QEMU 原生 host-side TCG JIT（最低宿主 iOS 16，Xcode 27 SDK）；JIT 由带
+get-task-allow 的宿主进程经 StikDebug universal.js 授权。它仍然解释执行客体
+AArch64 指令，不做客体 AOT。动态代码签名 entitlement 不加入普通构建。
+
+format-2 只有在 tcg_region_init() 完成真实 JIT region 分配后才能把 host bridge
+标为 ready；iOS 26 及以上还要求 QEMU 真实执行并返回 brk #0xf00d 的 region prepare
+和 detach。StikDebug URL 被 iOS 接受或仅观察到 CS_DEBUGGED 都不算 JIT ready。
+未附加、脚本未处理断点、回调缺失或等待超时都必须阻止客体进入首条指令。
+此项源码集成不证明固件已经引导至 launchd/SpringBoard。
+
 系统界面由客体固件提供。独立 bundle ID，保留原 OldNewiOS 的资源和存档。
 
 04b5e89用户真机已确认可以进入系统，但界面很卡。Firmware-host(4).log确认同提交、

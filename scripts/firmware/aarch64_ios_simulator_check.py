@@ -20,11 +20,12 @@ from aarch64_guest_elf_contract import build as build_guest
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = "com.fengluoxiao.oldnewios.aarch64-host-probe"
-TARGET = "arm64-apple-ios27.0-simulator"
+TARGET = "arm64-apple-ios16.0-simulator"
 EXPECTED = "ABC"
 EXPORTS = (
     "qemu_ios_main",
     "qemu_ios_bind_host_bridge",
+    "qemu_ios_jit_regions_ready", "qemu_ios_cancel_jit_start",
     "qemu_ios_guest_started_cpu",
     "qemu_ios_guest_console_cpu",
     "qemu_ios_guest_serial",
@@ -127,7 +128,7 @@ def build_app(library: Path, rom: Path, toolchain: dict, work: Path) -> Path:
         "CFBundlePackageType": "APPL",
         "CFBundleVersion": "1",
         "CFBundleShortVersionString": "1.0",
-        "MinimumOSVersion": "27.0",
+        "MinimumOSVersion": "16.0",
         "LSRequiresIPhoneOS": True,
         "UIDeviceFamily": [1],
         "DTPlatformName": "iphonesimulator",

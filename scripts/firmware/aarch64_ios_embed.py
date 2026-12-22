@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Relink an iOS27 AArch64 QEMU build into an embedded dylib.
+"""Relink an iOS SDK 27 AArch64 QEMU build into an embedded dylib.
 
 The input build must already have been configured for an iOS SDK and
 aarch64-softmmu. This script never relinks a macOS executable into an iOS
@@ -21,6 +21,7 @@ from pathlib import PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORTS = ("qemu_ios_main", "qemu_ios_bind_host_bridge",
+           "qemu_ios_jit_regions_ready", "qemu_ios_cancel_jit_start",
            "qemu_ios_guest_started_cpu", "qemu_ios_guest_console_cpu",
            "qemu_ios_guest_serial", "qemu_ios_guest_exit_cpu",
            "onios_aarch64_host_create",
@@ -228,7 +229,9 @@ def relink(build: Path, source: Path, output: Path) -> dict:
         "exports_verified": list(EXPORTS),
         "guest_execution": False,
         "ios_boot": False,
-        "next_boundary": "embed this dylib in an iOS27 app and run the authored ROM through qemu_ios_main",
+        "host_tcg_jit": True,
+        "guest_aot": False,
+        "next_boundary": "embed this dylib in an iOS 16-27 app and run the authored ROM through qemu_ios_main",
     }
     (output.parent / "aarch64-ios-embed.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return report

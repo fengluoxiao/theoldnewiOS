@@ -43,12 +43,32 @@
   },
   "host": {
     "sdk_major": 27,
-    "minimum_ios": "27.0",
+    "minimum_ios": "16.0",
     "architecture": "arm64",
     "runner": "xcode-27",
-    "guest_jit": false,
+    "host_tcg_jit": true,
     "guest_aot": false,
-    "special_entitlements": false
+    "jit_provider": "StikDebug universal.js with get-task-allow",
+    "dynamic_codesigning": false
+  },
+  "runtime_backends": {
+    "legacy_arm32": {
+      "guest_target": "arm-softmmu",
+      "cpu_backend": "tcg-threaded-interpreter",
+      "host_tcg_jit": false,
+      "guest_aot": false
+    },
+    "modern_aarch64_full_system": {
+      "repository": "https://github.com/blake-lucas/qemu-ios.git",
+      "commit": "caccc2bd009c066718695ef20ac83e3541c45fcb",
+      "guest_target": "aarch64-softmmu",
+      "cpu_backend": "native-host-tcg-jit",
+      "host_tcg_jit": true,
+      "guest_aot": false,
+      "minimum_ios": "16.0",
+      "jit_ready_callback": "qemu_ios_jit_regions_ready after native TCG initial region setup and universal.js prepare/detach on iOS 26+",
+      "full_system_boot_proven": false
+    }
   },
   "host_log_localization": {
     "repository": "https://github.com/frida/proxy-libintl.git",
