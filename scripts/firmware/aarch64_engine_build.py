@@ -109,6 +109,12 @@ def build(work: Path, evidence: Path) -> dict:
         target = line.split(':', 1)[0].strip()
         if target.endswith('.a') and ('qemu' in target or 'aarch64' in target):
             archive_targets.append(target)
+    embedded_archive = build_dir / 'libqemu-aarch64-softmmu.a'
+    archive_built = False
+    if 'libqemu-aarch64-softmmu.a' in archive_targets:
+        run(['ninja', '-C', build_dir, 'libqemu-aarch64-softmmu.a'], build_dir,
+            evidence / 'ninja-aarch64-archive.log', 3600)
+        archive_built = embedded_archive.is_file()
     report = {
         'schema': 1,
         'status': 'compiled-only; qemu not executed; no iOS app dylib linked',
@@ -120,8 +126,10 @@ def build(work: Path, evidence: Path) -> dict:
         'embedded_archive_discovery': {
             'target_listing_sha256': hashlib.sha256(target_listing.encode()).hexdigest(),
             'archive_targets': archive_targets,
-            'built': False,
-            'reason': 'archive target names are recorded first; no guessed archive is linked into iOS',
+            'built': archive_built,
+            'path': str(embedded_archive) if archive_built else None,
+            'sha256': sha(embedded_archive) if archive_built else None,
+            'reason': 'archive is an intermediate target only; it is not linked into an iOS app by this job',
         },
         'mach_o_header': otool_output,
         'apple_inputs': {'firmware': False, 'keys': False, 'trust_cache': False,

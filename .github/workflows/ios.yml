@@ -150,6 +150,7 @@ jobs:
             aarch64-engine-build.log
             build/aarch64-engine/evidence/
             build/aarch64-engine/qemu-build/qemu-system-aarch64
+            build/aarch64-engine/qemu-build/libqemu-aarch64-softmmu.a
             build/aarch64-host-entry-contract/
             build/aarch64-host-bridge-contract/
             build/stikjit-integration-contract/
