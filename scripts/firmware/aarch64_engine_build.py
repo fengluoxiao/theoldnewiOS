@@ -41,6 +41,13 @@ def run(args, cwd: Path, log: Path, timeout: int = 3600) -> str:
 def build(work: Path, evidence: Path) -> dict:
     if platform.system() != 'Darwin' or platform.machine().lower() not in ('arm64', 'aarch64'):
         raise RuntimeError('The AArch64 target build requires an Xcode27 Apple arm64 host')
+    # The pinned QEMU tree still contains its legacy macOS Apple-GFX source.
+    # Xcode27 marks those pre-macOS-27 APIs unavailable when the deployment
+    # target defaults to 27. Build this standalone target against macOS 26 SDK
+    # availability so the source can be compiled; this does not alter the iOS27
+    # app target and does not execute the legacy display backend.
+    import os
+    os.environ.setdefault('MACOSX_DEPLOYMENT_TARGET', '26.0')
     work, evidence = work.resolve(), evidence.resolve()
     work.mkdir(parents=True, exist_ok=True)
     evidence.mkdir(parents=True, exist_ok=True)
