@@ -16,6 +16,17 @@ The pinned public source snapshots inspected on 2026-12-22 are:
 The source copies are preserved under
 `D:/OldNewiOS/outputs/firmware-research/stikjit/`.
 
+## QEMU trap compatibility
+
+The pinned QEMU source uses the older brk #0x69 trap in tcg/region.c. The
+inspected StikJIT universal.js deliberately rejects that trap and requires the
+universal calls (x16=1, brk #0xf00d for preparation and x16=0, brk #0xf00d for
+detach). The AArch64 build now applies
+scripts/firmware/patch_qemu_stikjit_universal.py after verifying the exact
+QEMU commit and records before/after hashes in the build evidence. The patch is
+idempotent and refuses a fuzzy source match. It changes the JIT trap adapter
+only; it does not attach a debugger or prove that JIT ran.
+
 ## What the provider supplies
 
 StikJIT handles pairing-file input, RSD tunnel setup, Developer Disk Image

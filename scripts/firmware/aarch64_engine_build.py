@@ -19,6 +19,7 @@ import os
 
 QEMU_URL = 'https://github.com/blake-lucas/qemu-ios.git'
 QEMU_COMMIT = 'caccc2bd009c066718695ef20ac83e3541c45fcb'
+PATCH_SCRIPT = Path(__file__).with_name('patch_qemu_stikjit_universal.py')
 
 
 def sha(path: Path) -> str:
@@ -63,6 +64,9 @@ def build(work: Path, evidence: Path) -> dict:
     actual = run(['git', 'rev-parse', 'HEAD'], source, evidence / 'git-rev-parse.log', 60).strip()
     if actual != QEMU_COMMIT:
         raise RuntimeError('Pinned QEMU commit mismatch: ' + actual)
+    patch_report = evidence / 'stikjit-universal-patch.json'
+    run(['python3', PATCH_SCRIPT, source / 'tcg/region.c', '--output', patch_report],
+        work, evidence / 'stikjit-universal-patch.log', 120)
     # The pinned QEMU configure refuses --disable-download until every Meson
     # subproject has been materialized. Download only the pinned public build
     # dependencies from this checkout; this is still an independent target
@@ -120,6 +124,7 @@ def build(work: Path, evidence: Path) -> dict:
         'status': 'compiled-only; qemu not executed; no iOS app dylib linked',
         'scope': 'pinned qemu-system-aarch64 standalone target build on Xcode27',
         'qemu_repository': QEMU_URL, 'qemu_commit': actual,
+        'stikjit_universal_patch': json.loads(patch_report.read_text(encoding='utf-8')),
         'configure_command': list(map(str, configure)),
         'binary': {'path': str(binary), 'sha256': sha(binary),
                    'size': binary.stat().st_size, 'file': file_output},

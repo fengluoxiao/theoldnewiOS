@@ -116,6 +116,7 @@ jobs:
           sparse-checkout: |
             /scripts/xcode-version.sh
             /scripts/firmware/aarch64_engine_build.py
+            /scripts/firmware/patch_qemu_stikjit_universal.py
             /scripts/firmware/aarch64_host_entry_contract.py
             /scripts/firmware/aarch64_host_bridge_contract.py
             /firmware/engine/aarch64_host_bridge.h
