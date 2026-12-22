@@ -87,6 +87,10 @@ def inspect(compiler: str | None = None, output: Path | None = None) -> dict:
         'markers': {'required': EXPECTED_MARKERS.decode(),
                     'source_contains_all': all(bytes([value]) in FIXTURE.read_bytes()
                                                for value in EXPECTED_MARKERS)},
+        'semihost_exit_contract': {
+            'a64_operation_in_x0': 'mov x0, #SYS_EXIT' in FIXTURE.read_text(encoding='utf-8'),
+            'parameter_block': 'ADP_STOPPED_APPLICATION_EXIT' in FIXTURE.read_text(encoding='utf-8') and '.Lexit:' in FIXTURE.read_text(encoding='utf-8'),
+        },
         'current_engine_boundary': {
             'configured_target': 'arm-softmmu',
             'current_authored_roms': 'ARMv6/ARM1176 and Cortex-A8 32-bit',
