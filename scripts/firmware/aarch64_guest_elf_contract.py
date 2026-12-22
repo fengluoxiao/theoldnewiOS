@@ -56,6 +56,8 @@ def inspect_elf(path: Path) -> dict:
         })
     if not loads or not any(item["vaddr"] <= entry < item["vaddr"] + item["memsz"] for item in loads):
         raise RuntimeError("entry is not inside a PT_LOAD segment")
+    if entry != 0x40000000:
+        raise RuntimeError("guest entry does not match RAM_BASE 0x40000000")
     if not any(item["vaddr"] <= 0x40000000 < item["vaddr"] + item["memsz"] for item in loads):
         raise RuntimeError("RAM_BASE is not covered by a PT_LOAD segment")
     return {"class": "ELF64", "machine": "EM_AARCH64", "entry": entry,
