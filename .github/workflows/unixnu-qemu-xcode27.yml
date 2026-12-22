@@ -1,0 +1,248 @@
+name: UniXNU QEMU iPadOS 17 TCG boot (Xcode 27)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: unixnu-qemu-xcode27-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+  UNIXNU_CORE_COMMIT: 62815157e9bd44a910fa8c727ad0f631d834796f
+  UNIXNU_QEMU_COMMIT: 97b75b1f63c6b7e895cd7646029db741d5fe5488
+  UNIXNU_UEFI_COMMIT: f8cd5789f33614fabee0901fbb512b050efbaa58
+  UNIXNU_QEMU_ACCEL: tcg
+  UNIXNU_IPSW_JOBS: "32"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  boot-original-ipados17:
+    runs-on: xcode-27
+    timeout-minutes: 360
+    env:
+      BUILD_ROOT: ${{ github.workspace }}/build/unixnu-qemu
+      EVIDENCE_DIR: ${{ github.workspace }}/build/unixnu-qemu-evidence
+    steps:
+      - name: Check out the xcode-27 verification workflow
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/workflows/unixnu-qemu-xcode27.yml
+            /scripts/xcode-version.sh
+            /scripts/firmware/unixnu_qemu_prepare.py
+            /scripts/firmware/unixnu_qemu_observe.py
+            /scripts/firmware/unixnu_qemu_contract.py
+            /tests/test_firmware_unixnu_qemu.py
+          persist-credentials: false
+
+      - name: Confirm Xcode 27
+        run: bash scripts/xcode-version.sh
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Validate the workflow and preparation/observer contracts
+        run: |
+          set -euo pipefail
+          python3 tests/test_firmware_unixnu_qemu.py -v
+          python3 scripts/firmware/unixnu_qemu_contract.py \
+            --workflow .github/workflows/unixnu-qemu-xcode27.yml
+
+      - name: Check out pinned upstream UniXNU core
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ env.UNIXNU_CORE_COMMIT }}
+          path: build/unixnu-qemu/sources/UniXNU
+          submodules: recursive
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out pinned upstream UniXNU-qemu device repository
+        uses: actions/checkout@v4
+        with:
+          repository: xVanTuring/UniXNU-qemu
+          ref: ${{ env.UNIXNU_QEMU_COMMIT }}
+          path: build/unixnu-qemu/sources/UniXNU-qemu
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Check out only the Mu-Silicium panic-font header input
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/uefi-sheng
+          ref: ${{ env.UNIXNU_UEFI_COMMIT }}
+          path: build/unixnu-qemu/sources/uefi-sheng
+          fetch-depth: 1
+          sparse-checkout-cone-mode: true
+          sparse-checkout: |
+            Silicon/Silicium/SiliciumPkg/Library/FrameBufferSerialPortLib
+          persist-credentials: false
+
+      - name: Install macOS build and QEMU tools
+        run: |
+          set -euo pipefail
+          for formula in llvm lld mtools dtc cmake ninja pkgconf bison unifdef zstd openssl@3 qemu; do
+            if ! brew list --formula "$formula" >/dev/null 2>&1; then
+              brew install "$formula"
+            fi
+          done
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix unifdef)/bin" >> "$GITHUB_PATH"
+
+      - name: Report host and dependency state
+        run: |
+          set -euo pipefail
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          python3 --version
+          qemu-system-aarch64 --version
+          sysctl -n hw.memsize hw.ncpu hw.tbfrequency hw.optional.arm64 kern.hv_support 2>/dev/null || true
+          df -h "$GITHUB_WORKSPACE" "$RUNNER_TEMP"
+
+      - name: Fetch pinned public iPadOS 17.7.11 members by HTTP range
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/sources/UniXNU"
+          ./unixnu defconfig qemu_defconfig -D ../UniXNU-qemu
+          # The first invocation extracts the board's small pinned members; the second
+          # range-fetches the two large root volumes without keeping the whole IPSW.
+          ./unixnu ipsw fetch -D ../UniXNU-qemu
+          ./unixnu ipsw fetch OS "Cryptex1,SystemOS" -D ../UniXNU-qemu
+          mkdir -p ../UniXNU-qemu/.cache
+          printf '20700001\n' > ../UniXNU-qemu/.cache/platform-seed
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Build qemu_defconfig kernel, EDK II package and initial payload
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/sources/UniXNU"
+          ./unixnu build package kernel -D ../UniXNU-qemu
+          UNIXNU_UEFI="$BUILD_ROOT/sources/uefi-sheng" \
+            ./unixnu build payload -D ../UniXNU-qemu \
+              --unique-chip-id "$(cat ../UniXNU-qemu/.cache/platform-seed)"
+
+      - name: Stage verified range-fetched volumes and original trust bundle
+        run: |
+          set -euo pipefail
+          python3 scripts/firmware/unixnu_qemu_prepare.py \
+            --core "$BUILD_ROOT/sources/UniXNU" \
+            --device "$BUILD_ROOT/sources/UniXNU-qemu"
+
+      - name: Build owner root, display and data inputs for original iPadOS
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/sources/UniXNU/out/qemu/tree"
+          python3 scripts/build-os-root.py
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Build qemu_root_defconfig kernel and final userland payload
+        env:
+          UNIXNU_UEFI: ${{ github.workspace }}/build/unixnu-qemu/sources/uefi-sheng
+        run: |
+          set -euo pipefail
+          cd "$BUILD_ROOT/sources/UniXNU"
+          export XNU_OWNER_DATA_VOLUME_UUID
+          XNU_OWNER_DATA_VOLUME_UUID=$(python3 -c \
+            "import json; print(json.load(open('../UniXNU-qemu/.cache/firmware/owner-data/seed.json'))['volume_uuid'])")
+          ./unixnu defconfig qemu_root_defconfig -D ../UniXNU-qemu
+          UNIXNU_QEMU_ACCEL=tcg ./unixnu build kernel -D ../UniXNU-qemu
+          UNIXNU_QEMU_ACCEL=tcg ./unixnu build payload -D ../UniXNU-qemu \
+            --unique-chip-id "$(cat ../UniXNU-qemu/.cache/platform-seed)" \
+            --trust-cache out/qemu/tree/build/original-static-system-trust/original-static-system.bundle \
+            --data-ramdisk ../UniXNU-qemu/.cache/firmware/owner-data/owner-data-1g.dbr
+          # Compilation objects, display/trust build intermediates and the original
+          # Data seed are no longer inputs once the final payload embeds them.
+          # Free them before the 6 GiB TCG VM and its disk images are active.
+          rm -rf out/qemu/build out/qemu/tree/build \
+            ../UniXNU-qemu/.cache/firmware/owner-data
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Boot original iPadOS 17 userland under TCG and observe SpringBoard
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE_DIR"
+          run_root="$BUILD_ROOT/sources/UniXNU/out/qemu/run"
+          qemu_script="$BUILD_ROOT/sources/UniXNU/out/qemu/tree/scripts/run-qemu.py"
+          qemu_ps="$BUILD_ROOT/sources/UniXNU/out/qemu/tree/scripts/qemu-ps.py"
+          seed=$(cat "$BUILD_ROOT/sources/UniXNU-qemu/.cache/platform-seed")
+          (
+            set +e
+            python3 -u "$qemu_script" \
+              --os-root --accel tcg --display none \
+              --seconds 1200 --every 20 \
+              > "$EVIDENCE_DIR/run-qemu.log" 2>&1
+            qemu_status=$?
+            printf '%s\n' "$qemu_status" > "$EVIDENCE_DIR/run-qemu.exit"
+            exit 0
+          ) &
+          qemu_wrapper=$!
+          set +e
+          python3 -u scripts/firmware/unixnu_qemu_observe.py \
+            --run-root "$run_root" \
+            --qemu-ps "$qemu_ps" \
+            --output-dir "$EVIDENCE_DIR" \
+            --timeout-seconds 1200 \
+            --sample-seconds 20 \
+            --launcher-exit-file "$EVIDENCE_DIR/run-qemu.exit" \
+            --mask "$seed" \
+            2>&1 | tee "$EVIDENCE_DIR/observer.log"
+          observer_status=${PIPESTATUS[0]}
+          wait "$qemu_wrapper"
+          set -e
+          qemu_status=$(cat "$EVIDENCE_DIR/run-qemu.exit" 2>/dev/null || printf '255')
+          printf '{"observer_status":%s,"qemu_status":%s}\n' \
+            "$observer_status" "$qemu_status" > "$EVIDENCE_DIR/process-exit.json"
+          cat "$EVIDENCE_DIR/run-qemu.log"
+          test "$observer_status" -eq 0
+          test "$qemu_status" -eq 0
+
+      - name: Verify SpringBoard, original display frames and proof binding
+        run: |
+          set -euo pipefail
+          python3 scripts/firmware/unixnu_qemu_contract.py \
+            --evidence "$EVIDENCE_DIR/boot-evidence.json" \
+            | tee "$EVIDENCE_DIR/evidence-verification.json"
+
+      - name: Collect sanitized text build logs only
+        if: always()
+        env:
+          SEED_VALUE: "20700001"
+        run: |
+          set -euo pipefail
+          mkdir -p "$EVIDENCE_DIR/build-logs"
+          python3 scripts/firmware/unixnu_qemu_contract.py \
+            --collect-logs \
+            --input "$BUILD_ROOT/sources/UniXNU/out/qemu/logs" \
+            --input "$EVIDENCE_DIR/run-qemu.log" \
+            --output "$EVIDENCE_DIR/build-logs" \
+            --mask "$SEED_VALUE" \
+            > "$EVIDENCE_DIR/log-collection.json"
+          find "$EVIDENCE_DIR" -maxdepth 2 -type f -print
+          df -h "$GITHUB_WORKSPACE"
+
+      - name: Upload small boot evidence and sanitized logs only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unixnu-qemu-ipados17-xcode27-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            build/unixnu-qemu-evidence/
+          retention-days: 14
+          if-no-files-found: warn
