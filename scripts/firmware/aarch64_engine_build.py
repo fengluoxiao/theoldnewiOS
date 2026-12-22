@@ -69,7 +69,7 @@ def build(work: Path, evidence: Path) -> dict:
                  '--cpu=aarch64', '--enable-tcg', '--disable-werror',
                  '--disable-docs', '--disable-slirp', '--disable-guest-agent',
                  '--disable-hvf', '--disable-cocoa', '--disable-plugins',
-                 '--disable-rust', '--disable-modules', '--disable-download',
+                 '--disable-rust', '--disable-modules',
                  '--enable-fdt=internal', '--audio-drv-list=',
                  '--extra-cflags=-O2', '--extra-cxxflags=-O2',
                  '--extra-objcflags=-O2']
