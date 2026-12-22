@@ -69,6 +69,7 @@ def _device_helpers():
             raise RuntimeError('Expected only iOS device platform 2: ' + label + ' ' + repr(platforms))
         return {'architecture': 'arm64', 'platform': 2, 'object_count': 1}
     namespace['_macho_object'] = device_macho_object
+    se._macho_object = device_macho_object
     return se, namespace["_toolchain_device"], namespace["_build_dependencies"]
 
 def build(work: Path, evidence: Path) -> dict:
