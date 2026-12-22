@@ -16,6 +16,7 @@ struct onios_aarch64_host {
     uint64_t pc;
     int exit_status;
     int error;
+    bool jit_ready;
 };
 
 static uint16_t rd16(const uint8_t *p) { return (uint16_t)p[0] | ((uint16_t)p[1] << 8); }
@@ -46,6 +47,7 @@ int onios_aarch64_host_create(const struct onios_aarch64_host_config *config,
     struct onios_aarch64_host *host = (struct onios_aarch64_host *)calloc(1, sizeof(*host));
     if (!host) return -2;
     host->config = *config;
+    host->jit_ready = config->jit_ready;
     host->ram = (uint8_t *)calloc(1, (size_t)config->ram_size);
     if (!host->ram) { free(host); return -3; }
     host->state = ONIOS_AARCH64_HOST_NEW;
@@ -101,13 +103,22 @@ int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
 
 int onios_aarch64_host_prepare(struct onios_aarch64_host *host) {
     if (!host || host->state != ONIOS_AARCH64_HOST_LOADED) return -20;
+    if (host->config.translator_uses_jit && !host->jit_ready) return -25;
     transition(host, ONIOS_AARCH64_HOST_READY);
+    return 0;
+}
+
+int onios_aarch64_host_set_jit_ready(struct onios_aarch64_host *host, bool ready) {
+    if (!host || (host->state != ONIOS_AARCH64_HOST_NEW &&
+                  host->state != ONIOS_AARCH64_HOST_LOADED)) return -26;
+    host->jit_ready = ready;
     return 0;
 }
 
 int onios_aarch64_host_guest_started(struct onios_aarch64_host *host, uint64_t pc) {
     uint64_t ram_end;
     if (!host || host->state != ONIOS_AARCH64_HOST_READY ||
+        (host->config.translator_uses_jit && !host->jit_ready) ||
         !add_ok(host->config.ram_base, host->config.ram_size, &ram_end) ||
         pc < host->config.ram_base || pc >= ram_end) return -21;
     host->pc = pc;

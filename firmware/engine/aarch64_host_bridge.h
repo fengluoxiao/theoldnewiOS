@@ -32,6 +32,8 @@ typedef void (*onios_aarch64_state_fn)(void *opaque, enum onios_aarch64_host_sta
 struct onios_aarch64_host_config {
     uint64_t ram_base;
     uint64_t ram_size;
+    bool translator_uses_jit;
+    bool jit_ready;
     onios_aarch64_console_fn console;
     onios_aarch64_state_fn state_changed;
     void *opaque;
@@ -49,6 +51,8 @@ int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
 
 /* Mark the image ready for a translator. No guest instruction runs here. */
 int onios_aarch64_host_prepare(struct onios_aarch64_host *host);
+/* A JIT translator may enter RUNNING only after its provider is ready. */
+int onios_aarch64_host_set_jit_ready(struct onios_aarch64_host *host, bool ready);
 
 /* Called only by the actual guest CPU adapter after its reset/entry executes. */
 int onios_aarch64_host_guest_started(struct onios_aarch64_host *host,
