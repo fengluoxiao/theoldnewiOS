@@ -158,6 +158,23 @@ static NSURL *ONFModernComponent(NSURL *root, id relative, BOOL directory,
     return current;
 }
 
+static BOOL ONFModernValidateDiskInput(NSURL *url, NSString *label, NSError **error)
+{
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:url.path];
+    NSData *magic = [handle readDataOfLength:4];
+    [handle closeFile];
+    if (magic.length == 4 && memcmp(magic.bytes, "AEA1", 4) == 0) {
+        if (error) *error = ONFModernFailure([NSString stringWithFormat:@"%@ 仍是 AEA1 加密卷", label],
+            @"先完成 Apple WKMS/AEA 解密并验证所得 DMG，再开始 QEMU；不会把密文交给虚拟磁盘驱动", 28);
+        return NO;
+    }
+    if (magic.length < 4) {
+        if (error) *error = ONFModernFailure([NSString stringWithFormat:@"%@ 镜像为空或不可读", label], nil, 29);
+        return NO;
+    }
+    return YES;
+}
+
 static BOOL ONFModernValidateManifest(NSURL *root, NSDictionary *manifest,
                                       NSError **error)
 {
@@ -207,6 +224,8 @@ static BOOL ONFModernValidateManifest(NSURL *root, NSDictionary *manifest,
             @"UEFI code/variables 必须等大且不超过 64 MiB，OS/SystemOS 必须非空", 25);
         return NO;
     }
+    if (!ONFModernValidateDiskInput(os, @"OS", error) ||
+        !ONFModernValidateDiskInput(systemOS, @"SystemOS", error)) return NO;
     long long memory = 6144, tb = 256, width = 1376, height = 1024, contacts = 10;
     if ((manifest[@"memoryMiB"] && !ONFModernReadInteger(manifest[@"memoryMiB"], 2048, 12288, &memory)) ||
         (manifest[@"tbSizeMiB"] && !ONFModernReadInteger(manifest[@"tbSizeMiB"], 64, 1024, &tb))) {

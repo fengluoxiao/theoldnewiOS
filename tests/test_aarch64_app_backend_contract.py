@@ -172,6 +172,9 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('@\"-display\", @\"none\"', BACKEND)
         self.assertIn('ONFModernBlockdev(@\"os\", @\"dmg\"', BACKEND)
         self.assertIn('ONFModernBlockdev(@\"systemos\", @\"dmg\"', BACKEND)
+        self.assertIn('ONFModernValidateDiskInput(os, @\"OS\"', BACKEND)
+        self.assertIn('ONFModernValidateDiskInput(systemOS, @\"SystemOS\"', BACKEND)
+        self.assertIn('仍是 AEA1 加密卷', BACKEND)
 
     def test_frame_and_multitouch_are_connected_to_host_view(self):
         self.assertIn('qemu_ios_ui_display_info', BACKEND)
