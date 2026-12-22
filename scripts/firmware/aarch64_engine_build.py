@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import shlex
 import shutil
 import subprocess
 import time
@@ -119,6 +120,13 @@ def build(work: Path, evidence: Path) -> dict:
         run(['ninja', '-C', build_dir, 'libqemu-aarch64-softmmu.a'], build_dir,
             evidence / 'ninja-aarch64-archive.log', 3600)
         archive_built = embedded_archive.is_file()
+    link_listing = run(['ninja', '-C', build_dir, '-t', 'commands', 'qemu-system-aarch64'],
+                       build_dir, evidence / 'ninja-link-command.log', 120)
+    link_line = next((line for line in reversed(link_listing.splitlines()) if line.strip()), '')
+    link_args = shlex.split(link_line) if link_line else []
+    main_objects = [arg for arg in link_args if arg.endswith('system_main.c.o') or arg.endswith('system/main.c.o')]
+    if len(main_objects) != 1:
+        raise RuntimeError('AArch64 link contract did not identify one system/main object: ' + repr(main_objects))
     report = {
         'schema': 1,
         'status': 'compiled-only; qemu not executed; no iOS app dylib linked',
@@ -135,6 +143,12 @@ def build(work: Path, evidence: Path) -> dict:
             'path': str(embedded_archive) if archive_built else None,
             'sha256': sha(embedded_archive) if archive_built else None,
             'reason': 'archive is an intermediate target only; it is not linked into an iOS app by this job',
+        },
+        'embedded_link_contract': {
+            'link_command': link_args,
+            'system_main_object': main_objects[0],
+            'replacement': 'replace system/main.c with qemu-ios-entry.c + qemu-ios-ui.c and retain the AArch64 archive closure',
+            'ios_dylib_built': False,
         },
         'mach_o_header': otool_output,
         'apple_inputs': {'firmware': False, 'keys': False, 'trust_cache': False,
