@@ -47,7 +47,7 @@ def build(work: Path, evidence: Path) -> dict:
     # availability so the source can be compiled; this does not alter the iOS27
     # app target and does not execute the legacy display backend.
     import os
-    os.environ.setdefault('MACOSX_DEPLOYMENT_TARGET', '26.0')
+    os.environ['MACOSX_DEPLOYMENT_TARGET'] = '26.0'
     work, evidence = work.resolve(), evidence.resolve()
     work.mkdir(parents=True, exist_ok=True)
     evidence.mkdir(parents=True, exist_ok=True)
@@ -78,8 +78,9 @@ def build(work: Path, evidence: Path) -> dict:
                  '--disable-hvf', '--disable-cocoa', '--disable-plugins',
                  '--disable-rust', '--disable-modules',
                  '--enable-fdt=internal', '--audio-drv-list=',
-                 '--extra-cflags=-O2', '--extra-cxxflags=-O2',
-                 '--extra-objcflags=-O2']
+                 '--extra-cflags=-O2 -mmacosx-version-min=26.0',
+                 '--extra-cxxflags=-O2 -mmacosx-version-min=26.0',
+                 '--extra-objcflags=-O2 -mmacosx-version-min=26.0']
     run(configure, build_dir, evidence / 'configure-aarch64.log', 1800)
     run(['ninja', '-C', build_dir, 'qemu-system-aarch64'], build_dir,
         evidence / 'ninja-aarch64.log', 3600)
