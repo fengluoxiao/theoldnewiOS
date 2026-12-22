@@ -1,0 +1,57 @@
+name: Build iOS27 AArch64 system dylib
+
+on:
+  push:
+    branches:
+      - codex/firmware-crash-fix
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  aarch64-device-dylib:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode27
+        run: bash scripts/xcode-version.sh
+      - name: Install build tools
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Build iPhoneOS27 AArch64 core
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_device_build.py --work build/aarch64-ios-device --evidence build/aarch64-ios-device/evidence | tee aarch64-ios-device-build.log
+      - name: Relink iOS AArch64 dylib
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_embed.py --build build/aarch64-ios-device/qemu-build --qemu-source build/aarch64-ios-device/sources/qemu --output build/aarch64-ios-device/libAArch64System.dylib
+      - name: Compile iOS host probes
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_ios_dylib_contract.py --output build/aarch64-ios-device/aarch64-ios-dylib-contract.json
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang=$(xcrun --sdk iphoneos -f clang)
+          "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -fobjc-arc tests/aarch64_ios_host_contract.m -ldl -o build/aarch64-ios-device/aarch64-ios-host-contract
+          "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -fobjc-arc tests/aarch64_ios_runtime_driver.m -ldl -o build/aarch64-ios-device/aarch64-ios-runtime-driver
+          file build/aarch64-ios-device/libAArch64System.dylib
+          file build/aarch64-ios-device/aarch64-ios-runtime-driver
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aarch64-ios27-system-dylib-${{ github.run_number }}-${{ github.run_attempt }}
+          path: |
+            aarch64-ios-device-build.log
+            build/aarch64-ios-device/evidence/
+            build/aarch64-ios-device/libAArch64System.dylib
+            build/aarch64-ios-device/aarch64-ios-embed.json
+            build/aarch64-ios-device/aarch64-ios-dylib-contract.json
+            build/aarch64-ios-device/aarch64-ios-host-contract
+            build/aarch64-ios-device/aarch64-ios-runtime-driver
+          retention-days: 14
+          if-no-files-found: warn
