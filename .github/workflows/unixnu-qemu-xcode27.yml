@@ -158,7 +158,8 @@ jobs:
         run: |
           set -euo pipefail
           cd "$BUILD_ROOT/sources/UniXNU/out/qemu/tree"
-          python3 scripts/build-os-root.py
+          python3 scripts/build-os-root.py \
+            --openssl-prefix "$(brew --prefix openssl@3)"
           df -h "$GITHUB_WORKSPACE"
 
       - name: Build qemu_root_defconfig kernel and final userland payload

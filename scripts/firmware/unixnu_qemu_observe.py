@@ -320,14 +320,15 @@ def observe(
     latest_stats: dict[str, object] | None = None
     samples: list[dict[str, object]] = []
     last_processes: list[dict[str, object]] = []
+    current_springboard: list[dict[str, object]] = []
 
     while time.monotonic() < deadline:
         launcher_exited = bool(launcher_exit_file and launcher_exit_file.is_file())
+        if launcher_exited:
+            break
         if run_dir is None:
             run_dir = _discover_run_dir(run_root, existing)
             if run_dir is None:
-                if launcher_exited:
-                    break
                 time.sleep(min(2.0, sample_seconds))
                 continue
         try:
@@ -344,16 +345,18 @@ def observe(
         processes = sample.get("processes", [])
         if isinstance(processes, list) and processes:
             last_processes = processes
-        springboard = [
-            row
-            for row in last_processes
-            if row.get("name") == "SpringBoard" and row.get("state") == "run"
-        ]
+            current_springboard = [
+                row
+                for row in processes
+                if row.get("name") == "SpringBoard" and row.get("state") == "run"
+            ]
+        else:
+            current_springboard = []
         counters = sample.get("counters", {})
         if isinstance(counters, dict):
             max_frame_count = max(max_frame_count, int(counters.get("native_legacy_frame_count", 0)))
             max_stage = max(max_stage, int(counters.get("native_legacy_stage", 0)))
-        if springboard and springboard_seen_monotonic is None:
+        if current_springboard and springboard_seen_monotonic is None:
             springboard_seen_monotonic = time.monotonic()
             springboard_seen_epoch = time.time()
 
@@ -363,11 +366,12 @@ def observe(
                 stats = png_pixel_stats(screenshot)
                 latest_screenshot = screenshot
                 latest_stats = stats
-            except (OSError, ValueError, zlib.error) as error:
+            except (OSError, ValueError, zlib.error, struct.error) as error:
                 sample["errors"].append(f"screenshot invalid: {error}")
 
         if (
-            springboard_seen_monotonic is not None
+            current_springboard
+            and springboard_seen_monotonic is not None
             and time.monotonic() - springboard_seen_monotonic >= screenshot_settle_seconds
             and latest_screenshot is not None
             and latest_stats is not None
@@ -399,8 +403,8 @@ def observe(
                 "finished_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "passed": passed,
                 "run_directory": str(run_dir),
-                "springboard_running": bool(springboard),
-                "springboard_pid": springboard[0]["pid"] if springboard else None,
+                "springboard_running": bool(current_springboard),
+                "springboard_pid": current_springboard[0]["pid"] if current_springboard else None,
                 "max_native_legacy_stage": max_stage,
                 "max_native_legacy_frame_count": max_frame_count,
                 "screenshot": {
@@ -420,8 +424,6 @@ def observe(
             _write_json(output_dir / "boot-evidence.json", evidence)
             _send_qmp_quit(run_dir)
             return passed, evidence
-        if launcher_exited:
-            break
         time.sleep(max(0.25, sample_seconds))
 
     if run_dir is not None:
