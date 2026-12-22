@@ -38,7 +38,8 @@ static void transition(struct onios_aarch64_host *host, enum onios_aarch64_host_
 
 int onios_aarch64_host_create(const struct onios_aarch64_host_config *config,
                               struct onios_aarch64_host **out_host) {
-    if (!config || !out_host || !config->ram_size || config->ram_size > SIZE_MAX) return -1;
+    if (!config || !out_host || !config->ram_size) return -1;
+    if (sizeof(size_t) < sizeof(uint64_t) && config->ram_size > (uint64_t)SIZE_MAX) return -1;
     uint64_t ram_end;
     if (!add_ok(config->ram_base, config->ram_size, &ram_end)) return -1;
     (void)ram_end;
@@ -75,6 +76,8 @@ int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
     uint64_t phbytes;
     if (!add_ok(phoff, (uint64_t)phentsize * phnum, &phbytes) || phbytes > image_size) return -15;
     bool loaded = false, entry_in_load = false;
+    uint64_t ram_end;
+    if (!add_ok(host->config.ram_base, host->config.ram_size, &ram_end)) return -16;
     for (uint16_t i = 0; i < phnum; ++i) {
         const uint8_t *ph = bytes + phoff + (uint64_t)i * phentsize;
         if (rd32(ph) != PT_LOAD) continue;
@@ -83,7 +86,7 @@ int onios_aarch64_host_load_elf(struct onios_aarch64_host *host,
         uint64_t file_end, guest_end;
         if (memsz < filesz || !add_ok(offset, filesz, &file_end) || file_end > image_size ||
             !add_ok(vaddr, memsz, &guest_end) || vaddr < host->config.ram_base ||
-            guest_end > host->config.ram_base + host->config.ram_size) return -16;
+            guest_end > ram_end) return -16;
         size_t dst = (size_t)(vaddr - host->config.ram_base);
         memcpy(host->ram + dst, bytes + offset, (size_t)filesz);
         if (memsz > filesz) memset(host->ram + dst + filesz, 0, (size_t)(memsz - filesz));

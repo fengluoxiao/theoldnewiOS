@@ -138,6 +138,8 @@ jobs:
       - name: Check embedded host and JIT-provider contracts
         run: |
           set -euo pipefail
+          mkdir -p build/aarch64-host-bridge-contract
+          clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine -c firmware/engine/aarch64_host_bridge.c -o build/aarch64-host-bridge-contract/aarch64_host_bridge.o
           python3 -u scripts/firmware/aarch64_host_entry_contract.py --output build/aarch64-host-entry-contract/contract.json
           python3 -u scripts/firmware/aarch64_host_bridge_contract.py --output build/aarch64-host-bridge-contract/contract.json
           python3 -u scripts/firmware/stikjit_integration_contract.py --output build/stikjit-integration-contract/contract.json
