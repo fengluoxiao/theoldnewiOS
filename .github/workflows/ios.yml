@@ -129,6 +129,7 @@ jobs:
             /scripts/firmware/aarch64_guest_elf_contract.py
             /scripts/firmware/arm64_guest_fixture_contract.py
             /scripts/firmware/aarch64_ios_relink_plan.py
+            /scripts/firmware/aarch64_semihost_contract.py
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Install standalone AArch64 target build tools
@@ -147,6 +148,7 @@ jobs:
           python3 -u scripts/firmware/aarch64_guest_elf_contract.py --output build/aarch64-guest-elf-contract
           python3 -u scripts/firmware/arm64_guest_fixture_contract.py --output build/arm64-guest-fixture-contract
           python3 -u scripts/firmware/aarch64_ios_relink_plan.py --engine-report build/aarch64-engine/evidence/aarch64-engine-build.json --qemu-source build/aarch64-engine/qemu-source --output build/aarch64-ios-relink-plan/relink-plan.json
+          python3 -u scripts/firmware/aarch64_semihost_contract.py --qemu-source build/aarch64-engine/qemu-source --output build/aarch64-semihost-contract/contract.json
           mkdir -p build/aarch64-host-bridge-contract
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine -c firmware/engine/aarch64_host_bridge.c -o build/aarch64-host-bridge-contract/aarch64_host_bridge.o
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine firmware/engine/aarch64_host_bridge.c tests/aarch64-host-bridge-test.c -o build/aarch64-host-bridge-contract/aarch64-host-bridge-test
@@ -183,6 +185,7 @@ jobs:
             build/aarch64-guest-elf-contract/
             build/arm64-guest-fixture-contract/
             build/aarch64-ios-relink-plan/
+            build/aarch64-semihost-contract/
             build/aarch64-host-bridge-contract/
             build/stikjit-integration-contract/
           retention-days: 7
