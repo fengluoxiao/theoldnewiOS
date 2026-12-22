@@ -1696,7 +1696,10 @@ def patch_renderer(source, root):
 #define GLES_HOST_EGL_ES 1
 #define GLES_HOST_ONIOS 1''')
     text = replace(text, '#include <GLES/gl.h>\n#include <GLES/glext.h>',
-                   '#include <OpenGLES/ES1/gl.h>\n#include <OpenGLES/ES1/glext.h>')
+                   '#include <OpenGLES/ES1/gl.h>\n'
+                   '#include <OpenGLES/ES1/glext.h>\n'
+                   '#include <OpenGLES/ES2/gl.h>\n'
+                   '#include <OpenGLES/ES2/glext.h>')
     text = replace(text, '#include <GLES3/gl3.h>',
                    '#include <OpenGLES/ES3/gl.h>\n#include <OpenGLES/ES3/glext.h>')
     text = replace(text, '#include "gles-host-egl.c.inc"',
