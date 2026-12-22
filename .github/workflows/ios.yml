@@ -124,7 +124,9 @@ jobs:
             /docs/ios27-jit-provider-stikjit-20261222.md
             /scripts/firmware/stikjit_integration_contract.py
             /tests/firmware-arm64-guest.S
+            /tests/firmware-arm64-guest.ld
             /tests/aarch64-host-bridge-test.c
+            /scripts/firmware/aarch64_guest_elf_contract.py
       - name: Confirm Xcode27
         run: bash scripts/xcode-version.sh
       - name: Install standalone AArch64 target build tools
@@ -140,6 +142,7 @@ jobs:
       - name: Check embedded host and JIT-provider contracts
         run: |
           set -euo pipefail
+          python3 -u scripts/firmware/aarch64_guest_elf_contract.py --output build/aarch64-guest-elf-contract
           mkdir -p build/aarch64-host-bridge-contract
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine -c firmware/engine/aarch64_host_bridge.c -o build/aarch64-host-bridge-contract/aarch64_host_bridge.o
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine firmware/engine/aarch64_host_bridge.c tests/aarch64-host-bridge-test.c -o build/aarch64-host-bridge-contract/aarch64-host-bridge-test
@@ -158,6 +161,7 @@ jobs:
             build/aarch64-engine/qemu-build/qemu-system-aarch64
             build/aarch64-engine/qemu-build/libqemu-aarch64-softmmu.a
             build/aarch64-host-entry-contract/
+            build/aarch64-guest-elf-contract/
             build/aarch64-host-bridge-contract/
             build/stikjit-integration-contract/
           retention-days: 7
