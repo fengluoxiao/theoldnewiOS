@@ -18,7 +18,9 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPORTS = ("qemu_ios_main", "onios_aarch64_host_create",
+EXPORTS = ("qemu_ios_main", "qemu_ios_bind_host_bridge",
+           "qemu_ios_guest_console", "qemu_ios_guest_exit",
+           "onios_aarch64_host_create",
            "onios_aarch64_host_destroy", "onios_aarch64_host_load_elf",
            "onios_aarch64_host_prepare", "onios_aarch64_host_set_jit_ready",
            "onios_aarch64_host_guest_started",
@@ -44,6 +46,36 @@ def command_lines(build: Path, target: str) -> list[str]:
         raise RuntimeError("ninja is required")
     text = run([ninja, "-C", build, "-t", "commands", target], build)
     return [line for line in text.splitlines() if line.strip()]
+
+def find_link_command(lines: list[str], target: str) -> str:
+    """Return the final compiler-driver command for ``target``.
+
+    ``ninja -t commands`` is topologically ordered, not link-last: for this
+    QEMU target post-link commands can follow the linker. Selecting the last
+    line therefore selected a post-processing command and made the main object
+    undiscoverable. Require both a compiler-driver output argument and the
+    target basename, while excluding compile-only commands.
+    """
+    matches = []
+    for line in lines:
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            continue
+        if "-c" in tokens:
+            continue
+        for index, token in enumerate(tokens[:-1]):
+            if token == "-o" and Path(tokens[index + 1]).name == target:
+                matches.append(line)
+                break
+    if not matches:
+        raise RuntimeError("No compiler-driver link command produces " + target)
+    return matches[-1]
+
+def is_system_main_object(token: str) -> bool:
+    normalized = token.replace("\\", "/")
+    return (normalized.endswith("system_main.c.o") or
+            normalized.endswith("/system/main.c.o"))
 
 def compile_glue(build: Path, source: Path, compile_line: str, output_dir: Path) -> list[Path]:
     tokens = shlex.split(compile_line)
@@ -74,12 +106,13 @@ def relink(build: Path, source: Path, output: Path) -> dict:
     if platform.system() != "Darwin":
         raise RuntimeError("iOS dylib relink requires an Xcode27 macOS runner")
     lines = command_lines(build, "qemu-system-aarch64")
-    link_line = lines[-1]
+    link_line = find_link_command(lines, "qemu-system-aarch64")
     link = shlex.split(link_line)
-    main = next((x for x in link if x.endswith("system_main.c.o") or x.endswith("system/main.c.o")), None)
+    main = next((x for x in link if is_system_main_object(x)), None)
     if main is None:
-        raise RuntimeError("AArch64 link command has no system/main object")
-    compile_line = next((x for x in command_lines(build, "qemu-system-aarch64")
+        raise RuntimeError(
+            "AArch64 link command has no system/main object: " + link_line[-1800:])
+    compile_line = next((x for x in lines
                          if "system/main.c" in x and " -c " in (" " + x + " ")), None)
     if compile_line is None:
         raise RuntimeError("Could not find system/main.c compile command")

@@ -55,6 +55,8 @@ jobs:
             build/aarch64-ios-simulator/evidence/
             build/aarch64-ios-simulator/libAArch64System.dylib
             build/aarch64-ios-simulator/aarch64-ios-embed.json
+            build/aarch64-ios-simulator-host/AArch64Host.app/
+            build/aarch64-ios-simulator-host/guest/firmware-arm64-guest.elf
             build/aarch64-ios-simulator-host/evidence/
           retention-days: 14
           if-no-files-found: warn

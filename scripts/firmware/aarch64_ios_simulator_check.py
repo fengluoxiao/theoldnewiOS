@@ -24,6 +24,9 @@ TARGET = "arm64-apple-ios27.0-simulator"
 EXPECTED = "ABC"
 EXPORTS = (
     "qemu_ios_main",
+    "qemu_ios_bind_host_bridge",
+    "qemu_ios_guest_console",
+    "qemu_ios_guest_exit",
     "onios_aarch64_host_create",
     "onios_aarch64_host_destroy",
     "onios_aarch64_host_load_elf",
@@ -140,12 +143,47 @@ def validate_state(state: dict) -> dict:
             state.get("engine_joined") is not True or
             state.get("guest_executed") is not True or
             EXPECTED not in str(state.get("guest_output", "")) or
+            state.get("bridge_output") != EXPECTED or
+            state.get("bridge_exited") is not True or
+            state.get("bridge_exit_status") != 0 or
+            state.get("bridge_error") != 0 or
             state.get("ios27_application_tested") is not True or
             state.get("physical_device") is not False or
             state.get("apple_firmware_executed") is not False):
         raise RuntimeError("AArch64 Simulator completion failed: " +
                            json.dumps(state, sort_keys=True))
     return state
+
+
+def preserve_simulator_logs(udid: str, evidence: Path) -> None:
+    code, output = graphics.command(
+        ["xcrun", "simctl", "spawn", udid, "log", "show",
+         "--style", "compact", "--last", "4m",
+         "--predicate", 'process == "AArch64Host"'],
+        timeout=60, check=False)
+    (evidence / "simulator-unified.log").write_text(
+        output, encoding="utf-8", errors="replace")
+    (evidence / "simulator-unified.exit").write_text(
+        str(code) + "\n", encoding="utf-8")
+    reports = Path.home() / "Library/Logs/DiagnosticReports"
+    copied = []
+    if reports.is_dir():
+        for path in reports.glob("AArch64Host*.ips"):
+            try:
+                shutil.copyfile(path, evidence / path.name)
+                copied.append(path.name)
+            except OSError:
+                pass
+    if copied:
+        (evidence / "simulator-crash-reports.txt").write_text(
+            "\n".join(sorted(copied)) + "\n", encoding="utf-8")
+
+
+def launched_pid(output: str) -> int | None:
+    for token in reversed(output.replace(":", " ").split()):
+        if token.isdigit():
+            return int(token)
+    return None
 
 
 def run_app(app: Path, runtime: dict, device: dict, evidence: Path,
@@ -170,30 +208,41 @@ def run_app(app: Path, runtime: dict, device: dict, evidence: Path,
             ["xcrun", "simctl", "get_app_container", udid, BUNDLE, "data"],
             timeout=30)[1].strip()
         documents = Path(container) / "Documents"
-        graphics.command(
+        launch_code, launch_output = graphics.command(
             ["xcrun", "simctl", "launch", "--terminate-running-process",
-             udid, BUNDLE], timeout=60)
+             udid, BUNDLE], timeout=60, check=False)
+        (evidence / "simctl-launch.log").write_text(
+            launch_output, encoding="utf-8", errors="replace")
+        report["simulator"]["launch_exit_code"] = launch_code
+        if launch_code:
+            raise RuntimeError("simctl launch failed: " + launch_output[-2000:])
+        pid = launched_pid(launch_output)
+        report["simulator"]["pid"] = pid
         deadline = time.monotonic() + 240
         state_path = documents / "aarch64-host-state.json"
         while time.monotonic() < deadline:
             if state_path.is_file():
-                state = json.loads(state_path.read_text(encoding="utf-8"))
+                try:
+                    state = json.loads(state_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    state = None
+            if state is not None:
                 if state.get("phase") in ("completed", "failed"):
                     break
+            if pid is not None:
+                alive_code, _ = graphics.command(
+                    ["ps", "-p", str(pid), "-o", "pid="],
+                    timeout=10, check=False)
+                if alive_code != 0:
+                    preserve_simulator_logs(udid, evidence)
+                    raise RuntimeError(
+                        "AArch64Host exited before writing a terminal state")
             time.sleep(0.25)
         if state is None:
-            graphics.command(
-                ["xcrun", "simctl", "spawn", udid, "log", "show",
-                 "--style", "compact", "--last", "4m",
-                 "--predicate", 'process == "AArch64Host"'],
-                timeout=60, check=False)
+            preserve_simulator_logs(udid, evidence)
             raise TimeoutError("AArch64 host did not write a completion state")
         validate_state(state)
-        graphics.command(
-            ["xcrun", "simctl", "spawn", udid, "log", "show",
-             "--style", "compact", "--last", "4m",
-             "--predicate", 'process == "AArch64Host"'],
-            timeout=60, check=False)
+        preserve_simulator_logs(udid, evidence)
         report.update(result="pass", guest_code_executed=True,
                       ios27_application_tested=True, host_completion=state)
         return state

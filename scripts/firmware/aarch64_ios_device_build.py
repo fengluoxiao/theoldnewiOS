@@ -142,27 +142,65 @@ def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
     text = semihost.read_text(encoding="utf-8")
     include = '#else\n#include "qemu/cutils.h"\n'
     include_replacement = (
-        '#else\n#include "qemu/cutils.h"\n#include "system/runstate.h"\n')
+        '#else\n#include "qemu/cutils.h"\n#include "system/runstate.h"\n'
+        '/* Weak iOS-host hooks keep standalone QEMU builds unchanged. */\n'
+        'extern void qemu_ios_guest_console(uint8_t byte) '
+        '__attribute__((weak_import));\n'
+        'extern void qemu_ios_guest_exit(int status) '
+        '__attribute__((weak_import));\n')
+    writec = (
+        "    case TARGET_SYS_WRITEC:\n"
+        "        /*\n"
+        "         * FIXME: the byte to be written is in a uint64_t slot,\n"
+        "         * which means this is wrong for a big-endian guest.\n"
+        "         */\n"
+        "        semihost_sys_write_gf(cs, common_semi_dead_cb,\n"
+        "                              &console_out_gf, args, 1);\n"
+        "        break;\n")
+    writec_replacement = (
+        "    case TARGET_SYS_WRITEC:\n"
+        "        /*\n"
+        "         * FIXME: the byte to be written is in a uint64_t slot,\n"
+        "         * which means this is wrong for a big-endian guest.\n"
+        "         */\n"
+        "        if (qemu_ios_guest_console) {\n"
+        "            uint8_t guest_byte = 0;\n"
+        "            if (cpu_memory_rw_debug(cs, args, &guest_byte, 1, false) == 0) {\n"
+        "                qemu_ios_guest_console(guest_byte);\n"
+        "            }\n"
+        "        }\n"
+        "        semihost_sys_write_gf(cs, common_semi_dead_cb,\n"
+        "                              &console_out_gf, args, 1);\n"
+        "        break;\n")
     exit_body = "        gdb_exit(ret);\n        exit(ret);\n"
     exit_replacement = (
         "        gdb_exit(ret);\n"
+        "        if (qemu_ios_guest_exit) {\n"
+        "            qemu_ios_guest_exit(ret);\n"
+        "        }\n"
         "        if (semihosting_get_target() == SEMIHOSTING_TARGET_NATIVE) {\n"
         "            qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);\n"
         "            return;\n"
         "        }\n"
         "        exit(ret);\n")
-    if text.count(include) != 1 or text.count(exit_body) != 1:
+    if text.count(include) != 1 or text.count(exit_body) != 1 or text.count(writec) != 1:
         raise RuntimeError(
-            "Expected one native semihost return point; include=%d exit=%d" %
-            (text.count(include), text.count(exit_body)))
+            "Expected one semihost hook point; include=%d exit=%d writec=%d" %
+            (text.count(include), text.count(exit_body), text.count(writec)))
     semihost.write_text(
-        text.replace(include, include_replacement, 1).replace(
-            exit_body, exit_replacement, 1),
+        text.replace(include, include_replacement, 1)
+            .replace(writec, writec_replacement, 1)
+            .replace(exit_body, exit_replacement, 1),
         encoding="utf-8")
     report = {
         "schema": 1,
         "source": str(semihost),
-        "behavior": "native SYS_EXIT requests QEMU shutdown instead of terminating its iOS host",
+        "behavior": (
+            "SYS_WRITEC and native SYS_EXIT notify the bound iOS host bridge; "
+            "SYS_EXIT requests QEMU shutdown instead of terminating its host"
+        ),
+        "console_hook": "qemu_ios_guest_console",
+        "exit_hook": "qemu_ios_guest_exit",
     }
     (evidence / "embedded-semihost-exit-patch.json").write_text(
         json.dumps(report, indent=2) + "\\n", encoding="utf-8")
