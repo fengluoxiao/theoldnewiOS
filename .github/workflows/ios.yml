@@ -140,7 +140,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   firmware-device:
-    if: ${{ !inputs.firmware_frame_bridge_only && inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_cpu_integration && !inputs.firmware_eagl_only }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_cpu_integration && !inputs.firmware_eagl_only }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -218,7 +218,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   simulator-frame-bridge:
-    if: ${{ inputs.firmware_frame_bridge_only }}
+    if: ${{ !inputs.firmware_aarch64_build_only && inputs.firmware_frame_bridge_only }}
     runs-on: xcode-27
     timeout-minutes: 55
     steps:
@@ -325,7 +325,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   firmware-cpu-contracts:
-    if: ${{ !inputs.firmware_frame_bridge_only && (inputs.firmware_cpu_only || inputs.firmware_cpu_integration || inputs.firmware_eagl_only) }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && (inputs.firmware_cpu_only || inputs.firmware_cpu_integration || inputs.firmware_eagl_only) }}
     runs-on: xcode-27
     timeout-minutes: 50
     steps:
@@ -369,7 +369,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   native-service-diagnostics:
-    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && inputs.service_diagnostics_only }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && inputs.service_diagnostics_only }}
     runs-on: xcode-27
     timeout-minutes: 8
     steps:
@@ -388,7 +388,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   original-runloop-native:
-    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && inputs.runloop_only && !inputs.runloop_source_run }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -449,7 +449,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   original-runloop-execute:
-    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && always() && inputs.runloop_only && (needs.original-runloop-native.result == 'success' || (needs.original-runloop-native.result == 'skipped' && inputs.runloop_source_run)) }}
     needs: original-runloop-native
     runs-on: xcode-27
     timeout-minutes: 20
@@ -490,7 +490,7 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
   native-backend-metadata:
-    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && (inputs.backend_metadata_only || (inputs.sdk_only && inputs.probe_api_only)) }}
     runs-on: xcode-27
     timeout-minutes: 10
     steps:
@@ -512,7 +512,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   original-uikit-sdk:
-    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && inputs.sdk_only }}
     runs-on: xcode-27
     timeout-minutes: 30
     steps:
@@ -550,7 +550,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
   public-native-apps:
-    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.run_native && !(inputs.native_after_package && inputs.build_device) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
@@ -713,7 +713,7 @@ jobs:
         run: exit 1
 
   device-candidate:
-    if: ${{ !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
+    if: ${{ !inputs.firmware_aarch64_build_only && !inputs.firmware_frame_bridge_only && !inputs.firmware_only && !inputs.firmware_cpu_only && !inputs.firmware_eagl_only && !inputs.service_diagnostics_only && !inputs.runloop_only && !inputs.backend_metadata_only && !inputs.sdk_only && inputs.build_device }}
     runs-on: xcode-27
     timeout-minutes: ${{ inputs.native_after_package && inputs.run_native && 120 || 60 }}
     env:
