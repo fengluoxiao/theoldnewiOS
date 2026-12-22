@@ -18,6 +18,7 @@
 
         .equ SYS_WRITEC,       3
         .equ SYS_EXIT,         0x18
+        .equ ADP_STOPPED_APPLICATION_EXIT, 0x20026
         .equ RAM_BASE,         0x40000000
         .equ DATA_BASE,        (RAM_BASE + 0x1000)
         .equ USER_VA,          0x0000000040000000
@@ -51,9 +52,10 @@ _start:
         mov     w0, #'C'
         bl      .Lputc
 
-        /* Semihost ABI: x0 is the operation, x1 is its argument pointer. */
+        /* A64 SYS_EXIT takes a two-word parameter block. */
+        adrp    x1, .Lexit
+        add     x1, x1, :lo12:.Lexit
         mov     x0, #SYS_EXIT
-        mov     x1, #0
         hlt     #0xf000
         b       .Lhalt
 
@@ -81,3 +83,8 @@ _start:
         .align  4
 .Ldata:
         .word   0x13579bdf
+
+        .align  3
+.Lexit:
+        .quad   ADP_STOPPED_APPLICATION_EXIT
+        .quad   0
