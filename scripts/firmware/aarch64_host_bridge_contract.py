@@ -27,7 +27,7 @@ def audit(output: Path) -> dict:
     checks.update({
         "explicit_no_cpu_claim": "contains no CPU implementation" in header,
         "explicit_no_execution_on_load": "No guest instruction runs here" in header,
-        "bounds_checked": "guest_end > host->config.ram_base" in source,
+        "bounds_checked": "guest_end > ram_end" in source and "vaddr < host->config.ram_base" in source,
         "ram_overflow_checked": "add_ok(config->ram_base, config->ram_size" in source and "add_ok(host->config.ram_base, host->config.ram_size" in source,
         "entry_checked": "entry_in_load" in source,
     })
