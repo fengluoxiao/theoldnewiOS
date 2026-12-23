@@ -553,12 +553,16 @@ def main():
             if product in product_routes:
                 raise RuntimeError('Duplicate firmware product route: ' + product)
             product_routes[product] = model['board']
-    missing_routes = sorted({item['device'] for item in catalog} - set(product_routes))
+    # Legacy format-1 devices use named board emulation routes. Modern
+    # format-2 iOS/iPadOS guests use the separate generic AArch64 virt backend
+    # and must not be forced into an unrelated iPod/iPhone legacy board table.
+    legacy_catalog = [item for item in catalog if not item.get('components')]
+    missing_routes = sorted({item['device'] for item in legacy_catalog} - set(product_routes))
     if missing_routes:
         raise RuntimeError('Download catalog contains firmware without a board profile: ' + ', '.join(missing_routes))
     mismatched_boards = sorted(
         f"{item.get('device')} {item.get('version')}: catalog says {item.get('board')}, route says {product_routes.get(item.get('device'))}"
-        for item in catalog
+        for item in legacy_catalog
         if item.get('board') != product_routes.get(item.get('device'))
     )
     if mismatched_boards:
