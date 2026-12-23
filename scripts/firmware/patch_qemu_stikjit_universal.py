@@ -193,8 +193,8 @@ def patch(source: Path, output: Path | None = None,
         "legacy_trap_present": "brk #0x69" in text,
         "detach_call_present": (NEW_CALL in text or
                                 'qemu_ios_detach_jit_debugger();' in text),
-        "stikdebug_breakpoints_absent": (
-            host_kind == "device" or "brk #0xf00d" not in text),
+        "stikdebug_breakpoints_present": "brk #0xf00d" in text,
+        "stikdebug_breakpoints_absent": "brk #0xf00d" not in text,
         "ready_callback_present": (
             (REGION_INIT_READY in text and READY_DECL in text) or
             (VPHONE_REGION_INIT_READY in text and VPHONE_READY_DECL in text) or
@@ -210,7 +210,8 @@ def patch(source: Path, output: Path | None = None,
     }
     if (result["legacy_trap_present"] or
             (host_kind == "device" and not result["detach_call_present"]) or
-            not result["stikdebug_breakpoints_absent"] or
+            (host_kind == "device" and not result["stikdebug_breakpoints_present"]) or
+            (host_kind == "simulator" and not result["stikdebug_breakpoints_absent"]) or
             not result["ready_callback_present"]):
         raise RuntimeError("universal prepare/detach/readiness protocol is incomplete")
     if output:
