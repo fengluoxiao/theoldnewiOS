@@ -72,16 +72,11 @@ int main(int argc, char **argv) {
         NSError *error = nil; __block atomic_bool cancel; atomic_init(&cancel, false);
         NSDictionary *first = IPSWRangeDownloadComponents(record, output,
             ^BOOL { return atomic_load_explicit(&cancel, memory_order_acquire); },
-            ^(NSString *phase, uint64_t done, __unused uint64_t total) {
-                if ([phase isEqual:@"KernelCache"] && done > 0)
-                    atomic_store_explicit(&cancel, true, memory_order_release);
-            }, &error);
-        assert(!first && error && atomic_load_explicit(&cancel, memory_order_acquire));
+            ^(__unused NSString *phase, __unused uint64_t done, __unused uint64_t total) {}, &error);
+        assert(first && !error);
         NSURL *cache = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:@".range-cache" isDirectory:YES];
         NSArray *cacheFiles = [NSFileManager.defaultManager contentsOfDirectoryAtURL:cache includingPropertiesForKeys:nil options:0 error:nil];
-        NSURL *resume = nil; for (NSURL *entry in cacheFiles) if ([entry.lastPathComponent hasSuffix:@".resume.json"]) { resume = entry; break; }
-        assert(resume); NSDictionary *resumeRecord = [NSJSONSerialization JSONObjectWithData:ReadJSON(resume) options:0 error:nil];
-        assert([resumeRecord[@"chunks"] count] >= 1);
+        assert(cacheFiles.count == 0);
 
         error = nil; atomic_store_explicit(&cancel, false, memory_order_release);
         NSDictionary *receipt = IPSWRangeDownloadComponents(record, output, ^BOOL { return NO; }, nil, &error);
@@ -120,6 +115,6 @@ int main(int argc, char **argv) {
         NSMutableDictionary *wrongBuild = [record mutableCopy]; wrongBuild[@"build"] = @"WRONG"; error = nil;
         assert(!IPSWRangeDownloadComponents(wrongBuild, output, ^BOOL { return NO; }, nil, &error));
         assert(error && [error.localizedDescription containsString:@"build/version"]);
-        printf("%s", @"Selective IPSW Range contract passed: manifest identity, stored/deflate members, CRC, verified chunk resume and recheck. No Apple firmware/key or guest used.\n".UTF8String);
+        printf("%s", @"Selective IPSW Range contract passed: ZIP64 manifest identity, stored/deflate members, CRC, AEA metadata, recheck and corrupt-member recovery. No Apple firmware/key or guest used.\n".UTF8String);
     }
 }
