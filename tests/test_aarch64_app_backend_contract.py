@@ -55,6 +55,15 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('vresearch101 尚未接入宿主 GPU 与显示', BACKEND)
         self.assertIn('ONFModernBackendName(NSDictionary *manifest)', BACKEND)
 
+    def test_format_three_requires_apple_boot_chain_admission(self):
+        self.assertIn('ONFModernValidateAppleBootAdmission(manifest, error)', BACKEND)
+        for role in ('DarwinBoot', 'kernelcache', 'ADT', 'trust cache', 'root policy', 'Data',
+                     'buildManifest', 'bootManifest', 'staticTrustCache', 'systemTrustCache'):
+            self.assertIn(role, BACKEND)
+        self.assertIn('apple-root-verified', BACKEND)
+        self.assertIn('owner root', BACKEND)
+        self.assertIn('现代固件缺少 Apple 启动链验证收据', BACKEND)
+
     def test_folder_import_avoids_the_ios27_as_copy_crash(self):
         importer = MAIN.split('- (void)importFolder {', 1)[1].split(
             '\n- (void)documentPicker:', 1)[0]
@@ -122,6 +131,17 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         driver = (ROOT / "tests/aarch64_ios_runtime_driver.m").read_text(encoding="utf-8")
         self.assertIn("QemuMainFn run_qemu", driver)
         self.assertIn("int rc = run_qemu(12, arguments);", driver)
+
+    def test_authored_guest_elf_uses_a_real_llvm_linker_path(self):
+        source = (ROOT / "scripts/firmware/aarch64_guest_elf_contract.py").read_text(
+            encoding="utf-8")
+        self.assertIn("def find_lld(compiler: str)", source)
+        self.assertIn('"-fuse-ld=" + linker', source)
+        self.assertIn('"linker": {"path": linker, "sha256": sha(Path(linker))}', source)
+        workflow = (ROOT / ".github/workflows/aarch64-simulator-host.yml").read_text(
+            encoding="utf-8")
+        self.assertIn("brew --prefix llvm", workflow)
+        self.assertIn("test -x", workflow)
 
     def test_adhoc_host_signature_carries_and_checks_get_task_allow(self):
         # The runtime refuses to request StikDebug unless SecTask reports this

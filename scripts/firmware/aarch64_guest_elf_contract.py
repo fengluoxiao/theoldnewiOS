@@ -32,6 +32,27 @@ def run(args: list[str], cwd: Path) -> str:
                            "\n" + result.stderr[-4000:])
     return result.stdout
 
+
+def find_lld(compiler: str) -> str:
+    """Return an actual LLVM linker path accepted by Xcode clang.
+
+    Xcode clang rejects the bare ``-fuse-ld=lld`` spelling when its linker
+    search path does not expose a binary named ``lld``.  The cross guest has no
+    system libraries, so use the concrete ``ld.lld`` shipped by Xcode or the
+    LLVM formula installed by the xcode-27 workflow.
+    """
+    candidates = [Path(compiler).resolve().with_name("ld.lld")]
+    for name in ("ld.lld", "lld"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found).resolve())
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    raise RuntimeError(
+        "ld.lld is required for the freestanding AArch64 guest; "
+        "install LLVM or expose ld.lld on PATH")
+
 def inspect_elf(path: Path) -> dict:
     data = path.read_bytes()
     if data[:4] != b"\x7fELF" or data[4:7] != bytes((2, 1, 1)):
@@ -73,11 +94,12 @@ def build(output: Path, compiler: str | None = None) -> dict:
     output.mkdir(parents=True, exist_ok=True)
     obj = output / "firmware-arm64-guest.o"
     elf = output / "firmware-arm64-guest.elf"
+    linker = find_lld(compiler)
     compile_command = [compiler, "--target=aarch64-none-eabi", "-c",
                        "-x", "assembler-with-cpp", str(FIXTURE), "-o", str(obj)]
     run(compile_command, output)
     link_command = [compiler, "--target=aarch64-none-eabi", "-nostdlib",
-                    "-fuse-ld=lld", "-Wl,-T," + str(LINKER),
+                    "-fuse-ld=" + linker, "-Wl,-T," + str(LINKER),
                     "-Wl,--build-id=none", str(obj), "-o", str(elf)]
     run(link_command, output)
     report = {
@@ -87,6 +109,7 @@ def build(output: Path, compiler: str | None = None) -> dict:
         "linker_script": {"path": str(LINKER), "sha256": sha(LINKER)},
         "compile_command": list(map(str, compile_command)),
         "link_command": list(map(str, link_command)),
+        "linker": {"path": linker, "sha256": sha(Path(linker))},
         "object_sha256": sha(obj),
         "elf": inspect_elf(elf),
         "guest_execution": False,

@@ -21,9 +21,11 @@ jobs:
       - name: Install build tools
         run: |
           set -euo pipefail
-          for package in meson ninja pkg-config glib pixman; do
+          for package in meson ninja pkg-config glib pixman llvm; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          test -x "$(brew --prefix llvm)/bin/ld.lld"
       - name: Restore isolated AArch64 Simulator dependencies
         id: aarch64-deps-cache
         uses: actions/cache/restore@v4
@@ -33,7 +35,7 @@ jobs:
             build/aarch64-ios-simulator/downloads
             build/aarch64-ios-simulator/stamp-*.json
             build/aarch64-ios-simulator/prefix-ios27-simulator
-          key: ios27-aarch64-simulator-deps-v1-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/simulator_engine.py', 'scripts/firmware/aarch64_ios_device_build.py', 'scripts/firmware/patch_qemu_stikjit_universal.py') }}
+          key: ios27-aarch64-simulator-deps-v1-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/simulator_engine.py', 'scripts/firmware/aarch64_ios_device_build.py', 'scripts/firmware/aarch64_guest_elf_contract.py', 'scripts/firmware/patch_qemu_stikjit_universal.py') }}
       - name: Check static AArch64 contracts
         run: |
           set -euo pipefail
@@ -50,6 +52,7 @@ jobs:
           python3 scripts/firmware/aarch64_qemu_ui_contract.py \
             --output build/aarch64-host-bridge-contract/aarch64-qemu-ui-contract.json
           python3 -m unittest -v tests.test_aarch64_app_backend_contract
+          python3 -m unittest -v tests.test_apple_boot_chain_contract
           clang -std=c11 -Wall -Wextra -Werror -pthread -Ifirmware/engine \
             firmware/engine/aarch64_frame_snapshot.c \
             tests/aarch64-frame-snapshot-test.c \

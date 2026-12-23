@@ -328,6 +328,50 @@ static BOOL ONFModernIsStockIPadOS17(NSDictionary *manifest)
         [manifest[@"build"] isEqual:@"21H461"];
 }
 
+// Modern guests may not enter QEMU from a size/magic-only manifest.  The
+// format-3 path is used for research hardware, but it still must carry a
+// separately verified Apple boot-chain admission receipt.  This check does
+// not perform Image4/CMS verification itself; it fails closed until the
+// platform verifier has produced that receipt.
+static BOOL ONFModernValidateAppleBootAdmission(NSDictionary *manifest,
+                                                NSError **error)
+{
+    NSDictionary *security = manifest[@"security"];
+    NSDictionary *bootChain = manifest[@"bootChain"];
+    NSDictionary *verifier = [bootChain isKindOfClass:NSDictionary.class]
+        ? bootChain[@"externalVerifier"] : nil;
+    NSArray *roles = [bootChain isKindOfClass:NSDictionary.class]
+        ? bootChain[@"requiredRoles"] : nil;
+    NSSet *requiredRoles = [NSSet setWithArray:@[
+        @"buildManifest", @"bootManifest", @"darwinBoot", @"kernelcache",
+        @"adt", @"staticTrustCache", @"systemTrustCache", @"rootPolicy",
+        @"data", @"os", @"systemOS"]];
+    if (![security isKindOfClass:NSDictionary.class] ||
+        ![security[@"secureBoot"] isEqual:@YES] ||
+        ![security[@"appleSignatureVerification"] isEqual:@YES] ||
+        ![security[@"amfi"] isEqual:@YES] ||
+        ![security[@"allowTextFixups"] isEqual:@NO] ||
+        ![security[@"rootAuthorization"] isEqual:
+            @"Apple BootROM/iBoot and Apple-signed boot manifest"] ||
+        [security[@"ownerRootPolicy"] isEqual:@YES] ||
+        ![security[@"textFixups"] isKindOfClass:NSArray.class] ||
+        [security[@"textFixups"] count] != 0 ||
+        ![roles isKindOfClass:NSArray.class] ||
+        ![[NSSet setWithArray:roles] isEqualToSet:requiredRoles] ||
+        ![verifier isKindOfClass:NSDictionary.class] ||
+        ![verifier[@"status"] isEqual:@"apple-root-verified"] ||
+        ![verifier[@"name"] isKindOfClass:NSString.class] ||
+        ![(NSString *)verifier[@"name"] length] ||
+        ![verifier[@"receiptSha256"] isKindOfClass:NSString.class] ||
+        [(NSString *)verifier[@"receiptSha256"] length] != 64) {
+        if (error) *error = ONFModernFailure(
+            @"现代固件缺少 Apple 启动链验证收据",
+            @"必须绑定 DarwinBoot、kernelcache、ADT、静态/System trust cache、root policy、Data、OS/SystemOS 和 Apple 根验证收据；不能用 owner root 或自写布尔值代替", 80);
+        return NO;
+    }
+    return YES;
+}
+
 static BOOL ONFModernValidateVResearchManifest(NSURL *root, NSDictionary *manifest,
                                                NSError **error)
 {
@@ -337,6 +381,7 @@ static BOOL ONFModernValidateVResearchManifest(NSURL *root, NSDictionary *manife
         if (error) *error = ONFModernFailure(@"vresearch101 固件清单无效", nil, 70);
         return NO;
     }
+    if (!ONFModernValidateAppleBootAdmission(manifest, error)) return NO;
     for (NSString *key in @[@"name", @"osVersion", @"machine"]) {
         if (![manifest[key] isKindOfClass:NSString.class] || ![manifest[key] length]) {
             if (error) *error = ONFModernFailure(@"vresearch101 清单缺少文本字段", key, 71);
