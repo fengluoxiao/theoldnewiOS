@@ -115,6 +115,29 @@
       "profile": "ipados-27.0.1-24A446",
       "pairedCloudOS": {"version": "26.4", "build": "23E5207q", "role": "vphone600ap boot-chain provider"},
       "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS"]
+    },
+    {
+      "device": "iPhone15,2",
+      "name": "iPhone 14 Pro",
+      "board": "d73ap",
+      "version": "17.7",
+      "build": "21H16",
+      "url": "https://updates.cdn-apple.com/2024FallFCS/fullrestores/062-79094/90CE304F-6C16-402E-96C9-89260D93CA82/iPhone15,2_17.7_21H16_Restore.ipsw",
+      "size": 8112953646,
+      "profile": "ios-17.7-21H16",
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS"]
+    },
+    {
+      "device": "iPhone17,3",
+      "name": "iPhone 16 Pro",
+      "board": "d47ap",
+      "version": "27.0.1",
+      "build": "24A446",
+      "url": "https://updates.cdn-apple.com/2026FallFCS/38dca0ee-bb5d-4132-ad13-62d57bcd6d32/iPhone17,3_27.0.1_24A446_Restore.ipsw",
+      "size": 12343857610,
+      "profile": "ios-27.0.1-24A446",
+      "pairedCloudOS": {"version": "26.4", "build": "23E5207q", "role": "vphone600ap boot-chain provider"},
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS"]
     }
   ]
 }

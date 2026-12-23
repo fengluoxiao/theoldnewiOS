@@ -28,8 +28,10 @@ OldNewFirmware now follows the reusable parts of that boundary:
   operator a precise preparation error. Both decrypted OS and SystemOS inputs
   are opened as DMG containers.
 
-The iOS 17 profile does not use AEA for its two volume members, but it still
-needs the same boot-chain and format-2 assembly. The vphone-compatible iOS 27
+The catalog now has real iPhone targets for both ends of the requested range:
+iPhone15,2 / iOS 17.7 (21H16) and iPhone17,3 / iOS 27.0.1 (24A446). The iOS 17
+profile does not use AEA for its two volume members, but it still needs the
+same boot-chain and format-2 assembly. The vphone-compatible iOS 27
 route additionally pairs the guest with cloudOS 26.4 build 23E5207q, which
 supplies the vresearch/vphone600 boot-chain and virtual SEP components; the
 guest iOS IPSW alone is insufficient. iOS 27 therefore needs all of those
