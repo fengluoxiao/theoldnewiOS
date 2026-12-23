@@ -51,6 +51,7 @@ REQUIRED_SECURITY = {
     "appleSignatureVerification": True,
     "amfi": True,
     "allowTextFixups": False,
+    "rootAuthorization": "Apple BootROM/iBoot and Apple-signed boot manifest",
 }
 
 
@@ -146,7 +147,9 @@ def _check_security(manifest: dict[str, Any]) -> None:
     if not isinstance(security, dict):
         raise ContractError("security must explicitly retain the guest checks")
     for key, expected in REQUIRED_SECURITY.items():
-        if security.get(key) is not expected:
+        actual = security.get(key)
+        mismatch = actual is not expected if isinstance(expected, bool) else actual != expected
+        if mismatch:
             raise ContractError(f"security.{key} must be {expected!r}")
     fixups = security.get("textFixups", [])
     if not isinstance(fixups, list) or fixups:
@@ -220,6 +223,7 @@ def audit(root: Path, profile_toml: Path | None = None) -> dict[str, Any]:
         "backend": manifest["backend"],
         "staticReady": True,
         "guestBootVerified": False,
+        "appleBootAuthorizationVerified": False,
         "security": {
             **REQUIRED_SECURITY,
             "textFixups": [],
@@ -227,6 +231,7 @@ def audit(root: Path, profile_toml: Path | None = None) -> dict[str, Any]:
         "files": checked,
         "evidenceRequired": [
             "ios27-native-host",
+            "apple-boot-root-authorization",
             "darwinboot-handoff",
             "xnu-launchd",
             "springboard-visible",
@@ -244,7 +249,13 @@ def main() -> int:
     try:
         report = audit(args.root, args.profile_toml)
     except ContractError as exc:
-        report = {"schema": 1, "staticReady": False, "guestBootVerified": False, "error": str(exc)}
+        report = {
+            "schema": 1,
+            "staticReady": False,
+            "guestBootVerified": False,
+            "appleBootAuthorizationVerified": False,
+            "error": str(exc),
+        }
         if args.output:
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

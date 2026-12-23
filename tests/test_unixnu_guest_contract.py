@@ -60,6 +60,7 @@ def make_fixture(root: Path) -> dict:
             "appleSignatureVerification": True,
             "amfi": True,
             "allowTextFixups": False,
+            "rootAuthorization": "Apple BootROM/iBoot and Apple-signed boot manifest",
             "textFixups": [],
         },
         "files": dict(ROLES),
@@ -81,6 +82,7 @@ class UniXNUGuestContractTests(unittest.TestCase):
             report = audit(Path(directory))
             self.assertTrue(report["staticReady"])
             self.assertFalse(report["guestBootVerified"])
+            self.assertFalse(report["appleBootAuthorizationVerified"])
             self.assertEqual(report["profile"]["build"], "21H461")
             self.assertIn("springboard-visible", report["evidenceRequired"])
 
@@ -100,6 +102,15 @@ class UniXNUGuestContractTests(unittest.TestCase):
             manifest["security"]["textFixups"] = ["dyld_shared_cache_arm64.15,offset,old,new"]
             (root / "unixnu-guest.json").write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(ContractError, "textFixups"):
+                audit(root)
+
+    def test_owner_root_is_rejected_as_an_apple_boot_authorization_chain(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = make_fixture(root)
+            manifest["security"]["rootAuthorization"] = "repository owner key"
+            (root / "unixnu-guest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ContractError, "security.rootAuthorization"):
                 audit(root)
 
     def test_profile_identity_is_bound_to_the_selected_build(self):
