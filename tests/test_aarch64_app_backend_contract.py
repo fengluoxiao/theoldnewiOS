@@ -150,6 +150,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             'NSOperationQueue *workers', 'ftruncate(descriptor',
             'IPSWRangeHashAt(descriptor', 'Customer Erase Install (IPSW)',
             'bootable', 'AEA decryption',
+            'IPSWRangeAEAMetadata', 'aeaMetadataFile',
         ):
             self.assertIn(fragment, RANGE_DOWNLOADER)
         self.assertIn('range-fetching', IPSW_TASKS)

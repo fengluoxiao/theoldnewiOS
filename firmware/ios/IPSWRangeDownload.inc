@@ -264,6 +264,63 @@ static BOOL IPSWRangeVerifyPlainFile(NSURL *fileURL, NSDictionary *member) {
     return ok && crc == [member[@"crc"] unsignedIntValue];
 }
 
+// AEA1 keeps a bounded key/value metadata table immediately after its 12-byte
+// prologue. Capture that table without attempting decryption. The values are
+// needed by the later WKMS/HPKE step (notably fcs-key-url and fcs-response),
+// while the encrypted payload remains untouched until a verified key is given.
+static NSDictionary *IPSWRangeAEAMetadata(NSURL *fileURL, NSError **error) {
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:fileURL.path];
+    NSData *header = [handle readDataOfLength:12];
+    if (!header || header.length < 12 || memcmp(header.bytes, "AEA1", 4) != 0) {
+        [handle closeFile];
+        if (error) *error = IPSWRangeError(46, @"AEA1 header is truncated or invalid");
+        return nil;
+    }
+    const uint8_t *bytes = header.bytes;
+    uint32_t authLength = IPSWRangeU32(bytes + 8);
+    if (!authLength || authLength > (16u << 20)) {
+        [handle closeFile];
+        if (error) *error = IPSWRangeError(46, @"AEA metadata length exceeds the safety bound");
+        return nil;
+    }
+    NSData *auth = [handle readDataOfLength:authLength];
+    [handle closeFile];
+    if (auth.length != authLength) {
+        if (error) *error = IPSWRangeError(46, @"AEA metadata is truncated");
+        return nil;
+    }
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSUInteger at = 0;
+    while (at < auth.length) {
+        if (auth.length - at < 4) {
+            if (error) *error = IPSWRangeError(46, @"AEA metadata entry length is truncated");
+            return nil;
+        }
+        uint32_t entryLength = IPSWRangeU32((const uint8_t *)auth.bytes + at);
+        if (entryLength < 5 || entryLength - 4 > auth.length - at - 4) {
+            if (error) *error = IPSWRangeError(46, @"AEA metadata entry length is invalid");
+            return nil;
+        }
+        NSData *entry = [auth subdataWithRange:NSMakeRange(at + 4, entryLength - 4)];
+        const uint8_t *entryBytes = entry.bytes; const void *separator = memchr(entryBytes, 0, entry.length);
+        if (!separator) {
+            if (error) *error = IPSWRangeError(46, @"AEA metadata entry has no key separator");
+            return nil;
+        }
+        NSUInteger keyLength = (const uint8_t *)separator - entryBytes;
+        NSString *key = [[NSString alloc] initWithBytes:entryBytes length:keyLength encoding:NSUTF8StringEncoding];
+        if (!key.length || [key rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+            if (error) *error = IPSWRangeError(46, @"AEA metadata key is invalid");
+            return nil;
+        }
+        NSData *value = [entry subdataWithRange:NSMakeRange(keyLength + 1, entry.length - keyLength - 1)];
+        NSString *text = [[NSString alloc] initWithData:value encoding:NSUTF8StringEncoding];
+        result[key] = text ?: [value base64EncodedStringWithOptions:0];
+        at += 4 + entryLength - 4;
+    }
+    return result.copy;
+}
+
 @interface IPSWRangeWorkQueue : NSObject
 @property(nonatomic, strong) NSLock *lock;
 @property(nonatomic, copy) NSArray<NSNumber *> *pending;
@@ -429,9 +486,21 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
         base += full;
         NSFileHandle *head = [NSFileHandle fileHandleForReadingAtPath:memberURL.path]; NSData *magic = [head readDataOfLength:4]; [head closeFile];
         BOOL isAEA = magic.length == 4 && memcmp(magic.bytes, "AEA1", 4) == 0;
-        componentFiles[component] = @{ @"member":memberName, @"file":memberURL.lastPathComponent,
+        NSMutableDictionary *componentInfo = [@{ @"member":memberName, @"file":memberURL.lastPathComponent,
             @"bytes":@([[NSFileManager.defaultManager attributesOfItemAtPath:memberURL.path error:nil][NSFileSize] unsignedLongLongValue]),
-            @"container":isAEA ? @"AEA1" : @"plain", @"needsAEAKey":@(isAEA) };
+            @"container":isAEA ? @"AEA1" : @"plain", @"needsAEAKey":@(isAEA) } mutableCopy];
+        if (isAEA) {
+            NSError *metadataError = nil;
+            NSDictionary *aeaMetadata = IPSWRangeAEAMetadata(memberURL, &metadataError);
+            if (!aeaMetadata) { if (error) *error = metadataError; return nil; }
+            componentInfo[@"aeaMetadata"] = aeaMetadata;
+            NSURL *metadataURL = [componentDirectory URLByAppendingPathComponent:
+                [memberURL.lastPathComponent stringByAppendingString:@".aea-metadata.json"]];
+            NSData *metadataData = [NSJSONSerialization dataWithJSONObject:aeaMetadata options:NSJSONWritingPrettyPrinted error:error];
+            if (!metadataData || ![metadataData writeToURL:metadataURL options:NSDataWritingAtomic error:error]) return nil;
+            componentInfo[@"aeaMetadataFile"] = metadataURL.lastPathComponent;
+        }
+        componentFiles[component] = componentInfo.copy;
     }
     NSURL *extracted = [folder URLByAppendingPathComponent:@"extracted" isDirectory:YES];
     if (![NSFileManager.defaultManager createDirectoryAtURL:extracted withIntermediateDirectories:YES attributes:nil error:error]) return nil;

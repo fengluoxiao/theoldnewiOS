@@ -1,0 +1,66 @@
+name: Public xcode-27 firmware IPA
+
+on:
+  push:
+    branches:
+      - codex/aarch64-app-backend
+  workflow_dispatch:
+    inputs:
+      tcg_backend:
+        description: Host-side TCG backend
+        required: true
+        default: tcti
+        type: choice
+        options:
+          - tcti
+          - tci
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  firmware-device:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      OLDNEW_FIRMWARE_TCG_BACKEND: ${{ inputs.tcg_backend || 'tcti' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode 27
+        run: bash scripts/xcode-version.sh
+      - name: Install source build tools
+        run: |
+          set -euo pipefail
+          for package in meson ninja pkg-config; do
+            brew list "$package" >/dev/null 2>&1 || brew install "$package"
+          done
+      - name: Restore firmware source cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/firmware/downloads
+            build/firmware/sources
+            build/firmware/prefix
+          key: ios27-public-firmware-v2-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/build.py') }}
+          restore-keys: ios27-public-firmware-v2-
+      - name: Build IPA and host receipts
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/build.py 2>&1 | tee firmware-public-build.log
+      - name: Upload IPA and build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldNewFirmware-public-${{ github.sha }}
+          path: |
+            dist/firmware/OldNewFirmware.ipa
+            dist/firmware/OldNewFirmware.ipa.sha256
+            dist/firmware/build.json
+            firmware-public-build.log
+            build/firmware/**/meson-logs/meson-log.txt
+          if-no-files-found: warn
+          retention-days: 14

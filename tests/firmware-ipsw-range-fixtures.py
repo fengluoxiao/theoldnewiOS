@@ -12,13 +12,25 @@ import zipfile
 
 root = Path(sys.argv[1])
 root.mkdir(parents=True, exist_ok=True)
+
+def aea_fixture(payload: bytes) -> bytes:
+    entries = []
+    for key, value in {
+        "com.apple.wkms.fcs-key-url": b"https://wkms-public.apple.com/fcs-keys/fixture.pem",
+        "com.apple.wkms.fcs-response": b'{"enc-request":"fixture","wrapped-key":"fixture"}',
+    }.items():
+        raw = key.encode() + b"\0" + value
+        entries.append(struct.pack("<I", len(raw) + 4) + raw)
+    auth = b"".join(entries)
+    return b"AEA1" + struct.pack("<I", 1) + struct.pack("<I", len(auth)) + auth + payload
+
 components = {
     "KernelCache": os.urandom(400_321),
     "DeviceTree": b"device-tree-fixture" * 211,
     "StaticTrustCache": b"static-trust-cache-fixture" * 177,
     "Cryptex1,SystemTrustCache": b"system-trust-cache-fixture" * 197,
-    "OS": b"AEA1" + os.urandom(9_117),
-    "Cryptex1,SystemOS": b"AEA1" + os.urandom(8_931),
+    "OS": aea_fixture(os.urandom(9_117)),
+    "Cryptex1,SystemOS": aea_fixture(os.urandom(8_931)),
 }
 paths = {key: f"Firmware/{key.replace(',', '-')}.im4p" for key in components}
 manifest = {

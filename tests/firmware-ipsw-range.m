@@ -94,8 +94,14 @@ int main(int argc, char **argv) {
             NSURL *file = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:entry[@"file"]];
             NSData *actual = ReadJSON(file);
             assert(actual && [SHA256(actual) isEqual:metadata[@"components"][component][@"sha256"]]);
-            if ([component isEqual:@"OS"] || [component isEqual:@"Cryptex1,SystemOS"])
+            if ([component isEqual:@"OS"] || [component isEqual:@"Cryptex1,SystemOS"]) {
                 assert([entry[@"container"] isEqual:@"AEA1"] && [entry[@"needsAEAKey"] isEqual:@YES]);
+                NSDictionary *aea = entry[@"aeaMetadata"];
+                assert([aea[@"com.apple.wkms.fcs-key-url"] containsString:@"wkms-public.apple.com"]);
+                assert([aea[@"com.apple.wkms.fcs-response"] containsString:@"wrapped-key"]);
+                NSURL *aeaFile = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:entry[@"aeaMetadataFile"]];
+                assert(ReadJSON(aeaFile));
+            }
         }
         [IPSWRangeFixtureLock lock]; NSUInteger requestsBeforeRecheck = IPSWRangeFixtureRequests.count; [IPSWRangeFixtureLock unlock];
         error = nil; NSDictionary *again = IPSWRangeDownloadComponents(record, output, ^BOOL { return NO; }, nil, &error);
