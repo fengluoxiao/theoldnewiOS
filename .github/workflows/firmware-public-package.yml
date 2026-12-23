@@ -16,7 +16,7 @@ on:
           - tci
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: public-firmware-package
@@ -55,6 +55,36 @@ jobs:
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/build.py 2>&1 | tee firmware-public-build.log
+      - name: Publish failure summary for source-side diagnosis
+        if: failure()
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          mkdir -p ci-failure
+          if [[ -f firmware-public-build.log ]]; then
+            tail -n 300 firmware-public-build.log > ci-failure/latest.log
+          else
+            printf 'firmware-public-build.log was not created\n' > ci-failure/latest.log
+          fi
+          {
+            echo "run_id=${GITHUB_RUN_ID}"
+            echo "sha=${GITHUB_SHA}"
+            echo "runner=${RUNNER_NAME}"
+            echo "xcode=$(xcodebuild -version 2>&1 || true)"
+            cat ci-failure/latest.log
+          } > ci-failure/build-failure-${GITHUB_RUN_ID}.txt
+          git config user.name "$GIT_AUTHOR_NAME"
+          git config user.email "$GIT_AUTHOR_EMAIL"
+          git switch --orphan ci-failure
+          git rm -rf . >/dev/null 2>&1 || true
+          cp ci-failure/build-failure-${GITHUB_RUN_ID}.txt failure.txt
+          git add failure.txt
+          git commit -m "ci: record firmware build failure ${GITHUB_RUN_ID}"
+          git push --force origin HEAD:refs/heads/ci-failure
       - name: Upload IPA and build evidence
         if: always()
         uses: actions/upload-artifact@v4
