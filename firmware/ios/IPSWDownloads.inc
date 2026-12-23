@@ -28,7 +28,7 @@
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 8 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"旧版 iPhoneOS 3–iOS 7 仍走原机型 preparer；UniXNU iPadOS 17/26/27 仅按 BuildManifest 通过 HTTP Range 取必要成员。目前不解密 AEA、不生成 ESP 或 format-2 系统目录。";
+    if (section == 1) return @"旧版 iPhoneOS 3–iOS 7 仍走原机型 preparer；现代 iOS/iPadOS 17/26/27 按 BuildManifest 通过 HTTP Range 取必要成员。目前不解密 AEA、不生成 ESP 或 format-2 系统目录。";
     if (section == 2) return @"下载、CRC 校验和 IPSW 解包状态不会等同于可启动设备。用户取消或系统中断会保留已完成组件分块，供之后续传。";
     return nil;
 }
