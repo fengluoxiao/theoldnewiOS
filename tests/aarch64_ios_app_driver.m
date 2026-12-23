@@ -192,7 +192,8 @@ static void *HostEngine(void *opaque)
             .ram_base = 0x40000000,
             .ram_size = 128u * 1024u * 1024u,
             .translator_uses_jit = true,
-            .jit_ready = false,
+            /* Simulator grants its own native JIT pages; this is not device StikDebug proof. */
+            .jit_ready = true,
             .console = HostBridgeConsole,
             .state_changed = HostBridgeStateChanged,
             .opaque = (__bridge void *)host,

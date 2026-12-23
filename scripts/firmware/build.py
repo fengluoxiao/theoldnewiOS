@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shlex
 import shutil
@@ -24,6 +25,7 @@ PUBLIC_KEYS = ROOT / 'firmware/ios/FirmwareKeysN42.json'
 PUBLIC_KEYS_COMMIT = '74fd468affa2b522f3b69b04a9c34ba6b998fabe'
 PUBLIC_KEYS_SOURCE_SHA256 = 'ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1'
 PUBLIC_KEYS_RESOURCE_SHA256 = 'f5367035ba32c57182200176848d029860b6817cff87c09097ddb2faf98ab4b7'
+JIT_ENTITLEMENTS = ROOT / 'ios/Config/OldNewiOS.entitlements'
 N42_MANIFEST_FIXTURE = ROOT / 'tests/fixtures/n42-buildmanifest-contract.json'
 N42_MANIFEST_FIXTURE_SHA256 = '51964d416d698a2fde825b34b262e78a58681e84f15b1c5a86593a93956b74eb'
 PUBLIC_KEYS_BUILDS = ('11D257', '12H321', '13G36')
@@ -96,6 +98,35 @@ def run(args, cwd=ROOT, env=None, capture=False):
     return subprocess.run(list(map(str, args)), cwd=cwd, env=env, check=True,
                           text=True, stdout=subprocess.PIPE if capture else None).stdout
 
+def read_signed_entitlements(path):
+    # Codesign diagnostics may be written to stderr while the entitlement plist
+    # itself is written to stdout. Read both streams and extract the plist so a
+    # successful ad-hoc signing command cannot silently drop get-task-allow.
+    result = subprocess.run(['codesign', '--display', '--entitlements', ':-', '--xml', path],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if result.returncode:
+        raise RuntimeError('Unable to inspect the signed host entitlements: ' +
+                           result.stderr.decode('utf-8', 'replace')[-3000:])
+    output = result.stdout + b'\n' + result.stderr
+    start = output.find(b'<plist')
+    if start < 0:
+        start = output.find(b'<?xml')
+    end = output.find(b'</plist>', start) if start >= 0 else -1
+    if start < 0 or end < 0:
+        raise RuntimeError('codesign did not return an entitlement plist for the host app')
+    return plistlib.loads(output[start:end + len(b'</plist>')])
+
+def validate_jit_entitlements(path=JIT_ENTITLEMENTS):
+    if not path.is_file():
+        raise RuntimeError('Missing the reviewed host JIT/debug entitlement file')
+    try:
+        declared = plistlib.loads(path.read_bytes())
+    except Exception as error:
+        raise RuntimeError('The host JIT/debug entitlement file is not a valid plist') from error
+    if declared != {'get-task-allow': True}:
+        raise RuntimeError('The JIT host entitlement file must grant only get-task-allow=true')
+    return declared
+
 
 def fetch(name, spec):
     archive = WORK / 'downloads' / spec['archive']
@@ -120,6 +151,7 @@ def main():
     sdk_version = run(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'], capture=True).strip()
     if not xcode.startswith('Xcode 27.') or not sdk_version.startswith('27.'):
         raise SystemExit('Xcode27 and iPhoneOS27 SDK required')
+    validate_jit_entitlements()
     tcg_backend = os.environ.get('OLDNEW_FIRMWARE_TCG_BACKEND', 'tcti').strip().lower()
     if tcg_backend not in ('tci', 'tcti'):
         raise SystemExit('OLDNEW_FIRMWARE_TCG_BACKEND must be tci or tcti')
@@ -718,7 +750,6 @@ def main():
          '-framework', 'Security', '-framework', 'CFNetwork', '-liconv', '-lresolv',
          '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
          '-o', app/'OldNewFirmware'], env=env)
-    import plistlib
     info = {'CFBundleIdentifier': 'com.fengluoxiao.oldnewios.firmware',
             'CFBundleExecutable': 'OldNewFirmware', 'CFBundleName': 'OldNewFirmware',
             'CFBundleDisplayName': 'OldNew 固件 ' + os.environ.get('GITHUB_RUN_NUMBER', 'dev'), 'CFBundlePackageType': 'APPL',
@@ -779,6 +810,9 @@ def main():
                                     'resource':'GuestInstaller-armv6.bin.zlib','guest_install_tested':False},
                    engine=engine_receipt, xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
+                   host_debugging={'get-task-allow': True,
+                                   'entitlement_source': 'ios/Config/OldNewiOS.entitlements',
+                                   'signed_entitlement_check': 'performed before IPA archive'},
                    n72_wifi_cis={'device': 'Broadcom BCM4325 SDIO',
                                  'common_funce': 'omitted; guest parser logged a common tuple length error',
                                  'mac_funce': 'retained', 'function_funce': 'type-1 retained',
@@ -904,12 +938,17 @@ def main():
         path = WORK/'sources'/('glib-' + deps['glib']['version'])/'subprojects/proxy-libintl'/filename
         if path.is_file():
             shutil.copy2(path, licenses/('proxy-libintl-' + filename))
-    # Ad-hoc signing requests no JIT, platform, debugger or memory entitlements.
+    # Only the host executable receives get-task-allow so an authorized
+    # StikDebug/AltJIT debugger can attach before QEMU creates its TCG region.
+    # The QEMU dylibs stay ad-hoc signed without process-level entitlements.
     run(['codesign', '--force', '--sign', '-', app/'Frameworks'/engine_name])
     if aarch64_dylib:
         run(['codesign', '--force', '--sign', '-', app/'Frameworks/libAArch64System.dylib'])
-    run(['codesign', '--force', '--sign', '-', app])
+    run(['codesign', '--force', '--sign', '-', '--entitlements', JIT_ENTITLEMENTS, app])
     run(['codesign', '--verify', '--deep', '--strict', app])
+    signed_entitlements = read_signed_entitlements(app)
+    if signed_entitlements.get('get-task-allow') is not True:
+        raise RuntimeError('Signed host app is missing get-task-allow=true; refusing to archive an unusable JIT IPA')
     run(['ditto', '-c', '-k', '--keepParent', 'Payload', 'OldNewFirmware.ipa'], cwd=out)
     ipa = out/'OldNewFirmware.ipa'
     run([sys.executable, ROOT/'scripts/firmware/verify.py', ipa, receipt['source_commit']])

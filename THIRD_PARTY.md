@@ -11,6 +11,7 @@ integration, fixes, packaging, checks and build workflow.
 | touchHLE | https://github.com/touchHLE/touchHLE | Original emulator architecture and code, MPL-2.0 source |
 | HyperHLE | https://github.com/HyperHLE/HyperHLE | Compatibility work inherited through Applesauce |
 | prost 0.13.5 | https://github.com/tokio-rs/prost | Apache-2.0 protobuf codec for legacy playback-event values |
+| LZFSE | https://github.com/lzfse/lzfse at `88e2d2788b4021d0b2eb9fe2d97352ae9190f128` | Apple BSD-3-Clause decoder linked for QEMU's DMG block driver; its `LICENSE` is bundled in the IPA's `Licenses/` directory |
 
 The interpreter is adapted from the **third-party fork**, not an assertion that
 the official touchHLE tree contains this interpreter. Changes in this repository:

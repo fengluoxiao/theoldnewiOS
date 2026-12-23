@@ -18,9 +18,12 @@ import subprocess
 import time
 import os
 
-QEMU_URL = 'https://github.com/blake-lucas/qemu-ios.git'
-QEMU_COMMIT = 'caccc2bd009c066718695ef20ac83e3541c45fcb'
+ROOT = Path(__file__).resolve().parents[2]
+MODERN_QEMU_LOCK = json.loads((ROOT / 'firmware/sources.json').read_text(encoding='utf-8'))['modern_aarch64_qemu']
+QEMU_URL = MODERN_QEMU_LOCK['repository']
+QEMU_COMMIT = MODERN_QEMU_LOCK['commit']
 PATCH_SCRIPT = Path(__file__).with_name('patch_qemu_stikjit_universal.py')
+VRESEARCH_CONFIG = (ROOT / 'scripts/firmware/vresearch101.devices.mak').read_text(encoding='utf-8')
 
 
 def sha(path: Path) -> str:
@@ -65,6 +68,12 @@ def build(work: Path, evidence: Path) -> dict:
     actual = run(['git', 'rev-parse', 'HEAD'], source, evidence / 'git-rev-parse.log', 60).strip()
     if actual != QEMU_COMMIT:
         raise RuntimeError('Pinned QEMU commit mismatch: ' + actual)
+    device_config = source / 'configs/devices/arm-softmmu/onfw-vresearch101.mak'
+    device_config.parent.mkdir(parents=True, exist_ok=True)
+    device_config.write_text(VRESEARCH_CONFIG, encoding='utf-8')
+    aarch64_device_config = source / 'configs/devices/aarch64-softmmu/onfw-vresearch101.mak'
+    aarch64_device_config.parent.mkdir(parents=True, exist_ok=True)
+    aarch64_device_config.write_text(VRESEARCH_CONFIG, encoding='utf-8')
     patch_report = evidence / 'stikjit-universal-patch.json'
     run(['python3', PATCH_SCRIPT, source / 'tcg/region.c', '--output', patch_report],
         work, evidence / 'stikjit-universal-patch.log', 120)
@@ -87,6 +96,8 @@ def build(work: Path, evidence: Path) -> dict:
                  '--disable-docs', '--disable-slirp', '--disable-guest-agent',
                  '--disable-hvf', '--disable-cocoa', '--disable-plugins',
                  '--disable-rust', '--disable-modules',
+                 '--without-default-devices', '--with-devices-arm=onfw-vresearch101',
+                 '--with-devices-aarch64=onfw-vresearch101',
                  '-Dpvg=disabled',
                  '--enable-fdt=internal', '--audio-drv-list=',
                  '--extra-cflags=' + extra_cflags,
@@ -96,6 +107,11 @@ def build(work: Path, evidence: Path) -> dict:
     run(configure, build_dir, evidence / 'configure-aarch64.log', 1800)
     run(['ninja', '-C', build_dir, 'qemu-system-aarch64'], build_dir,
         evidence / 'ninja-aarch64.log', 3600)
+    actual_devices = (build_dir / 'aarch64-softmmu-config-devices.h').read_text(encoding='utf-8')
+    if '#define CONFIG_VRESEARCH101 1' not in actual_devices:
+        raise RuntimeError('The standalone aarch64-softmmu target omits CONFIG_VRESEARCH101')
+    if '#define CONFIG_ARM_VIRT 1' not in actual_devices:
+        raise RuntimeError('The standalone aarch64-softmmu target omits CONFIG_ARM_VIRT')
     binary = build_dir / 'qemu-system-aarch64'
     if not binary.is_file():
         raise RuntimeError('qemu-system-aarch64 was not produced')
@@ -130,8 +146,14 @@ def build(work: Path, evidence: Path) -> dict:
     report = {
         'schema': 1,
         'status': 'compiled-only; qemu not executed; no iOS app dylib linked',
-        'scope': 'pinned qemu-system-aarch64 standalone target build on Xcode27',
+        'scope': 'pinned vresearch101 qemu-system-aarch64 standalone target build on Xcode27',
         'qemu_repository': QEMU_URL, 'qemu_commit': actual,
+        'guest_machine': MODERN_QEMU_LOCK['machine'],
+        'guest_cpu_model': MODERN_QEMU_LOCK['cpu_model'],
+        'selected_device_config': str(device_config),
+        'selected_aarch64_device_config': str(aarch64_device_config),
+        'actual_device_closure_contains_vresearch101': True,
+        'guest_gpu_bridge_ready': False,
         'stikjit_universal_patch': json.loads(patch_report.read_text(encoding='utf-8')),
         'configure_command': list(map(str, configure)),
         'binary': {'path': str(binary), 'sha256': sha(binary),

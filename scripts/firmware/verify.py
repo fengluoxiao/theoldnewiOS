@@ -19,6 +19,7 @@ def inspect_macho(data):
     platform = None
     imports = []
     signed = False
+    code_signature = None
     for _ in range(count):
         command, length = struct.unpack_from('<II', data, position)
         if length < 8 or position + length > 32 + size:
@@ -29,6 +30,7 @@ def inspect_macho(data):
                 raise ValueError('Expected device iOS27 SDK and deployment target')
         if command == 0x1d:
             signed = True
+            code_signature = struct.unpack_from('<II', data, position + 8)
         if command in (0xc, 0x80000018, 0x8000001f, 0x80000023):
             offset = struct.unpack_from('<I', data, position + 8)[0]
             name = data[position + offset:position + length].split(b'\0')[0].decode()
@@ -38,7 +40,35 @@ def inspect_macho(data):
         position += length
     if platform is None or not signed:
         raise ValueError('Missing build version or code signature')
-    return dict(architecture='arm64', platform='iphoneos', sdk_major=27, imports=imports)
+    if not code_signature or code_signature[0] > len(data) or code_signature[1] > len(data) - code_signature[0]:
+        raise ValueError('Invalid Mach-O code-signature range')
+    return dict(architecture='arm64', platform='iphoneos', sdk_major=27, imports=imports,
+                code_signature_offset=code_signature[0], code_signature_size=code_signature[1])
+
+
+def embedded_entitlements(data, image):
+    """Read the XML entitlements slot from a thin Mach-O embedded signature."""
+    base = image['code_signature_offset']
+    limit = base + image['code_signature_size']
+    if limit - base < 12:
+        raise ValueError('Truncated Mach-O code signature')
+    magic, length, count = struct.unpack_from('>III', data, base)
+    if magic != 0xfade0cc0 or length < 12 or length > limit - base or count > (length - 12) // 8:
+        raise ValueError('Invalid embedded code-signature superblob')
+    for index in range(count):
+        slot, offset = struct.unpack_from('>II', data, base + 12 + index * 8)
+        if slot != 5:  # CSSLOT_ENTITLEMENTS
+            continue
+        if offset > length - 8:
+            raise ValueError('Invalid embedded entitlements offset')
+        blob_magic, blob_length = struct.unpack_from('>II', data, base + offset)
+        if blob_magic != 0xfade7171 or blob_length < 8 or blob_length > length - offset:
+            raise ValueError('Invalid embedded XML entitlements blob')
+        value = plistlib.loads(data[base + offset + 8:base + offset + blob_length])
+        if not isinstance(value, dict):
+            raise ValueError('Signed entitlements are not a dictionary')
+        return value
+    raise ValueError('Missing CSSLOT_ENTITLEMENTS in the host code signature')
 
 
 def verify(path, expected_commit=None):
@@ -48,7 +78,8 @@ def verify(path, expected_commit=None):
         if any(not n.startswith(root) and n != 'Payload/' for n in names):
             raise ValueError('Unexpected IPA member')
         info = plistlib.loads(package.read(root + 'Info.plist'))
-        if info['CFBundleIdentifier'] != 'com.fengluoxiao.oldnewios.firmware' or info['MinimumOSVersion'] != '27.0':
+        if info.get('CFBundleIdentifier') != 'com.fengluoxiao.oldnewios.firmware' or \
+                info.get('MinimumOSVersion') != '27.0' or info.get('CFBundleExecutable') != 'OldNewFirmware':
             raise ValueError('Invalid firmware host identity')
         if info.get('UIBackgroundModes') != ['processing'] or set(info.get('BGTaskSchedulerPermittedIdentifiers', [])) != {
                 'com.fengluoxiao.oldnewios.firmware.ipsw-processing', 'com.fengluoxiao.oldnewios.firmware.ipsw-continued'}:
@@ -63,6 +94,11 @@ def verify(path, expected_commit=None):
             raise ValueError('The IPA does not match the requested source commit')
         if not receipt['interpreter'] or receipt['guest_boot_tested'] or receipt['guest_firmware_bundled']:
             raise ValueError('Unexpected build/test claims')
+        host_debugging = receipt.get('host_debugging', {})
+        if host_debugging.get('get-task-allow') is not True or \
+                host_debugging.get('entitlement_source') != 'ios/Config/OldNewiOS.entitlements' or \
+                host_debugging.get('signed_entitlement_check') != 'performed before IPA archive':
+            raise ValueError('Missing signed host debugger entitlement receipt')
         if receipt.get('upstream_boot_environment') != {
                 'IT_LCD_READY': '1', 'IT_TVOUT_READY': '1',
                 'semantics': 'unknown LCD/TV-out readiness reads; not full hardware modeling'}:
@@ -286,6 +322,13 @@ def verify(path, expected_commit=None):
         if receipt.get('engine_resource') != engine_resource:
             raise ValueError('The embedded engine identity must match the exact source')
         images = {name: inspect_macho(package.read(root + name)) for name in ['OldNewFirmware',engine_resource]}
+        host_binary = package.read(root + info['CFBundleExecutable'])
+        host_signature_entitlements = embedded_entitlements(host_binary, images['OldNewFirmware'])
+        if host_signature_entitlements.get('get-task-allow') is not True:
+            raise ValueError('The IPA host signature does not carry get-task-allow=true')
+        # The signature permits an external JIT debugger to attach; IPA
+        # inspection alone cannot prove that a debugger actually attached.
+        images['OldNewFirmware']['host_debugger_attach_permitted'] = True
         if '@rpath/'+engine_resource.split('/')[-1] not in images['OldNewFirmware']['imports']:
             raise ValueError('Host is linked to a different engine version')
         if any(n.lower().endswith(('.ipsw', '.itbase', '.pages')) for n in names) or \

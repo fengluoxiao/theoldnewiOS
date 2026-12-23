@@ -6,6 +6,24 @@
     "cpu_backend": "tcg-threaded-interpreter",
     "guest_target": "arm-softmmu"
   },
+  "modern_aarch64_qemu": {
+    "repository": "https://github.com/YahiaAngelo/qemu-vphone.git",
+    "commit": "9b73f1542ce55f7e14e933efb3cdd7079621731d",
+    "version": "QEMU 10.2.2 with the vresearch101/vphone600 Apple ARM platform",
+    "license": "GPL-2.0-only QEMU base; GPL-2.0-or-later platform additions",
+    "guest_target": "aarch64-softmmu",
+    "machine": "vresearch101",
+    "cpu_model": "apple-gxf",
+    "reference": {
+      "repository": "https://github.com/atomsprout/vphone-windows",
+      "path": "external/qemu-vphone",
+      "commit": "9b73f1542ce55f7e14e933efb3cdd7079621731d"
+    },
+    "host_tcg_jit": true,
+    "guest_aot": false,
+    "guest_boot_proven_in_reference": "iOS 27.0.1 in vphone-windows; not iOS-host or this app evidence",
+    "ios_host_gpu_bridge": "not implemented"
+  },
   "tcti": {
     "repository": "https://github.com/ktemkin/qemu.git",
     "commit": "671b3cefcccaada60b289cdff408b9d29907b7f2",
@@ -59,12 +77,15 @@
       "guest_aot": false
     },
     "modern_aarch64_full_system": {
-      "repository": "https://github.com/blake-lucas/qemu-ios.git",
-      "commit": "caccc2bd009c066718695ef20ac83e3541c45fcb",
+      "repository": "https://github.com/YahiaAngelo/qemu-vphone.git",
+      "commit": "9b73f1542ce55f7e14e933efb3cdd7079621731d",
       "guest_target": "aarch64-softmmu",
       "cpu_backend": "native-host-tcg-jit",
       "host_tcg_jit": true,
       "guest_aot": false,
+      "machine": "vresearch101",
+      "cpu_model": "apple-gxf",
+      "ios_host_gpu_bridge": false,
       "minimum_ios": "16.0",
       "jit_ready_callback": "qemu_ios_jit_regions_ready after native TCG initial region setup and universal.js prepare/detach on iOS 26+",
       "full_system_boot_proven": false

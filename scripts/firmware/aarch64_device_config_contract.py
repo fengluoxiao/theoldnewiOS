@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static contract for the minimal QEMU virt device closure."""
+"""Static contract for the QEMU vresearch101 system-device closure."""
 from __future__ import annotations
 
 import argparse
@@ -10,9 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILDER = ROOT / "scripts/firmware/aarch64_ios_device_build.py"
+DEVICE_CONFIG = ROOT / "scripts/firmware/vresearch101.devices.mak"
 
 REQUIRED_CONFIGS = (
     "CONFIG_ARM_VIRT",
+    "CONFIG_VRESEARCH101",
     "CONFIG_VIRTIO_PCI",
     "CONFIG_VIRTIO_BLK",
     "CONFIG_VIRTIO_INPUT",
@@ -38,7 +40,7 @@ def audit(output: Path) -> dict:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    config = module.MINIMAL_ARM_VIRT_CONFIG
+    config = module.VRESEARCH_DEVICE_CONFIG
     selected = {
         line.split("=", 1)[0]
         for line in config.splitlines()
@@ -52,7 +54,10 @@ def audit(output: Path) -> dict:
         ),
         "does_not_enable_device_catch_all": "CONFIG_PCI_DEVICES=y" not in config,
         "does_not_enable_unrelated_gpu": "CONFIG_VIRTIO_GPU=y" not in config,
-        "writes_reviewed_config": "arm_minimal.write_text(MINIMAL_ARM_VIRT_CONFIG" in source,
+        "writes_both_target_configs": ('arm_minimal.write_text(VRESEARCH_DEVICE_CONFIG' in source and
+                                        'aarch64_minimal.write_text(VRESEARCH_DEVICE_CONFIG' in source),
+        "modern_engine_uses_same_config": "VRESEARCH_CONFIG = (ROOT / 'scripts/firmware/vresearch101.devices.mak')" in
+                                           (ROOT / "scripts/firmware/aarch64_engine_build.py").read_text(encoding="utf-8"),
         "queries_embed_link_closure": '"system_main.c.o" not in link_commands' in source,
         "never_links_standalone_executable": (
             'run([tc["ninja"], "-C", build_dir, "qemu-system-aarch64"]'
@@ -66,14 +71,15 @@ def audit(output: Path) -> dict:
     report = {
         "schema": 1,
         "scope": (
-            "static QEMU virt device/configuration contract; full Kconfig closure "
-            "is independently recorded from qemu-ios minikconfig evidence"
+            "static QEMU vresearch101 device/configuration contract; full Kconfig closure "
+            "still requires a native xcode-27 configure result"
         ),
         "checks": checks,
         "selected_configs": sorted(selected),
         "required_configs": list(REQUIRED_CONFIGS),
         "required_boot_flags": list(REQUIRED_BOOT_FLAGS),
         "source": {"path": str(BUILDER), "sha256": sha256(BUILDER)},
+        "device_config_source": {"path": str(DEVICE_CONFIG), "sha256": sha256(DEVICE_CONFIG)},
         "guest_execution_proven": False,
         "ios_boot_proven": False,
     }

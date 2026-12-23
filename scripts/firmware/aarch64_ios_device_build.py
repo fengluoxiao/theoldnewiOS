@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import os
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -24,14 +25,10 @@ ROOT = Path(__file__).resolve().parents[2]
 DEVICE_TARGET = "arm64-apple-ios16.0"
 SIMULATOR_TARGET = "arm64-apple-ios16.0-simulator"
 TARGET = DEVICE_TARGET
-MINIMAL_ARM_VIRT_CONFIG = """# Generated for the iOS AArch64 virt build.
-CONFIG_ARM_VIRT=y
-CONFIG_VIRTIO_PCI=y
-CONFIG_VIRTIO_BLK=y
-CONFIG_VIRTIO_INPUT=y
-CONFIG_USB_XHCI_PCI=y
-CONFIG_USB_HID=y
-"""
+MODERN_QEMU_LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))["modern_aarch64_qemu"]
+MODERN_QEMU_REPOSITORY = MODERN_QEMU_LOCK["repository"]
+MODERN_QEMU_COMMIT = MODERN_QEMU_LOCK["commit"]
+VRESEARCH_DEVICE_CONFIG = Path(__file__).with_name("vresearch101.devices.mak").read_text(encoding="utf-8")
 
 def run(args, cwd: Path, env: dict | None = None, capture: bool = True) -> str:
     result = subprocess.run([str(x) for x in args], cwd=cwd, env=env,
@@ -43,6 +40,31 @@ def run(args, cwd: Path, env: dict | None = None, capture: bool = True) -> str:
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def verify_native_tcg_config(build_dir: Path) -> dict:
+    """Check the actual configured iOS engine, not just its configure arguments."""
+    host_config = build_dir / "config-host.h"
+    target_config = build_dir / "aarch64-softmmu-config-target.h"
+    def definitions(path: Path) -> set[str]:
+        return set(re.findall(r"^[ \t]*#[ \t]*define[ \t]+(CONFIG_\w+)\b",
+                              path.read_text(encoding="utf-8"), re.MULTILINE))
+
+    host = definitions(host_config)
+    target = definitions(target_config)
+    if "CONFIG_TCG" not in host:
+        raise RuntimeError("The configured iOS AArch64 build has no TCG support")
+    unexpected = (host | target) & {
+        "CONFIG_HVF", "CONFIG_TCG_INTERPRETER", "CONFIG_TCG_THREADED_INTERPRETER",
+    }
+    if unexpected:
+        raise RuntimeError("The iOS AArch64 engine requires native TCG JIT; incompatible: "
+                           + ", ".join(sorted(unexpected)))
+    return {
+        "backend": "tcg-jit",
+        "scope": "generated build configuration only",
+        "host_config_sha256": sha(host_config),
+        "target_config_sha256": sha(target_config),
+    }
 
 def _device_helpers():
     # Reuse the reviewed dependency recipes from the Simulator builder, changing
@@ -89,6 +111,17 @@ def _simulator_helpers():
 
 def patch_ios_gles_headers(source: Path, evidence: Path) -> dict:
     renderer = source / "hw/arm/gles-host.c"
+    if not renderer.is_file():
+        report = {
+            "schema": 1,
+            "source": str(renderer),
+            "skipped": True,
+            "reason": "vresearch101 uses Apple GFX/PGDevice; no generic GLES host source exists in this QEMU fork",
+            "guest_gpu_bridge_ready": False,
+        }
+        (evidence / "ios-gles-headers-patch.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        return report
     text = renderer.read_text(encoding="utf-8")
     original = '''#else
 #include <OpenGLES/ES1/gl.h>
@@ -208,12 +241,26 @@ def patch_embedded_semihost_exit(source: Path, evidence: Path) -> dict:
     #    shutdown status instead of terminating the iOS host with exit().
     semihost = source / "semihosting/arm-compat-semi.c"
     text = semihost.read_text(encoding="utf-8")
-    include = '#else\n#include "qemu/cutils.h"\n'
-    include_replacement = (
-        '#else\n#include "qemu/cutils.h"\n#include "system/runstate.h"\n'
+    include_candidates = [
+        '#else\n#include "qemu/cutils.h"\n',
+        '#include "semihosting/syscalls.h"\n',
+    ]
+    matches = [anchor for anchor in include_candidates if text.count(anchor) == 1]
+    if len(matches) != 1:
+        raise RuntimeError(
+            "Expected one recognized semihost exit include anchor; counts=" +
+            repr([text.count(anchor) for anchor in include_candidates]))
+    include = matches[0]
+    hook_declaration = (
+        '#include "system/runstate.h"\n'
         '/* Weak iOS-host hooks keep standalone QEMU builds unchanged. */\n'
         'extern void qemu_ios_guest_exit_cpu(CPUState *cs, int status) '
         '__attribute__((weak_import));\n')
+    include_replacement = (
+        '#else\n#include "qemu/cutils.h"\n' + hook_declaration
+        if include == '#else\n#include "qemu/cutils.h"\n'
+        else include + hook_declaration
+    )
     exit_body = "        gdb_exit(ret);\n        exit(ret);\n"
     exit_replacement = (
         "        gdb_exit(ret);\n"
@@ -310,7 +357,7 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
     tc = toolchain(commands)
     specs = se._specifications()
     source = work / "sources/qemu"
-    qemu = se._git_checkout(commands, source, se.QEMU_REPOSITORY, se.QEMU_COMMIT, work)
+    qemu = se._git_checkout(commands, source, MODERN_QEMU_REPOSITORY, MODERN_QEMU_COMMIT, work)
     gles_headers = patch_ios_gles_headers(source, evidence)
     semihost_exit = patch_embedded_semihost_exit(source, evidence)
     subprojects = se._prepare_qemu_subprojects(commands, source, work)
@@ -331,16 +378,19 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
                         PKG_CONFIG=tc["pkg-config"], PKG_CONFIG_PATH="",
                         PKG_CONFIG_LIBDIR=os.pathsep.join((str(prefix / "lib/pkgconfig"),
                                                            str(prefix / "share/pkgconfig"))))
-    recipe = hashlib.sha256((target + se.QEMU_COMMIT + json.dumps(specs, sort_keys=True)).encode()).hexdigest()
+    recipe = hashlib.sha256((target + MODERN_QEMU_COMMIT + json.dumps(specs, sort_keys=True)).encode()).hexdigest()
     dependencies = build_dependencies(commands, work, prefix, downloads, specs, tc, flags, recipe)
     patch_script = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
     patch_report = evidence / "stikjit-universal-patch.json"
-    run([sys.executable, patch_script, source / "tcg/region.c", "--output", patch_report], work)
-    # The pinned tree has a minimal config for aarch64-softmmu but not for the
-    # arm-softmmu selector used by configure's --with-devices-arm option. Add a
-    # tiny, reviewed ARM virt selector rather than silently pulling every board.
-    arm_minimal = source / "configs/devices/arm-softmmu/minimal.mak"
-    arm_minimal.write_text(MINIMAL_ARM_VIRT_CONFIG, encoding="utf-8")
+    run([sys.executable, patch_script, source / "tcg/region.c",
+         "--host-kind", target_kind, "--output", patch_report], work)
+    # The machine is shared ARM code but must be selected for both the 32-bit
+    # and AArch64 target config namespaces. Without the aarch64 selector,
+    # configure can silently omit VRESEARCH101 from the actual guest target.
+    arm_minimal = source / "configs/devices/arm-softmmu/onfw-vresearch101.mak"
+    aarch64_minimal = source / "configs/devices/aarch64-softmmu/onfw-vresearch101.mak"
+    arm_minimal.write_text(VRESEARCH_DEVICE_CONFIG, encoding="utf-8")
+    aarch64_minimal.write_text(VRESEARCH_DEVICE_CONFIG, encoding="utf-8")
     build_dir = work / "qemu-build"
     if build_dir.exists():
         shutil.rmtree(build_dir)
@@ -353,7 +403,9 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
                  "--extra-cxxflags=" + shlex.join(flags), "--extra-objcflags=" + shlex.join(flags),
                  "--extra-ldflags=" + shlex.join(flags[:4] + ["-L" + str(prefix / "lib"), "-lcrypto"]),
                  "--enable-tcg", "--enable-pixman", "--without-default-devices",
-                 "--with-devices-arm=minimal", "--without-default-features", "--disable-docs",
+                 "--with-devices-arm=onfw-vresearch101",
+                 "--with-devices-aarch64=onfw-vresearch101",
+                 "--without-default-features", "--disable-docs",
                  "--disable-tools", "--disable-guest-agent", "--disable-plugins", "--disable-hvf",
                  "--disable-cocoa", "--disable-slirp", "--disable-rust", "--disable-modules",
                  "--enable-fdt=internal", "--audio-drv-list=", "--disable-werror",
@@ -362,8 +414,40 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
     # The pinned QEMU exposes optimization as a Meson option; its host-side
     # native TCG JIT is selected by the aarch64-softmmu target and does not expose a
     # tcg_threaded_interpreter option in this revision.
-    run([tc["meson"], "configure", build_dir, "-Doptimization=3"], work, commands.env)
+    run([tc["meson"], "configure", build_dir, "-Doptimization=3",
+         "-Ddmg=enabled", "-Dlzfse=enabled"], work, commands.env)
     run([tc["ninja"], "-C", build_dir, "reconfigure"], work, commands.env)
+    accel_config = verify_native_tcg_config(build_dir)
+    devices = (build_dir / "aarch64-softmmu-config-devices.h").read_text(encoding="utf-8")
+    if "#define CONFIG_VRESEARCH101 1" not in devices:
+        raise RuntimeError("The actual aarch64-softmmu device closure omits CONFIG_VRESEARCH101")
+    if "#define CONFIG_ARM_VIRT 1" not in devices:
+        raise RuntimeError("The actual aarch64-softmmu device closure omits the selected ARM virt reference board")
+    # `--without-default-features` sets optional block formats to disabled.
+    # Require both explicit feature selection and real compile commands in
+    # the exact target closure, otherwise the app's driver=dmg inputs would
+    # fail later at guest launch with a misleading disk error.
+    meson_options = json.loads(run(
+        [tc["meson"], "introspect", "--buildoptions", build_dir], work,
+        commands.env))
+    option_values = {item.get("name"): item.get("value")
+                     for item in meson_options if isinstance(item, dict)}
+    if option_values.get("dmg") != "enabled" or option_values.get("lzfse") != "enabled":
+        raise RuntimeError("QEMU DMG/LZFSE options are not both enabled: " +
+                           json.dumps({name: option_values.get(name)
+                                       for name in ("dmg", "lzfse")}))
+    qemu_commands = run(
+        [tc["ninja"], "-C", build_dir, "-t", "commands", "qemu-system-aarch64"],
+        work, commands.env)
+    required_dmg_sources = ("block/dmg.c", "block/dmg-lzfse.c")
+    missing_dmg_sources = [name for name in required_dmg_sources if name not in qemu_commands]
+    if missing_dmg_sources:
+        raise RuntimeError("QEMU AArch64 system link closure omits DMG/LZFSE source(s): " +
+                           ", ".join(missing_dmg_sources))
+    lzfse_archive = prefix / "lib/liblzfse.a"
+    lzfse_header = prefix / "include/lzfse.h"
+    if not lzfse_archive.is_file() or not lzfse_header.is_file():
+        raise RuntimeError("Pinned LZFSE target archive/header is missing from the iOS prefix")
     run([tc["ninja"], "-C", build_dir, "libqemu-aarch64-softmmu.a"], work, commands.env)
     archive = build_dir / "libqemu-aarch64-softmmu.a"
     if not archive.is_file():
@@ -383,12 +467,25 @@ def build(work: Path, evidence: Path, target_kind: str = "device") -> dict:
         raise RuntimeError("AArch64 link closure has no system/main object")
     report = {
         "schema": 1, "status": "iOS AArch64 archive built; dylib relink not yet run",
-        "target": target, "target_kind": target_kind, "qemu_commit": se.QEMU_COMMIT,
+        "target": target, "target_kind": target_kind, "qemu_repository": MODERN_QEMU_REPOSITORY,
+        "qemu_commit": MODERN_QEMU_COMMIT, "guest_machine": "vresearch101",
         "archive": {"path": str(archive), "sha256": sha(archive), "size": archive.stat().st_size},
+        "acceleration_config": accel_config,
+        "dmg_backend": {
+            "meson_options": {"dmg": option_values["dmg"], "lzfse": option_values["lzfse"]},
+            "compiled_sources": list(required_dmg_sources),
+            "lzfse_archive": {"path": str(lzfse_archive), "sha256": sha(lzfse_archive),
+                              "size": lzfse_archive.stat().st_size},
+            "lzfse_header": str(lzfse_header),
+            "native_udif_smoke": "scripts/firmware/aarch64_dmg_smoke.py in the xcode-27 Simulator workflow",
+        },
         "configure_command": list(map(str, configure)),
         "toolchain": tc, "dependencies": dependencies, "qemu": qemu,
         "qemu_subprojects": subprojects, "host_python": host_python,
         "ios_gles_headers": gles_headers,
+        "guest_gpu_bridge_ready": False,
+        "aarch64_device_config": {"arm": str(arm_minimal), "aarch64": str(aarch64_minimal),
+                                  "closure_contains_vresearch101": True},
         "embedded_semihost_exit": semihost_exit,
         "stikjit_patch": json.loads(patch_report.read_text(encoding="utf-8")),
         "guest_execution": False, "ios_boot": False,

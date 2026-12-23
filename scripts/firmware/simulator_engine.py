@@ -62,6 +62,7 @@ DEPENDENCIES = {
     'pixman': ('0.44.2', '6349061ce1a338ab6952b92194d1b0377472244208d47ff25bef86fc71973466'),
     'glib': ('2.82.5', '05c2031f9bdf6b5aba7a06ca84f0b4aced28b19bf1b50c6ab25cc675277cbc3f'),
     'openssl': ('3.6.3', '243a86649cf6f23eeb6a2ff2456e09e5d77dd9018a54d3d96b0c6bdd6ba6c7f1'),
+    'lzfse': ('1.0-88e2d278', '6a0dabed625c0d4801252d24b16e3ea947ebb95d48ea242c856fd41fadee0ec1'),
 }
 HOST_WHEELS = {
     'setuptools': {
@@ -758,6 +759,7 @@ def _build_dependencies(commands: _Commands, owner: Path, prefix: Path, download
     expected = {
         'libffi': ('libffi.a',), 'pcre2': ('libpcre2-8.a',),
         'pixman': ('libpixman-1.a',), 'openssl': ('libcrypto.a', 'libssl.a'),
+        'lzfse': ('liblzfse.a',),
         'glib': ('libglib-2.0.a', 'libgobject-2.0.a', 'libgmodule-2.0.a',
                  'libgio-2.0.a', 'libgthread-2.0.a', 'libintl.a'),
     }
@@ -808,6 +810,32 @@ def _build_dependencies(commands: _Commands, owner: Path, prefix: Path, download
                           '--prefix=' + str(prefix), '--libdir=lib'], cwd=build, label='openssl-configure')
             commands.run([tc['make'], '-j', jobs, 'build_libs'], cwd=build, label='openssl-build')
             commands.run([tc['make'], 'install_dev'], cwd=build, label='openssl-install')
+        elif name == 'lzfse':
+            # Apple publishes LZFSE as a small portable C library. Compile its
+            # pinned decoder/encoder sources for the selected iOS SDK instead
+            # of assuming a host Homebrew library can be linked into iOS.
+            source_names = (
+                'lzfse_decode.c', 'lzfse_decode_base.c', 'lzfse_encode.c',
+                'lzfse_encode_base.c', 'lzfse_fse.c', 'lzvn_decode_base.c',
+                'lzvn_encode_base.c',
+            )
+            object_dir = build / 'objects'
+            object_dir.mkdir()
+            objects = []
+            for source_name in source_names:
+                source_file = source / 'src' / source_name
+                if not source_file.is_file():
+                    raise RuntimeError('Pinned LZFSE source is missing: ' + source_name)
+                obj = object_dir / (source_name + '.o')
+                commands.run([tc['clang'], *flags, '-std=c99', '-fvisibility=hidden',
+                              '-I' + str(source / 'src'), '-c', source_file, '-o', obj],
+                             cwd=build, label='lzfse-compile-' + source_name)
+                objects.append(obj)
+            commands.run([tc['ar'], 'crs', products[0], *objects],
+                         cwd=build, label='lzfse-static-archive')
+            include_dir = prefix / 'include'
+            include_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source / 'src/lzfse.h', include_dir / 'lzfse.h')
         else:
             options = ['-Dtests=disabled', '-Ddemos=disabled', '-Dgtk=disabled']
             if name == 'glib':

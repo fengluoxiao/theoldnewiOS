@@ -10,6 +10,7 @@
 #import <unistd.h>
 #import <stdlib.h>
 #import <string.h>
+#import <limits.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
 #import <stdatomic.h>
@@ -75,6 +76,7 @@ static NSURL *Component(NSURL *root, id relative, BOOL directory, NSError **erro
 
 #import "BootProfile.inc"
 #import "ModernFirmwareBackend.inc"
+#import "ModernGuestPackage.inc"
 
 static NSDictionary *Validate(NSURL *root, NSError **error) {
     NSURL *manifestURL = Component(root, @"firmware.json", NO, error);
@@ -88,6 +90,9 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
     NSDictionary *manifest = object;
     if ([manifest[@"format"] isEqual:@2]) {
         return ONFModernValidateManifest(root, manifest, error) ? manifest : nil;
+    }
+    if ([manifest[@"format"] isEqual:@3]) {
+        return ONFModernValidateVResearchManifest(root, manifest, error) ? manifest : nil;
     }
     if (![manifest[@"format"] isEqual:@1]) {
         *error = Failure(@"不支持的 firmware.json 格式"); return nil;
@@ -296,6 +301,7 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) BOOL engineEnded;
 @property(nonatomic) BOOL poweredOff;
 @property(nonatomic) BOOL restarting;
+@property(nonatomic, copy) NSString *modernBackendName;
 @property(nonatomic) NSUInteger modernJITWaitGeneration;
 @property(nonatomic) NSURL *activeFolder;
 @property(nonatomic) BOOL ipaPicker;
@@ -398,9 +404,7 @@ static void *RunVM(void *opaque) {
     __weak typeof(self) weakSelf = self;
     controller.onImportPreparedDevice = ^{
         [weakSelf.navigationController popToRootViewControllerAnimated:YES];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (weakSelf && !weakSelf.started) [weakSelf importFolder];
-        });
+        if (weakSelf && !weakSelf.started) [weakSelf refresh];
     };
     [self.navigationController pushViewController:controller animated:YES];
 }
@@ -437,8 +441,17 @@ static void *RunVM(void *opaque) {
         NSDictionary *manifest = Validate(folder, &error);
         if (!manifest) continue;
         devices++;
+        NSString *subtitle = @"已准备 · 轻点启动";
+        UIColor *accent = UIColor.systemBlueColor;
+        if ([manifest[@"format"] isEqual:@3]) {
+            subtitle = @"启动镜像未生成 · iOS GPU/显示桥未接通";
+            accent = UIColor.systemOrangeColor;
+        } else if ([manifest[@"format"] isEqual:@2]) {
+            subtitle = @"客体镜像已导入 · 系统启动尚未验证";
+            accent = UIColor.systemOrangeColor;
+        }
         [self.list addArrangedSubview:FirmwareCard(manifest[@"name"] ?: folder.lastPathComponent,
-            @"已准备 · 轻点启动", @"play.rectangle.fill", UIColor.systemBlueColor, ^{ [weakSelf start:folder]; })];
+            subtitle, @"play.rectangle.fill", accent, ^{ [weakSelf start:folder]; })];
     }
     if (!devices) [self.list addArrangedSubview:FirmwareCard(@"添加第一个设备", @"导入已准备的固件文件夹", @"plus", UIColor.systemBlueColor,
         ^{ [weakSelf importFolder]; })];
@@ -542,7 +555,8 @@ static void *RunVM(void *opaque) {
     NSError *error = nil;
     NSDictionary *manifest = Validate(folder, &error);
     if (!manifest) { [self error:error]; return; }
-    BOOL modern = [manifest[@"format"] isEqual:@2];
+    BOOL modern = [manifest[@"format"] isEqual:@2] || [manifest[@"format"] isEqual:@3];
+    self.modernBackendName = modern ? ONFModernBackendName(manifest) : nil;
     BOOL prepared = !modern && PreparationOwnsDevice(folder);
     if (!modern && !prepared && atomic_load(&FirmwareEngineClaimed)) {
         [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")]; return;
@@ -552,7 +566,7 @@ static void *RunVM(void *opaque) {
     NSDictionary *profile = nil;
     NSString *machine = manifest[@"machine"];
     if (modern) {
-        arguments = [ONFModernQEMUArguments(folder, manifest, &error) mutableCopy];
+        arguments = [ONFModernArguments(folder, manifest, &error) mutableCopy];
         if (!arguments) { [self error:error ?: Failure(@"无法生成 AArch64 QEMU 参数")]; return; }
     } else {
         if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
@@ -608,7 +622,7 @@ static void *RunVM(void *opaque) {
     if (modern) self.modernDebuggerAttachedForLaunch = NO;
 
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", modern ? "aarch64-qemu-virt" : "arm32-legacy",
+    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", modern ? self.modernBackendName.UTF8String : "arm32-legacy",
             [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
 
     self.started = YES; self.engineEnded = NO; self.shuttingDown = NO; self.poweredOff = NO; self.paused = NO;
@@ -719,7 +733,7 @@ static void *RunVM(void *opaque) {
         fprintf(stderr, "[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f backend=%s\n",
             class_getName(self.class), self.guest.superview == self.skin, (unsigned long)self.navigationItem.title.length,
             (unsigned long)self.navigationItem.rightBarButtonItems.count, self.skin.enclosure.size.width,
-            modern ? "aarch64-qemu-virt" : "arm32-legacy");
+                modern ? self.modernBackendName.UTF8String : "arm32-legacy");
     });
 }
 - (void)frame {
@@ -789,7 +803,7 @@ static void *RunVM(void *opaque) {
     if (!self.frameReportAt) self.frameReportAt = began;
     if (now - self.frameReportAt >= 5) {
         fprintf(stderr, "[HOST-PRESENT] backend=%s submissions=%llu interval-ms=%.1f copy-avg-ms=%.3f image-avg-ms=%.3f pool-busy=%llu\n",
-            modern ? "aarch64-qemu-virt" : "arm32-legacy", (unsigned long long)self.frameCount,
+            modern ? self.modernBackendName.UTF8String : "arm32-legacy", (unsigned long long)self.frameCount,
             (now - self.frameReportAt) * 1000, self.frameCopyTime * 1000 / self.frameCount,
             self.frameImageTime * 1000 / self.frameCount, (unsigned long long)self.frameBusy);
         self.frameCount = self.frameBusy = 0; self.frameCopyTime = self.frameImageTime = 0; self.frameReportAt = now;
@@ -865,7 +879,8 @@ static void *RunVM(void *opaque) {
         self.paused = NO; self.pauseButton.title = @"暂停";
     }
     BOOL accepted = self.modernBackend ? [self.modernBackend shutdown] : qemu_ios_ui_shutdown() != 0;
-    fprintf(stderr, "[HOST-SHUTDOWN backend=%s] accepted=%d\n", self.modernBackend ? "aarch64-qemu-virt" : "arm32-legacy", accepted);
+    fprintf(stderr, "[HOST-SHUTDOWN backend=%s] accepted=%d\n",
+            self.modernBackend ? self.modernBackendName.UTF8String : "arm32-legacy", accepted);
     if (!accepted) { [self error:Failure(@"系统暂时无法关机，请稍后再试。")]; return; }
     self.shuttingDown = YES; self.shutdownButton.title = @"关机中";
     self.shutdownButton.enabled = self.pauseButton.enabled = NO;

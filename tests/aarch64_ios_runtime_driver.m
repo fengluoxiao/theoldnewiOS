@@ -16,7 +16,7 @@ int main(int argc, char **argv) {
             "-semihosting-config", "enable=on,target=native",
             "-kernel", argv[2], NULL,
         };
-        int rc = run_qemu(13, arguments);
+        int rc = run_qemu(12, arguments);
         printf("AARCH64_IOS_RUNTIME_DRIVER qemu_rc=%d\\n", rc);
         dlclose(lib);
         return rc ? 6 : 0;

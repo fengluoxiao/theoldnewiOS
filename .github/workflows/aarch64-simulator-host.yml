@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - codex/firmware-crash-fix
+      - codex/aarch64-app-backend
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,7 @@ jobs:
       - name: Install build tools
         run: |
           set -euo pipefail
-          for package in meson ninja pkg-config; do
+          for package in meson ninja pkg-config glib pixman; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
       - name: Restore isolated AArch64 Simulator dependencies
@@ -44,9 +45,11 @@ jobs:
             --output build/aarch64-ios-simulator/evidence/aarch64-host-entry-contract.json
           python3 scripts/firmware/aarch64_host_bridge_contract.py \
             --output build/aarch64-ios-simulator/evidence/aarch64-host-bridge-contract.json
+          python3 -m unittest -v tests.test_aarch64_dmg_contract
           python3 -m unittest -v tests.test_aarch64_ios_embed_inputs
           python3 scripts/firmware/aarch64_qemu_ui_contract.py \
             --output build/aarch64-host-bridge-contract/aarch64-qemu-ui-contract.json
+          python3 -m unittest -v tests.test_aarch64_app_backend_contract
           clang -std=c11 -Wall -Wextra -Werror -pthread -Ifirmware/engine \
             firmware/engine/aarch64_frame_snapshot.c \
             tests/aarch64-frame-snapshot-test.c \
@@ -60,6 +63,15 @@ jobs:
             --work build/aarch64-ios-simulator \
             --evidence build/aarch64-ios-simulator/evidence \
             | tee aarch64-ios-simulator-build.log
+      - name: Read an authored LZFSE UDIF with pinned QEMU
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/aarch64_dmg_smoke.py \
+            --qemu-source build/aarch64-ios-simulator/sources/qemu \
+            --lzfse-source build/aarch64-ios-simulator/sources/lzfse-1.0-88e2d278 \
+            --work build/aarch64-dmg-smoke \
+            --evidence build/aarch64-dmg-smoke/evidence \
+            | tee aarch64-dmg-smoke.log
       - name: Relink embedded Simulator dylib
         run: |
           set -euo pipefail
@@ -90,6 +102,7 @@ jobs:
           name: aarch64-ios27-simulator-host-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
             aarch64-ios-simulator-build.log
+            aarch64-dmg-smoke.log
             aarch64-ios-simulator-host.log
             build/aarch64-ios-simulator/evidence/
             build/aarch64-ios-simulator/libAArch64System.dylib
@@ -98,5 +111,8 @@ jobs:
             build/aarch64-ios-simulator-host/AArch64Host.app/
             build/aarch64-ios-simulator-host/guest/firmware-arm64-guest.elf
             build/aarch64-ios-simulator-host/evidence/
+            build/aarch64-dmg-smoke/evidence/
+            build/aarch64-dmg-smoke/fixtures/
+            build/aarch64-dmg-smoke/logs/
           retention-days: 14
           if-no-files-found: warn

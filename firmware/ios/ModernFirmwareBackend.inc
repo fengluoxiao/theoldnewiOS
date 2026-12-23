@@ -18,6 +18,13 @@
 #undef qemu_ios_ui_attach
 #undef qemu_ios_ui_touch
 
+// Set only by a build that includes the iOS-safe Reims-vGPU/MoltenVK bridge
+// and has a native iOS27 framebuffer integration receipt. The current build
+// deliberately refuses to launch a black, display-less vresearch101 machine.
+#ifndef ONFW_VRESEARCH_GPU_BRIDGE_READY
+#define ONFW_VRESEARCH_GPU_BRIDGE_READY 0
+#endif
+
 static NSString * const ONFModernErrorDomain = @"com.fengluoxiao.oldnewios.firmware.aarch64";
 
 typedef int (*ONFModernRunFunction)(int, char **);
@@ -165,15 +172,68 @@ static NSURL *ONFModernComponent(NSURL *root, id relative, BOOL directory,
 static BOOL ONFModernValidateDiskInput(NSURL *url, NSString *label, NSError **error)
 {
     NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:url.path];
+    if (!handle) {
+        if (error) *error = ONFModernFailure([NSString stringWithFormat:@"%@ 磁盘镜像不可读", label], nil, 29);
+        return NO;
+    }
     NSData *magic = [handle readDataOfLength:4];
+    unsigned long long size = [handle seekToEndOfFile];
+    NSData *trailer = nil;
+    if (size >= 512) {
+        [handle seekToFileOffset:size - 512];
+        trailer = [handle readDataOfLength:4];
+    }
     [handle closeFile];
     if (magic.length == 4 && memcmp(magic.bytes, "AEA1", 4) == 0) {
         if (error) *error = ONFModernFailure([NSString stringWithFormat:@"%@ 仍是 AEA1 加密卷", label],
             @"先完成 Apple WKMS/AEA 解密并验证所得 DMG，再开始 QEMU；不会把密文交给虚拟磁盘驱动", 28);
         return NO;
     }
-    if (magic.length < 4) {
-        if (error) *error = ONFModernFailure([NSString stringWithFormat:@"%@ 镜像为空或不可读", label], nil, 29);
+    if (magic.length < 4 || trailer.length != 4 || memcmp(trailer.bytes, "koly", 4) != 0) {
+        if (error) *error = ONFModernFailure([NSString stringWithFormat:@"%@ 不是完整的 UDIF/DMG 镜像", label],
+            @"QEMU 的 dmg 块设备需要包含有效 koly trailer；下载的 IPSW 分块或裸 APFS 卷不能直接挂载", 30);
+        return NO;
+    }
+    return YES;
+}
+
+static BOOL ONFModernValidateEFIBootApplication(NSURL *esp, NSError **error)
+{
+    NSURL *boot = [esp URLByAppendingPathComponent:@"EFI/BOOT/BOOTAA64.EFI"];
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:boot.path error:error];
+    if (!attributes || ![attributes[NSFileType] isEqual:NSFileTypeRegular]) {
+        if (error && !*error) *error = ONFModernFailure(@"ESP 缺少 ARM64 UEFI 启动程序",
+            @"需要 EFI/BOOT/BOOTAA64.EFI", 33);
+        return NO;
+    }
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:boot.path];
+    NSData *dos = [handle readDataOfLength:64];
+    if (dos.length < 64 || memcmp(dos.bytes, "MZ", 2) != 0) {
+        [handle closeFile];
+        if (error) *error = ONFModernFailure(@"ESP 启动程序不是 PE/COFF EFI 文件", boot.lastPathComponent, 34);
+        return NO;
+    }
+    const uint8_t *header = dos.bytes;
+    uint32_t peOffset = 0;
+    memcpy(&peOffset, header + 0x3c, sizeof(peOffset));
+    if (peOffset > 16u * 1024u * 1024u || peOffset < 64u) {
+        [handle closeFile];
+        if (error) *error = ONFModernFailure(@"ESP EFI 文件头偏移无效", boot.lastPathComponent, 35);
+        return NO;
+    }
+    [handle seekToFileOffset:peOffset];
+    NSData *pe = [handle readDataOfLength:26];
+    [handle closeFile];
+    uint16_t machine = 0, optionalMagic = 0;
+    if (pe.length == 26) {
+        const uint8_t *bytes = pe.bytes;
+        memcpy(&machine, bytes + 4, sizeof(machine));
+        memcpy(&optionalMagic, bytes + 24, sizeof(optionalMagic));
+    }
+    if (pe.length != 26 || memcmp(pe.bytes, "PE\0\0", 4) != 0 ||
+        machine != 0xaa64 || optionalMagic != 0x20b) {
+        if (error) *error = ONFModernFailure(@"ESP 启动程序架构不是 ARM64 UEFI",
+            @"PE/COFF Machine 必须为 AA64，Optional Header 必须为 PE32+", 36);
         return NO;
     }
     return YES;
@@ -190,7 +250,7 @@ static BOOL ONFModernValidateManifest(NSURL *root, NSDictionary *manifest,
         if (error) *error = ONFModernFailure(@"不支持的 AArch64 固件版本或后端", nil, 21);
         return NO;
     }
-    for (NSString *key in @[@"name", @"osVersion", @"machine"]) {
+    for (NSString *key in @[@"name", @"osVersion", @"build", @"machine"]) {
         if (![manifest[key] isKindOfClass:NSString.class] || ![manifest[key] length]) {
             if (error) *error = ONFModernFailure(@"AArch64 固件清单缺少文本字段", key, 22);
             return NO;
@@ -199,6 +259,12 @@ static BOOL ONFModernValidateManifest(NSURL *root, NSDictionary *manifest,
     NSString *machine = manifest[@"machine"];
     if (!([machine hasPrefix:@"iPad"] || [machine hasPrefix:@"iPhone"])) {
         if (error) *error = ONFModernFailure(@"AArch64 设备机型无效", machine, 23);
+        return NO;
+    }
+    if (manifest[@"vcpuCount"] &&
+        !ONFModernReadInteger(manifest[@"vcpuCount"], 1, 8, NULL)) {
+        if (error) *error = ONFModernFailure(@"AArch64 vCPU 数量无效",
+            @"vcpuCount 必须是 1 到 8 的整数", 25);
         return NO;
     }
     NSDictionary *files = manifest[@"files"];
@@ -214,6 +280,7 @@ static BOOL ONFModernValidateManifest(NSURL *root, NSDictionary *manifest,
     NSURL *os = ONFModernComponent(root, files[@"os"], NO, error);
     NSURL *systemOS = ONFModernComponent(root, files[@"systemOS"], NO, error);
     if (!firmware || !variables || !esp || !os || !systemOS) return NO;
+    if (!ONFModernValidateEFIBootApplication(esp, error)) return NO;
     NSDictionary *fa = [NSFileManager.defaultManager attributesOfItemAtPath:firmware.path error:error];
     NSDictionary *va = [NSFileManager.defaultManager attributesOfItemAtPath:variables.path error:error];
     NSDictionary *oa = [NSFileManager.defaultManager attributesOfItemAtPath:os.path error:error];
@@ -247,6 +314,184 @@ static BOOL ONFModernValidateManifest(NSURL *root, NSDictionary *manifest,
         return NO;
     }
     return YES;
+}
+
+// The generic five-file virt contract is deliberately not a launch path for
+// the selected stock iPadOS 17.7.11 profile.  That profile needs DarwinBoot,
+// ADT, trust policy and writable Data; allowing a UEFI/ESP/two-disk bundle to
+// run here would turn a structural import into a misleading boot claim.
+static BOOL ONFModernIsStockIPadOS17(NSDictionary *manifest)
+{
+    return [manifest[@"format"] isEqual:@2] &&
+        [manifest[@"machine"] isEqual:@"iPad7,1"] &&
+        [manifest[@"osVersion"] isEqual:@"17.7.11"] &&
+        [manifest[@"build"] isEqual:@"21H461"];
+}
+
+static BOOL ONFModernValidateVResearchManifest(NSURL *root, NSDictionary *manifest,
+                                               NSError **error)
+{
+    if (![root isFileURL] || ![manifest isKindOfClass:NSDictionary.class] ||
+        ![manifest[@"format"] isEqual:@3] ||
+        ![manifest[@"backend"] isEqual:@"qemu-vresearch101"]) {
+        if (error) *error = ONFModernFailure(@"vresearch101 固件清单无效", nil, 70);
+        return NO;
+    }
+    for (NSString *key in @[@"name", @"osVersion", @"machine"]) {
+        if (![manifest[key] isKindOfClass:NSString.class] || ![manifest[key] length]) {
+            if (error) *error = ONFModernFailure(@"vresearch101 清单缺少文本字段", key, 71);
+            return NO;
+        }
+    }
+    NSString *device = manifest[@"machine"];
+    if (!([device hasPrefix:@"iPhone"] || [device hasPrefix:@"iPad"])) {
+        if (error) *error = ONFModernFailure(@"vresearch101 设备型号无效", device, 72);
+        return NO;
+    }
+    NSString *ecid = manifest[@"ecid"];
+    if (![ecid isKindOfClass:NSString.class] || ecid.length != 16 ||
+        [ecid rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:
+            @"0123456789abcdefABCDEF"] invertedSet]].location != NSNotFound ||
+        [ecid isEqualToString:@"0000000000000000"]) {
+        if (error) *error = ONFModernFailure(@"vresearch101 ECID 无效",
+            @"ECID 必须是稳定保存的 16 位十六进制字符串", 73);
+        return NO;
+    }
+    NSDictionary *files = manifest[@"files"];
+    NSSet *requiredFiles = [NSSet setWithArray:@[
+        @"bootrom", @"sepROM", @"nvram", @"disk", @"rootDisk", @"sepStorage"]];
+    if (![files isKindOfClass:NSDictionary.class] ||
+        ![[NSSet setWithArray:files.allKeys] isEqualToSet:requiredFiles]) {
+        if (error) *error = ONFModernFailure(@"vresearch101 启动组件清单不完整",
+            @"需要 AVPBooter、SEP ROM、NVRAM、pflash Disk、rootDisk 和 SEPStorage", 74);
+        return NO;
+    }
+    NSURL *bootrom = ONFModernComponent(root, files[@"bootrom"], NO, error);
+    NSURL *sepROM = ONFModernComponent(root, files[@"sepROM"], NO, error);
+    NSURL *nvram = ONFModernComponent(root, files[@"nvram"], NO, error);
+    NSURL *disk = ONFModernComponent(root, files[@"disk"], NO, error);
+    NSURL *rootDisk = ONFModernComponent(root, files[@"rootDisk"], NO, error);
+    NSURL *sepStorage = ONFModernComponent(root, files[@"sepStorage"], NO, error);
+    if (!bootrom || !sepROM || !nvram || !disk || !rootDisk || !sepStorage) return NO;
+    NSDictionary *ba = [NSFileManager.defaultManager attributesOfItemAtPath:bootrom.path error:error];
+    NSDictionary *sa = [NSFileManager.defaultManager attributesOfItemAtPath:sepROM.path error:error];
+    NSDictionary *na = [NSFileManager.defaultManager attributesOfItemAtPath:nvram.path error:error];
+    NSDictionary *da = [NSFileManager.defaultManager attributesOfItemAtPath:disk.path error:error];
+    NSDictionary *ra = [NSFileManager.defaultManager attributesOfItemAtPath:rootDisk.path error:error];
+    NSDictionary *spa = [NSFileManager.defaultManager attributesOfItemAtPath:sepStorage.path error:error];
+    if (!ba || !sa || !na || !da || !ra || !spa) return NO;
+    unsigned long long bootBytes = [ba[NSFileSize] unsignedLongLongValue];
+    unsigned long long sepBytes = [sa[NSFileSize] unsignedLongLongValue];
+    unsigned long long nvramBytes = [na[NSFileSize] unsignedLongLongValue];
+    unsigned long long diskBytes = [da[NSFileSize] unsignedLongLongValue];
+    unsigned long long rootBytes = [ra[NSFileSize] unsignedLongLongValue];
+    unsigned long long sepStorageBytes = [spa[NSFileSize] unsignedLongLongValue];
+    if (bootBytes < 4096 || bootBytes > (2ull << 20) ||
+        sepBytes < 4096 || sepBytes > (2ull << 20) ||
+        nvramBytes < (16ull << 10) + (1ull << 20) || nvramBytes > (64ull << 20) ||
+        diskBytes < (1ull << 30) || diskBytes > (256ull << 30) ||
+        rootBytes < 104 || sepStorageBytes != (512ull << 10)) {
+        if (error) *error = ONFModernFailure(@"vresearch101 镜像大小无效",
+            @"Boot ROM/SEP ROM、NVRAM、Disk、QCOW2 root disk 或 512 KiB SEPStorage 不符合设备格式", 75);
+        return NO;
+    }
+    NSFileHandle *rootHandle = [NSFileHandle fileHandleForReadingAtPath:rootDisk.path];
+    NSData *rootMagic = [rootHandle readDataOfLength:4];
+    [rootHandle closeFile];
+    if (rootMagic.length != 4 || memcmp(rootMagic.bytes, "QFI\xfb", 4) != 0) {
+        if (error) *error = ONFModernFailure(@"vresearch101 rootDisk 不是 QCOW2 overlay",
+            @"overlay 必须以 IPSW/restore 生成的 Disk 镜像为 backing，不覆盖原始磁盘", 76);
+        return NO;
+    }
+    long long cpus = 8, memory = 8192, tb = 1024, width = 1290, height = 2796;
+    if ((manifest[@"vcpuCount"] && !ONFModernReadInteger(manifest[@"vcpuCount"], 1, 8, &cpus)) ||
+        (manifest[@"memoryMiB"] && !ONFModernReadInteger(manifest[@"memoryMiB"], 6144, 16384, &memory)) ||
+        (manifest[@"tbSizeMiB"] && !ONFModernReadInteger(manifest[@"tbSizeMiB"], 256, 4096, &tb))) {
+        if (error) *error = ONFModernFailure(@"vresearch101 CPU/内存配置无效", nil, 77);
+        return NO;
+    }
+    id display = manifest[@"display"] ?: @{};
+    if (![display isKindOfClass:NSDictionary.class] ||
+        (display[@"width"] && !ONFModernReadInteger(display[@"width"], 320, 4096, &width)) ||
+        (display[@"height"] && !ONFModernReadInteger(display[@"height"], 320, 4096, &height)) ||
+        (unsigned long long)width * height * 4 > 64ull * 1024 * 1024) {
+        if (error) *error = ONFModernFailure(@"vresearch101 显示模式无效",
+            @"宽高需为 320...4096，且帧缓冲不得超过 64 MiB", 78);
+        return NO;
+    }
+    return YES;
+}
+
+static NSString *ONFModernBackendName(NSDictionary *manifest)
+{
+    if ([manifest[@"backend"] isEqual:@"qemu-vresearch101"]) return @"qemu-vresearch101";
+    return @"aarch64-qemu-virt";
+}
+
+static NSArray<NSString *> *ONFModernVResearchArguments(NSURL *root,
+                                                         NSDictionary *manifest,
+                                                         NSError **error)
+{
+    if (!ONFModernValidateVResearchManifest(root, manifest, error)) return nil;
+#if !ONFW_VRESEARCH_GPU_BRIDGE_READY
+    if (error) *error = ONFModernFailure(@"vresearch101 尚未接入宿主 GPU 与显示",
+        @"Apple PGDevice/IOSurface 渲染桥还未在 iOS 27 上构建并验证；为避免黑屏，这台设备不会启动。", 79);
+    return nil;
+#endif
+    NSDictionary *files = manifest[@"files"];
+    NSURL *bootrom = [root URLByAppendingPathComponent:files[@"bootrom"]];
+    NSURL *sepROM = [root URLByAppendingPathComponent:files[@"sepROM"]];
+    NSURL *nvramTemplate = [root URLByAppendingPathComponent:files[@"nvram"]];
+    NSURL *disk = [root URLByAppendingPathComponent:files[@"disk"]];
+    NSURL *rootDisk = [root URLByAppendingPathComponent:files[@"rootDisk"]];
+    NSURL *sepStorage = [root URLByAppendingPathComponent:files[@"sepStorage"]];
+    NSURL *runtime = [root URLByAppendingPathComponent:@".firmware-runtime" isDirectory:YES];
+    NSError *problem = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:runtime
+                                withIntermediateDirectories:YES attributes:nil error:&problem]) {
+        if (error) *error = problem;
+        return nil;
+    }
+    NSURL *nvram = [runtime URLByAppendingPathComponent:@"nvram.bin"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:nvram.path] &&
+        ![NSFileManager.defaultManager copyItemAtURL:nvramTemplate toURL:nvram error:&problem)) {
+        if (error) *error = problem;
+        return nil;
+    }
+    long long cpus = 8, memory = 8192, tb = 1024, width = 1290, height = 2796;
+    ONFModernReadInteger(manifest[@"vcpuCount"] ?: @8, 1, 8, &cpus);
+    ONFModernReadInteger(manifest[@"memoryMiB"] ?: @8192, 6144, 16384, &memory);
+    ONFModernReadInteger(manifest[@"tbSizeMiB"] ?: @1024, 256, 4096, &tb);
+    NSDictionary *display = manifest[@"display"] ?: @{};
+    ONFModernReadInteger(display[@"width"] ?: @1290, 320, 4096, &width);
+    ONFModernReadInteger(display[@"height"] ?: @2796, 320, 4096, &height);
+    NSString *machine = [NSString stringWithFormat:
+        @"vresearch101,ecid=0x%@,sep-rom=%@,gfx-device=apple-gfx-mmio,gfx-modes=%lldx%lld@60",
+        [manifest[@"ecid"] lowercaseString], sepROM.path, width, height];
+    return @[
+        @"OldNewFirmware", @"-M", machine,
+        @"-accel", [NSString stringWithFormat:@"tcg,thread=multi,tb-size=%lld", tb],
+        @"-cpu", @"apple-gxf", @"-smp",
+        [NSString stringWithFormat:@"%lld,maxcpus=%lld", cpus, cpus + 1],
+        @"-m", [NSString stringWithFormat:@"%lldM", memory],
+        @"-bios", bootrom.path,
+        @"-drive", [NSString stringWithFormat:@"file=%@,if=pflash,format=raw,readonly=on,file.locking=off", disk.path],
+        @"-drive", [NSString stringWithFormat:@"file=%@,if=pflash,format=raw,offset=16384,file.locking=off", nvram.path],
+        @"-drive", [NSString stringWithFormat:@"file=%@,if=none,id=root-pci,format=qcow2,file.locking=off", rootDisk.path],
+        @"-drive", [NSString stringWithFormat:@"file=%@,if=none,id=aux-pci,format=raw,offset=16384,file.locking=off", nvram.path],
+        @"-drive", [NSString stringWithFormat:@"file=%@,if=none,id=sep-storage,format=raw,file.locking=off", sepStorage.path],
+        @"-display", @"none", @"-monitor", @"none", @"-serial", @"none",
+        @"-audio", @"driver=none", @"-nic", @"none", @"-no-reboot",
+    ];
+}
+
+static NSArray<NSString *> *ONFModernArguments(NSURL *root,
+                                               NSDictionary *manifest,
+                                               NSError **error)
+{
+    if ([manifest[@"format"] isEqual:@3])
+        return ONFModernVResearchArguments(root, manifest, error);
+    return ONFModernQEMUArguments(root, manifest, error);
 }
 
 static NSURL *ONFModernRuntimeVariables(NSURL *root, NSURL *templateURL,
@@ -316,6 +561,12 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
                                                     NSError **error)
 {
     if (!ONFModernValidateManifest(root, manifest, error)) return nil;
+    if (ONFModernIsStockIPadOS17(manifest)) {
+        if (error) *error = ONFModernFailure(
+            @"iPadOS 17.7.11 不能使用通用 format-2 启动器",
+            @"该 profile 需要 DarwinBoot、ADT、静态/System trust cache、root policy 和可写 Data；请先通过 unixnu-guest.json 的完整输入审计，不能把五件套导入当成原版系统启动。", 37);
+        return nil;
+    }
     NSDictionary *files = manifest[@"files"];
     NSURL *firmware = [root URLByAppendingPathComponent:files[@"firmware"]];
     NSURL *variables = [root URLByAppendingPathComponent:files[@"variables"]];
@@ -328,6 +579,9 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
         [fa[NSFileSize] unsignedLongLongValue], error);
     if (!runtime) return nil;
     long long memory = 6144, tb = 256, width = 1376, height = 1024;
+    long long hostCPUs = (long long)NSProcessInfo.processInfo.activeProcessorCount;
+    long long vcpuCount = hostCPUs > 0 ? MIN(hostCPUs, 4LL) : 1LL;
+    if (manifest[@"vcpuCount"]) ONFModernReadInteger(manifest[@"vcpuCount"], 1, 8, &vcpuCount);
     if (manifest[@"memoryMiB"]) ONFModernReadInteger(manifest[@"memoryMiB"], 2048, 12288, &memory);
     if (manifest[@"tbSizeMiB"]) ONFModernReadInteger(manifest[@"tbSizeMiB"], 64, 1024, &tb);
     NSDictionary *display = manifest[@"display"] ?: @{};
@@ -336,7 +590,7 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
     // IPSW OS and SystemOS members are UDIF containers. AEA decryption (when
     // present) restores the original DMG wrapper; it does not turn the image
     // into a raw APFS disk. QEMU's DMG driver exposes logical sectors and uses
-    // the iOS Compression shim for the IPSW's LZFSE-compressed chunks.
+    // the pinned LZFSE decoder for compressed chunks.
     NSString *osBlockdev = ONFModernBlockdev(@"os", @"dmg", os.path, error);
     NSString *systemBlockdev = ONFModernBlockdev(@"systemos", @"dmg", systemOS.path, error);
     if (!osBlockdev || !systemBlockdev) return nil;
@@ -345,7 +599,7 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
         @"-M", @"virt,virtualization=off,secure=off,gic-version=3",
         @"-accel", [NSString stringWithFormat:@"tcg,thread=multi,tb-size=%lld", tb],
         @"-cpu", @"cortex-a710", @"-m", [NSString stringWithFormat:@"%lldM", memory],
-        @"-smp", @"1",
+        @"-smp", [NSString stringWithFormat:@"%lld", vcpuCount],
         @"-drive", [@"if=pflash,format=raw,readonly=on,file=" stringByAppendingString:firmware.path],
         @"-drive", [@"if=pflash,format=raw,file=" stringByAppendingString:runtime.path],
         @"-drive", [@"if=none,id=esp,format=raw,readonly=on,file=fat:" stringByAppendingString:esp.path],

@@ -4,7 +4,11 @@ from pathlib import Path
 import unittest
 import json
 import importlib.util
+import plistlib
+import struct
 import tempfile
+from types import SimpleNamespace
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -12,6 +16,7 @@ MAIN = (ROOT / "firmware/ios/main.m").read_text(encoding="utf-8")
 BACKEND = (ROOT / "firmware/ios/ModernFirmwareBackend.inc").read_text(encoding="utf-8")
 SKIN = (ROOT / "firmware/ios/DeviceSkin.inc").read_text(encoding="utf-8")
 BUILDER = (ROOT / "scripts/firmware/build.py").read_text(encoding="utf-8")
+JIT_ENTITLEMENTS_FILE = ROOT / "ios/Config/OldNewiOS.entitlements"
 UI = (ROOT / "firmware/engine/aarch64_qemu_ui.h").read_text(encoding="utf-8")
 UI_SOURCE = (ROOT / "firmware/engine/aarch64_qemu_ui.c").read_text(encoding="utf-8")
 QEMU_ENTRY = (ROOT / "firmware/engine/aarch64_qemu_entry.c").read_text(encoding="utf-8")
@@ -35,10 +40,38 @@ class AArch64AppBackendContractTests(unittest.TestCase):
     def test_format_two_routes_to_distinct_aarch64_backend(self):
         self.assertIn('if ([manifest[@"format"] isEqual:@2])', MAIN)
         self.assertIn('ONFModernValidateManifest(root, manifest, error)', MAIN)
-        self.assertIn('ONFModernQEMUArguments(folder, manifest, &error)', MAIN)
+        self.assertIn('BOOL modern = [manifest[@"format"] isEqual:@2] || [manifest[@"format"] isEqual:@3];', MAIN)
+        self.assertIn('ONFModernArguments(folder, manifest, &error)', MAIN)
         self.assertIn('dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL)', BACKEND)
         self.assertIn('onios_aarch64_run', BACKEND)
         self.assertIn('qemu_ios_main', BACKEND)
+
+    def test_format_three_reaches_vresearch_backend_and_keeps_display_gate(self):
+        self.assertIn('if ([manifest[@"format"] isEqual:@3])', MAIN)
+        self.assertIn('ONFModernValidateVResearchManifest(root, manifest, error)', MAIN)
+        self.assertIn('return ONFModernVResearchArguments(root, manifest, error);', BACKEND)
+        self.assertIn('#ifndef ONFW_VRESEARCH_GPU_BRIDGE_READY', BACKEND)
+        self.assertIn('#if !ONFW_VRESEARCH_GPU_BRIDGE_READY', BACKEND)
+        self.assertIn('vresearch101 尚未接入宿主 GPU 与显示', BACKEND)
+        self.assertIn('ONFModernBackendName(NSDictionary *manifest)', BACKEND)
+
+    def test_folder_import_avoids_the_ios27_as_copy_crash(self):
+        importer = MAIN.split('- (void)importFolder {', 1)[1].split(
+            '\n- (void)documentPicker:', 1)[0]
+        self.assertIn('initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen', importer)
+        self.assertNotIn('initForOpeningContentTypes:asCopy:', importer)
+
+    def test_unverified_modern_firmware_is_not_labelled_ready(self):
+        refresh = MAIN.split('- (void)refresh {', 1)[1].split(
+            '\n- (void)importFolder', 1)[0]
+        self.assertIn('启动镜像未生成 · iOS GPU/显示桥未接通', refresh)
+        self.assertIn('客体镜像已导入 · 系统启动尚未验证', refresh)
+
+    def test_vresearch_display_validator_accepts_native_iphone_width(self):
+        # The reference panel is 1290x2796; its width is not a multiple of 32.
+        # Stride alignment belongs to the display backend, not this manifest gate.
+        self.assertIn('long long cpus = 8, memory = 8192, tb = 1024, width = 1290, height = 2796;', BACKEND)
+        self.assertNotIn('(width % 32) != 0', BACKEND)
 
     def test_jit_readiness_is_not_inferred_from_app_launch(self):
         self.assertIn('initWithDebuggerAttached:debuggerAttached', MAIN)
@@ -51,6 +84,96 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('qemu_ios_jit_regions_ready', QEMU_ENTRY)
         self.assertIn('onios_aarch64_host_set_jit_ready(qemu_ios_host, true)', QEMU_ENTRY)
         self.assertIn('onios_aarch64_host_prepare(qemu_ios_host)', QEMU_ENTRY)
+
+    def test_device_build_checks_generated_tcg_jit_configuration(self):
+        spec = importlib.util.spec_from_file_location(
+            "qemu_vphone_device_builder", ROOT / "scripts/firmware/aarch64_ios_device_build.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        with tempfile.TemporaryDirectory() as scratch:
+            build = Path(scratch)
+            (build / "config-host.h").write_text(
+                "#define CONFIG_TCG 1\n", encoding="utf-8")
+            (build / "aarch64-softmmu-config-target.h").write_text(
+                "#define CONFIG_ARM_VIRT 1\n", encoding="utf-8")
+            result = builder.verify_native_tcg_config(build)
+            self.assertEqual(result["backend"], "tcg-jit")
+            self.assertEqual(len(result["host_config_sha256"]), 64)
+            (build / "config-host.h").write_text(
+                "#define CONFIG_TCG 1\n#define CONFIG_TCG_INTERPRETER 1\n",
+                encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "native TCG JIT"):
+                builder.verify_native_tcg_config(build)
+            (build / "config-host.h").write_text(
+                "#define CONFIG_TCG 1\n#define CONFIG_HVF 1\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "native TCG JIT"):
+                builder.verify_native_tcg_config(build)
+            (build / "config-host.h").write_text("#define CONFIG_HVF 1\n", encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "no TCG support"):
+                builder.verify_native_tcg_config(build)
+
+    def test_device_runtime_driver_passes_exact_non_null_argument_count(self):
+        # Keep the standalone probe's argv count aligned with its 12 arguments;
+        # an off-by-one exits before entering qemu_ios_main.
+        driver = (ROOT / "tests/aarch64_ios_runtime_driver.m").read_text(encoding="utf-8")
+        self.assertIn("QemuMainFn run_qemu", driver)
+        self.assertIn("int rc = run_qemu(12, arguments);", driver)
+
+    def test_adhoc_host_signature_carries_and_checks_get_task_allow(self):
+        # The runtime refuses to request StikDebug unless SecTask reports this
+        # entitlement. Keep it on the host executable only and verify the
+        # actual signed result before the IPA is archived.
+        self.assertIn("JIT_ENTITLEMENTS = ROOT / 'ios/Config/OldNewiOS.entitlements'", BUILDER)
+        self.assertIn("declared != {'get-task-allow': True}", BUILDER)
+        self.assertIn("'--entitlements', JIT_ENTITLEMENTS, app", BUILDER)
+        self.assertIn("signed_entitlements.get('get-task-allow') is not True", BUILDER)
+        self.assertIn("host_debugging={'get-task-allow': True", BUILDER)
+        self.assertIn("run(['codesign', '--force', '--sign', '-', app/'Frameworks'/engine_name])", BUILDER)
+        import re
+        self.assertRegex(JIT_ENTITLEMENTS_FILE.read_text(encoding='utf-8'),
+                         r'<key>get-task-allow</key>\s*<true/>')
+
+    def test_signed_entitlement_reader_checks_codesign_output(self):
+        spec = importlib.util.spec_from_file_location(
+            "firmware_builder_for_entitlement_test", ROOT / "scripts/firmware/build.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        self.assertEqual(builder.validate_jit_entitlements(), {"get-task-allow": True})
+        with tempfile.TemporaryDirectory() as scratch:
+            fixture_path = Path(scratch) / "entitlements.plist"
+            fixture_path.write_bytes(plistlib.dumps({"get-task-allow": False}, fmt=plistlib.FMT_XML))
+            with self.assertRaisesRegex(RuntimeError, "only get-task-allow=true"):
+                builder.validate_jit_entitlements(fixture_path)
+        plist = (b'<?xml version="1.0" encoding="UTF-8"?>'
+                 b'<plist version="1.0"><dict><key>get-task-allow</key>'
+                 b'<true/></dict></plist>')
+        result = SimpleNamespace(returncode=0, stdout=b'Executable=app\\n' + plist, stderr=b'')
+        with patch("subprocess.run", return_value=result) as run:
+            signed = builder.read_signed_entitlements(ROOT / "OldNewFirmware.app")
+        self.assertIs(signed.get("get-task-allow"), True)
+        self.assertEqual(run.call_args.args[0][:3],
+                         ["codesign", "--display", "--entitlements"])
+        self.assertIn("--xml", run.call_args.args[0])
+
+    def test_ipa_verifier_reads_the_entitlements_from_the_macho_signature(self):
+        spec = importlib.util.spec_from_file_location(
+            "firmware_verifier_for_entitlement_test", ROOT / "scripts/firmware/verify.py")
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        entitlements = plistlib.dumps({"get-task-allow": True}, fmt=plistlib.FMT_XML)
+        entitlement_blob = struct.pack(">II", 0xfade7171, len(entitlements) + 8) + entitlements
+        signature = (struct.pack(">III", 0xfade0cc0, 20 + len(entitlement_blob), 1) +
+                     struct.pack(">II", 5, 20) + entitlement_blob)
+        header = struct.pack("<8I", 0xfeedfacf, 0x100000c, 0, 2, 2, 40, 0, 0)
+        build_command = struct.pack("<6I", 0x32, 24, 2, 27 << 16, 27 << 16, 0)
+        signature_command = struct.pack("<4I", 0x1d, 16, 96, len(signature))
+        image = header + build_command + signature_command + bytes(96 - 72) + signature
+        image_report = verifier.inspect_macho(image)
+        signed = verifier.embedded_entitlements(image, image_report)
+        self.assertIs(signed.get("get-task-allow"), True)
+        verifier_source = (ROOT / "scripts/firmware/verify.py").read_text(encoding="utf-8")
+        self.assertIn("host_debugger_attach_permitted", verifier_source)
+        self.assertNotIn("host_debugger_attached", verifier_source)
 
     def test_stikdebug_url_is_only_a_request_and_checks_attachment(self):
         self.assertIn('get-task-allow', JIT_HANDSHAKE)
@@ -78,10 +201,114 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('break_detach_jit_debugger();', JIT_PATCHER)
         self.assertIn('tcg_region_initial_alloc__locked(&tcg_init_ctx);', JIT_PATCHER)
         self.assertIn('qemu_ios_jit_regions_ready', JIT_PATCHER)
-        self.assertIn('after": ["prepare breakpoint returned", "detach breakpoint returned"', JIT_PATCHER)
+        for marker in (
+            '"prepare breakpoint returned"', '"detach breakpoint returned"',
+            '"TCG initial region allocation completed"'):
+            self.assertIn(marker, JIT_PATCHER)
         self.assertIn('onios_aarch64_host_state(qemu_ios_host) != ONIOS_AARCH64_HOST_READY', QEMU_ENTRY)
         self.assertLess(QEMU_ENTRY.index('onios_aarch64_host_state(qemu_ios_host) != ONIOS_AARCH64_HOST_READY'),
                         QEMU_ENTRY.index('status = qemu_main_loop();'))
+
+    def test_stikjit_patcher_supports_qemu_vphone_split_wx_region(self):
+        patcher_path = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
+        spec = importlib.util.spec_from_file_location("vphone_stikjit_patcher", patcher_path)
+        patcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(patcher)
+        fixture = (
+            '#include "host/cpuinfo.h"\n'
+            'static void tcg_region_init(void) {\n'
+            '    tcg_region_initial_alloc__locked(&tcg_init_ctx);\n'
+            '}\n')
+        with tempfile.TemporaryDirectory() as scratch:
+            source = Path(scratch) / "region.c"
+            source.write_text(fixture, encoding="utf-8")
+            report = patcher.patch(source)
+            patched = source.read_text(encoding="utf-8")
+            idempotent = patcher.patch(source)
+        self.assertEqual(report["patch_mode"], "qemu-vphone-darwin-splitwx")
+        self.assertTrue(report["ready_callback_present"])
+        self.assertTrue(report["detach_call_present"])
+        self.assertIn("tcg_splitwx_to_rx(region.start_aligned)", patched)
+        self.assertIn("region.total_size", patched)
+        startup = patched.split("static void tcg_region_init", 1)[1]
+        self.assertLess(startup.index("qemu_ios_prepare_jit_region("),
+                        startup.index("qemu_ios_detach_jit_debugger();"))
+        self.assertLess(startup.index("qemu_ios_detach_jit_debugger();"),
+                        startup.index("qemu_ios_jit_regions_ready();"))
+        self.assertFalse(idempotent["changed"])
+
+    def test_simulator_tcg_jit_does_not_issue_stikdebug_breakpoints(self):
+        patcher_path = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
+        spec = importlib.util.spec_from_file_location("vphone_sim_jit_patcher", patcher_path)
+        patcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(patcher)
+        fixture = (
+            '#include "host/cpuinfo.h"\n'
+            'static void tcg_region_init(void) {\n'
+            '    tcg_region_initial_alloc__locked(&tcg_init_ctx);\n'
+            '}\n')
+        with tempfile.TemporaryDirectory() as scratch:
+            source = Path(scratch) / "region.c"
+            source.write_text(fixture, encoding="utf-8")
+            report = patcher.patch(source, host_kind="simulator")
+            patched = source.read_text(encoding="utf-8")
+            idempotent = patcher.patch(source, host_kind="simulator")
+        self.assertEqual(report["patch_mode"], "qemu-vphone-simulator-native-jit")
+        self.assertTrue(report["ready_callback_present"])
+        self.assertFalse(report["detach_call_present"])
+        self.assertTrue(report["stikdebug_breakpoints_absent"])
+        self.assertNotIn("brk #0xf00d", patched)
+        self.assertIn("qemu_ios_jit_regions_ready();", patched)
+        self.assertFalse(idempotent["changed"])
+
+    def test_embedded_semihost_bridge_accepts_qemu_vphone_10_source_anchors(self):
+        spec = importlib.util.spec_from_file_location(
+            "qemu_vphone_device_builder", ROOT / "scripts/firmware/aarch64_ios_device_build.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        with tempfile.TemporaryDirectory() as scratch:
+            source = Path(scratch)
+            files = {
+                "accel/tcg/cpu-exec.c": (
+                    '#include "internal-common.h"\n'
+                    '    qemu_thread_jit_execute();\n'
+                    '    ret = tcg_qemu_tb_exec(cpu_env(cpu), tb_ptr);\n'),
+                "semihosting/syscalls.c": (
+                    '#include "semihosting/syscalls.h"\n'
+                    '    ret = qemu_semihosting_console_write(ptr, len);\n'
+                    '    unlock_user(ptr, buf, 0);\n'),
+                "semihosting/arm-compat-semi.c": (
+                    '#include "semihosting/syscalls.h"\n'
+                    '        gdb_exit(ret);\n        exit(ret);\n'),
+                "hw/char/pl011.c": (
+                    '#include "trace.h"\n'
+                    '    qemu_chr_fe_write_all(&s->chr, &data, 1);\n'),
+            }
+            for relative, content in files.items():
+                path = source / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            evidence = source / "evidence"
+            evidence.mkdir()
+            report = builder.patch_embedded_semihost_exit(source, evidence)
+            self.assertEqual(report["start_hook"], "qemu_ios_guest_started_cpu")
+            self.assertIn("qemu_system_shutdown_request_with_code(",
+                          (source / "semihosting/arm-compat-semi.c").read_text(encoding="utf-8"))
+            self.assertIn("qemu_ios_guest_serial(data)",
+                          (source / "hw/char/pl011.c").read_text(encoding="utf-8"))
+            patched_semihost = (source / "semihosting/arm-compat-semi.c").read_text(
+                encoding="utf-8")
+            self.assertNotIn("\n#else\n", patched_semihost)
+            self.assertIn('#include "semihosting/syscalls.h"\n'
+                          '#include "system/runstate.h"', patched_semihost)
+
+    def test_vphone_device_build_selects_jit_bootstrap_by_host_kind(self):
+        builder = (ROOT / "scripts/firmware/aarch64_ios_device_build.py").read_text(
+            encoding="utf-8")
+        self.assertIn('"--host-kind", target_kind', builder)
+        driver = (ROOT / "tests/aarch64_ios_app_driver.m").read_text(encoding="utf-8")
+        self.assertIn(".translator_uses_jit = true", driver)
+        self.assertIn(".jit_ready = true", driver)
 
     def test_guest_gate_follows_prepared_region_and_simulator_bypass_is_explicit(self):
         patcher_path = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
@@ -148,6 +375,21 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('Ap,TrustedExecutionMonitor', by_profile['ios-17.7-21H16']['components'])
         self.assertIn('iBoot', by_profile['ios-27.0.1-24A446']['components'])
 
+    def test_modern_qemu_pin_and_device_build_select_the_vresearch101_apple_machine(self):
+        modern_qemu = SOURCES["modern_aarch64_qemu"]
+        self.assertEqual(modern_qemu["repository"], "https://github.com/YahiaAngelo/qemu-vphone.git")
+        self.assertEqual(modern_qemu["commit"], "9b73f1542ce55f7e14e933efb3cdd7079621731d")
+        self.assertEqual(modern_qemu["machine"], "vresearch101")
+        self.assertEqual(modern_qemu["cpu_model"], "apple-gxf")
+        self.assertIn('MODERN_QEMU_COMMIT = MODERN_QEMU_LOCK["commit"]',
+                      (ROOT / "scripts/firmware/aarch64_ios_device_build.py").read_text(encoding="utf-8"))
+        device_builder = (ROOT / "scripts/firmware/aarch64_ios_device_build.py").read_text(encoding="utf-8")
+        self.assertIn("--with-devices-arm=onfw-vresearch101", device_builder)
+        self.assertIn("--with-devices-aarch64=onfw-vresearch101", device_builder)
+        self.assertIn("CONFIG_VRESEARCH101=y", (ROOT / "scripts/firmware/vresearch101.devices.mak").read_text(encoding="utf-8"))
+        engine_builder = (ROOT / "scripts/firmware/aarch64_engine_build.py").read_text(encoding="utf-8")
+        self.assertIn("'guest_machine': MODERN_QEMU_LOCK['machine']", engine_builder)
+
     def test_apple_component_downloader_is_range_bounded_and_resumable(self):
         for fragment in (
             'forHTTPHeaderField:@"Range"', 'Content-Range', 'statusCode != 206', 'If-Range',
@@ -165,8 +407,10 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             self.assertIn(fragment, RANGE_DOWNLOADER)
         self.assertIn('range-fetching', IPSW_TASKS)
         self.assertIn('beginComponentDownload:item', IPSW_TASKS)
-        self.assertIn('format-2 生成器未就绪', IPSW_DOWNLOAD_UI)
-        self.assertIn('AEA 解密', IPSW_DOWNLOAD_UI)
+        self.assertIn('导入并组装已准备的五件套', IPSW_DOWNLOAD_UI)
+        self.assertIn('choosePreparedInputs', IPSW_DOWNLOAD_UI)
+        self.assertIn('ONFModernCreateGuestPackage(readable, record, &problem)', IPSW_DOWNLOAD_UI)
+        self.assertIn('AEA 加密卷会被拒绝', IPSW_DOWNLOAD_UI)
 
     def test_qemu_storage_input_and_display_arguments_are_real_devices(self):
         for argument in (
@@ -186,6 +430,23 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('ONFModernValidateDiskInput(os, @\"OS\"', BACKEND)
         self.assertIn('ONFModernValidateDiskInput(systemOS, @\"SystemOS\"', BACKEND)
         self.assertIn('仍是 AEA1 加密卷', BACKEND)
+
+    def test_generic_format_two_display_path_does_not_require_apple_gpu_bridge(self):
+        generic = BACKEND.split('static NSArray<NSString *> *ONFModernQEMUArguments', 1)[1].split(
+            'static void *ONFModernLookup', 1)[0]
+        self.assertIn('virt,virtualization=off,secure=off,gic-version=3', generic)
+        self.assertIn('ramfb', generic)
+        self.assertIn('virtio-multitouch-device', generic)
+        self.assertNotIn('ONFW_VRESEARCH_GPU_BRIDGE_READY', generic)
+
+    def test_modern_vcpu_count_uses_multiple_host_scheduled_workers(self):
+        self.assertIn('manifest[@"vcpuCount"]', BACKEND)
+        self.assertIn('ONFModernReadInteger(manifest[@"vcpuCount"], 1, 8, NULL)', BACKEND)
+        self.assertIn('NSProcessInfo.processInfo.activeProcessorCount', BACKEND)
+        self.assertIn('MIN(hostCPUs, 4LL)', BACKEND)
+        self.assertIn('thread=multi,tb-size=%lld', BACKEND)
+        self.assertIn('"-smp", [NSString stringWithFormat:@"%lld", vcpuCount]', BACKEND)
+        self.assertNotIn('"-smp", @"1"', BACKEND)
 
     def test_frame_and_multitouch_are_connected_to_host_view(self):
         self.assertIn('qemu_ios_ui_display_info', BACKEND)
