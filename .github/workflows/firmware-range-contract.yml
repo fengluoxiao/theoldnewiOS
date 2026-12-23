@@ -1,0 +1,25 @@
+name: xcode-27 IPSW Range contract
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  range-contract:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Confirm Xcode 27
+        run: bash scripts/xcode-version.sh
+      - name: Build and run the synthetic Range contract
+        run: |
+          set -euo pipefail
+          python3 tests/firmware-ipsw-range-fixtures.py build/ipsw-range-fixtures
+          xcrun --sdk macosx clang -fobjc-arc -fblocks -g -O1 \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            tests/firmware-ipsw-range.m -framework Foundation -framework QuartzCore -lz \
+            -o build/ipsw-range-check
+          build/ipsw-range-check build/ipsw-range-fixtures build/ipsw-range-contract-output

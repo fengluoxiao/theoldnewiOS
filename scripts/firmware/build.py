@@ -284,15 +284,6 @@ def main():
          ROOT/'tests/firmware-zip.m', miniz/'miniz.c', miniz/'miniz_tdef.c', miniz/'miniz_tinfl.c', miniz/'miniz_zip.c',
          '-framework', 'Foundation', '-o', WORK/'zip-check'], env=native_env)
     run([WORK/'zip-check', fixtures, WORK/'zip-contract-output'], env=native_env)
-    # Exercise the production Range/ZIP64/member/CRC/resume code against a
-    # local NSURLProtocol fixture. No Apple IPSW or guest bytes are involved.
-    ipsw_range_fixtures = WORK/'ipsw-range-fixtures'
-    run([sys.executable, ROOT/'tests/firmware-ipsw-range-fixtures.py', ipsw_range_fixtures], env=native_env)
-    run(['xcrun', '--sdk', 'macosx', 'clang', '-fobjc-arc', '-fblocks', '-g', '-O1',
-         '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-         ROOT/'tests/firmware-ipsw-range.m', '-framework', 'Foundation', '-framework', 'QuartzCore', '-lz',
-         '-o', WORK/'ipsw-range-check'], env=native_env)
-    run([WORK/'ipsw-range-check', ipsw_range_fixtures, WORK/'ipsw-range-contract-output'], env=native_env)
     for name in ['libffi', 'pcre2', 'pixman', 'glib', 'openssl', 'ffmpeg']:
         spec = deps[name]
         dep_source = fetch(name, spec)

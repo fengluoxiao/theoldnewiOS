@@ -169,9 +169,9 @@ KernelCache、DeviceTree、trust cache、OS 和 Cryptex1,SystemOS 成员。组�
 使用两路 32 MiB 分块、ETag/Content-Range 校验、每块 SHA256 续传、ZIP CRC 校验。
 17.7.11 普通 DMG 成员留在下载后的文件形态；26.5.2/27.0.1 的 OS/
 Cryptex1,SystemOS 识别为 AEA1，receipt 明确写 `requiresAEAKeyService`；仍须合法
-WKMS/AEA 解密才可给 QEMU 用。Xcode-host 合成 Range 测试已接到固件构建检查，
-覆盖 Customer Erase identity、stored/deflate/CRC、64 KiB resume、损坏成员重取和复验。
-它只用本机 fixture，不连接 Apple key endpoint，也不处理真实 IPSW 密钥。
+WKMS/AEA 解密才可给 QEMU 用。独立 xcode-27 Range 合约 workflow 用合成 fixture
+检查 Customer Erase identity、stored/deflate/CRC、Range 续传、损坏成员重取和复验。
+它不连接 Apple key endpoint、不处理真实 IPSW 密钥，也不阻塞 IPA 主构建。
 下载组件后写入 `modern-components.json` 时 `bootable=false`；当前手机端仍未生成
 匹配的 DarwinBoot/UEFI ESP、ADT/root policy/trust bundle 和 format-2 firmware.json，
 也没有 iOS 17/27 到 SpringBoard 的应用启动证据。因此下载完成不能显示为可启动设备。
