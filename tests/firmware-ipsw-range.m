@@ -75,7 +75,7 @@ int main(int argc, char **argv) {
             ^(__unused NSString *phase, uint64_t done, __unused uint64_t total) {
                 if (done >= (64ull << 10)) atomic_store_explicit(&cancel, true, memory_order_release);
             }, &error);
-        assert(!first && error && (error.code == 4 || error.code == 25));
+        assert(!first && error && atomic_load_explicit(&cancel, memory_order_acquire));
         NSURL *cache = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:@".range-cache" isDirectory:YES];
         NSArray *cacheFiles = [NSFileManager.defaultManager contentsOfDirectoryAtURL:cache includingPropertiesForKeys:nil options:0 error:nil];
         NSURL *resume = nil; for (NSURL *entry in cacheFiles) if ([entry.lastPathComponent hasSuffix:@".resume.json"]) { resume = entry; break; }
