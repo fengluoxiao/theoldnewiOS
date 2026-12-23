@@ -100,6 +100,10 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             self.assertEqual(result["backend"], "tcg-jit")
             self.assertEqual(len(result["host_config_sha256"]), 64)
             (build / "config-host.h").write_text(
+                "#define CONFIG_TCG 1\n#define CONFIG_HVF 0\n"
+                "#define CONFIG_TCG_INTERPRETER 0\n", encoding="utf-8")
+            self.assertEqual(builder.verify_native_tcg_config(build)["backend"], "tcg-jit")
+            (build / "config-host.h").write_text(
                 "#define CONFIG_TCG 1\n#define CONFIG_TCG_INTERPRETER 1\n",
                 encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "native TCG JIT"):

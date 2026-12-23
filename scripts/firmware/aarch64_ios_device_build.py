@@ -46,8 +46,17 @@ def verify_native_tcg_config(build_dir: Path) -> dict:
     host_config = build_dir / "config-host.h"
     target_config = build_dir / "aarch64-softmmu-config-target.h"
     def definitions(path: Path) -> set[str]:
-        return set(re.findall(r"^[ \t]*#[ \t]*define[ \t]+(CONFIG_\w+)\b",
-                              path.read_text(encoding="utf-8"), re.MULTILINE))
+        enabled = set()
+        for line in path.read_text(encoding="utf-8").splitlines():
+            match = re.match(
+                r"^[ \t]*#[ \t]*define[ \t]+(CONFIG_\w+)(?:[ \t]+([^ \t/]+))?",
+                line,
+            )
+            # Meson emits enabled booleans as a bare define or value 1; a
+            # generated '#define CONFIG_* 0' is explicitly disabled.
+            if match and match.group(2) in (None, "1"):
+                enabled.add(match.group(1))
+        return enabled
 
     host = definitions(host_config)
     target = definitions(target_config)
