@@ -1,9 +1,6 @@
 name: Public xcode-27 firmware IPA
 
 on:
-  push:
-    branches:
-      - codex/aarch64-app-backend
   workflow_dispatch:
     inputs:
       tcg_backend:
