@@ -1,11 +1,13 @@
-# iPadOS 17/26/27 profile status
+# iOS/iPadOS 17/26/27 profile status
 
 UniXNU currently publishes three OS profile directories that are relevant to
 the full-system route:
 
 | profile | product/build | architecture | kernel/XNU input | status in OldNewFirmware |
 | --- | --- | --- | --- | --- |
+| `ios-17.7-21H16` | `iPhone15,2` / `21H16` | arm64e | XNU 10063 family | cataloged with Range components; no OldNewFirmware App boot proof |
 | `ipados-17.7.11-21H461` | `iPad7,1` / `21H461` | arm64 | XNU `10063.141.1` | upstream QEMU recipe exists; no OldNewFirmware App boot proof |
+| `ios-27.0.1-24A446` | `iPhone17,3` / `24A446` | arm64e | vphone600/cloudOS 26.4 pairing plus XNU `12377.121.6` | guest IPSW cataloged; cloudOS merge, AEA decrypt and launch proof still missing |
 | `ipados-26.5.2-23F84` | `iPad17,3` / `23F84` | arm64e | XNU `12377.121.6` | app can select/download IPSW members by Range; no AEA decrypt, format-2 generation or launch proof |
 | `ipados-27.0.1-24A446` | `iPad17,3` / `24A446` | arm64e | XNU `12377.121.6` plus 27-specific patch/fileset rules | app can select/download IPSW members by Range; no AEA decrypt, format-2 generation or launch proof |
 
