@@ -125,7 +125,7 @@
       "url": "https://updates.cdn-apple.com/2024FallFCS/fullrestores/062-79094/90CE304F-6C16-402E-96C9-89260D93CA82/iPhone15,2_17.7_21H16_Restore.ipsw",
       "size": 8112953646,
       "profile": "ios-17.7-21H16",
-      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS"]
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS", "Ap,TrustedExecutionMonitor", "Ap,RestoreTrustedExecutionMonitor", "Ap,SecurePageTableMonitor", "Ap,RestoreSecurePageTableMonitor", "Ap,SystemVolumeCanonicalMetadata", "RestoreRamDisk", "RestoreDeviceTree", "RestoreKernelCache", "RestoreTrustCache", "iBoot", "LLB", "iBSS", "iBEC", "SEP", "RestoreSEP", "SystemVolume"]
     },
     {
       "device": "iPhone17,3",
@@ -137,7 +137,7 @@
       "size": 12343857610,
       "profile": "ios-27.0.1-24A446",
       "pairedCloudOS": {"version": "26.4", "build": "23E5207q", "role": "vphone600ap boot-chain provider"},
-      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS"]
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS", "Ap,TrustedExecutionMonitor", "Ap,RestoreTrustedExecutionMonitor", "Ap,SecurePageTableMonitor", "Ap,RestoreSecurePageTableMonitor", "Ap,SystemVolumeCanonicalMetadata", "RestoreRamDisk", "RestoreDeviceTree", "RestoreKernelCache", "RestoreTrustCache", "iBoot", "LLB", "iBSS", "iBEC", "SEP", "RestoreSEP", "SystemVolume"]
     }
   ]
 }

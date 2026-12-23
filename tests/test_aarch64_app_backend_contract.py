@@ -132,7 +132,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
                   if int(str(item.get("version", "0")).split(".", 1)[0]) >= 17]
         self.assertGreaterEqual(len(modern), 5)
         for item in modern:
-            self.assertEqual(item["components"], required)
+            self.assertTrue(set(required).issubset(item["components"]))
             self.assertTrue(item["url"].startswith("https://updates.cdn-apple.com/"))
         self.assertIn("IPSWRequiredComponents", COMPONENT_PLAN)
         self.assertIn("Cryptex1,SystemTrustCache", COMPONENT_PLAN)
@@ -141,6 +141,8 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertEqual(by_profile['ios-27.0.1-24A446']['device'], 'iPhone17,3')
         self.assertEqual(by_profile['ios-27.0.1-24A446']['pairedCloudOS']['build'], '23E5207q')
         self.assertEqual(by_profile['ios-17.7-21H16']['device'], 'iPhone15,2')
+        self.assertIn('Ap,TrustedExecutionMonitor', by_profile['ios-17.7-21H16']['components'])
+        self.assertIn('iBoot', by_profile['ios-27.0.1-24A446']['components'])
 
     def test_apple_component_downloader_is_range_bounded_and_resumable(self):
         for fragment in (

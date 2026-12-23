@@ -21,7 +21,9 @@ OldNewFirmware now follows the reusable parts of that boundary:
 
 - IPSWRangeDownload.inc selects the single Customer Erase identity and
   persists each AEA member's com.apple.wkms.fcs-key-url and
-  com.apple.wkms.fcs-response metadata beside the component receipt.
+  com.apple.wkms.fcs-response metadata beside the component receipt. The
+  iPhone profiles also request the boot-chain members (iBoot/LLB/iBSS/iBEC,
+  SEP/SPTM, restore ramdisk and trust data) instead of only the two disks.
 - The receipt remains bootable=false until a verified AEA decrypt and the
   matching DarwinBoot/UEFI/ADT/trust/format-2 assembly have completed.
 - ModernFirmwareBackend.inc rejects an AEA1 file before QEMU and gives the
