@@ -460,8 +460,12 @@ static void *RunVM(void *opaque) {
 }
 - (void)importFolder {
     if (self.started) return;
+    // LiveContainer/FileImportFix hooks the modern asCopy initializer and may
+    // force asCopy=YES. UIKit throws for folder imports in that mode, even if
+    // the caller supplied NO. The legacy open-in-place initializer has no
+    // asCopy argument and keeps folder selection compatible with that hook.
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+        initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen];
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }

@@ -28,6 +28,10 @@ IPSW_DOWNLOAD_UI = (ROOT / "firmware/ios/IPSWDownloads.inc").read_text(encoding=
 
 
 class AArch64AppBackendContractTests(unittest.TestCase):
+    def test_folder_picker_avoids_as_copy_hook(self):
+        self.assertIn('initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen', MAIN)
+        self.assertIn('FileImportFix hooks the modern asCopy initializer', MAIN)
+
     def test_format_two_routes_to_distinct_aarch64_backend(self):
         self.assertIn('if ([manifest[@"format"] isEqual:@2])', MAIN)
         self.assertIn('ONFModernValidateManifest(root, manifest, error)', MAIN)
