@@ -73,6 +73,8 @@ int main(int argc, char **argv) {
         NSDictionary *first = IPSWRangeDownloadComponents(record, output,
             ^BOOL { return atomic_load_explicit(&cancel, memory_order_acquire); },
             ^(__unused NSString *phase, __unused uint64_t done, __unused uint64_t total) {}, &error);
+        if (!first || error) fprintf(stderr, "IPSW range fixture initial result=%p error-domain=%s code=%ld description=%s\\n", first,
+            error.domain.UTF8String ?: "(nil)", (long)error.code, error.localizedDescription.UTF8String ?: "(nil)");
         assert(first && !error);
         NSURL *cache = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:@".range-cache" isDirectory:YES];
         NSArray *cacheFiles = [NSFileManager.defaultManager contentsOfDirectoryAtURL:cache includingPropertiesForKeys:nil options:0 error:nil];
