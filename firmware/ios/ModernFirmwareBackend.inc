@@ -363,7 +363,10 @@ static BOOL ONFModernValidateAppleBootAdmission(NSDictionary *manifest,
         ![verifier[@"name"] isKindOfClass:NSString.class] ||
         ![(NSString *)verifier[@"name"] length] ||
         ![verifier[@"receiptSha256"] isKindOfClass:NSString.class] ||
-        [(NSString *)verifier[@"receiptSha256"] length] != 64) {
+        [(NSString *)verifier[@"receiptSha256"] length] != 64 ||
+        [(NSString *)verifier[@"receiptSha256"] rangeOfCharacterFromSet:
+            [[NSCharacterSet characterSetWithCharactersInString:
+                @"0123456789abcdefABCDEF"] invertedSet]].location != NSNotFound) {
         if (error) *error = ONFModernFailure(
             @"现代固件缺少 Apple 启动链验证收据",
             @"必须绑定 DarwinBoot、kernelcache、ADT、静态/System trust cache、root policy、Data、OS/SystemOS 和 Apple 根验证收据；不能用 owner root 或自写布尔值代替", 80);

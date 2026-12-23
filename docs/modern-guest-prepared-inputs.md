@@ -108,3 +108,11 @@ a guest launch as part of assembly.
 No sample payload is included here. Do not place copyrighted, encrypted, or
 otherwise protected Apple firmware in this repository. Do not infer that a
 directory matching this schema is an Apple-supported or runnable iOS image.
+
+For the selected iPad7,1 / iPadOS 17.7.11 target, this five-file format is
+rejected by the launcher. Use the separate
+`scripts/firmware/apple_boot_chain_contract.py` admission instead. It requires
+DarwinBoot, ADT, both trust caches, root policy, writable Data, the matching
+BuildManifest and Apple boot manifest, plus an external Apple-root verification
+receipt. A download receipt or owner-signed policy cannot be promoted to a
+bootable image.
