@@ -137,6 +137,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn("IPSWRequiredComponents", COMPONENT_PLAN)
         self.assertIn("Cryptex1,SystemTrustCache", COMPONENT_PLAN)
         self.assertIn("Cryptex1,SystemOS", COMPONENT_PLAN)
+        self.assertEqual(CATALOG['firmwares'][-1]['pairedCloudOS']['build'], '23E5207q')
 
     def test_apple_component_downloader_is_range_bounded_and_resumable(self):
         for fragment in (

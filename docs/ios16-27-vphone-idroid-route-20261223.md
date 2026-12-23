@@ -29,7 +29,10 @@ OldNewFirmware now follows the reusable parts of that boundary:
   are opened as DMG containers.
 
 The iOS 17 profile does not use AEA for its two volume members, but it still
-needs the same boot-chain and format-2 assembly. iOS 27 needs all of those
+needs the same boot-chain and format-2 assembly. The vphone-compatible iOS 27
+route additionally pairs the guest with cloudOS 26.4 build 23E5207q, which
+supplies the vresearch/vphone600 boot-chain and virtual SEP components; the
+guest iOS IPSW alone is insufficient. iOS 27 therefore needs all of those
 steps plus the WKMS/AEA key operation. A public CDN response, a downloaded
 component receipt, or a successful xcode-27 compile is not guest boot evidence;
 acceptance requires serial evidence through DarwinBoot/XNU and a responsive

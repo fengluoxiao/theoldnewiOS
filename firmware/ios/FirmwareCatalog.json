@@ -113,6 +113,7 @@
       "url": "https://updates.cdn-apple.com/2026FallFCS/6074e110-d48d-40c2-b0e8-b611520941a3/iPad17,1,iPad17,2,iPad17,3,iPad17,4_27.0.1_24A446_Restore.ipsw",
       "size": 11654176243,
       "profile": "ipados-27.0.1-24A446",
+      "pairedCloudOS": {"version": "26.4", "build": "23E5207q", "role": "vphone600ap boot-chain provider"},
       "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS"]
     }
   ]
