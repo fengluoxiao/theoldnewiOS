@@ -18,6 +18,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: public-firmware-package
+  cancel-in-progress: true
+
 defaults:
   run:
     shell: bash
