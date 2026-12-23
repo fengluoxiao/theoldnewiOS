@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
         record[@"url"] = @"http://ipsw-range.test/restore.ipsw";
         record[@"profile"] = @"ipados-17.7.11-21H461";
         record[@"components"] = IPSWRequiredComponents(record);
-        NSError *error = nil; atomic_bool cancel; atomic_init(&cancel, false);
+        NSError *error = nil; __block atomic_bool cancel; atomic_init(&cancel, false);
         NSDictionary *first = IPSWRangeDownloadComponents(record, output,
             ^BOOL { return atomic_load_explicit(&cancel, memory_order_acquire); },
             ^(__unused NSString *phase, uint64_t done, __unused uint64_t total) {
@@ -119,6 +119,6 @@ int main(int argc, char **argv) {
         NSMutableDictionary *wrongBuild = [record mutableCopy]; wrongBuild[@"build"] = @"WRONG"; error = nil;
         assert(!IPSWRangeDownloadComponents(wrongBuild, output, ^BOOL { return NO; }, nil, &error));
         assert(error && [error.localizedDescription containsString:@"build/version"]);
-        printf(@"Selective IPSW Range contract passed: manifest identity, stored/deflate members, CRC, verified chunk resume and recheck. No Apple firmware/key or guest used.\n".UTF8String);
+        printf("%s", @"Selective IPSW Range contract passed: manifest identity, stored/deflate members, CRC, verified chunk resume and recheck. No Apple firmware/key or guest used.\n".UTF8String);
     }
 }
