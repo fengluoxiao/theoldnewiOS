@@ -12,7 +12,11 @@
 #import <math.h>
 #import <stdatomic.h>
 #import "../engine/aarch64_host_bridge.h"
+#define qemu_ios_ui_attach onfw_aarch64_qemu_ui_attach_decl
+#define qemu_ios_ui_touch onfw_aarch64_qemu_ui_touch_decl
 #import "../engine/aarch64_qemu_ui.h"
+#undef qemu_ios_ui_attach
+#undef qemu_ios_ui_touch
 
 static NSString * const ONFModernErrorDomain = @"com.fengluoxiao.oldnewios.firmware.aarch64";
 

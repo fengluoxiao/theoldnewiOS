@@ -46,7 +46,7 @@
         IPSWGenerationManager *manager=IPSWGenerationManager.shared;
         BOOL modern = IPSWRequiredComponents(self.record).count > 0;
         BOOL componentsReady = [self.record[@"state"] isEqual:@"components-downloaded"];
-        NSData *receiptData = modern ? [NSData dataWithContentsOfURL:[[self.record[@"folder"] URLByAppendingPathComponent:@"modern-components.json"] standardizedFileURL]] : nil;
+        NSData *receiptData = modern ? [NSData dataWithContentsOfURL:[[self.record[@"folder"] URLByAppendingPathComponent:@"modern-components.json"] standardizedURL]] : nil;
         NSDictionary *receipt = receiptData ? [NSJSONSerialization JSONObjectWithData:receiptData options:0 error:nil] : nil;
         BOOL needsAEA = [receipt[@"requiresAEAKeyService"] boolValue];
         titleText = self.summary[@"error"] ? @"无法读取清单" : manager.busy ? @"正在准备旧版设备" : modern && componentsReady ? @"UniXNU 输入组件已下载" : modern ? @"现代 iOS 系统准备器尚未接通" : @"手机端设备准备";

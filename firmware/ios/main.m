@@ -531,7 +531,7 @@ static void *RunVM(void *opaque) {
             [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
             return;
         } else {
-            [self error:Failure(self.poweredOff ? @"当前引擎保留的是另一台设备。切换设备仍需重开宿主；原设备可以直接再次启动。" :"当前引擎已经运行；若已异常退出，需要重开宿主。正常关机后可直接再次启动原设备。")];
+            [self error:Failure(self.poweredOff ? @"当前引擎保留的是另一台设备。切换设备仍需重开宿主；原设备可以直接再次启动。" : @"当前引擎已经运行；若已异常退出，需要重开宿主。正常关机后可直接再次启动原设备。")];
             return;
         }
     }
@@ -666,11 +666,11 @@ static void *RunVM(void *opaque) {
             [self refresh]; [self error:error ?: Failure(@"无法启动 AArch64 QEMU")]; return;
         }
         NSUInteger jitWaitGeneration = ++self.modernJITWaitGeneration;
-        __weak typeof(self) weakSelf = self;
+        __weak typeof(self) weakStartedController = self;
         __weak ONFModernBackend *weakStartedBackend = backend;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
             dispatch_get_main_queue(), ^{
-                FirmwareController *strongSelf = weakSelf;
+                FirmwareController *strongSelf = weakStartedController;
                 ONFModernBackend *startedBackend = weakStartedBackend;
                 if (!strongSelf || !startedBackend ||
                     strongSelf.modernJITWaitGeneration != jitWaitGeneration ||
