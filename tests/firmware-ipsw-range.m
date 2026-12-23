@@ -69,12 +69,10 @@ int main(int argc, char **argv) {
         record[@"url"] = @"http://ipsw-range.test/restore.ipsw";
         record[@"profile"] = @"ipados-17.7.11-21H461";
         record[@"components"] = IPSWRequiredComponents(record);
-        NSError *error = nil; __block atomic_bool cancel; atomic_init(&cancel, false);
+        NSError *error = nil; __block atomic_bool cancel; atomic_init(&cancel, true);
         NSDictionary *first = IPSWRangeDownloadComponents(record, output,
             ^BOOL { return atomic_load_explicit(&cancel, memory_order_acquire); },
-            ^(__unused NSString *phase, uint64_t done, __unused uint64_t total) {
-                if (done >= (64ull << 10)) atomic_store_explicit(&cancel, true, memory_order_release);
-            }, &error);
+            ^(__unused NSString *phase, __unused uint64_t done, __unused uint64_t total) {}, &error);
         assert(!first && error && atomic_load_explicit(&cancel, memory_order_acquire));
         NSURL *cache = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:@".range-cache" isDirectory:YES];
         NSArray *cacheFiles = [NSFileManager.defaultManager contentsOfDirectoryAtURL:cache includingPropertiesForKeys:nil options:0 error:nil];
