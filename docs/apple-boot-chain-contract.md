@@ -14,10 +14,15 @@ BootROM/iBoot root, and contain no text fixups or repository-owner root policy.
 
 The contract validates paths, identity, file digests and the provenance shape.
 It does not implement Image4/CMS verification and never treats a JSON boolean
-as cryptographic proof. `launchAllowed` remains `false` and
-`appleBootAuthorizationVerified` remains `false` until an authorized
-platform-specific verifier supplies a real receipt and an independent iOS 27
-run proves the DarwinBoot handoff, XNU/launchd, SpringBoard and guest touch.
+as cryptographic proof. The `externalAppleRootVerificationReceiptClaimPresent`
+field means only that the input contains a receipt file and a matching digest;
+it does not authenticate that receipt or the verifier. `launchAllowed` remains
+`false` and `appleBootAuthorizationVerified` remains `false` until an
+authorized platform-specific verifier cryptographically validates a real
+receipt bound to this board and boot chain, and an independent iOS 27 run
+proves the DarwinBoot handoff, XNU/launchd, SpringBoard and guest touch. The
+current iOS app has no such verifier and rejects the modern QEMU launch even
+when all manifest-supplied hashes are internally consistent.
 
 Until this contract and the external verifier succeed, the host must not turn
 the download receipt into a QEMU launch command. Owner-root policies, patched

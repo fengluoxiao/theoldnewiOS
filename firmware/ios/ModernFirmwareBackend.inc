@@ -166,6 +166,15 @@ static NSURL *ONFModernComponent(NSURL *root, id relative, BOOL directory,
             [(NSString *)relative copy], 13);
         return nil;
     }
+    NSDictionary *attributes = [manager attributesOfItemAtPath:current.path error:error];
+    if (!attributes || (directory
+        ? ![attributes[NSFileType] isEqual:NSFileTypeDirectory]
+        : (![attributes[NSFileType] isEqual:NSFileTypeRegular] ||
+           [attributes[NSFileSize] unsignedLongLongValue] == 0))) {
+        if (error && !*error) *error = ONFModernFailure(
+            @"AArch64 固件组件必须是非空普通文件或目录", [(NSString *)relative copy], 14);
+        return nil;
+    }
     return current;
 }
 
@@ -328,13 +337,21 @@ static BOOL ONFModernIsStockIPadOS17(NSDictionary *manifest)
         [manifest[@"build"] isEqual:@"21H461"];
 }
 
-// Modern guests may not enter QEMU from a size/magic-only manifest.  The
-// format-3 path is used for research hardware, but it still must carry a
-// separately verified Apple boot-chain admission receipt.  This check does
-// not perform Image4/CMS verification itself; it fails closed until the
-// platform verifier has produced that receipt.
-static BOOL ONFModernValidateAppleBootAdmission(NSDictionary *manifest,
-                                                NSError **error)
+// This fast UI/import check validates file paths and receipt/digest shape only.
+// It does not read multi-gigabyte volumes or validate Image4/CMS, and cannot
+// authorize a QEMU launch. The offline contract performs full digest reads.
+static BOOL ONFModernIsSHA256(id value)
+{
+    if (![value isKindOfClass:NSString.class] || [(NSString *)value length] != 64)
+        return NO;
+    return [(NSString *)value rangeOfCharacterFromSet:
+        [[NSCharacterSet characterSetWithCharactersInString:
+            @"0123456789abcdefABCDEF"] invertedSet]].location == NSNotFound;
+}
+
+static BOOL ONFModernValidateAppleBootInputShape(NSURL *root,
+                                                  NSDictionary *manifest,
+                                                  NSError **error)
 {
     NSDictionary *security = manifest[@"security"];
     NSDictionary *bootChain = manifest[@"bootChain"];
@@ -342,10 +359,14 @@ static BOOL ONFModernValidateAppleBootAdmission(NSDictionary *manifest,
         ? bootChain[@"externalVerifier"] : nil;
     NSArray *roles = [bootChain isKindOfClass:NSDictionary.class]
         ? bootChain[@"requiredRoles"] : nil;
+    NSDictionary *bootFiles = [bootChain isKindOfClass:NSDictionary.class]
+        ? bootChain[@"files"] : nil;
+    NSDictionary *bootDigests = [bootChain isKindOfClass:NSDictionary.class]
+        ? bootChain[@"sha256"] : nil;
     NSSet *requiredRoles = [NSSet setWithArray:@[
         @"buildManifest", @"bootManifest", @"darwinBoot", @"kernelcache",
         @"adt", @"staticTrustCache", @"systemTrustCache", @"rootPolicy",
-        @"data", @"os", @"systemOS"]];
+        @"data", @"os", @"systemOS", @"appleRootReceipt"]];
     if (![security isKindOfClass:NSDictionary.class] ||
         ![security[@"secureBoot"] isEqual:@YES] ||
         ![security[@"appleSignatureVerification"] isEqual:@YES] ||
@@ -358,20 +379,33 @@ static BOOL ONFModernValidateAppleBootAdmission(NSDictionary *manifest,
         [security[@"textFixups"] count] != 0 ||
         ![roles isKindOfClass:NSArray.class] ||
         ![[NSSet setWithArray:roles] isEqualToSet:requiredRoles] ||
+        ![bootFiles isKindOfClass:NSDictionary.class] ||
+        ![[NSSet setWithArray:bootFiles.allKeys] isEqualToSet:requiredRoles] ||
+        ![bootDigests isKindOfClass:NSDictionary.class] ||
+        ![[NSSet setWithArray:bootDigests.allKeys] isEqualToSet:requiredRoles] ||
         ![verifier isKindOfClass:NSDictionary.class] ||
         ![verifier[@"status"] isEqual:@"apple-root-verified"] ||
         ![verifier[@"name"] isKindOfClass:NSString.class] ||
         ![(NSString *)verifier[@"name"] length] ||
-        ![verifier[@"receiptSha256"] isKindOfClass:NSString.class] ||
-        [(NSString *)verifier[@"receiptSha256"] length] != 64 ||
-        [(NSString *)verifier[@"receiptSha256"] rangeOfCharacterFromSet:
-            [[NSCharacterSet characterSetWithCharactersInString:
-                @"0123456789abcdefABCDEF"] invertedSet]].location != NSNotFound) {
+        !ONFModernIsSHA256(verifier[@"receiptSha256"]) ||
+        !ONFModernIsSHA256(bootDigests[@"appleRootReceipt"]) ||
+        ![(NSString *)verifier[@"receiptSha256"] isEqualToString:
+            [bootDigests[@"appleRootReceipt"] lowercaseString]]) {
         if (error) *error = ONFModernFailure(
             @"现代固件缺少 Apple 启动链验证收据",
             @"必须绑定 DarwinBoot、kernelcache、ADT、静态/System trust cache、root policy、Data、OS/SystemOS 和 Apple 根验证收据；不能用 owner root 或自写布尔值代替", 80);
         return NO;
     }
+    for (NSString *role in requiredRoles) {
+        NSURL *component = ONFModernComponent(root, bootFiles[role], NO, error);
+        if (!component || !ONFModernIsSHA256(bootDigests[role])) {
+            if (error && !*error) *error = ONFModernFailure(
+                @"现代固件 boot-chain 组件绑定无效", role, 81);
+            return NO;
+        }
+    }
+    // The digest strings and verifier status are claims until a native Apple
+    // receipt verifier exists. Do not hash large files on the UI thread here.
     return YES;
 }
 
@@ -384,7 +418,7 @@ static BOOL ONFModernValidateVResearchManifest(NSURL *root, NSDictionary *manife
         if (error) *error = ONFModernFailure(@"vresearch101 固件清单无效", nil, 70);
         return NO;
     }
-    if (!ONFModernValidateAppleBootAdmission(manifest, error)) return NO;
+    if (!ONFModernValidateAppleBootInputShape(root, manifest, error)) return NO;
     for (NSString *key in @[@"name", @"osVersion", @"machine"]) {
         if (![manifest[key] isKindOfClass:NSString.class] || ![manifest[key] length]) {
             if (error) *error = ONFModernFailure(@"vresearch101 清单缺少文本字段", key, 71);
@@ -481,6 +515,10 @@ static NSArray<NSString *> *ONFModernVResearchArguments(NSURL *root,
                                                          NSError **error)
 {
     if (!ONFModernValidateVResearchManifest(root, manifest, error)) return nil;
+    if (error) *error = ONFModernFailure(
+        @"当前没有可验证 Apple 启动授权的原生验签器",
+        @"清单中的 externalVerifier 字段和摘要只证明文件自洽；它们不能代替 Apple BootROM/iBoot 对 iPad7,1 的启动授权。QEMU 启动保持关闭。", 85);
+    return nil;
 #if !ONFW_VRESEARCH_GPU_BRIDGE_READY
     if (error) *error = ONFModernFailure(@"vresearch101 尚未接入宿主 GPU 与显示",
         @"Apple PGDevice/IOSurface 渲染桥还未在 iOS 27 上构建并验证；为避免黑屏，这台设备不会启动。", 79);

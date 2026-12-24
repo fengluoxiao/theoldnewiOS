@@ -444,7 +444,7 @@ static void *RunVM(void *opaque) {
         NSString *subtitle = @"已准备 · 轻点启动";
         UIColor *accent = UIColor.systemBlueColor;
         if ([manifest[@"format"] isEqual:@3]) {
-            subtitle = @"启动镜像未生成 · iOS GPU/显示桥未接通";
+            subtitle = @"Apple 启动授权尚未验证 · 启动已关闭";
             accent = UIColor.systemOrangeColor;
         } else if ([manifest[@"format"] isEqual:@2]) {
             subtitle = @"客体镜像已导入 · 系统启动尚未验证";

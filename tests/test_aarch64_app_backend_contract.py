@@ -56,13 +56,34 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('ONFModernBackendName(NSDictionary *manifest)', BACKEND)
 
     def test_format_three_requires_apple_boot_chain_admission(self):
-        self.assertIn('ONFModernValidateAppleBootAdmission(manifest, error)', BACKEND)
+        self.assertIn('ONFModernValidateAppleBootInputShape(root, manifest, error)', BACKEND)
         for role in ('DarwinBoot', 'kernelcache', 'ADT', 'trust cache', 'root policy', 'Data',
                      'buildManifest', 'bootManifest', 'staticTrustCache', 'systemTrustCache'):
             self.assertIn(role, BACKEND)
+        self.assertIn('ONFModernIsSHA256(bootDigests[@"appleRootReceipt"])', BACKEND)
         self.assertIn('apple-root-verified', BACKEND)
         self.assertIn('owner root', BACKEND)
         self.assertIn('现代固件缺少 Apple 启动链验证收据', BACKEND)
+        # A manifest-supplied verifier status is only a claim. Structural
+        # validation can list the input package but cannot authorize launch.
+        admission = BACKEND.split('static BOOL ONFModernValidateAppleBootInputShape(', 1)[1].split(
+            'static BOOL ONFModernValidateVResearchManifest(', 1)[0]
+        self.assertIn('return YES;', admission)
+        self.assertIn('does not read multi-gigabyte volumes', BACKEND)
+        self.assertIn('validate Image4/CMS', BACKEND)
+        self.assertNotIn('ONFModernSHA256', BACKEND)
+        self.assertNotIn('CC_SHA256_Update', admission)
+        arguments = BACKEND.split('static NSArray<NSString *> *ONFModernVResearchArguments(', 1)[1].split(
+            'static NSArray<NSString *> *ONFModernArguments(', 1)[0]
+        self.assertIn('当前没有可验证 Apple 启动授权的原生验签器', arguments)
+        self.assertIn('它们不能代替 Apple BootROM/iBoot', arguments)
+        self.assertLess(arguments.index('return nil;'), arguments.index('ONFW_VRESEARCH_GPU_BRIDGE_READY'))
+
+    def test_unverified_modern_guest_is_rejected_before_stikdebug_request(self):
+        start = MAIN.split('- (void)start:(NSURL *)folder {', 1)[1].split(
+            '\n- (void)frame {', 1)[0]
+        self.assertLess(start.index('ONFModernArguments(folder, manifest, &error)'),
+                        start.index('requestJITWithCompletion:'))
 
     def test_folder_import_avoids_the_ios27_as_copy_crash(self):
         importer = MAIN.split('- (void)importFolder {', 1)[1].split(
@@ -73,7 +94,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
     def test_unverified_modern_firmware_is_not_labelled_ready(self):
         refresh = MAIN.split('- (void)refresh {', 1)[1].split(
             '\n- (void)importFolder', 1)[0]
-        self.assertIn('启动镜像未生成 · iOS GPU/显示桥未接通', refresh)
+        self.assertIn('Apple 启动授权尚未验证 · 启动已关闭', refresh)
         self.assertIn('客体镜像已导入 · 系统启动尚未验证', refresh)
 
     def test_vresearch_display_validator_accepts_native_iphone_width(self):

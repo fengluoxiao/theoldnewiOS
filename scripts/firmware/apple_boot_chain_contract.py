@@ -168,19 +168,24 @@ def audit(root: Path, manifest_path: Path | None = None) -> dict[str, Any]:
         raise BootChainError(
             "an external Apple-root verification receipt is required; "
             "a download or a self-authored boolean is insufficient")
+    receipt_sha = verifier.get("receiptSha256")
     if not isinstance(verifier.get("name"), str) or not verifier["name"] or \
-            not isinstance(verifier.get("receiptSha256"), str):
+            not isinstance(receipt_sha, str) or len(receipt_sha) != 64 or \
+            any(char not in "0123456789abcdefABCDEF" for char in receipt_sha):
         raise BootChainError("externalVerifier must bind its verifier name and receipt digest")
+    if checked["appleRootReceipt"]["sha256"].lower() != receipt_sha.lower():
+        raise BootChainError("externalVerifier receipt digest does not match appleRootReceipt bytes")
 
     # This is still input admission.  It cannot establish that QEMU actually
-    # handed DarwinBoot to XNU or reached SpringBoard.
+    # authenticated the verifier's claim, handed DarwinBoot to XNU or reached
+    # SpringBoard. In particular, staticReady is not permission to launch.
     return {
         "schema": 1,
         "profile": PROFILE,
         "staticReady": True,
         "guestBootVerified": False,
         "appleBootAuthorizationVerified": False,
-        "externalAppleRootVerificationReceipt": True,
+        "externalAppleRootVerificationReceiptClaimPresent": True,
         "launchAllowed": False,
         "files": checked,
         "evidenceRequired": ["darwinboot-handoff", "xnu-launchd", "springboard-visible",

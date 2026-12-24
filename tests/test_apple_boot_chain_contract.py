@@ -46,7 +46,7 @@ def make_fixture(root: Path) -> dict:
             "externalVerifier": {
                 "name": "authorized Apple-root verifier",
                 "status": "apple-root-verified",
-                "receiptSha256": "a" * 64,
+                "receiptSha256": digests["appleRootReceipt"],
             },
         },
         "files": files,
@@ -72,7 +72,8 @@ class AppleBootChainContractTests(unittest.TestCase):
             make_fixture(root)
             report = audit(root)
             self.assertTrue(report["staticReady"])
-            self.assertTrue(report["externalAppleRootVerificationReceipt"])
+            self.assertTrue(report["externalAppleRootVerificationReceiptClaimPresent"])
+            self.assertFalse(report["launchAllowed"])
             self.assertEqual(set(report["files"]), REQUIRED_ROLES)
 
     def test_missing_darwinboot_fails_closed(self):
@@ -107,6 +108,15 @@ class AppleBootChainContractTests(unittest.TestCase):
             manifest["sha256"]["data"] = "b" * 64
             (root / "apple-boot-input.json").write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(BootChainError, "sha256 mismatch for data"):
+                audit(root)
+
+    def test_receipt_digest_must_bind_receipt_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = make_fixture(root)
+            manifest["provenance"]["externalVerifier"]["receiptSha256"] = "b" * 64
+            (root / "apple-boot-input.json").write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(BootChainError, "does not match appleRootReceipt bytes"):
                 audit(root)
 
 
