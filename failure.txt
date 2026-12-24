@@ -1,0 +1,118 @@
+run_id=51478865038
+sha=9b98b201e0ab4e291784a291f77138599a69e1e7
+runner=GitHub Actions 1000003270
+xcode=Xcode 27.1
+Build version 27A9275
++ xcodebuild -version
++ xcrun --sdk iphoneos --show-sdk-version
++ git rev-parse HEAD
++ xcrun --sdk iphoneos --show-sdk-path
++ xcrun --sdk iphoneos -f clang
++ xcrun --sdk iphoneos -f clang++
++ xcrun -f ar
++ xcrun -f strip
++ git init /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu
+hint: Using 'master' as the name for the initial branch. This default branch name
+hint: will change to "main" in Git 3.0. To configure the initial branch name
+hint: to use in all of your new repositories, which will suppress this warning,
+hint: call:
+hint:
+hint: 	git config --global init.defaultBranch <name>
+hint:
+hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+hint: 'development'. The just-created branch can be renamed via this command:
+hint:
+hint: 	git branch -m <name>
+hint:
+hint: Disable this message with "git config set advice.defaultBranchName false"
+Initialized empty Git repository in /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu/.git/
++ git -C /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu remote add origin https://github.com/blake-lucas/qemu-ios.git
++ git -C /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu fetch --depth=1 origin caccc2bd009c066718695ef20ac83e3541c45fcb
+From https://github.com/blake-lucas/qemu-ios
+ * branch            caccc2bd009c066718695ef20ac83e3541c45fcb -> FETCH_HEAD
++ git -C /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu checkout --detach caccc2bd009c066718695ef20ac83e3541c45fcb
+HEAD is now at caccc2b Merge dev/issues-66-67: games that bind vertex array objects no longer die when the GL thread runs ahead (Bounce the Bunny), and ES 2 draws no longer raise the bridge's own GL error
++ git -C /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu reset --hard caccc2bd009c066718695ef20ac83e3541c45fcb
+HEAD is now at caccc2b Merge dev/issues-66-67: games that bind vertex array objects no longer die when the GL thread runs ahead (Bounce the Bunny), and ES 2 draws no longer raise the bridge's own GL error
++ git -C /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu clean -fdx
++ git -C /Users/runner/work/theoldnewiOS/theoldnewiOS/build/firmware/qemu status --porcelain
++ /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -target arm64-apple-ios27.0 -isysroot /Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk -O2 -fPIC -DFirmwareApp=ONFW_9b98b20_FirmwareApp -DFirmwareBackground=ONFW_9b98b20_FirmwareBackground -DFirmwareController=ONFW_9b98b20_FirmwareController -DFirmwareDeviceSkin=ONFW_9b98b20_FirmwareDeviceSkin -DFirmwareHardwareButton=ONFW_9b98b20_FirmwareHardwareButton ... (43 arguments)
+In file included from /Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/main.m:78:
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernFirmwareBackend.inc:580:12: error: call to undeclared function 'ONFModernQEMUArguments'; ISO C99 and later do not support implicit function declarations [-Wimplicit-function-declaration]
+  580 |     return ONFModernQEMUArguments(root, manifest, error);
+      |            ^
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernFirmwareBackend.inc:580:12: note: did you mean 'ONFModernArguments'?
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernFirmwareBackend.inc:574:29: note: 'ONFModernArguments' declared here
+  574 | static NSArray<NSString *> *ONFModernArguments(NSURL *root,
+      |                             ^
+  575 |                                                NSDictionary *manifest,
+  576 |                                                NSError **error)
+  577 | {
+  578 |     if ([manifest[@"format"] isEqual:@3])
+  579 |         return ONFModernVResearchArguments(root, manifest, error);
+  580 |     return ONFModernQEMUArguments(root, manifest, error);
+      |            ~~~~~~~~~~~~~~~~~~~~~~
+      |            ONFModernArguments
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernFirmwareBackend.inc:580:12: error: implicit conversion of 'int' to 'NSArray<NSString *> *' is disallowed with ARC
+  580 |     return ONFModernQEMUArguments(root, manifest, error);
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernFirmwareBackend.inc:580:12: error: incompatible integer to pointer conversion returning 'int' from a function with result type 'NSArray<NSString *> *' [-Wint-conversion]
+  580 |     return ONFModernQEMUArguments(root, manifest, error);
+      |            ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernFirmwareBackend.inc:645:29: error: static declaration of 'ONFModernQEMUArguments' follows non-static declaration
+  645 | static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
+      |                             ^
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernFirmwareBackend.inc:580:12: note: previous implicit declaration is here
+  580 |     return ONFModernQEMUArguments(root, manifest, error);
+      |            ^
+In file included from /Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/main.m:79:
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernGuestPackage.inc:14:17: warning: block captures an autoreleasing out-parameter, which may result in use-after-free bugs [-Wblock-capture-autoreleasing]
+   14 |             if (error && !*error) *error = problem;
+      |                 ^
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernGuestPackage.inc:4:70: note: declare the parameter __strong or capture a __block __strong variable to keep values alive across autorelease pools
+    4 | static BOOL ONFModernGuestTreeContainsSymlink(NSURL *root, NSError **error)
+      |                                                                      ^
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernGuestPackage.inc:41:17: warning: block captures an autoreleasing out-parameter, which may result in use-after-free bugs [-Wblock-capture-autoreleasing]
+   41 |             if (error && !*error) *error = problem;
+      |                 ^
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/ModernGuestPackage.inc:27:74: note: declare the parameter __strong or capture a __block __strong variable to keep values alive across autorelease pools
+   27 | static unsigned long long ONFModernGuestTreeBytes(NSURL *root, NSError **error)
+      |                                                                          ^
+In file included from /Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/main.m:152:
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/RuntimeLog.inc:16:15: warning: 'UIBarButtonItemStyleDone' is deprecated: first deprecated in iOS 26.0 [-Wdeprecated-declarations]
+   16 |         style:UIBarButtonItemStyleDone target:self action:@selector(close)];
+      |               ^~~~~~~~~~~~~~~~~~~~~~~~
+      |               UIBarButtonItemStyleProminent
+/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/Frameworks/UIKit.framework/Headers/UIBarButtonItem.h:34:5: note: 'UIBarButtonItemStyleDone' has been explicitly marked deprecated here
+   34 |     UIBarButtonItemStyleDone API_DEPRECATED_WITH_REPLACEMENT("UIBarButtonItemStyleProminent", ios(2.0, 26.0)) = UIBarButtonItemStyleProminent,
+      |     ^
+In file included from /Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/main.m:153:
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/IPSWDownloads.inc:119:65: warning: 'UIDocumentPickerModeOpen' is deprecated: first deprecated in iOS 14.0 - Use appropriate initializers instead [-Wdeprecated-declarations]
+  119 |         initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen];
+      |                                                                 ^
+/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/Frameworks/UIKit.framework/Headers/UIDocumentPickerViewController.h:30:29: note: 'UIDocumentPickerMode' has been explicitly marked deprecated here
+   30 | typedef NS_ENUM(NSUInteger, UIDocumentPickerMode) {
+      |                             ^
+In file included from /Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/main.m:153:
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/IPSWDownloads.inc:119:9: warning: 'initWithDocumentTypes:inMode:' is deprecated: first deprecated in iOS 14.0 [-Wdeprecated-declarations]
+  119 |         initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen];
+      |         ^~~~~~~~~~~~~~~~~~~~~
+      |         use initForOpeningContentTypes:asCopy: or initForOpeningContentTypes: instead
+/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/Frameworks/UIKit.framework/Headers/UIDocumentPickerViewController.h:41:1: note: 'initWithDocumentTypes:inMode:' has been explicitly marked deprecated here
+   41 | - (instancetype)initWithDocumentTypes:(NSArray <NSString *>*)allowedUTIs inMode:(UIDocumentPickerMode)mode NS_DESIGNATED_INITIALIZER API_DEPRECATED_WITH_REPLACEMENT("use initForOpeningContentTypes:asCopy: or initForOpeningContentTypes: instead", ios(8.0, 14.0), visionos(1.0, 1.0)) API_UNAVAILABLE(tvos, watchos);
+      | ^
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/main.m:481:65: warning: 'UIDocumentPickerModeOpen' is deprecated: first deprecated in iOS 14.0 - Use appropriate initializers instead [-Wdeprecated-declarations]
+  481 |         initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen];
+      |                                                                 ^
+/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/Frameworks/UIKit.framework/Headers/UIDocumentPickerViewController.h:30:29: note: 'UIDocumentPickerMode' has been explicitly marked deprecated here
+   30 | typedef NS_ENUM(NSUInteger, UIDocumentPickerMode) {
+      |                             ^
+/Users/runner/work/theoldnewiOS/theoldnewiOS/firmware/ios/main.m:481:9: warning: 'initWithDocumentTypes:inMode:' is deprecated: first deprecated in iOS 14.0 [-Wdeprecated-declarations]
+  481 |         initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen];
+      |         ^~~~~~~~~~~~~~~~~~~~~
+      |         use initForOpeningContentTypes:asCopy: or initForOpeningContentTypes: instead
+/Applications/Xcode_27.1.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/Frameworks/UIKit.framework/Headers/UIDocumentPickerViewController.h:41:1: note: 'initWithDocumentTypes:inMode:' has been explicitly marked deprecated here
+   41 | - (instancetype)initWithDocumentTypes:(NSArray <NSString *>*)allowedUTIs inMode:(UIDocumentPickerMode)mode NS_DESIGNATED_INITIALIZER API_DEPRECATED_WITH_REPLACEMENT("use initForOpeningContentTypes:asCopy: or initForOpeningContentTypes: instead", ios(8.0, 14.0), visionos(1.0, 1.0)) API_UNAVAILABLE(tvos, watchos);
+      | ^
+7 warnings and 4 errors generated.
+Build command failed (exit 1): /Applications/Xcode_27.1.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -target arm64-apple-ios27.0 -isysroot
