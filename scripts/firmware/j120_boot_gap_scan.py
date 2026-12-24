@@ -87,6 +87,12 @@ def _qemu_board_registration(qemu_source: Path) -> dict[str, Any]:
     )
     meson = _strip_c_comments(_read(board_dir / "meson.build"))
     for name, text in clean_sources.items():
+        # The generic peripheral probe deliberately uses a J120-shaped test
+        # machine name, but it is not a board model. Exclude it before source
+        # evidence is summarized so an opt-in fixture cannot relax the boot
+        # gate by containing the target tokens.
+        if name.lower().startswith("j120-peripheral-probe"):
+            continue
         if registration_pattern.search(text) and \
                 re.search(r"['\"]" + re.escape(name) + r"['\"]", meson):
             registration_files.append(name)

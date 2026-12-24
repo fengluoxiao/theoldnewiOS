@@ -61,6 +61,24 @@ class J120BootGapScanTests(unittest.TestCase):
             self.assertEqual(report["capabilities"]["j120MachineModel"], "fixture_only")
             self.assertFalse(report["releaseEligible"])
 
+    def test_registered_peripheral_probe_is_still_fixture_only(self):
+        with tempfile.TemporaryDirectory(prefix="onfw-j120-registered-probe-") as name:
+            qemu = Path(name)
+            board = qemu / "hw/arm/apple-silicon"
+            board.mkdir(parents=True)
+            (board / "j120-peripheral-probe.c").write_text(
+                'static const char *compatible = "arm-io,t8011";\n'
+                'DEFINE_MACHINE("j120-peripheral-probe", j120_probe_init)\n',
+                encoding="utf-8",
+            )
+            (board / "meson.build").write_text(
+                "arm_ss.add(files('j120-peripheral-probe.c'))\n", encoding="utf-8"
+            )
+            report = scanner.scan(ROOT, qemu)
+            ids = {entry["id"] for entry in report["blockers"]}
+            self.assertIn("no-j120-t8011-machine", ids)
+            self.assertEqual(report["capabilities"]["j120MachineModel"], "fixture_only")
+
     def test_comments_cannot_announce_a_machine(self):
         with tempfile.TemporaryDirectory(prefix="onfw-j120-comments-") as name:
             qemu = Path(name)
