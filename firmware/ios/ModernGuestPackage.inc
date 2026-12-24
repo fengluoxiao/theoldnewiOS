@@ -165,7 +165,13 @@ static NSURL *ONFModernCreateGuestPackageLocked(NSURL *inputRoot,
     unsigned long long reserve = MAX(512ull << 20, inputBytes / 20);
     if (inputBytes > ULLONG_MAX - reserve || freeBytes < inputBytes + reserve) {
         if (error) *error = ONFModernFailure(@"手机可用空间不足，未开始复制客体镜像",
-            [NSString stringWithFormat:@"需要约 %@ 可用空间；当前 %@", NSByteCountFormatter.stringFromByteCount((long long)MIN(inputBytes + reserve, (unsigned long long)LLONG_MAX), NSByteCountFormatterCountStyleFile), NSByteCountFormatter.stringFromByteCount((long long)MIN(freeBytes, (unsigned long long)LLONG_MAX), NSByteCountFormatterCountStyleFile)], 98);
+            [NSString stringWithFormat:@"需要约 %@ 可用空间；当前 %@",
+                [NSByteCountFormatter stringFromByteCount:
+                    (long long)MIN(inputBytes + reserve, (unsigned long long)LLONG_MAX)
+                    countStyle:NSByteCountFormatterCountStyleFile],
+                [NSByteCountFormatter stringFromByteCount:
+                    (long long)MIN(freeBytes, (unsigned long long)LLONG_MAX)
+                    countStyle:NSByteCountFormatterCountStyleFile]], 98);
         return nil;
     }
 

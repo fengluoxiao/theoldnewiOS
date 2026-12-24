@@ -121,6 +121,11 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertIn('ONFModernValidateDiskInput(systemOS, @"SystemOS", error)', self.assembler)
         self.assertIn("ONFModernValidateManifest(staging, manifest, &problem)", self.assembler)
 
+    def test_space_error_uses_objective_c_byte_count_formatter_selector(self):
+        self.assertIn("[NSByteCountFormatter stringFromByteCount:", self.assembler)
+        self.assertEqual(self.assembler.count("countStyle:NSByteCountFormatterCountStyleFile"), 2)
+        self.assertNotIn("NSByteCountFormatter.stringFromByteCount(", self.assembler)
+
     def test_docs_template_is_parseable_and_has_exact_required_file_keys(self):
         blocks = re.findall(r"```json\s*(.*?)\s*```", self.docs, flags=re.DOTALL)
         self.assertEqual(len(blocks), 1)

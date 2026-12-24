@@ -540,7 +540,7 @@ static NSArray<NSString *> *ONFModernVResearchArguments(NSURL *root,
     }
     NSURL *nvram = [runtime URLByAppendingPathComponent:@"nvram.bin"];
     if (![NSFileManager.defaultManager fileExistsAtPath:nvram.path] &&
-        ![NSFileManager.defaultManager copyItemAtURL:nvramTemplate toURL:nvram error:&problem)) {
+        ![NSFileManager.defaultManager copyItemAtURL:nvramTemplate toURL:nvram error:&problem]) {
         if (error) *error = problem;
         return nil;
     }

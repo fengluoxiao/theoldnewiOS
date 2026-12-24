@@ -85,6 +85,11 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertLess(start.index('ONFModernArguments(folder, manifest, &error)'),
                         start.index('requestJITWithCompletion:'))
 
+    def test_vresearch_nvram_copy_uses_a_complete_objective_c_message(self):
+        self.assertIn(
+            '![NSFileManager.defaultManager copyItemAtURL:nvramTemplate '
+            'toURL:nvram error:&problem])', BACKEND)
+
     def test_folder_import_avoids_the_ios27_as_copy_crash(self):
         importer = MAIN.split('- (void)importFolder {', 1)[1].split(
             '\n- (void)documentPicker:', 1)[0]
