@@ -74,7 +74,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertNotIn('ONFModernSHA256', BACKEND)
         self.assertNotIn('CC_SHA256_Update', admission)
         arguments = BACKEND.split('static NSArray<NSString *> *ONFModernVResearchArguments(', 1)[1].split(
-            'static NSArray<NSString *> *ONFModernArguments(', 1)[0]
+            'static NSURL *ONFModernRuntimeVariables(', 1)[0]
         self.assertIn('当前没有可验证 Apple 启动授权的原生验签器', arguments)
         self.assertIn('它们不能代替 Apple BootROM/iBoot', arguments)
         self.assertLess(arguments.index('return nil;'), arguments.index('ONFW_VRESEARCH_GPU_BRIDGE_READY'))
@@ -486,7 +486,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
 
     def test_generic_format_two_display_path_does_not_require_apple_gpu_bridge(self):
         generic = BACKEND.split('static NSArray<NSString *> *ONFModernQEMUArguments', 1)[1].split(
-            'static void *ONFModernLookup', 1)[0]
+            'static NSArray<NSString *> *ONFModernArguments(', 1)[0]
         self.assertIn('virt,virtualization=off,secure=off,gic-version=3', generic)
         self.assertIn('ramfb', generic)
         self.assertIn('virtio-multitouch-device', generic)

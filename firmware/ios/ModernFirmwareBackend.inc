@@ -571,15 +571,6 @@ static NSArray<NSString *> *ONFModernVResearchArguments(NSURL *root,
     ];
 }
 
-static NSArray<NSString *> *ONFModernArguments(NSURL *root,
-                                               NSDictionary *manifest,
-                                               NSError **error)
-{
-    if ([manifest[@"format"] isEqual:@3])
-        return ONFModernVResearchArguments(root, manifest, error);
-    return ONFModernQEMUArguments(root, manifest, error);
-}
-
 static NSURL *ONFModernRuntimeVariables(NSURL *root, NSURL *templateURL,
                                         unsigned long long expectedSize,
                                         NSError **error)
@@ -700,6 +691,15 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
         @"-display", @"none", @"-monitor", @"none", @"-serial", @"none",
         @"-audio", @"driver=none", @"-nic", @"none", @"-no-reboot",
     ];
+}
+
+static NSArray<NSString *> *ONFModernArguments(NSURL *root,
+                                               NSDictionary *manifest,
+                                               NSError **error)
+{
+    if ([manifest[@"format"] isEqual:@3])
+        return ONFModernVResearchArguments(root, manifest, error);
+    return ONFModernQEMUArguments(root, manifest, error);
 }
 
 static void *ONFModernLookup(void *handle, const char *name, NSError **error)
