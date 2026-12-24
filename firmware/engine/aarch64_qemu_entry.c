@@ -21,6 +21,8 @@ int (*qemu_main)(void);
 static struct onios_aarch64_host *qemu_ios_host;
 static bool qemu_ios_host_started;
 static pthread_mutex_t qemu_ios_jit_gate_lock = PTHREAD_MUTEX_INITIALIZER;
+/* Protected by the gate lock. QEMU cleanup is terminal, even on init failure. */
+static bool qemu_ios_main_entered;
 /* 0=pending, 1=actual QEMU region ready, 2=host timed out/cancelled. */
 static int qemu_ios_jit_gate;
 
@@ -47,10 +49,12 @@ static void qemu_ios_note_started(CPUState *cpu, uint64_t known_pc)
 
 void qemu_ios_bind_host_bridge(struct onios_aarch64_host *host)
 {
-    qemu_ios_host = host;
-    qemu_ios_host_started = false;
     pthread_mutex_lock(&qemu_ios_jit_gate_lock);
-    qemu_ios_jit_gate = 0;
+    if (!qemu_ios_main_entered) {
+        qemu_ios_host = host;
+        qemu_ios_host_started = false;
+        qemu_ios_jit_gate = 0;
+    }
     pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
 }
 
@@ -170,16 +174,28 @@ void qemu_ios_guest_exit_cpu(CPUState *cpu, int status)
 
 int qemu_ios_main(int argc, char **argv)
 {
-    int status;
+    int status = 0;
+
+    pthread_mutex_lock(&qemu_ios_jit_gate_lock);
+    if (qemu_ios_main_entered) {
+        pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+        return -EALREADY;
+    }
+    qemu_ios_main_entered = true;
+    pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
 
     qemu_init(argc, argv);
     /* Do not enter the QEMU run loop unless the real TCG code region completed
      * the debugger protocol and opened the host bridge gate. */
+    pthread_mutex_lock(&qemu_ios_jit_gate_lock);
     if (qemu_ios_host &&
         onios_aarch64_host_state(qemu_ios_host) != ONIOS_AARCH64_HOST_READY) {
-        status = onios_aarch64_host_fail(qemu_ios_host, -32);
-        qemu_cleanup(status);
-        return status ? status : -32;
+        status = -32;
+        onios_aarch64_host_fail(qemu_ios_host, status);
+    }
+    pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+    if (status) {
+        goto cleanup;
     }
     (void)qemu_ios_ui_attach();
 
@@ -199,11 +215,13 @@ int qemu_ios_main(int argc, char **argv)
             onios_aarch64_host_fail(qemu_ios_host, status);
         }
     }
+cleanup:
     qemu_cleanup(status);
-    bql_unlock();
-    replay_mutex_unlock();
-
+    pthread_mutex_lock(&qemu_ios_jit_gate_lock);
     qemu_ios_host = NULL;
     qemu_ios_host_started = false;
+    pthread_mutex_unlock(&qemu_ios_jit_gate_lock);
+    bql_unlock();
+    replay_mutex_unlock();
     return status;
 }

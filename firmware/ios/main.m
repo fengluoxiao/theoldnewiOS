@@ -30,6 +30,9 @@ extern int onios_power_on(void);
 extern int onios_power_on_status(void);
 extern void onios_set_host_foreground(bool);
 static atomic_uint_fast64_t PresentedSerial;
+// Both embedded engines and on-device preparation share the host process.
+// Once QEMU starts, only a retained ARM32 machine may be powered on again.
+static atomic_bool FirmwareEngineClaimed;
 
 static NSString * const VMError = @"OldNewFirmware";
 
@@ -526,8 +529,8 @@ static void *RunVM(void *opaque) {
     if (IPSWGenerationManager.shared.busy) { [self error:Failure(@"正在准备设备，请等待生成结束")]; return; }
     if (self.started) {
         if (self.modernBackend && self.engineEnded) {
-            self.started = NO; self.engineEnded = NO; self.modernBackend = nil;
-            self.poweredOff = YES; self.paused = NO;
+            [self error:Failure(@"AArch64 引擎已停止。请完全重开宿主后再启动；镜像已保留。")];
+            return;
         } else if (self.poweredOff && !self.engineEnded && [folder isEqual:self.activeFolder] && !self.modernBackend) {
             onios_set_host_foreground(true);
             if (!onios_power_on()) { [self error:Failure(@"设备暂时无法再次上电，请稍后重试")]; return; }
@@ -552,7 +555,7 @@ static void *RunVM(void *opaque) {
     BOOL modern = [manifest[@"format"] isEqual:@2] || [manifest[@"format"] isEqual:@3];
     self.modernBackendName = modern ? ONFModernBackendName(manifest) : nil;
     BOOL prepared = !modern && PreparationOwnsDevice(folder);
-    if (!modern && !prepared && atomic_load(&FirmwareEngineClaimed)) {
+    if (!prepared && atomic_load(&FirmwareEngineClaimed)) {
         [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")]; return;
     }
 

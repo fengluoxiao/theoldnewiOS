@@ -18,7 +18,7 @@ int main(int argc, char **argv) {
         };
         int rc = run_qemu(12, arguments);
         printf("AARCH64_IOS_RUNTIME_DRIVER qemu_rc=%d\\n", rc);
-        dlclose(lib);
+        /* QEMU may still have stopped worker threads in the dylib. */
         return rc ? 6 : 0;
     }
 }

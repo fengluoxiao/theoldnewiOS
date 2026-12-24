@@ -2,7 +2,6 @@
 extern int onios_preparation_request(int, const char *);
 extern int onios_preparation_status(void);
 extern int onios_preparation_powerdown(void);
-static atomic_bool FirmwareEngineClaimed;
 static atomic_bool PreparationCanceled;
 static atomic_bool PreparationSuspended;
 static atomic_int PreparationEngineExit;

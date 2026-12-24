@@ -901,6 +901,12 @@ static void *ONFModernVMThreadEntry(void *opaque);
         if (error) *error = ONFModernFailure(@"AArch64 引擎已启动", nil, 51);
         return NO;
     }
+    if (atomic_exchange(&FirmwareEngineClaimed, true)) {
+        pthread_mutex_unlock(&_session->lock);
+        if (error) *error = ONFModernFailure(@"此宿主进程已有固件引擎会话",
+            @"请完全重开宿主后再启动；镜像已保留。", 54);
+        return NO;
+    }
     _session->started = YES;
     pthread_mutex_unlock(&_session->lock);
     if (![self loadLibraryError:error]) goto failed;
@@ -971,6 +977,8 @@ failed:
     _session->owner = nil;
     _session->started = NO;
     _arguments = nil;
+    // No VM thread was created, so QEMU never took ownership of the process.
+    atomic_store(&FirmwareEngineClaimed, false);
     pthread_mutex_unlock(&_session->lock);
     return NO;
 }
