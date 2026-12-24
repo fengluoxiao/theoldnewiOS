@@ -1,27 +1,30 @@
 #!/usr/bin/env python3
-"""Run the authored AArch64 ROM through an embedded QEMU dylib in iOS27 Simulator."""
+"""Run an authored ROM through the embedded full-system QEMU in iOS27 Simulator."""
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import plistlib
 import platform
 import shutil
 import struct
-import sys
 import time
 import uuid
 
-import graphics_check as graphics
-from aarch64_guest_elf_contract import build as build_guest
+if __package__:
+    from . import graphics_check as graphics
+    from .aarch64_guest_elf_contract import build as build_guest
+else:
+    import graphics_check as graphics
+    from aarch64_guest_elf_contract import build as build_guest
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = "com.fengluoxiao.oldnewios.aarch64-host-probe"
 TARGET = "arm64-apple-ios16.0-simulator"
-EXPECTED = "ABC"
+EXPECTED = "ABCTD"
+EXPECTED_TRANSITIONS = [2, 3, 4]  # READY, RUNNING, EXITED from aarch64_host_bridge.h.
 EXPORTS = (
     "qemu_ios_main",
     "qemu_ios_bind_host_bridge",
@@ -154,17 +157,26 @@ def build_app(library: Path, rom: Path, toolchain: dict, work: Path) -> Path:
 
 
 def validate_state(state: dict) -> dict:
-    status = state.get("engine_exit_status")
+    transitions = state.get("bridge_transitions")
+    output = state.get("guest_output")
+    exit_keys = ("engine_exit_status", "bridge_exit_status", "bridge_error")
     if (state.get("phase") != "completed" or state.get("result") != "pass" or
             state.get("engine_returned") is not True or
-            type(status) is not int or status != 0 or
+            any(type(state.get(key)) is not int or state[key] != 0
+                for key in exit_keys) or
             state.get("engine_joined") is not True or
             state.get("guest_executed") is not True or
-            EXPECTED not in str(state.get("guest_output", "")) or
+            state.get("touch_requests_queued") is not True or
+            state.get("guest_touch_verified") is not True or
+            not isinstance(output, str) or EXPECTED not in output or
             state.get("bridge_output") != EXPECTED or
+            state.get("bridge_full_system") is not True or
+            not isinstance(transitions, list) or
+            any(type(item) is not int for item in transitions) or
+            transitions != EXPECTED_TRANSITIONS or
+            type(state.get("bridge_state")) is not int or
+            state["bridge_state"] != EXPECTED_TRANSITIONS[-1] or
             state.get("bridge_exited") is not True or
-            state.get("bridge_exit_status") != 0 or
-            state.get("bridge_error") != 0 or
             state.get("ios27_application_tested") is not True or
             state.get("physical_device") is not False or
             state.get("apple_firmware_executed") is not False):
@@ -252,19 +264,24 @@ def run_app(app: Path, runtime: dict, device: dict, evidence: Path,
                     ["ps", "-p", str(pid), "-o", "pid="],
                     timeout=10, check=False)
                 if alive_code != 0:
-                    preserve_simulator_logs(udid, evidence)
                     raise RuntimeError(
                         "AArch64Host exited before writing a terminal state")
             time.sleep(0.25)
         if state is None:
-            preserve_simulator_logs(udid, evidence)
             raise TimeoutError("AArch64 host did not write a completion state")
+        if state.get("phase") not in ("completed", "failed"):
+            raise TimeoutError("AArch64 host did not finish in 240 seconds")
         validate_state(state)
-        preserve_simulator_logs(udid, evidence)
         report.update(result="pass", guest_code_executed=True,
                       ios27_application_tested=True, host_completion=state)
         return state
     finally:
+        if report["simulator"].get("launch_exit_code") is not None:
+            try:
+                preserve_simulator_logs(udid, evidence)
+            except Exception as error:
+                cleanup.append({"operation": "preserve-simulator-logs",
+                                "error": str(error)})
         if documents:
             for name in ("aarch64-host-state.json", "aarch64-host.log"):
                 path = documents / name
@@ -304,7 +321,7 @@ def main() -> None:
     report = {
         "schema": 1,
         "result": "not-run",
-        "scope": "authored AArch64 ROM through embedded QEMU in iOS27 Simulator",
+        "scope": "authored AArch64 ROM through embedded full-system QEMU in iOS27 Simulator",
         "guest_code_executed": False,
         "ios27_application_tested": False,
         "physical_device": False,

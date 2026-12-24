@@ -8,6 +8,7 @@ from pathlib import Path
 import plistlib
 import struct
 import sys
+import warnings
 import zipfile
 
 root = Path(sys.argv[1])
@@ -31,8 +32,39 @@ components = {
     "Cryptex1,SystemTrustCache": b"system-trust-cache-fixture" * 197,
     "OS": aea_fixture(os.urandom(9_117)),
     "Cryptex1,SystemOS": aea_fixture(os.urandom(8_931)),
+    "iBoot": b"iBoot-personalizable-fixture" * 131,
+    "LLB": b"LLB-personalizable-fixture" * 97,
+    "iBSS": b"iBSS-personalizable-fixture" * 89,
+    "iBEC": b"iBEC-personalizable-fixture" * 101,
+    "SEP": b"SEP-personalizable-fixture" * 109,
+    "Ap,SystemVolumeCanonicalMetadata": b"Apple system volume mtree fixture" * 67,
+    "SystemVolume": b"Apple system volume root hash fixture" * 61,
+    "Cryptex1,SystemVolume": b"Apple cryptex system volume root hash fixture" * 59,
+    "Cryptex1,AppOS": aea_fixture(os.urandom(7_941)),
+    "Cryptex1,AppTrustCache": b"Apple app cryptex trust cache fixture" * 53,
+    "Cryptex1,AppVolume": b"Apple app cryptex root hash fixture" * 47,
 }
 paths = {key: f"Firmware/{key.replace(',', '-')}.im4p" for key in components}
+def manifest_item(key: str) -> dict:
+    info = {"Path": paths[key]}
+    if key == "KernelCache":
+        digest = hashlib.sha1(components[key]).digest()
+    elif key == "SEP":
+        digest = hashlib.sha384(components[key]).digest()
+    elif key == "StaticTrustCache":
+        digest = hashlib.sha512(components[key]).digest()
+    else:
+        digest = hashlib.sha256(components[key]).digest()
+    item = {"Info": info, "Digest": digest}
+    if key in {"KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache",
+               "iBoot", "LLB", "iBSS", "iBEC", "SEP", "Ap,SystemVolumeCanonicalMetadata",
+               "SystemVolume", "Cryptex1,SystemVolume", "Cryptex1,AppOS",
+               "Cryptex1,AppTrustCache", "Cryptex1,AppVolume"}:
+        info["Personalize"] = True
+        info["RestoreRequestRules"] = [
+            {"Conditions": {"ApRequiresImage4": True}, "Actions": {"EPRO": False}}
+        ]
+    return item
 manifest = {
     "ProductVersion": "17.7.11",
     "ProductBuildVersion": "21H461",
@@ -44,7 +76,7 @@ manifest = {
                 "RestoreBehavior": "Erase",
                 "Variant": "Customer Erase Install (IPSW)",
             },
-            "Manifest": {key: {"Info": {"Path": paths[key]}} for key in components},
+            "Manifest": {key: manifest_item(key) for key in components},
         },
         {
             "Info": {
@@ -118,10 +150,16 @@ archive.write_bytes(original[:cd_offset] + bytes(rewritten) + zip64_eocd + zip64
 with zipfile.ZipFile(archive) as check:
     if check.testzip() is not None or check.read("BuildManifest.plist") != plistlib.dumps(manifest):
         raise RuntimeError("rewritten ZIP64 fixture is unreadable")
+    members = {}
+    for key, value in components.items():
+        entry = check.getinfo(paths[key])
+        local_name_bytes, local_extra_bytes = struct.unpack_from("<HH", original, entry.header_offset + 26)
+        members[key] = {"path": paths[key], "sha256": hashlib.sha256(value).hexdigest(),
+                        "zipDataOffset": entry.header_offset + 30 + local_name_bytes + local_extra_bytes,
+                        "compressedBytes": entry.compress_size}
 report = {
     "archive": str(archive),
-    "components": {key: {"path": paths[key], "sha256": hashlib.sha256(value).hexdigest()}
-                   for key, value in components.items()},
+    "components": members,
     "product": "iPad7,1",
     "board": "j120ap",
     "version": "17.7.11",
@@ -129,4 +167,33 @@ report = {
     "zip64_member": "BuildManifest.plist",
 }
 (root / "fixture.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+legacy_manifest = {
+    "ProductVersion": "6.1.3",
+    "ProductBuildVersion": "10B329",
+    "SupportedProductTypes": ["iPod5,1"],
+    "BuildIdentities": [
+        {"Info": {"DeviceClass": "n42ap", "RestoreBehavior": "Erase",
+                  "Variant": "Customer Erase Install (IPSW)"}, "Manifest": {}}
+    ],
+}
+with zipfile.ZipFile(root / "legacy-range-fixture.ipsw", "w", compression=zipfile.ZIP_DEFLATED) as packed:
+    packed.writestr("BuildManifest.plist", plistlib.dumps(legacy_manifest))
+legacy_restore = plistlib.dumps({
+    "ProductVersion": "3.1.3",
+    "ProductBuildVersion": "7E18",
+    "SupportedProductTypes": ["iPod1,1"],
+    "DeviceMap": [{"BoardConfig": "n45ap"}],
+})
+for name, build_manifests in (
+    ("legacy-restore-only.ipsw", ()),
+    ("legacy-invalid-buildmanifest.ipsw", (b"invalid property list",)),
+    ("legacy-duplicate-buildmanifest.ipsw", (plistlib.dumps(legacy_manifest),) * 2),
+):
+    with zipfile.ZipFile(root / name, "w", compression=zipfile.ZIP_DEFLATED) as packed:
+        packed.writestr("Restore.plist", legacy_restore)
+        packed.writestr("Firmware/test.bin", b"legacy payload fixture")
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+            for build_manifest in build_manifests:
+                packed.writestr("BuildManifest.plist", build_manifest)
 print("Prepared selective IPSW Range ZIP fixture with stored/deflate entries and competing recovery identity.")

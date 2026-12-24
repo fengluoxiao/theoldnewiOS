@@ -179,6 +179,7 @@ jobs:
             /docs/ios27-jit-provider-stikjit-20261222.md
             /scripts/firmware/stikjit_integration_contract.py
             /tests/firmware-arm64-guest.S
+            /tests/firmware-arm64-touch.inc
             /tests/firmware-arm64-guest.ld
             /tests/aarch64-host-bridge-test.c
             /tests/aarch64-frame-snapshot-test.c
@@ -195,9 +196,19 @@ jobs:
       - name: Install standalone AArch64 target build tools
         run: |
           set -euo pipefail
-          for package in meson ninja pkg-config glib pixman openssl@3; do
+          for package in meson ninja pkg-config glib pixman openssl@3 lld; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
+          lld_bin="$(brew --prefix lld)/bin"
+          "$lld_bin/ld.lld" --version
+          echo "$lld_bin" >> "$GITHUB_PATH"
+      - name: Preflight the authored AArch64 ELF and input oracle
+        run: |
+          set -euo pipefail
+          clang="$(xcrun --sdk macosx -f clang)"
+          python3 -u scripts/firmware/aarch64_guest_elf_contract.py \
+            --compiler "$clang" \
+            --output build/aarch64-guest-elf-contract
       - name: Build pinned qemu-system-aarch64 target
         run: |
           set -euo pipefail
@@ -205,7 +216,6 @@ jobs:
       - name: Check embedded host and JIT-provider contracts
         run: |
           set -euo pipefail
-          python3 -u scripts/firmware/aarch64_guest_elf_contract.py --output build/aarch64-guest-elf-contract
           python3 -u scripts/firmware/arm64_guest_fixture_contract.py --output build/arm64-guest-fixture-contract
           python3 -u scripts/firmware/aarch64_ios_relink_plan.py --engine-report build/aarch64-engine/evidence/aarch64-engine-build.json --qemu-source build/aarch64-engine/qemu-source --output build/aarch64-ios-relink-plan/relink-plan.json
           python3 -u scripts/firmware/aarch64_semihost_contract.py --qemu-source build/aarch64-engine/qemu-source --output build/aarch64-semihost-contract/contract.json
@@ -219,18 +229,6 @@ jobs:
           python3 -u scripts/firmware/aarch64_host_bridge_contract.py --output build/aarch64-host-bridge-contract/contract.json
           python3 -u scripts/firmware/aarch64_qemu_ui_contract.py --output build/aarch64-host-bridge-contract/aarch64-qemu-ui-contract.json
           python3 -u scripts/firmware/stikjit_integration_contract.py --output build/stikjit-integration-contract/contract.json
-      - name: Execute authored ROM on standalone QEMU host
-        run: |
-          set -euo pipefail
-          set +e
-          build/aarch64-engine/qemu-build/qemu-system-aarch64 \
-            -machine virt,virtualization=off -cpu max -m 128M -nographic \
-            -semihosting-config enable=on,target=native \
-            -kernel build/aarch64-guest-elf-contract/firmware-arm64-guest.elf \
-            > build/aarch64-guest-elf-contract/qemu-host-run.log 2>&1
-          status=$?
-          set -e
-          printf '{"schema":1,"status":%d,"scope":"standalone macOS QEMU guest execution; not iOS app evidence"}\n' "$status" > build/aarch64-guest-elf-contract/qemu-host-run.json
           cat build/aarch64-guest-elf-contract/qemu-host-run.log
           test "$status" -eq 0
           grep -a -q ABC build/aarch64-guest-elf-contract/qemu-host-run.log

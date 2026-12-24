@@ -86,7 +86,9 @@ def audit(output: Path) -> dict[str, object]:
             and "if (!session_active || !snapshot_initialized)" in ui_source
         ),
         "touch_uses_qemu_main_loop_queue": (
-            "aio_bh_schedule_oneshot(context, callback, opaque)" in ui_source
+            "aio_bh_new(context, qemu_ui_drain_bh, NULL)" in ui_source
+            and "request_tail->next = request" in ui_source
+            and "qemu_bh_schedule(request_bh)" in ui_source
             and "console_handle_touch_event(" in ui_source
             and "INPUT_MULTI_TOUCH_TYPE_BEGIN" in ui_source
             and "INPUT_MULTI_TOUCH_TYPE_UPDATE" in ui_source

@@ -11,6 +11,11 @@ on:
         options:
           - tcti
           - tci
+      include_modern_aarch64:
+        description: Build the pinned iOS-device AArch64 backend in this xcode-27 job and include it in the IPA
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -26,9 +31,10 @@ defaults:
 jobs:
   firmware-device:
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 240
     env:
       OLDNEW_FIRMWARE_TCG_BACKEND: ${{ inputs.tcg_backend || 'tcti' }}
+      INCLUDE_MODERN_AARCH64: ${{ inputs.include_modern_aarch64 || false }}
     steps:
       - uses: actions/checkout@v4
       - name: Confirm Xcode 27
@@ -48,9 +54,31 @@ jobs:
             build/firmware/prefix
           key: ios27-public-firmware-v2-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/build.py') }}
           restore-keys: ios27-public-firmware-v2-
+      - name: Restore optional AArch64 device build cache
+        if: ${{ inputs.include_modern_aarch64 }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/aarch64-ios-device/downloads
+            build/aarch64-ios-device/sources
+            build/aarch64-ios-device/prefix-ios27-device
+          key: ios27-aarch64-device-v1-${{ hashFiles('firmware/sources.json', 'scripts/firmware/aarch64_ios_device_build.py', 'scripts/firmware/aarch64_ios_embed.py', 'firmware/engine/aarch64_qemu_*.c', 'firmware/engine/aarch64_*.h') }}
+          restore-keys: ios27-aarch64-device-v1-
       - name: Build IPA and host receipts
         run: |
           set -euo pipefail
+          if [[ "$INCLUDE_MODERN_AARCH64" == "true" ]]; then
+            python3 -u scripts/firmware/aarch64_ios_device_build.py \
+              --work build/aarch64-ios-device \
+              --evidence build/aarch64-ios-device/evidence \
+              2>&1 | tee aarch64-ios-device-build.log
+            python3 -u scripts/firmware/aarch64_ios_embed.py \
+              --build build/aarch64-ios-device/qemu-build \
+              --qemu-source build/aarch64-ios-device/sources/qemu \
+              --output build/aarch64-ios-device/libAArch64System.dylib \
+              2>&1 | tee aarch64-ios-embed.log
+            export OLDNEW_INCLUDE_AARCH64=1
+          fi
           python3 -u scripts/firmware/build.py 2>&1 | tee firmware-public-build.log
       - name: Publish failure summary for source-side diagnosis
         if: failure()
@@ -92,6 +120,10 @@ jobs:
             dist/firmware/OldNewFirmware.ipa.sha256
             dist/firmware/build.json
             firmware-public-build.log
+            aarch64-ios-device-build.log
+            aarch64-ios-embed.log
+            build/aarch64-ios-device/evidence/**
+            build/aarch64-ios-device/aarch64-ios-embed.json
             build/firmware/**/meson-logs/meson-log.txt
           if-no-files-found: warn
           retention-days: 14

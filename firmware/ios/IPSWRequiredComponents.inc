@@ -1,6 +1,5 @@
 // GPL-2.0-or-later. Generic component plan shared by modern IPSW profiles.
-// This describes the members needed by the UniXNU-style preparation path; it
-// does not claim that downloading them creates a bootable system.
+// These are raw Apple IPSW inputs; their presence does not authorize a launch.
 static NSArray<NSString *> *IPSWRequiredComponents(NSDictionary *record) {
     id declared = record[@"components"];
     if ([declared isKindOfClass:NSArray.class] && [declared count]) {
@@ -20,4 +19,16 @@ static NSArray<NSString *> *IPSWRequiredComponents(NSDictionary *record) {
 static NSString *IPSWRequiredComponentsSummary(NSDictionary *record) {
     NSArray *components = IPSWRequiredComponents(record);
     return components.count ? [components componentsJoinedByString:@", " ] : @"旧版设备按本机 preparer 选择恢复组件";
+}
+
+static NSArray<NSString *> *IPSWComponentsForIdentity(NSArray<NSString *> *required, NSDictionary *manifest) {
+    // Keep the catalog requirements, and also include common boot and signed
+    // volume metadata when the current identity provides it. In particular,
+    // older cached plans listed only six runtime components.
+    NSMutableOrderedSet<NSString *> *result = [NSMutableOrderedSet orderedSetWithArray:required];
+    for (NSString *component in @[@"iBoot", @"LLB", @"iBSS", @"iBEC", @"SEP",
+        @"Ap,SystemVolumeCanonicalMetadata", @"SystemVolume", @"Cryptex1,SystemVolume",
+        @"Cryptex1,AppOS", @"Cryptex1,AppTrustCache", @"Cryptex1,AppVolume"])
+        if (manifest[component]) [result addObject:component];
+    return result.array;
 }

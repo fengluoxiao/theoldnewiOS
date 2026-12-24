@@ -49,6 +49,12 @@ class AArch64EmbedInputTests(unittest.TestCase):
                 ["hw/arm/libltm-pvrtc.a", "libblock.a.p/block_core.o"],
             )
 
+    def test_otool_named_and_numeric_platforms_are_normalized(self):
+        self.assertEqual(self.embed.parse_otool_platform("platform IOS\nminos 16.0\nsdk 27.0"), 2)
+        self.assertEqual(self.embed.parse_otool_platform("platform IOSSIMULATOR"), 7)
+        self.assertEqual(self.embed.parse_otool_platform("platform 2"), 2)
+        self.assertIsNone(self.embed.parse_otool_platform("no build version"))
+
     def test_ensure_uses_one_ninja_invocation_and_verifies_results(self):
         with tempfile.TemporaryDirectory(prefix="oldnewios-embed-build-") as name:
             build = Path(name)

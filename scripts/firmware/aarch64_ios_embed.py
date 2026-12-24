@@ -36,10 +36,27 @@ EXPORTS = ("qemu_ios_main", "qemu_ios_bind_host_bridge",
            "qemu_ios_ui_attach", "qemu_ios_ui_detach",
            "qemu_ios_ui_display_info", "qemu_ios_ui_copy_frame",
            "qemu_ios_ui_touch", "qemu_ios_ui_tablet_touch",
-           "qemu_ios_ui_home", "qemu_ios_ui_shutdown")
+           "qemu_ios_ui_home", "qemu_ios_ui_pause", "qemu_ios_ui_resume",
+           "qemu_ios_ui_shutdown")
+OToolBuildPlatforms = {
+    "MACOS": 1, "IOS": 2, "TVOS": 3, "WATCHOS": 4, "BRIDGEOS": 5,
+    "MACCATALYST": 6, "IOSSIMULATOR": 7, "TVOSSIMULATOR": 8,
+    "WATCHOSSIMULATOR": 9, "DRIVERKIT": 10, "VISIONOS": 11,
+    "VISIONOSSIMULATOR": 12,
+}
 
 def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def parse_otool_platform(output: str) -> int | None:
+    """Accept both numeric and named LC_BUILD_VERSION output from cctools."""
+    match = re.search(r"\bplatform\s+([0-9]+|[A-Za-z_]+)\b", output)
+    if not match:
+        return None
+    value = match.group(1).upper()
+    if value.isdigit():
+        return int(value)
+    return OToolBuildPlatforms.get(value)
 
 def run(args, cwd: Path, capture: bool = True) -> str:
     result = subprocess.run([str(x) for x in args], cwd=cwd,
@@ -202,13 +219,19 @@ def relink(build: Path, source: Path, output: Path) -> dict:
     otool = run(["otool", "-l", output], build)
     if "Mach-O" not in file_output or "arm64" not in file_output:
         raise RuntimeError("embedded dylib is not arm64 Mach-O: " + file_output)
-    build_platform = re.search(r"\bplatform\s+(\d+)\b", otool)
-    # Load-command platform numbers from <mach-o/loader.h>: 2 is iOS and
-    # 7 is iOS Simulator.  otool prints the number, not the enum name.
-    if not build_platform or int(build_platform.group(1)) not in (2, 7):
+    build_platform = parse_otool_platform(otool)
+    # cctools versions print either the numeric enum or its platform name.
+    if build_platform not in (2, 7):
         raise RuntimeError(
             "embedded dylib is not marked for iOS/iOS Simulator: " +
-            (build_platform.group(0) if build_platform else "no platform load command"))
+            (str(build_platform) if build_platform is not None else "no platform load command"))
+    build_version = re.search(
+        r"\bminos\s+([0-9]+(?:\.[0-9]+){0,2})\s+sdk\s+([0-9]+(?:\.[0-9]+){0,2})",
+        otool,
+    )
+    if not build_version:
+        raise RuntimeError("embedded dylib has no readable iOS deployment target/SDK")
+    minimum_ios, sdk_version = build_version.groups()
     nm = run(["xcrun", "nm", "-gU", output], build)
     defined = {line.split()[-1] for line in nm.splitlines() if line.split()}
     missing_exports = [name for name in EXPORTS if "_" + name not in defined]
@@ -222,6 +245,9 @@ def relink(build: Path, source: Path, output: Path) -> dict:
         "source": str(source), "build": str(build),
         "output": {"path": str(output), "sha256": sha(output), "size": output.stat().st_size,
                    "file": file_output},
+        "macho": {"platform": build_platform,
+                  "minimum_ios": minimum_ios, "sdk": sdk_version,
+                  "filetype": "MH_DYLIB"},
         "system_main_object": main,
         "ensured_link_inputs": ensured,
         "glue_objects": [str(path) for path in objects],

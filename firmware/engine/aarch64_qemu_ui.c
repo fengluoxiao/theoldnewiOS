@@ -2,8 +2,8 @@
 
 #include "aarch64_frame_snapshot.h"
 #include "aarch64_qemu_ui.h"
+#include "block/aio.h"
 #include "qapi/error.h"
-#include "qemu/aio.h"
 #include "qemu/main-loop.h"
 #include "system/runstate.h"
 #include "ui/console.h"
@@ -19,6 +19,20 @@ static bool snapshot_initialized;
 static bool session_active;
 static DisplayChangeListener listener;
 static struct touch_slot touch_slots[INPUT_EVENT_SLOTS_MAX];
+
+struct qemu_ui_request {
+    struct qemu_ui_request *next;
+    QEMUBHFunc *callback;
+    void *opaque;
+};
+
+/* One attach session owns this FIFO and its wakeup, protected by
+ * session_lock. A later attach creates a new wakeup after detach transfers
+ * this one to QEMU's deferred-delete path. */
+static struct qemu_ui_request *request_head;
+static struct qemu_ui_request *request_tail;
+static QEMUBH *request_bh;
+static bool request_wake_pending;
 
 _Static_assert(ONIOS_AARCH64_TOUCH_SLOTS <= INPUT_EVENT_SLOTS_MAX,
                "host touch slots exceed QEMU's slot table");
@@ -110,6 +124,49 @@ static const DisplayChangeListenerOps listener_ops = {
     .dpy_gfx_check_format = qemu_ui_format_supported,
 };
 
+/* Caller holds session_lock. */
+static struct qemu_ui_request *qemu_ui_take_requests(void)
+{
+    struct qemu_ui_request *requests = request_head;
+    request_head = request_tail = NULL;
+    return requests;
+}
+
+static void qemu_ui_free_request(struct qemu_ui_request *request)
+{
+    g_free(request->opaque);
+    g_free(request);
+}
+
+static void qemu_ui_drain_bh(void *opaque)
+{
+    (void)opaque;
+    /* Attach, drain, and detach are serialized on the QEMU main loop.
+     * Run one batch without session_lock: QEMU may call a display listener
+     * or poll this AioContext recursively during a request (e.g. vm_stop).
+     * Keep the wake pending until this batch ends so a recursive poll
+     * cannot deliver newly queued requests out of order. */
+    pthread_mutex_lock(&session_lock);
+    struct qemu_ui_request *request = qemu_ui_take_requests();
+    pthread_mutex_unlock(&session_lock);
+
+    while (request) {
+        struct qemu_ui_request *next = request->next;
+        request->callback(request->opaque);
+        qemu_ui_free_request(request);
+        request = next;
+    }
+
+    pthread_mutex_lock(&session_lock);
+    if (request_head) {
+        qemu_bh_schedule(request_bh);
+    } else {
+        request_wake_pending = false;
+    }
+    pthread_mutex_unlock(&session_lock);
+}
+
+/* Takes ownership of opaque only on success. */
 static int qemu_ui_schedule(QEMUBHFunc *callback, void *opaque)
 {
     int result = 0;
@@ -121,7 +178,27 @@ static int qemu_ui_schedule(QEMUBHFunc *callback, void *opaque)
         if (!context) {
             result = -3;
         } else {
-            aio_bh_schedule_oneshot(context, callback, opaque);
+            if (!request_bh) {
+                request_bh = aio_bh_new(context, qemu_ui_drain_bh, NULL);
+            }
+            struct qemu_ui_request *request = g_new(struct qemu_ui_request, 1);
+            *request = (struct qemu_ui_request){
+                .callback = callback,
+                .opaque = opaque,
+            };
+            if (request_tail) {
+                request_tail->next = request;
+            } else {
+                request_head = request;
+            }
+            request_tail = request;
+
+            /* AioContext queues individual BHs in LIFO order. Wake one BH
+             * to deliver the ordered host input and VM control stream. */
+            if (!request_wake_pending) {
+                request_wake_pending = true;
+                qemu_bh_schedule(request_bh);
+            }
         }
     }
     pthread_mutex_unlock(&session_lock);
@@ -176,8 +253,24 @@ void qemu_ios_ui_detach(void)
         return;
     }
     session_active = false;
+    attach_in_progress = true;
+    struct qemu_ui_request *request = qemu_ui_take_requests();
+    QEMUBH *bh = request_bh;
+    request_bh = NULL;
+    request_wake_pending = false;
     pthread_mutex_unlock(&session_lock);
 
+    /* The main loop has returned. Transfer the wakeup to QEMU's async-delete
+     * path before tearing down the listener; queued host requests belong to
+     * this session only. A future attach cannot reuse this BH pointer. */
+    if (bh) {
+        qemu_bh_delete(bh);
+    }
+    while (request) {
+        struct qemu_ui_request *next = request->next;
+        qemu_ui_free_request(request);
+        request = next;
+    }
     unregister_displaychangelistener(&listener);
     memset(&listener, 0, sizeof(listener));
 
@@ -251,7 +344,6 @@ static void qemu_ui_touch_bh(void *opaque)
             type = INPUT_MULTI_TOUCH_TYPE_END;
             break;
         default:
-            g_free(request);
             return;
         }
         Error *error = NULL;
@@ -276,7 +368,6 @@ static void qemu_ui_touch_bh(void *opaque)
             }
         }
     }
-    g_free(request);
 }
 
 int qemu_ios_ui_touch(unsigned slot,
@@ -322,7 +413,6 @@ static void qemu_ui_tablet_bh(void *opaque)
         }
         qemu_input_event_sync();
     }
-    g_free(request);
 }
 
 int qemu_ios_ui_tablet_touch(enum onios_aarch64_tablet_action action,
@@ -359,6 +449,37 @@ static void qemu_ui_home_bh(void *opaque)
 int qemu_ios_ui_home(void)
 {
     return qemu_ui_schedule(qemu_ui_home_bh, NULL);
+}
+
+static void qemu_ui_pause_bh(void *opaque)
+{
+    (void)opaque;
+    /* BH callbacks run on QEMU's main-loop thread, where VM state changes
+     * serialize with vCPU and device activity. Repeated pause requests are
+     * harmless and must not move a non-running state to PAUSED. */
+    if (runstate_is_running()) {
+        (void)vm_stop(RUN_STATE_PAUSED);
+    }
+}
+
+int qemu_ios_ui_pause(void)
+{
+    return qemu_ui_schedule(qemu_ui_pause_bh, NULL);
+}
+
+static void qemu_ui_resume_bh(void *opaque)
+{
+    (void)opaque;
+    /* Resume only the state this host API owns. In particular, do not turn
+     * shutdown, guest-error, or prelaunch states into a running VM. */
+    if (runstate_check(RUN_STATE_PAUSED)) {
+        vm_resume(RUN_STATE_RUNNING);
+    }
+}
+
+int qemu_ios_ui_resume(void)
+{
+    return qemu_ui_schedule(qemu_ui_resume_bh, NULL);
 }
 
 static void qemu_ui_shutdown_bh(void *opaque)

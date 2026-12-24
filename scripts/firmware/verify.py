@@ -10,6 +10,106 @@ import sys
 import zipfile
 import zlib
 
+REQUIRED_AARCH64_EXPORTS = (
+    'qemu_ios_main', 'qemu_ios_bind_host_bridge',
+    'qemu_ios_jit_regions_ready', 'qemu_ios_cancel_jit_start',
+    'qemu_ios_guest_started_cpu', 'qemu_ios_guest_console_cpu',
+    'qemu_ios_guest_serial', 'qemu_ios_guest_exit_cpu',
+    'onios_aarch64_host_create', 'onios_aarch64_host_destroy',
+    'onios_aarch64_host_load_elf', 'onios_aarch64_host_prepare',
+    'onios_aarch64_host_set_jit_ready', 'onios_aarch64_host_guest_started',
+    'onios_aarch64_host_semihost_writec', 'onios_aarch64_host_guest_exit',
+    'onios_aarch64_host_fail', 'onios_aarch64_host_state',
+    'onios_aarch64_host_entry', 'onios_aarch64_host_exit_status',
+    'onios_aarch64_host_error', 'onios_aarch64_host_full_system',
+    'qemu_ios_ui_attach', 'qemu_ios_ui_detach',
+    'qemu_ios_ui_display_info', 'qemu_ios_ui_copy_frame',
+    'qemu_ios_ui_touch', 'qemu_ios_ui_tablet_touch',
+    'qemu_ios_ui_home', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
+    'qemu_ios_ui_shutdown',
+)
+
+
+def inspect_aarch64_dylib(data, require_signature=True):
+    """Validate an AArch64 dylib's structure, platform and complete host ABI.
+
+    The IPA packager also uses this before it applies the final ad-hoc
+    signature. In that stage only the LC_CODE_SIGNATURE absence is allowed;
+    IPA verification keeps the strict default after codesign has run. This
+    checks signature-command structure/range, not cryptographic authenticity;
+    the native build's `codesign --verify --deep --strict` is the signature
+    verification step.
+    """
+    if len(data) < 32:
+        raise ValueError('Truncated AArch64 Mach-O header')
+    magic, cpu, subtype, kind, count, command_size, flags, reserved = struct.unpack_from('<8I', data)
+    if magic != 0xfeedfacf or cpu != 0x100000c or kind != 6:
+        raise ValueError('Expected an arm64 MH_DYLIB')
+    if command_size > len(data) - 32:
+        raise ValueError('Invalid AArch64 Mach-O load-command size')
+    platform = minimum = sdk = None
+    code_signature = None
+    symbol_table = None
+    position = 32
+    for _ in range(count):
+        if position + 8 > 32 + command_size:
+            raise ValueError('Truncated AArch64 Mach-O load command')
+        command, length = struct.unpack_from('<II', data, position)
+        if length < 8 or position + length > 32 + command_size:
+            raise ValueError('Invalid AArch64 Mach-O load command')
+        if command == 0x32:  # LC_BUILD_VERSION
+            if length < 24:
+                raise ValueError('Truncated AArch64 LC_BUILD_VERSION')
+            platform, minimum, sdk = struct.unpack_from('<III', data, position + 8)
+        elif command == 0x1d:  # LC_CODE_SIGNATURE
+            if length < 16:
+                raise ValueError('Truncated AArch64 LC_CODE_SIGNATURE')
+            code_signature = struct.unpack_from('<II', data, position + 8)
+        elif command == 0x2:  # LC_SYMTAB
+            if length < 24:
+                raise ValueError('Truncated AArch64 LC_SYMTAB')
+            symbol_table = struct.unpack_from('<IIII', data, position + 8)
+        position += length
+    if platform != 2 or minimum is None or sdk is None:
+        raise ValueError('AArch64 dylib must target the iOS device platform (platform 2)')
+    minimum_major, sdk_major = minimum >> 16, sdk >> 16
+    if not 16 <= minimum_major <= 27 or sdk_major != 27:
+        raise ValueError('AArch64 dylib requires iOS 16..27 and the iOS 27 SDK')
+    signature_offset = signature_size = 0
+    if code_signature:
+        signature_offset, signature_size = code_signature
+        if signature_offset > len(data) or signature_size > len(data) - signature_offset:
+            raise ValueError('Invalid AArch64 code-signature range')
+    elif require_signature:
+        raise ValueError('AArch64 dylib is not signed')
+    if not symbol_table:
+        raise ValueError('AArch64 dylib has no exported symbol table')
+    symbol_offset, symbol_count, string_offset, string_size = symbol_table
+    if symbol_count > (len(data) - symbol_offset) // 16 or symbol_offset > len(data) or \
+            string_offset > len(data) or string_size > len(data) - string_offset:
+        raise ValueError('Invalid AArch64 symbol-table ranges')
+    strings = data[string_offset:string_offset + string_size]
+    defined = set()
+    for index in range(symbol_count):
+        name_offset, symbol_type = struct.unpack_from('<IB', data, symbol_offset + index * 16)
+        # N_EXT and a defined N_TYPE are the Mach-O equivalent of nm -gU.
+        if not symbol_type & 0x01 or symbol_type & 0x0e == 0:
+            continue
+        if name_offset >= len(strings):
+            raise ValueError('Invalid AArch64 symbol string-table offset')
+        end = strings.find(b'\0', name_offset)
+        if end < 0:
+            raise ValueError('Unterminated AArch64 symbol name')
+        defined.add(strings[name_offset:end].decode('utf-8', 'strict'))
+    missing = ['_' + name for name in REQUIRED_AARCH64_EXPORTS if '_' + name not in defined]
+    if missing:
+        raise ValueError('AArch64 dylib is missing mandatory host exports: ' + ', '.join(missing))
+    return dict(architecture='arm64', filetype='MH_DYLIB', platform=platform,
+                minimum_ios_major=minimum_major, sdk_major=sdk_major,
+                code_signature_command_present=bool(code_signature),
+                code_signature_offset=signature_offset, code_signature_size=signature_size,
+                exports=list(REQUIRED_AARCH64_EXPORTS))
+
 
 def inspect_macho(data):
     magic, cpu, subtype, kind, count, size, flags, reserved = struct.unpack_from('<8I', data)
@@ -331,6 +431,42 @@ def verify(path, expected_commit=None):
         images['OldNewFirmware']['host_debugger_attach_permitted'] = True
         if '@rpath/'+engine_resource.split('/')[-1] not in images['OldNewFirmware']['imports']:
             raise ValueError('Host is linked to a different engine version')
+        aarch64 = receipt.get('aarch64_backend', {})
+        aarch64_resource = 'Frameworks/libAArch64System.dylib'
+        if aarch64.get('embedded') is True:
+            if aarch64.get('resource') != aarch64_resource or root + aarch64_resource not in names or \
+                    aarch64.get('embed_receipt') != 'AArch64EmbedReceipt.json' or \
+                    root + 'AArch64EmbedReceipt.json' not in names:
+                raise ValueError('Missing internal AArch64 device dylib and its embed receipt')
+            aarch64_bytes = package.read(root + aarch64_resource)
+            aarch64_image = inspect_aarch64_dylib(aarch64_bytes)
+            embed_bytes = package.read(root + 'AArch64EmbedReceipt.json')
+            embed = json.loads(embed_bytes)
+            expected_qemu = source_lock.get('modern_aarch64_qemu', {}).get('commit')
+            digest = hashlib.sha256(aarch64_bytes).hexdigest()
+            embed_digest = hashlib.sha256(embed_bytes).hexdigest()
+            if aarch64.get('artifact_sha256') != digest or \
+                    aarch64.get('embed_receipt_sha256') != embed_digest or \
+                    aarch64.get('qemu_commit') != expected_qemu or \
+                    aarch64.get('platform') != 2 or aarch64.get('sdk_major') != 27 or \
+                    aarch64.get('minimum_ios_major') != aarch64_image['minimum_ios_major'] or \
+                    aarch64.get('exports') != list(REQUIRED_AARCH64_EXPORTS) or \
+                    aarch64_image['exports'] != list(REQUIRED_AARCH64_EXPORTS) or \
+                    embed.get('output', {}).get('sha256') != digest or \
+                    embed.get('exports_verified') != list(REQUIRED_AARCH64_EXPORTS) or \
+                    embed.get('macho', {}).get('platform') != 2 or \
+                    embed.get('macho', {}).get('filetype') != 'MH_DYLIB' or \
+                    embed.get('guest_execution') is not False or embed.get('ios_boot') is not False or \
+                    aarch64.get('guest_execution_proven') is not False or \
+                    aarch64.get('ios_boot_proven') is not False:
+                raise ValueError('AArch64 IPA member, platform, exports, or non-boot proof boundary is invalid')
+            images['aarch64_backend'] = aarch64_image
+        else:
+            if aarch64.get('embedded') is not False or aarch64.get('resource') is not None or \
+                    aarch64.get('guest_execution_proven') is not False or \
+                    aarch64.get('ios_boot_proven') is not False or \
+                    root + aarch64_resource in names or root + 'AArch64EmbedReceipt.json' in names:
+                raise ValueError('Unreceipted AArch64 backend data is present in the IPA')
         if any(n.lower().endswith(('.ipsw', '.itbase', '.pages')) for n in names) or \
                 any(n.lower().endswith('.itpack') and not n.startswith(root+'GuestTools/') for n in names):
             raise ValueError('Guest firmware must remain private')

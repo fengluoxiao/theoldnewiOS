@@ -2,18 +2,40 @@
 #import "IPSWTasks.inc"
 #import "IPSWPrepareInspect.inc"
 #import "IPSWGeneration.inc"
+
+static NSString *IPSWRecordedComponentError(NSDictionary *record) {
+    id message = record[@"componentDownloadError"];
+    return [message isKindOfClass:NSString.class] && [message length] ? message : nil;
+}
+
+static BOOL IPSWCanViewPreparation(NSDictionary *record) {
+    return IPSWIsComponentRecord(record) || [NSFileManager.defaultManager fileExistsAtPath:
+        [record[@"folder"] URLByAppendingPathComponent:@"extracted"].path];
+}
+
+static BOOL IPSWComponentTaskMatches(NSDictionary *record, IPSWTaskManager *manager) {
+    return [manager.folder.path isEqual:[record[@"folder"] path]];
+}
+
 @interface IPSWPreparationController : UITableViewController
 @property(nonatomic) NSDictionary *summary;
 @property(nonatomic) NSDictionary *record;
+@property(nonatomic) NSDictionary *componentReceipt;
 - (instancetype)initWithRecord:(NSDictionary *)record;
 @end
 @implementation IPSWPreparationController
 - (instancetype)initWithRecord:(NSDictionary *)record {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
-        _record=record;NSError *error = nil; _summary = IPSWPreparationSummary(record, &error);
-        if (!_summary) _summary = @{ @"error":error.localizedDescription ?: @"无法读取 IPSW 恢复清单" };
+        [self loadRecord:record];
     }
     return self;
+}
+- (void)loadRecord:(NSDictionary *)record {
+    self.record = record;
+    self.componentReceipt = IPSWIsComponentRecord(record) ? IPSWReadStagedComponents(record) : nil;
+    NSError *error = nil;
+    self.summary = IPSWPreparationSummary(record, &error);
+    if (!self.summary) self.summary = @{ @"error":error.localizedDescription ?: @"无法读取 IPSW 恢复清单" };
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -22,13 +44,59 @@
     self.tableView.estimatedRowHeight = 64.0;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(generationChanged:) name:IPSWChanged object:nil];
 }
-- (void)generationChanged:(NSNotification *)notification { [self.tableView reloadData]; }
+- (void)generationChanged:(NSNotification *)notification {
+    IPSWTaskManager *manager = IPSWTaskManager.shared;
+    if (notification.object == manager && IPSWComponentTaskMatches(self.record, manager)) {
+        NSMutableDictionary *snapshot = manager.record.mutableCopy;
+        snapshot[@"folder"] = manager.folder;
+        if (![snapshot isEqual:self.record]) [self loadRecord:snapshot];
+    }
+    [self.tableView reloadData];
+}
+- (BOOL)canContinueComponents {
+    IPSWTaskManager *manager = IPSWTaskManager.shared;
+    if (!IPSWIsComponentRecord(self.record) || manager.busy || IPSWGenerationManager.shared.busy ||
+        IPSWComponentReceiptRevision(self.record, self.componentReceipt) >= IPSWRangeStagingRevision) return NO;
+    id url = self.record[@"url"];
+    return [url isKindOfClass:NSString.class] && IPSWRangeAppleURL([NSURL URLWithString:url]);
+}
+- (NSArray<NSString *> *)componentStatus {
+    IPSWTaskManager *manager = IPSWTaskManager.shared;
+    if (manager.busy && IPSWComponentTaskMatches(self.record, manager)) {
+        return @[@"正在下载并校验组件", manager.message ?: @"正在读取苹果恢复清单…"];
+    }
+    NSDictionary *receipt = self.componentReceipt;
+    NSUInteger revision = IPSWComponentReceiptRevision(self.record, receipt);
+    NSString *failure = IPSWRecordedComponentError(self.record);
+    if (failure) return @[receipt ? @"组件补齐失败；已暂存数据保留" : @"组件下载失败",
+        receipt ? [failure stringByAppendingString:@" 已校验的旧组件仍保存在手机，可再次尝试补齐。"] : failure];
+    if ([self.record[@"state"] isEqual:@"paused"])
+        return @[@"组件下载已暂停", @"已有进度保存在手机。系统允许后台处理或返回应用时可续传。"];
+    if ([self.record[@"componentDownloadCanceled"] isEqual:@YES])
+        return @[@"组件下载已取消", @"已有下载进度保留在手机，之后可以续传。"];
+    if (revision) {
+        NSUInteger count = [receipt[@"components"] count];
+        NSMutableString *detail = [NSMutableString stringWithFormat:@"已将 %lu 项 Apple 原始组件保存到手机，并完成下载校验。", (unsigned long)count];
+        if ([receipt[@"requiresAEAKeyService"] isEqual:@YES]) [detail appendString:@" 部分系统镜像仍为加密状态。"];
+        if ([receipt[@"personalizationRequiredComponents"] count]) [detail appendString:@" 该机型的部分组件仍需要 Apple 启动授权。"];
+        if (revision < IPSWRangeStagingRevision) [detail appendString:@" 这是旧版下载记录，可以接着补齐官方组件。"];
+        return @[revision < IPSWRangeStagingRevision ? @"已有组件保存在手机" : @"官方组件已下载并暂存", detail];
+    }
+    if ([self.record[@"state"] isEqual:@"components-downloaded"] || self.record[@"componentStagingRevision"])
+        return @[@"下载记录或缓存不完整", @"未找到与该固件匹配的完整下载记录。可在应用中重新校验并续传已有数据。"];
+    return @[@"组件尚未下载完整", @"应用会在下载时核对苹果恢复清单并校验取得的组件。"];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 8 : 1; }
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 2 && IPSWIsComponentRecord(self.record) && ![self canContinueComponents]) return @"启动状态";
+    return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section];
+}
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"现代 IPSW 下载取得 Apple 清单指定的原始组件。目前应用还不能把这些组件生成并验证成可启动的系统镜像。你不需要自行整理或导入五件套。";
-    if (section == 2) return @"此入口不会要求你选择外部文件。当前设备的自动启动镜像生成和 Apple 启动授权验证尚未接通，因此此固件暂时不能启动。";
+    if (section == 1 && IPSWIsComponentRecord(self.record))
+        return @"这些是 Apple 原始恢复组件，不是可启动系统镜像。应用尚未接通自动镜像生成及 Apple 启动授权验证；你不需要手工整理或导入其他文件。";
+    if (section == 2 && IPSWIsComponentRecord(self.record))
+        return @"下载或补齐官方组件不会自动完成 Apple 系统启动授权。客体进入 SpringBoard 前仍需真实启动验证。";
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -42,26 +110,27 @@
         titleText = titles[indexPath.row];
         detailText = [value isKindOfClass:NSString.class] ? value : [value description];
     } else if (indexPath.section == 1) {
-        IPSWGenerationManager *manager=IPSWGenerationManager.shared;
-        BOOL modern = IPSWRequiredComponents(self.record).count > 0;
-        BOOL componentsReady = [self.record[@"state"] isEqual:@"components-downloaded"];
-        if (self.summary[@"error"]) titleText = @"无法读取清单";
-        else if (manager.busy) titleText = @"正在准备旧版设备";
-        else if (modern && componentsReady) titleText = @"已下载原始组件；启动镜像未生成";
-        else titleText = modern ? @"现代 IPSW 组件已检查" : @"手机端设备准备";
-        detailText = self.summary[@"error"] ?: (modern
-            ? (componentsReady
-                ? @"Apple 原始组件已下载并校验，但应用尚不能据此生成可启动系统。无需你准备或导入文件。"
-                : @"这里只检查或下载 IPSW 原始组件；应用端自动启动镜像生成尚未完成。")
-            : (manager.message ?: @"点击下方生成设备，完成后返回主页启动。"));
+        if (IPSWIsComponentRecord(self.record)) {
+            NSArray<NSString *> *status = [self componentStatus];
+            titleText = status[0]; detailText = status[1];
+        } else {
+            IPSWGenerationManager *manager = IPSWGenerationManager.shared;
+            titleText = self.summary[@"error"] ? @"无法读取清单" : manager.busy ? @"正在准备旧版设备" : @"手机端设备准备";
+            detailText = self.summary[@"error"] ?: (manager.message ?: @"点击下方生成设备，完成后返回主页启动。");
+        }
         cell.accessoryType = UITableViewCellAccessoryNone;
     } else {
-        BOOL modern = IPSWRequiredComponents(self.record).count > 0;
-        titleText = modern ? @"自动启动镜像尚未生成" : IPSWGenerationManager.shared.busy ? @"取消生成" : @"在手机上生成设备";
-        detailText = modern
-            ? @"你不需要手工准备或导入五件套。应用目前缺少该设备的启动链生成与 Apple 授权验证，因此不能启动此系统。"
-            : @"解密、初始化并写入本机固件库";
-        cell.accessoryType = modern ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+        BOOL modern = IPSWIsComponentRecord(self.record);
+        BOOL canContinue = [self canContinueComponents];
+        if (modern) {
+            titleText = canContinue ? (self.componentReceipt ? @"继续补齐官方组件" : @"继续下载官方组件") : @"此系统暂不能启动";
+            detailText = canContinue ? @"从苹果服务器检查并续传，优先使用手机上的下载缓存。" :
+                @"自动启动镜像生成及 Apple 启动授权验证尚未接通。无需手工准备文件。";
+        } else {
+            titleText = IPSWGenerationManager.shared.busy ? @"取消生成" : @"在手机上生成设备";
+            detailText = @"解密、初始化并写入本机固件库";
+        }
+        cell.accessoryType = !modern || canContinue ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     }
     UILabel *titleLabel = [UILabel new];
     titleLabel.text = titleText;
@@ -77,9 +146,9 @@
     stack.spacing = 4.0;
     UIView *container = stack;
     if (indexPath.section == 2) {
-        BOOL modern = IPSWRequiredComponents(self.record).count > 0;
+        BOOL modern = IPSWIsComponentRecord(self.record);
         UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:
-            modern ? @"exclamationmark.circle" : @"gearshape.2"]];
+            modern ? ([self canContinueComponents] ? @"arrow.down.circle" : @"exclamationmark.circle") : @"gearshape.2"]];
         icon.contentMode = UIViewContentModeScaleAspectFit;
         [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [icon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -98,15 +167,17 @@
         [container.topAnchor constraintEqualToAnchor:guide.topAnchor constant:8.0],
         [container.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-8.0]
     ]];
-    BOOL modernPreparation = indexPath.section == 2 && IPSWRequiredComponents(self.record).count > 0;
-    cell.selectionStyle = indexPath.section == 2 && !modernPreparation
+    cell.selectionStyle = indexPath.section == 2 && (!IPSWIsComponentRecord(self.record) || [self canContinueComponents])
         ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 2) {
-        if (IPSWRequiredComponents(self.record).count) return;
+        if (IPSWIsComponentRecord(self.record)) {
+            if ([self canContinueComponents]) [IPSWTaskManager.shared beginComponentDownload:self.record];
+            return;
+        }
         if(IPSWGenerationManager.shared.busy) atomic_store(&PreparationCanceled,true);
         else [IPSWGenerationManager.shared generate:self.record];
     }
@@ -156,10 +227,10 @@
         style:UIBarButtonItemStylePlain target:self action:@selector(cancelWork)] : nil;
     NSArray *records = IPSWRecords();
     if (![records isEqual:self.records]) { self.records = records; [self.tableView reloadData]; }
-    BOOL hasExtracted = NO;
+    BOOL hasPreparation = NO;
     for (NSDictionary *record in self.records)
-        if ([NSFileManager.defaultManager fileExistsAtPath:[record[@"folder"] URLByAppendingPathComponent:@"extracted"].path]) { hasExtracted = YES; break; }
-    self.prepareButton.hidden = !hasExtracted;
+        if (IPSWCanViewPreparation(record)) { hasPreparation = YES; break; }
+    self.prepareButton.hidden = !hasPreparation;
 }
 - (void)cancelWork {
     if(IPSWGenerationManager.shared.busy)atomic_store(&PreparationCanceled,true);else [IPSWTaskManager.shared cancel];
@@ -167,7 +238,7 @@
 - (void)continuePreparation {
     NSMutableArray *ready = [NSMutableArray array];
     for (NSDictionary *record in self.records)
-        if ([NSFileManager.defaultManager fileExistsAtPath:[record[@"folder"] URLByAppendingPathComponent:@"extracted"].path]) [ready addObject:record];
+        if (IPSWCanViewPreparation(record)) [ready addObject:record];
     if (ready.count == 1) { [self showPreparation:ready.firstObject]; return; }
     if (!ready.count) return;
     UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"选择要继续的固件" message:nil preferredStyle:UIAlertControllerStyleAlert];
@@ -215,10 +286,20 @@
             BOOL extracted = [NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"extracted"].path];
             BOOL downloaded = [NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"firmware.ipsw"].path];
             NSString *state = item[@"state"];
-            if ([state isEqual:@"components-downloaded"]) cell.detailTextLabel.text = @"UniXNU 必需成员已下载并做 ZIP CRC 校验 · 尚不可启动";
-            else if (extracted && IPSWRequiredComponents(item).count) cell.detailTextLabel.text = @"IPSW 清单已读取 · 点击查看现代准备状态";
+            NSDictionary *receipt = IPSWReadStagedComponents(item);
+            if (IPSWIsComponentRecord(item)) {
+                NSString *failure = IPSWRecordedComponentError(item);
+                IPSWTaskManager *manager = IPSWTaskManager.shared;
+                if (manager.busy && IPSWComponentTaskMatches(item, manager)) cell.detailTextLabel.text = manager.message;
+                else if (failure) cell.detailTextLabel.text = [NSString stringWithFormat:@"组件补齐失败：%@ · 点按查看并重试", failure];
+                else if ([item[@"componentDownloadCanceled"] isEqual:@YES]) cell.detailTextLabel.text = @"组件下载已取消 · 进度已保留，点按可续传";
+                else if (receipt) cell.detailTextLabel.text = [NSString stringWithFormat:@"%lu 项官方组件已校验并暂存 · 系统启动尚未验证", (unsigned long)[receipt[@"components"] count]];
+                else if ([state isEqual:@"paused"]) cell.detailTextLabel.text = @"组件下载暂停 · 进度保留，点按可查看并续传";
+                else if ([state isEqual:@"incomplete"] || [state isEqual:@"range-fetching"]) cell.detailTextLabel.text = @"组件下载未完成 · 进度保留，点按可查看并重试";
+                else cell.detailTextLabel.text = @"等待下载官方组件 · 点按查看设备准备状态";
+            }
             else cell.detailTextLabel.text = extracted ? @"已解压 · 点击查看设备准备" : downloaded ? @"IPSW 已保留 · 点击校验并解压" : @"下载未完成 · 点击继续";
-            cell.imageView.image = [UIImage systemImageNamed:extracted ? @"archivebox" : @"arrow.down.doc"];
+            cell.imageView.image = [UIImage systemImageNamed:IPSWIsComponentRecord(item) ? @"externaldrive.badge.checkmark" : extracted ? @"archivebox" : @"arrow.down.doc"];
         }
     }
     return cell;
@@ -246,7 +327,7 @@
     } else if (indexPath.section == 1) [manager beginDownload:self.catalog[indexPath.row]];
     else {
         NSDictionary *item = self.records[indexPath.row]; NSURL *folder = item[@"folder"];
-        if ([NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"extracted"].path])
+        if (IPSWIsComponentRecord(item) || [NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"extracted"].path])
             [self showPreparation:item];
         else if ([NSFileManager.defaultManager fileExistsAtPath:[folder URLByAppendingPathComponent:@"firmware.ipsw"].path]) [manager extractRecord:item];
         else [manager beginDownload:item];

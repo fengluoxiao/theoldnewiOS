@@ -9,34 +9,33 @@
 #include <string.h>
 
 typedef int (*QemuMainFn)(int argc, char **argv);
-typedef void (*BindBridgeFn)(void *host);
-typedef int (*CreateBridgeFn)(const void *config, void **host);
-typedef void (*DestroyBridgeFn)(void *host);
-typedef int (*LoadElfFn)(void *host, const void *image, size_t size);
-typedef int (*BridgeStateFn)(const void *host);
-typedef int (*BridgeExitFn)(const void *host);
-typedef int (*BridgeErrorFn)(const void *host);
-
-enum {
-    HostBridgeNew = 0,
-    HostBridgeLoaded = 1,
-    HostBridgeReady = 2,
-    HostBridgeRunning = 3,
-    HostBridgeExited = 4,
-    HostBridgeFailed = 5,
-};
+typedef int (*QemuUiTouchFn)(unsigned slot,
+                             enum onios_aarch64_touch_action action,
+                             uint16_t x, uint16_t y);
+typedef void (*BindBridgeFn)(struct onios_aarch64_host *host);
+typedef __typeof__(&onios_aarch64_host_create) CreateBridgeFn;
+typedef __typeof__(&onios_aarch64_host_destroy) DestroyBridgeFn;
+typedef __typeof__(&onios_aarch64_host_state) BridgeStateFn;
+typedef __typeof__(&onios_aarch64_host_exit_status) BridgeExitFn;
+typedef __typeof__(&onios_aarch64_host_error) BridgeErrorFn;
+typedef __typeof__(&onios_aarch64_host_full_system) BridgeFullSystemFn;
 
 @interface AArch64HostScene : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @property(nonatomic, copy) NSString *documents;
 @property(nonatomic, strong) NSMutableString *engineLog;
 @property(nonatomic, strong) NSMutableString *bridgeLog;
+@property(nonatomic, strong) NSMutableArray<NSNumber *> *bridgeTransitions;
+@property(nonatomic) QemuUiTouchFn qemuUiTouch;
 @property(nonatomic, copy) NSString *failure;
 @property(nonatomic) pthread_t engineThread;
 @property(nonatomic) int engineStatus;
-@property(nonatomic) int bridgeState;
+@property(nonatomic) enum onios_aarch64_host_state bridgeState;
 @property(nonatomic) int bridgeExitStatus;
 @property(nonatomic) int bridgeError;
+@property(nonatomic) BOOL bridgeFullSystem;
+@property(nonatomic) BOOL touchRequestsQueued;
+@property(nonatomic) BOOL guestTouchVerified;
 @property(nonatomic) BOOL started;
 @property(nonatomic) BOOL returned;
 @property(nonatomic) BOOL joined;
@@ -58,39 +57,81 @@ static void HostBridgeConsole(void *opaque, uint8_t byte)
             host.bridgeLog = [NSMutableString string];
         }
         [host.bridgeLog appendFormat:@"%c", byte];
+        if (byte == 'D') {
+            /* The authored guest emits D only after validating the input
+             * sequence and final release in its virtio used ring. */
+            host.guestTouchVerified = YES;
+        }
+    }
+    if (byte == 'T') {
+        static const struct {
+            enum onios_aarch64_touch_action action;
+            uint16_t x;
+            uint16_t y;
+        } gesture[] = {
+            {ONIOS_AARCH64_TOUCH_BEGIN, 12000, 17000},
+            {ONIOS_AARCH64_TOUCH_UPDATE, 39000, 45000},
+            {ONIOS_AARCH64_TOUCH_END, 39000, 45000},
+        };
+        QemuUiTouchFn queue = host.qemuUiTouch;
+        BOOL queued = queue != NULL;
+        for (size_t index = 0; queued &&
+             index < sizeof(gesture) / sizeof(gesture[0]); ++index) {
+            queued = queue(0, gesture[index].action,
+                           gesture[index].x, gesture[index].y) == 0;
+        }
+        @synchronized (host) {
+            host.touchRequestsQueued = queued;
+            if (!queued && !host.failure) {
+                host.failure = @"could not enqueue authored multi-touch gesture";
+            }
+        }
     }
 }
 
-static void HostBridgeStateChanged(void *opaque, int state)
+static void HostBridgeStateChanged(void *opaque, enum onios_aarch64_host_state state)
 {
     AArch64HostScene *host = (__bridge AArch64HostScene *)opaque;
     @synchronized (host) {
         host.bridgeState = state;
+        [host.bridgeTransitions addObject:@(state)];
     }
+}
+
+static NSArray<NSNumber *> *HostExpectedTransitions(void)
+{
+    return @[@(ONIOS_AARCH64_HOST_READY), @(ONIOS_AARCH64_HOST_RUNNING),
+             @(ONIOS_AARCH64_HOST_EXITED)];
 }
 
 static void HostWriteState(AArch64HostScene *host, NSString *phase,
                            NSString *result, NSString *reason)
 {
     NSString *bridgeOutput;
+    NSArray<NSNumber *> *bridgeTransitions;
     @synchronized (host) {
         bridgeOutput = [host.bridgeLog copy] ?: @"";
+        bridgeTransitions = [host.bridgeTransitions copy] ?: @[];
     }
     NSDictionary *state = @{
         @"phase": phase ?: @"failed",
         @"result": result ?: @"fail",
         @"reason": reason ?: @"",
-        @"engine_returned": @(host.returned),
+        @"engine_returned": host.returned ? @YES : @NO,
         @"engine_exit_status": @(host.engineStatus),
-        @"engine_joined": @(host.joined),
+        @"engine_joined": host.joined ? @YES : @NO,
         @"guest_output": host.engineLog ?: @"",
         @"bridge_output": bridgeOutput,
+        @"bridge_transitions": bridgeTransitions,
         @"bridge_state": @(host.bridgeState),
         @"bridge_exit_status": @(host.bridgeExitStatus),
         @"bridge_error": @(host.bridgeError),
-        @"bridge_exited": @(host.bridgeState == HostBridgeExited),
-        @"guest_executed": @([host.engineLog containsString:@"ABC"] &&
-                             [bridgeOutput isEqualToString:@"ABC"]),
+        @"bridge_full_system": host.bridgeFullSystem ? @YES : @NO,
+        @"bridge_exited": host.bridgeState == ONIOS_AARCH64_HOST_EXITED ? @YES : @NO,
+        @"touch_requests_queued": host.touchRequestsQueued ? @YES : @NO,
+        @"guest_touch_verified": host.guestTouchVerified ? @YES : @NO,
+        @"guest_executed": ([host.engineLog containsString:@"ABCTD"] &&
+                             [bridgeOutput isEqualToString:@"ABCTD"]) ? @YES : @NO,
         @"ios27_application_tested": @YES,
         @"physical_device": @NO,
         @"apple_firmware_executed": @NO,
@@ -152,6 +193,8 @@ static void *HostEngine(void *opaque)
             return NULL;
         }
         QemuMainFn runQemu = (QemuMainFn)dlsym(handle, "qemu_ios_main");
+        QemuUiTouchFn queueGuestTouch =
+            (QemuUiTouchFn)dlsym(handle, "qemu_ios_ui_touch");
         BindBridgeFn bindBridge =
             (BindBridgeFn)dlsym(handle, "qemu_ios_bind_host_bridge");
         int (*jitRegionsReady)(void) =
@@ -160,17 +203,17 @@ static void *HostEngine(void *opaque)
             (CreateBridgeFn)dlsym(handle, "onios_aarch64_host_create");
         DestroyBridgeFn destroyBridge =
             (DestroyBridgeFn)dlsym(handle, "onios_aarch64_host_destroy");
-        LoadElfFn loadElf =
-            (LoadElfFn)dlsym(handle, "onios_aarch64_host_load_elf");
         BridgeStateFn bridgeState =
             (BridgeStateFn)dlsym(handle, "onios_aarch64_host_state");
         BridgeExitFn bridgeExit =
             (BridgeExitFn)dlsym(handle, "onios_aarch64_host_exit_status");
         BridgeErrorFn bridgeError =
             (BridgeErrorFn)dlsym(handle, "onios_aarch64_host_error");
-        if (!runQemu || !bindBridge || !jitRegionsReady || !createBridge ||
-            !destroyBridge || !loadElf || !bridgeState ||
-            !bridgeExit || !bridgeError) {
+        BridgeFullSystemFn bridgeFullSystem =
+            (BridgeFullSystemFn)dlsym(handle, "onios_aarch64_host_full_system");
+        if (!runQemu || !queueGuestTouch || !bindBridge || !jitRegionsReady || !createBridge ||
+            !destroyBridge || !bridgeState || !bridgeExit || !bridgeError ||
+            !bridgeFullSystem) {
             @synchronized (host) {
                 host.failure = @"AArch64 QEMU or host-bridge symbol is missing";
                 host.returned = YES;
@@ -179,33 +222,25 @@ static void *HostEngine(void *opaque)
             return NULL;
         }
 
-        NSData *image = [NSData dataWithContentsOfFile:rom];
-        if (!image.length) {
-            @synchronized (host) {
-                host.failure = @"cannot read firmware-arm64-guest.elf";
-                host.returned = YES;
-            }
-            dlclose(handle);
-            return NULL;
-        }
+        /* This probe exercises QEMU's actual full-system CPU/JIT bridge path.
+         * QEMU's virt machine loads the authored ELF through -kernel below;
+         * the host bridge must not allocate RAM or pre-load the ELF itself. */
         struct onios_aarch64_host_config config = {
-            .ram_base = 0x40000000,
-            .ram_size = 128u * 1024u * 1024u,
             .translator_uses_jit = true,
-            /* Simulator grants its own native JIT pages; this is not device StikDebug proof. */
-            .jit_ready = true,
+            /* Open only via QEMU's real TCG region-ready callback. */
+            .jit_ready = false,
             .console = HostBridgeConsole,
             .state_changed = HostBridgeStateChanged,
             .opaque = (__bridge void *)host,
-            .full_system = false,
+            .full_system = true,
         };
-        void *bridge = NULL;
+        struct onios_aarch64_host *bridge = NULL;
         int bridgeStatus = createBridge(&config, &bridge);
-        if (!bridgeStatus) bridgeStatus = loadElf(bridge, image.bytes, image.length);
+        if (!bridgeStatus && !bridgeFullSystem(bridge)) bridgeStatus = -28;
         if (bridgeStatus) {
             @synchronized (host) {
                 host.failure = [NSString stringWithFormat:
-                    @"host bridge rejected ELF preparation: %d", bridgeStatus];
+                    @"failed to create full-system host bridge: %d", bridgeStatus];
                 host.bridgeState = bridgeState(bridge);
                 host.bridgeError = bridgeError(bridge);
                 host.returned = YES;
@@ -214,16 +249,23 @@ static void *HostEngine(void *opaque)
             dlclose(handle);
             return NULL;
         }
+        host.bridgeFullSystem = YES;
+        host.qemuUiTouch = queueGuestTouch;
         bindBridge(bridge);
 
         char *arguments[] = {
             "qemu-system-aarch64", "-machine", "virt,virtualization=off",
-            "-cpu", "max", "-m", "128M", "-display", "none",
+            "-accel", "tcg", "-cpu", "max", "-m", "128M", "-display", "none",
             "-monitor", "none", "-serial", "none", "-nic", "none",
+            "-device", "ramfb", "-device", "virtio-multitouch-device",
+            "-global", "virtio-mmio.force-legacy=false",
             "-semihosting-config", "enable=on,target=native",
             "-kernel", (char *)rom.fileSystemRepresentation, NULL,
         };
-        int status = runQemu(19, arguments);
+        int status = runQemu((int)(sizeof(arguments) / sizeof(arguments[0]) - 1),
+                             arguments);
+        fflush(stdout);
+        fflush(stderr);
         @synchronized (host) {
             host.bridgeState = bridgeState(bridge);
             host.bridgeExitStatus = bridgeExit(bridge);
@@ -231,7 +273,10 @@ static void *HostEngine(void *opaque)
         }
         bindBridge(NULL);
         destroyBridge(bridge);
-        dlclose(handle);
+        /* qemu_cleanup() can leave a halted MTTCG vCPU waiting in the QEMU
+         * image, just as stock system/main.c exits immediately after cleanup.
+         * This one-shot test relies on Simulator process teardown to release
+         * it; unloading its dylib here could leave a thread in unmapped code. */
         @synchronized (host) {
             host.engineStatus = status;
             host.returned = YES;
@@ -244,32 +289,41 @@ static void HostFinish(AArch64HostScene *host)
 {
     int joined = pthread_join(host.engineThread, NULL);
     host.joined = joined == 0;
+    if (joined != 0) {
+        HostWriteState(host, @"failed", @"fail",
+                       [NSString stringWithFormat:@"pthread_join failed: %d", joined]);
+        return;
+    }
     HostReadEngineLog(host);
-    BOOL outputOK = [host.engineLog containsString:@"ABC"];
+    BOOL outputOK = [host.engineLog containsString:@"ABCTD"];
     NSString *bridgeOutput;
     @synchronized (host) {
         bridgeOutput = [host.bridgeLog copy] ?: @"";
     }
     if (host.failure.length) {
         HostWriteState(host, @"failed", @"fail", host.failure);
-    } else if (joined != 0) {
-        HostWriteState(host, @"failed", @"fail",
-                       [NSString stringWithFormat:@"pthread_join failed: %d", joined]);
     } else if (!host.returned || host.engineStatus != 0) {
         HostWriteState(host, @"failed", @"fail",
                        [NSString stringWithFormat:@"QEMU returned %d", host.engineStatus]);
     } else if (!outputOK) {
         HostWriteState(host, @"failed", @"fail",
-                       @"guest did not emit the authored ABC semihost marker");
-    } else if (host.bridgeState != HostBridgeExited ||
+                       @"guest did not verify and emit the authored multi-touch marker sequence");
+    } else if (!host.bridgeFullSystem ||
+               ![host.bridgeTransitions isEqualToArray:HostExpectedTransitions()]) {
+        HostWriteState(host, @"failed", @"fail",
+                       @"host did not observe full-system READY, RUNNING, EXITED");
+    } else if (host.bridgeState != ONIOS_AARCH64_HOST_EXITED ||
                host.bridgeExitStatus != 0 || host.bridgeError != 0) {
         HostWriteState(host, @"failed", @"fail",
                        [NSString stringWithFormat:
                            @"host bridge did not observe a clean guest exit: "
                            @"state=%d exit=%d error=%d",
-                           host.bridgeState, host.bridgeExitStatus,
+                           (int)host.bridgeState, host.bridgeExitStatus,
                            host.bridgeError]);
-    } else if (![bridgeOutput isEqualToString:@"ABC"]) {
+    } else if (!host.touchRequestsQueued || !host.guestTouchVerified) {
+        HostWriteState(host, @"failed", @"fail",
+                       @"guest did not consume and verify the multi-touch gesture");
+    } else if (![bridgeOutput isEqualToString:@"ABCTD"]) {
         HostWriteState(host, @"failed", @"fail",
                        [NSString stringWithFormat:
                            @"host bridge console mismatch: %@", bridgeOutput]);
@@ -297,10 +351,11 @@ static void HostFinish(AArch64HostScene *host)
     self.window.rootViewController.view.backgroundColor = UIColor.blackColor;
     [self.window makeKeyAndVisible];
     self.engineStatus = -999;
-    self.bridgeState = HostBridgeNew;
+    self.bridgeState = ONIOS_AARCH64_HOST_NEW;
     self.bridgeExitStatus = -1;
     self.bridgeError = -1;
     self.bridgeLog = [NSMutableString string];
+    self.bridgeTransitions = [NSMutableArray array];
 }
 
 - (void)sceneDidBecomeActive:(UIScene *)scene
@@ -315,12 +370,12 @@ static void HostFinish(AArch64HostScene *host)
     int error = pthread_attr_init(&attributes);
     if (!error) {
         error = pthread_attr_setstacksize(&attributes, 8u * 1024u * 1024u);
+        if (!error) {
+            error = pthread_create(&_engineThread, &attributes, HostEngine,
+                                   (__bridge void *)self);
+        }
+        pthread_attr_destroy(&attributes);
     }
-    if (!error) {
-        error = pthread_create(&_engineThread, &attributes, HostEngine,
-                               (__bridge void *)self);
-    }
-    pthread_attr_destroy(&attributes);
     if (error) {
         HostWriteState(self, @"failed", @"fail",
                        [NSString stringWithFormat:@"pthread_create failed: %d", error]);

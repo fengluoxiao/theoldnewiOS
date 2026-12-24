@@ -4,6 +4,7 @@
 #import "IPSWTaskScheduler.inc"
 #import "IPSWRequiredComponents.inc"
 #import "IPSWRangeDownload.inc"
+#import "IPSWLocalStage.inc"
 
 static NSString * const IPSWChanged = @"IPSWTaskChanged";
 static NSString * const IPSWSessionID = @"com.fengluoxiao.oldnewios.firmware.downloads";
@@ -34,9 +35,80 @@ static NSArray<NSDictionary *> *IPSWRecords(void) {
     return items;
 }
 static void SaveIPSWRecord(NSURL *folder, NSDictionary *record) {
-    [[NSJSONSerialization dataWithJSONObject:record options:NSJSONWritingPrettyPrinted error:nil]
+    // IPSWRecords adds an in-memory folder URL to each persisted JSON record.
+    // Never serialize that convenience field back to source.json.
+    NSMutableDictionary *persisted = [record mutableCopy];
+    [persisted removeObjectForKey:@"folder"];
+    [[NSJSONSerialization dataWithJSONObject:persisted options:NSJSONWritingPrettyPrinted error:nil]
         writeToURL:[folder URLByAppendingPathComponent:@"source.json"] atomically:YES];
 }
+static BOOL IPSWIsComponentRecord(NSDictionary *record) {
+    return [record[@"componentFetch"] isEqual:@YES] || [record[@"state"] isEqual:@"components-downloaded"] ||
+        IPSWRequiredComponents(record).count > 0;
+}
+
+// This is a download receipt. Its contents never authorize boot.
+static NSUInteger IPSWComponentReceiptRevision(NSDictionary *record, id value) {
+    if (![value isKindOfClass:NSDictionary.class]) return 0;
+    NSDictionary *receipt = value;
+    id components = receipt[@"components"];
+    if (![receipt[@"schema"] isEqual:@1] || ![receipt[@"bootable"] isEqual:@NO] ||
+        ![components isKindOfClass:NSDictionary.class] || ![components count]) return 0;
+    NSDictionary *identity = @{@"device":@"product", @"board":@"board", @"version":@"version", @"build":@"build"};
+    for (NSString *field in identity) {
+        id expected = record[field];
+        if ([expected isKindOfClass:NSString.class] && [expected length] && ![receipt[identity[field]] isEqual:expected]) return 0;
+    }
+    id revision = receipt[@"stagingRevision"];
+    if (!revision) return 1; // Earlier versions wrote this same schema without a staging revision.
+    if (![revision isKindOfClass:NSNumber.class]) return 0;
+    NSUInteger number = [revision unsignedIntegerValue];
+    id manifestHash = receipt[@"manifestSHA256"];
+    id personalization = receipt[@"personalizationRequiredComponents"];
+    if (number < IPSWRangeManifestHashRevision || ![revision isEqual:@(number)] ||
+        ![manifestHash isKindOfClass:NSString.class] || [manifestHash length] != 64 ||
+        ![personalization isKindOfClass:NSArray.class] || ![receipt[@"appleBootAuthorizationVerified"] isEqual:@NO]) return 0;
+    NSCharacterSet *hex = [NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
+    if ([manifestHash rangeOfCharacterFromSet:hex.invertedSet].location != NSNotFound) return 0;
+    for (id name in personalization)
+        if (![name isKindOfClass:NSString.class] || ![name length] || !components[name]) return 0;
+    if (number >= 3) for (id item in [components allValues])
+        if (!IPSWRangeReceiptEntryHasCRC(item)) return 0;
+    return number;
+}
+
+static NSDictionary *IPSWReadStagedComponents(NSDictionary *record) {
+    NSURL *folder = record[@"folder"];
+    NSURL *url = [folder URLByAppendingPathComponent:@"modern-components.json"];
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSDictionary *attributes = [files attributesOfItemAtPath:url.path error:nil];
+    if (![attributes[NSFileType] isEqual:NSFileTypeRegular] || [attributes[NSFileSize] unsignedLongLongValue] > 1024 * 1024) return nil;
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    id value = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (!IPSWComponentReceiptRevision(record, value)) return nil;
+    NSDictionary *receipt = value;
+    NSURL *components = [folder URLByAppendingPathComponent:@"components" isDirectory:YES];
+    if ([receipt[@"stagingRevision"] unsignedIntegerValue] >= IPSWRangeManifestHashRevision) {
+        NSURL *manifestURL = [components URLByAppendingPathComponent:@"BuildManifest.plist"];
+        NSDictionary *manifestAttributes = [files attributesOfItemAtPath:manifestURL.path error:nil];
+        unsigned long long manifestBytes = [manifestAttributes[NSFileSize] unsignedLongLongValue];
+        NSData *manifest = [manifestAttributes[NSFileType] isEqual:NSFileTypeRegular] &&
+            manifestBytes > 0 && manifestBytes <= 16ull * 1024 * 1024
+            ? [NSData dataWithContentsOfURL:manifestURL] : nil;
+        if (!manifest || ![IPSWRangeSHA256(manifest.bytes, manifest.length) isEqual:receipt[@"manifestSHA256"]]) return nil;
+    }
+    for (id item in [receipt[@"components"] allValues]) {
+        if (![item isKindOfClass:NSDictionary.class]) return nil;
+        id name = item[@"file"], size = item[@"bytes"];
+        if (![name isKindOfClass:NSString.class] || ![name isEqual:IPSWRangeSafeFileName(name)] ||
+            ![size isKindOfClass:NSNumber.class] || [size longLongValue] <= 0) return nil;
+        NSURL *component = [components URLByAppendingPathComponent:name];
+        NSDictionary *file = [files attributesOfItemAtPath:component.path error:nil];
+        if (![file[NSFileType] isEqual:NSFileTypeRegular] || ![file[NSFileSize] isEqual:size]) return nil;
+    }
+    return receipt;
+}
+
 static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total) {
     NSString *amount = [NSByteCountFormatter stringFromByteCount:done countStyle:NSByteCountFormatterCountStyleFile];
     return total ? [NSString stringWithFormat:@"%@ %.1f%%\n%@ / %@", phase, 100.0 * done / total, amount,
@@ -71,6 +143,7 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
 - (void)extractRecord:(NSDictionary *)record;
 - (void)importURL:(NSURL *)source;
 - (void)cancel;
+- (BOOL)restoreCompletedComponentStage:(NSDictionary *)item;
 @end
 
 @implementation IPSWTaskManager
@@ -118,9 +191,13 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
     self.message = message; self.fraction = fmax(0, fmin(1, fraction));
     if ([self.permission isKindOfClass:BGContinuedProcessingTask.class]) {
         BGContinuedProcessingTask *task = (BGContinuedProcessingTask *)self.permission;
-        // Monotonic across hash (0..20%) and extraction (20..100%).
+        // Component transfer progress is per current component. Keep it in a
+        // bounded subrange so one member reaching 100% never signals overall
+        // package completion before all members and the receipt are checked.
         NSString *phase = self.record[@"state"];
-        int64_t completed = (int64_t)(([phase isEqual:@"verifying"] ? .1 + self.fraction * .2 :
+        BOOL components = IPSWIsComponentRecord(self.record);
+        int64_t completed = (int64_t)((components ? .1 + self.fraction * .35 :
+            [phase isEqual:@"verifying"] ? .1 + self.fraction * .2 :
             [phase isEqual:@"importing"] ? self.fraction * .1 : .3 + self.fraction * .7) * 10000);
         task.progress.totalUnitCount = 10000;
         task.progress.completedUnitCount = MAX(task.progress.completedUnitCount, completed);
@@ -194,31 +271,82 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
 - (void)foreground {
     if (!self.busy && !self.restoring) [self resumePending];
 }
+- (BOOL)restoreCompletedComponentStage:(NSDictionary *)item {
+    // A process kill can happen after the receipt and all component files have
+    // been committed but before source.json receives components-downloaded.
+    // Replaying that local fact is deterministic and offline; it never turns
+    // the receipt into a boot authorization.
+    if (![item[@"resumeAutomatically"] boolValue] ||
+        ![@[@"range-fetching", @"paused"] containsObject:item[@"state"]]) return NO;
+    NSDictionary *receipt = IPSWReadStagedComponents(item);
+    NSUInteger revision = IPSWComponentReceiptRevision(item, receipt);
+    if (!receipt || revision < IPSWRangeStagingRevision) return NO;
+    NSURL *folder = item[@"folder"];
+    NSMutableDictionary *restored = [item mutableCopy];
+    [self adopt:item]; self.busy = self.processing = YES; [self beginPermission];
+    NSString *generation = self.generation;
+    [self publish:@"正在后台复核已暂存组件…" fraction:0];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL valid = IPSWRangeVerifyReceiptPayload(folder, item, receipt,
+            ^BOOL { return self.canceled || self.interrupted; }, ^(NSString *name, uint64_t done, uint64_t total) {
+                [self update:generation phase:[NSString stringWithFormat:@"复核 %@", name] done:done total:total];
+            });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (![generation isEqual:self.generation]) return;
+            self.processing = self.busy = NO;
+            if (valid && !self.canceled && !self.interrupted) {
+                restored[@"componentStagingRevision"] = @(revision);
+                restored[@"resumeAutomatically"] = @NO;
+                restored[@"state"] = @"components-downloaded";
+                [restored removeObjectForKey:@"componentDownloadError"];
+                [restored removeObjectForKey:@"componentDownloadCanceled"];
+                [restored removeObjectForKey:@"folder"];
+                SaveIPSWRecord(folder, restored);
+                [NSNotificationCenter.defaultCenter postNotificationName:IPSWChanged object:self];
+                [self endPermission:YES];
+                [self publish:@"已在后台复核暂存组件；CRC 仅用于检测意外损坏，仍未验证 Apple 启动授权。" fraction:1];
+            } else if (!self.canceled && !self.interrupted && [restored[@"componentFetch"] boolValue]) {
+                [self beginComponentDownload:restored];
+            } else {
+                [self finish:Failure(self.canceled ? @"组件复核已取消；原有 IPSW 和暂存数据已保留。" :
+                    self.interrupted ? @"组件复核被系统暂停；将于下次获准时继续。" : @"暂存组件复核失败；可重新校验并补齐。")];
+            }
+        });
+    });
+    return YES;
+}
 - (void)resumePending {
     for (NSDictionary *item in IPSWRecords()) {
         if (![item[@"resumeAutomatically"] boolValue] || ![@[@"downloaded", @"verifying", @"extracting", @"paused", @"range-fetching"] containsObject:item[@"state"]]) continue;
-        if (IPSWRequiredComponents(item).count && [item[@"componentFetch"] boolValue]) { [self beginComponentDownload:item]; return; }
-        if ([NSFileManager.defaultManager fileExistsAtPath:[item[@"folder"] URLByAppendingPathComponent:@"firmware.ipsw"].path]) {
-            [self extractRecord:item]; return;
+        if (IPSWHasLocalArchive(item)) {
+            [self extractRecord:item];
+            return;
         }
+        if ([self restoreCompletedComponentStage:item]) return;
+        if (IPSWRequiredComponents(item).count && [item[@"componentFetch"] boolValue]) { [self beginComponentDownload:item]; return; }
     }
     if (self.permission) [self endPermission:YES];
 }
 - (void)finish:(NSError *)error {
     BOOL paused = error && self.interrupted && !self.canceled;
+    BOOL components = [self.record[@"componentFetch"] isEqual:@YES];
     self.processing = self.busy = NO; self.download = nil;
     if (error) {
         self.record[@"resumeAutomatically"] = @(paused);
+        if (components && self.canceled) self.record[@"componentDownloadCanceled"] = @YES;
+        else if (components && !paused) self.record[@"componentDownloadError"] = error.localizedDescription;
         [self saveState:paused ? @"paused" : @"incomplete"];
     }
     [self endPermission:!error];
     if (paused) [self scheduleRecovery];
     else [BGTaskScheduler.sharedScheduler cancelTaskRequestWithIdentifier:IPSWProcessingID];
-    NSString *successMessage = [self.record[@"componentFetch"] boolValue]
-        ? @"UniXNU 必需 IPSW 成员已按 ZIP CRC 校验并保存；AEA 解密和 format-2 设备准备仍待完成。"
+    NSString *successMessage = components
+        ? @"官方组件已通过 ZIP 校验并保存到手机。当前版本暂不支持启动此系统。"
         : @"解压完成 · 清单已校验。点击已下载固件查看设备准备状态。";
+    NSString *failureMessage = components && self.canceled
+        ? @"已取消组件下载，下载进度已保留。" : error.localizedDescription;
     [self publish:paused ? @"系统暂停了后台处理；IPSW 组件已保留，将在后台获准或返回应用后恢复。" :
-        error ? error.localizedDescription : successMessage fraction:error ? self.fraction : 1];
+        error ? failureMessage : successMessage fraction:error ? self.fraction : 1];
     [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareSourcesChanged" object:nil];
 }
 - (void)beginDownload:(NSDictionary *)metadata {
@@ -248,6 +376,12 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
 }
 - (void)beginComponentDownload:(NSDictionary *)metadata {
     if (self.busy) return;
+    // A catalog record may already own a complete imported IPSW. Route it
+    // through the ordinary verifier instead of issuing a component request.
+    if (IPSWHasLocalArchive(metadata)) {
+        [self extractRecord:metadata];
+        return;
+    }
     NSURL *url = [NSURL URLWithString:metadata[@"url"] ?: @""];
     if (!IPSWRangeAppleURL(url)) { [self publish:@"IPSW 组件下载只接受 Apple CDN HTTPS 地址" fraction:0]; return; }
     NSMutableDictionary *item = [metadata mutableCopy];
@@ -257,19 +391,36 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
         if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:NO attributes:nil error:&createError]) { [self publish:createError.localizedDescription ?: @"无法创建 IPSW 组件目录" fraction:0]; return; }
     }
     item[@"folder"] = folder; item[@"componentFetch"] = @YES; item[@"requiredComponents"] = IPSWRequiredComponents(item);
+    item[@"componentAttemptedRevision"] = @(IPSWRangeStagingRevision);
+    [item removeObjectForKey:@"componentDownloadError"];
+    [item removeObjectForKey:@"componentDownloadCanceled"];
     [self adopt:item]; self.busy = self.processing = YES; self.record[@"resumeAutomatically"] = @YES; [self saveState:@"range-fetching"];
-    [self beginPermission]; [self publish:@"正在读取 IPSW ZIP 目录并按 Range 下载 UniXNU 组件…" fraction:0];
+    BOOL hasPreviousReceipt = IPSWReadStagedComponents(item) != nil;
+    [self beginPermission]; [self publish:hasPreviousReceipt ? @"正在检查缓存并补齐官方组件…" : @"正在读取苹果恢复清单并检查下载缓存…" fraction:0];
     NSDictionary *requestRecord = self.record.copy; NSURL *requestFolder = self.folder; NSString *generation = self.generation;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSError *error = nil;
         NSDictionary *receipt = IPSWRangeDownloadComponents(requestRecord, requestFolder, ^BOOL { return self.canceled || self.interrupted; }, ^(NSString *phase, uint64_t done, uint64_t total) {
-            dispatch_async(dispatch_get_main_queue(), ^{ if ([generation isEqual:self.generation] && self.busy) [self publish:IPSWByteProgress(phase, done, total) fraction:total ? (double)done / total : 0]; });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (![generation isEqual:self.generation] || !self.busy || self.canceled || self.interrupted) return;
+                NSString *label = [NSString stringWithFormat:@"当前组件传输：%@", phase];
+                [self publish:IPSWByteProgress(label, done, total) fraction:total ? (double)done / total : 0];
+            });
         }, &error);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (![generation isEqual:self.generation]) return;
             self.processing = NO;
-            if (receipt && !error) { self.record[@"resumeAutomatically"] = @NO; [self saveState:@"components-downloaded"]; }
-            [self finish:error ?: ((self.canceled || self.interrupted) ? Failure(@"IPSW 组件下载已停止；已完成分块会保留以便续传。") : nil)];
+            NSUInteger revision = IPSWComponentReceiptRevision(requestRecord, receipt);
+            NSError *problem = error;
+            if (!problem && revision != IPSWRangeStagingRevision)
+                problem = Failure(self.canceled || self.interrupted ? @"IPSW 组件下载已停止；已完成分块会保留以便续传。" :
+                    @"IPSW 组件校验未完成，未生成有效的下载记录。可以重试并继续使用已保存的数据。");
+            if (!problem) {
+                self.record[@"componentStagingRevision"] = @(revision);
+                self.record[@"resumeAutomatically"] = @NO;
+                [self saveState:@"components-downloaded"];
+            }
+            [self finish:problem];
         });
     });
 }
@@ -360,6 +511,36 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
         if (!error && ((metadata[@"sha256"] && ![metadata[@"sha256"] isEqual:sha]) ||
             (metadata[@"size"] && [metadata[@"size"] unsignedLongLongValue] != bytes))) error = Failure(@"IPSW 大小或 SHA256 与目录记录不符");
         if (!error) {
+            // A modern complete IPSW uses the same bounded BuildManifest,
+            // member, CRC and AEA-metadata checks as selective CDN staging.
+            // The local route runs before bulk extraction so the user does
+            // not need to assemble a second five-file package. An old
+            // iPhoneOS/iOS archive returns a clean no-op and remains on the
+            // legacy extraction/preparation route below.
+            NSDictionary *resolved = nil; NSError *localError = nil;
+            NSDictionary *localReceipt = IPSWStageLocalArchive(archive, metadata, folder, nil,
+                ^BOOL { return self.canceled || self.interrupted; }, ^(NSString *phase, uint64_t done, uint64_t count) {
+                    [self update:generation phase:phase done:done total:count];
+                }, &resolved, &localError);
+            if (localReceipt || localError) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (localReceipt && !self.canceled && !self.interrupted) {
+                        for (NSString *key in @[@"device", @"board", @"version", @"build", @"profile", @"components", @"url"])
+                            if (resolved[key]) self.record[key] = resolved[key];
+                        self.record[@"componentFetch"] = @YES;
+                        self.record[@"componentSource"] = @"local-ipsw";
+                        self.record[@"componentStagingRevision"] = @(IPSWRangeStagingRevision);
+                        self.record[@"resumeAutomatically"] = @NO;
+                        [self saveState:@"components-downloaded"];
+                        self.processing = NO;
+                        [self finish:nil];
+                    } else {
+                        self.processing = NO;
+                        [self finish:localError ?: Failure(@"本地 IPSW 处理已停止；原始文件已保留")];
+                    }
+                });
+                return;
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.record[@"downloadSHA256"] = sha; [self saveState:@"extracting"];
                 [self publish:@"正在读取 IPSW 解压目录…" fraction:0];

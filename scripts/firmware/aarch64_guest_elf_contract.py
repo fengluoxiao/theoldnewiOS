@@ -34,24 +34,20 @@ def run(args: list[str], cwd: Path) -> str:
 
 
 def find_lld(compiler: str) -> str:
-    """Return an actual LLVM linker path accepted by Xcode clang.
-
-    Xcode clang rejects the bare ``-fuse-ld=lld`` spelling when its linker
-    search path does not expose a binary named ``lld``.  The cross guest has no
-    system libraries, so use the concrete ``ld.lld`` shipped by Xcode or the
-    LLVM formula installed by the xcode-27 workflow.
-    """
-    candidates = [Path(compiler).resolve().with_name("ld.lld")]
-    for name in ("ld.lld", "lld"):
-        found = shutil.which(name)
-        if found:
-            candidates.append(Path(found).resolve())
-    for candidate in candidates:
-        if candidate.is_file():
-            return str(candidate)
+    """Find the LLVM ELF linker to invoke directly for the freestanding guest."""
+    # Keep the command's basename intact. Homebrew exposes ld.lld through a
+    # symlink to the generic `lld` binary, whose linker mode is selected from
+    # argv[0]. Calling the resolved target as `lld` does not select ELF mode.
+    name = "ld.lld.exe" if platform.system() == "Windows" else "ld.lld"
+    adjacent = Path(shutil.which(compiler) or compiler).absolute().with_name(name)
+    if adjacent.is_file():
+        return str(adjacent)
+    found = shutil.which(name)
+    if found:
+        return str(Path(found).absolute())
     raise RuntimeError(
         "ld.lld is required for the freestanding AArch64 guest; "
-        "install LLVM or expose ld.lld on PATH")
+        "install lld or expose ld.lld on PATH")
 
 def inspect_elf(path: Path) -> dict:
     data = path.read_bytes()
@@ -98,9 +94,8 @@ def build(output: Path, compiler: str | None = None) -> dict:
     compile_command = [compiler, "--target=aarch64-none-eabi", "-c",
                        "-x", "assembler-with-cpp", str(FIXTURE), "-o", str(obj)]
     run(compile_command, output)
-    link_command = [compiler, "--target=aarch64-none-eabi", "-nostdlib",
-                    "-fuse-ld=" + linker, "-Wl,-T," + str(LINKER),
-                    "-Wl,--build-id=none", str(obj), "-o", str(elf)]
+    link_command = [linker, "-T", str(LINKER), "--build-id=none",
+                    str(obj), "-o", str(elf)]
     run(link_command, output)
     report = {
         "schema": 1,
@@ -113,7 +108,7 @@ def build(output: Path, compiler: str | None = None) -> dict:
         "object_sha256": sha(obj),
         "elf": inspect_elf(elf),
         "guest_execution": False,
-        "next_boundary": "load this ELF through onios_aarch64_host_load_elf and execute it with an embedded AArch64 machine",
+        "next_boundary": "execute this full-system ELF through the embedded AArch64 QEMU in an iOS 27 Simulator and verify the guest input ring",
     }
     (output / "aarch64-guest-elf-contract.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

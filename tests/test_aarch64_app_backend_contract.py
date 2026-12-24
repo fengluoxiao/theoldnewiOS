@@ -55,6 +55,18 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('vresearch101 尚未接入宿主 GPU 与显示', BACKEND)
         self.assertIn('ONFModernBackendName(NSDictionary *manifest)', BACKEND)
 
+    def test_vresearch_profile_does_not_masquerade_as_stock_ipad7_1(self):
+        route = BACKEND.split('static BOOL ONFModernValidateVResearchManifest(', 1)[1].split(
+            'static NSArray<NSString *> *ONFModernVResearchArguments(', 1)[0]
+        self.assertIn('@[@"name", @"osVersion", @"build", @"machine", @"board"]', route)
+        self.assertIn('@"iPhone17,3": @"D47AP"', route)
+        self.assertIn('@"iPad16,1": @"J410AP"', route)
+        self.assertIn('[manifest[@"build"] isEqual:@"24A446"]', route)
+        self.assertIn('pairedCloudOS[@"build"] isEqual:@"23E5207q"', route)
+        self.assertIn('iPad7,1 / j120ap / 17.7.11 / 21H461', route)
+        self.assertLess(route.index('if (!vphoneReferenceProfile)'),
+                        route.index('ONFModernValidateAppleBootInputShape'))
+
     def test_format_three_requires_apple_boot_chain_admission(self):
         self.assertIn('ONFModernValidateAppleBootInputShape(root, manifest, error)', BACKEND)
         for role in ('DarwinBoot', 'kernelcache', 'ADT', 'trust cache', 'root policy', 'Data',
@@ -75,8 +87,8 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertNotIn('CC_SHA256_Update', admission)
         arguments = BACKEND.split('static NSArray<NSString *> *ONFModernVResearchArguments(', 1)[1].split(
             'static NSURL *ONFModernRuntimeVariables(', 1)[0]
-        self.assertIn('当前没有可验证 Apple 启动授权的原生验签器', arguments)
-        self.assertIn('它们不能代替 Apple BootROM/iBoot', arguments)
+        self.assertIn('当前没有可验证 vResearch 启动授权的原生验签器', arguments)
+        self.assertIn('不能代替与所选 vResearch/vphone 客体和 ECID 绑定的 Apple 启动授权', arguments)
         self.assertLess(arguments.index('return nil;'), arguments.index('ONFW_VRESEARCH_GPU_BRIDGE_READY'))
 
     def test_unverified_modern_guest_is_rejected_before_stikdebug_request(self):
@@ -162,12 +174,18 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         source = (ROOT / "scripts/firmware/aarch64_guest_elf_contract.py").read_text(
             encoding="utf-8")
         self.assertIn("def find_lld(compiler: str)", source)
-        self.assertIn('"-fuse-ld=" + linker', source)
+        self.assertIn('link_command = [linker, "-T", str(LINKER), "--build-id=none",', source)
+        self.assertNotIn('"-fuse-ld=" + linker', source)
         self.assertIn('"linker": {"path": linker, "sha256": sha(Path(linker))}', source)
         workflow = (ROOT / ".github/workflows/aarch64-simulator-host.yml").read_text(
             encoding="utf-8")
-        self.assertIn("brew --prefix llvm", workflow)
-        self.assertIn("test -x", workflow)
+        self.assertIn("brew --prefix lld", workflow)
+        self.assertIn("Preflight guest ELF assembly and link before QEMU build", workflow)
+        self.assertIn("aarch64-simulator-workflow.log", workflow)
+        preflight = workflow.split(
+            "- name: Preflight guest ELF assembly and link before QEMU build", 1)[1].split(
+                "- name: Restore isolated AArch64 Simulator dependencies", 1)[0]
+        self.assertIn("2>&1 | tee -a aarch64-simulator-workflow.log", preflight)
 
     def test_adhoc_host_signature_carries_and_checks_get_task_allow(self):
         # The runtime refuses to request StikDebug unless SecTask reports this
@@ -361,7 +379,20 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('"--host-kind", target_kind', builder)
         driver = (ROOT / "tests/aarch64_ios_app_driver.m").read_text(encoding="utf-8")
         self.assertIn(".translator_uses_jit = true", driver)
-        self.assertIn(".jit_ready = true", driver)
+        self.assertIn(".jit_ready = false", driver)
+        self.assertIn(".full_system = true", driver)
+        self.assertNotIn("onios_aarch64_host_load_elf", driver)
+        self.assertIn("HostExpectedTransitions()", driver)
+        self.assertIn('dlsym(handle, "qemu_ios_ui_touch")', driver)
+        self.assertIn('"virtio-multitouch-device"', driver)
+        self.assertIn('"-device", "ramfb"', driver)
+        self.assertIn('"virtio-mmio.force-legacy=false"', driver)
+        self.assertIn('@"guest_touch_verified"', driver)
+        self.assertIn('@"ABCTD"', driver)
+        qemu_cleanup = driver.split("int status = runQemu(", 1)[1].split(
+            "static void HostFinish(", 1)[0]
+        self.assertIn("qemu_cleanup() can leave a halted MTTCG vCPU", qemu_cleanup)
+        self.assertNotIn("dlclose(handle)", qemu_cleanup)
 
     def test_guest_gate_follows_prepared_region_and_simulator_bypass_is_explicit(self):
         patcher_path = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
@@ -443,6 +474,23 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         engine_builder = (ROOT / "scripts/firmware/aarch64_engine_build.py").read_text(encoding="utf-8")
         self.assertIn("'guest_machine': MODERN_QEMU_LOCK['machine']", engine_builder)
 
+    def test_catalog_model_names_and_boards_match_the_vphone_reference_ipsws(self):
+        by_profile = {item.get("profile"): item for item in CATALOG["firmwares"]}
+        mini26 = by_profile["ipados-26.5.2-23F84"]
+        mini27 = by_profile["ipados-27.0.1-24A446"]
+        iphone27 = by_profile["ios-27.0.1-24A446"]
+        self.assertEqual((mini26["device"], mini26["name"], mini26["board"]),
+                         ("iPad16,1", "iPad mini (A17 Pro, WiFi)", "J410AP"))
+        self.assertEqual(mini26["size"], 10_649_108_246)
+        self.assertEqual(mini26["sha256"], "53d62b1c145b5aa337111fe7932dea64839b4910f2b9539368e45310c80959ac")
+        self.assertEqual((mini27["device"], mini27["name"], mini27["board"]),
+                         ("iPad16,1", "iPad mini (A17 Pro, WiFi)", "J410AP"))
+        self.assertEqual(mini27["size"], 11_759_417_454)
+        self.assertEqual(mini27["sha256"], "8279171abaa2627899cc25d120cbb5d52a985c81a00396a4d202703c45fca8c9")
+        self.assertEqual((iphone27["device"], iphone27["name"], iphone27["board"]),
+                         ("iPhone17,3", "iPhone 16", "D47AP"))
+        self.assertNotIn("iPad17,3", {item["device"] for item in CATALOG["firmwares"]})
+
     def test_apple_component_downloader_is_range_bounded_and_resumable(self):
         for fragment in (
             'forHTTPHeaderField:@"Range"', 'Content-Range', 'statusCode != 206', 'If-Range',
@@ -454,14 +502,15 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             'attributesOfFileSystemForPath',
             'NSOperationQueue *workers', 'ftruncate(descriptor',
             'IPSWRangeHashAt(descriptor', 'Customer Erase Install (IPSW)',
-            'bootable', 'AEA decryption',
+            'bootable', 'Personalize', 'decryption, ESP generation',
             'IPSWRangeAEAMetadata', 'aeaMetadataFile',
         ):
             self.assertIn(fragment, RANGE_DOWNLOADER)
         self.assertIn('range-fetching', IPSW_TASKS)
         self.assertIn('beginComponentDownload:item', IPSW_TASKS)
-        self.assertIn('自动启动镜像尚未生成', IPSW_DOWNLOAD_UI)
-        self.assertIn('你不需要手工准备或导入五件套', IPSW_DOWNLOAD_UI)
+        self.assertIn('此系统暂不能启动', IPSW_DOWNLOAD_UI)
+        self.assertIn('继续补齐官方组件', IPSW_DOWNLOAD_UI)
+        self.assertIn('无需手工准备文件', IPSW_DOWNLOAD_UI)
         self.assertNotIn('导入并组装已准备的五件套', IPSW_DOWNLOAD_UI)
         self.assertNotIn('choosePreparedInputs', IPSW_DOWNLOAD_UI)
         self.assertNotIn('ONFModernCreateGuestPackage(readable, record, &problem)', IPSW_DOWNLOAD_UI)
@@ -515,11 +564,37 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('qemu_ios_ui_home', BACKEND)
         self.assertIn('qemu_ios_ui_pause', BACKEND)
         self.assertIn('qemu_ios_ui_resume', BACKEND)
+        pause = UI_SOURCE.split('static void qemu_ui_pause_bh(', 1)[1].split(
+            'int qemu_ios_ui_pause(', 1)[0]
+        resume = UI_SOURCE.split('static void qemu_ui_resume_bh(', 1)[1].split(
+            'int qemu_ios_ui_resume(', 1)[0]
+        self.assertIn('runstate_is_running()', pause)
+        self.assertIn('vm_stop(RUN_STATE_PAUSED)', pause)
+        self.assertIn('qemu_ui_schedule(qemu_ui_pause_bh, NULL)', UI_SOURCE)
+        self.assertIn('runstate_check(RUN_STATE_PAUSED)', resume)
+        self.assertIn('vm_resume(RUN_STATE_RUNNING)', resume)
+        self.assertIn('qemu_ui_schedule(qemu_ui_resume_bh, NULL)', UI_SOURCE)
         self.assertIn('qemu_ios_ui_shutdown', BACKEND)
-        self.assertIn('qemu_ios_ui_pause', BACKEND)
-        self.assertIn('qemu_ios_ui_resume', BACKEND)
         self.assertIn('self.modernBackend shutdown', MAIN)
         self.assertIn('buttonHandler', SKIN)
+
+    def test_runstate_callbacks_are_serialized_with_ui_teardown(self):
+        schedule = UI_SOURCE.split('static int qemu_ui_schedule(', 1)[1].split(
+            'int qemu_ios_ui_attach(', 1)[0]
+        detach = UI_SOURCE.split('void qemu_ios_ui_detach(', 1)[1].split(
+            'int qemu_ios_ui_display_info(', 1)[0]
+        self.assertIn('pthread_mutex_lock(&session_lock)', schedule)
+        self.assertIn('if (!session_active)', schedule)
+        self.assertIn('aio_bh_new(context, qemu_ui_drain_bh, NULL)', schedule)
+        self.assertIn('request_tail->next = request', schedule)
+        self.assertIn('qemu_bh_schedule(request_bh)', schedule)
+        self.assertIn('pthread_mutex_unlock(&session_lock)', schedule)
+        self.assertLess(detach.index('session_active = false'), detach.index('unregister_displaychangelistener'))
+        self.assertLess(detach.index('unregister_displaychangelistener'), detach.index('onios_aarch64_frame_snapshot_destroy'))
+        self.assertIn('(void)opaque;', UI_SOURCE.split('static void qemu_ui_pause_bh(', 1)[1].split(
+            'int qemu_ios_ui_pause(', 1)[0])
+        self.assertIn('(void)opaque;', UI_SOURCE.split('static void qemu_ui_resume_bh(', 1)[1].split(
+            'int qemu_ios_ui_resume(', 1)[0])
 
     def test_optional_dylib_embedding_and_proof_boundary_are_explicit(self):
         self.assertIn('OLDNEW_AARCH64_DYLIB', BUILDER)

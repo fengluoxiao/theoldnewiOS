@@ -164,17 +164,26 @@ IPSW 下载、进度/取消、本地 IPSW 导入、SHA256 校验与 ZIP/ZIP64 �
 解压资源保存在 `Documents/FirmwareDownloads`。下载页的“继续：设备准备”与已解压资源行会打开清单检查页，
 读取 `BuildManifest.plist` / `Restore.plist` 中的版本、产品类型、板号、恢复身份数和 NAND epoch；随后可导入已有的
 LightTouch format-2 设备目录。现代 UniXNU 目录项现按苹果 CDN IPSW 的 HTTP Range 读取
-ZIP64 中央目录与 BuildManifest，只下载 Customer Erase identity 要求的
-KernelCache、DeviceTree、trust cache、OS 和 Cryptex1,SystemOS 成员。组件 Range
+ZIP64 中央目录与 BuildManifest，下载 Customer Erase identity 的运行组件，并补充清单提供的
+iBoot/LLB/iBSS/iBEC/SEP、App Cryptex 和系统卷认证元数据。成员仍保持 Apple 下载的原始字节；下载记录标明
+哪些组件需要设备个性化和 Image4。组件 Range
 使用两路 32 MiB 分块、ETag/Content-Range 校验、每块 SHA256 续传、ZIP CRC 校验。
 17.7.11 普通 DMG 成员留在下载后的文件形态；26.5.2/27.0.1 的 OS/
 Cryptex1,SystemOS 识别为 AEA1，receipt 明确写 `requiresAEAKeyService`；仍须合法
 WKMS/AEA 解密才可给 QEMU 用。独立 xcode-27 Range 合约 workflow 用合成 fixture
 检查 Customer Erase identity、stored/deflate/CRC、Range 续传、损坏成员重取和复验。
 它不连接 Apple key endpoint、不处理真实 IPSW 密钥，也不阻塞 IPA 主构建。
-下载组件后写入 `modern-components.json` 时 `bootable=false`；当前手机端仍未生成
-匹配的 DarwinBoot/UEFI ESP、ADT/root policy/trust bundle 和 format-2 firmware.json，
-也没有 iOS 17/27 到 SpringBoard 的应用启动证据。因此下载完成不能显示为可启动设备。
+通过应用“导入 IPSW”导入完整现代固件时，会先按同一 ZIP/BuildManifest/CRC 规则
+暂存可识别设备的原始组件，不再要求用户另找五个文件，也不会再次下载同一 IPSW；
+旧版 iPhoneOS/iOS 继续走现有解压与 preparer 路径。任务中断后，本地完整 IPSW
+优先恢复；已经写好的组件收据会先从 BuildManifest 重新推导完整的 Customer Erase 组件集合，再核对
+组件路径、Personalize/Image4 标志、Apple 清单 digest、ZIP CRC、AEA1 metadata sidecar 和提取目录中的清单副本，
+全部通过后才恢复任务状态。两种内容摘要在一次组件读取中同时计算；检查损坏只用于暂存完整性，不构成 Apple 签名验证。
+下载组件后写入的 `modern-components.json` 会绑定清单 SHA256、组件名/大小/CRC 结果、
+设备个性化要求和 `appleBootAuthorizationVerified=false`；下载不会修改 Apple 文件，收据也不授权启动。
+目前手机端仍未能取得/验证目标的 Apple 启动授权，尚未生成匹配的 DarwinBoot/UEFI ESP、
+ADT/root policy/trust bundle 和 format-2 `firmware.json`，也没有 iOS 17/27 到 SpringBoard 的应用启动证据。
+因此 UI 可以继续校验并补齐官方组件，但不能把这一步显示为已生成可启动设备。
 
 下面的改动是待 `xcode-27` 构建与 iOS 27 真机验证的源码批次；它们尚未出现在 539a0fa IPA 中。
 

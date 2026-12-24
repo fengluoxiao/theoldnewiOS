@@ -18,7 +18,8 @@ int main(int argc, char **argv) {
             "qemu_ios_ui_attach", "qemu_ios_ui_detach",
             "qemu_ios_ui_display_info", "qemu_ios_ui_copy_frame",
             "qemu_ios_ui_touch", "qemu_ios_ui_tablet_touch",
-            "qemu_ios_ui_home", "qemu_ios_ui_shutdown"};
+            "qemu_ios_ui_home", "qemu_ios_ui_pause", "qemu_ios_ui_resume",
+            "qemu_ios_ui_shutdown"};
         for (size_t i = 0; i < sizeof(symbols) / sizeof(symbols[0]); ++i) {
             if (!dlsym(handle, symbols[i])) { fprintf(stderr, "missing %s\n", symbols[i]); dlclose(handle); return 4; }
         }

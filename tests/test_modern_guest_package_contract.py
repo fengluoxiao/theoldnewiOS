@@ -12,6 +12,9 @@ BACKEND_PATH = ROOT / "firmware/ios/ModernFirmwareBackend.inc"
 ASSEMBLER_PATH = ROOT / "firmware/ios/ModernGuestPackage.inc"
 UI_PATH = ROOT / "firmware/ios/IPSWDownloads.inc"
 RANGE_PATH = ROOT / "firmware/ios/IPSWRangeDownload.inc"
+LOCAL_STAGE_PATH = ROOT / "firmware/ios/IPSWLocalStage.inc"
+TASKS_PATH = ROOT / "firmware/ios/IPSWTasks.inc"
+BUILD_PATH = ROOT / "scripts/firmware/build.py"
 DOC_PATH = ROOT / "docs/modern-guest-prepared-inputs.md"
 
 
@@ -33,6 +36,9 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         cls.assembler = ASSEMBLER_PATH.read_text(encoding="utf-8")
         cls.ui = UI_PATH.read_text(encoding="utf-8")
         cls.range_download = RANGE_PATH.read_text(encoding="utf-8")
+        cls.local_stage = LOCAL_STAGE_PATH.read_text(encoding="utf-8")
+        cls.tasks = TASKS_PATH.read_text(encoding="utf-8")
+        cls.build = BUILD_PATH.read_text(encoding="utf-8")
         cls.docs = DOC_PATH.read_text(encoding="utf-8")
 
     def test_unvalidated_prepared_input_assembler_is_not_shipped_as_a_modern_boot_flow(self):
@@ -45,20 +51,22 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertNotIn("UIDocumentPickerDelegate", preparation_screen)
         self.assertNotIn("choosePreparedInputs", preparation_screen)
         self.assertNotIn("ONFModernCreateGuestPackage(readable, record, &problem)", preparation_screen)
-        self.assertIn("自动启动镜像尚未生成", preparation_screen)
-        self.assertIn("你不需要手工准备或导入五件套", preparation_screen)
+        self.assertIn("此系统暂不能启动", preparation_screen)
+        self.assertIn("继续补齐官方组件", preparation_screen)
+        self.assertIn("无需手工准备文件", preparation_screen)
 
         section_action = objc_method(
             preparation_screen,
             "- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:",
             "@end",
         )
-        self.assertIn("if (IPSWRequiredComponents(self.record).count) return;", section_action)
+        self.assertIn("if (IPSWIsComponentRecord(self.record))", section_action)
+        self.assertIn("beginComponentDownload:self.record", section_action)
         self.assertNotIn("choosePreparedInputs", section_action)
 
     def test_preparation_page_does_not_treat_download_or_assembly_as_guest_boot(self):
-        self.assertIn("自动启动镜像生成尚未完成", self.ui)
-        self.assertIn("当前设备的自动启动镜像生成和 Apple 启动授权验证尚未接通", self.ui)
+        self.assertIn("自动启动镜像生成及 Apple 启动授权验证尚未接通", self.ui)
+        self.assertIn("Apple 启动授权验证", self.ui)
         self.assertNotIn("导入并组装已准备的五件套", self.ui)
         self.assertIn('guestBootVerified":@NO', self.assembler)
         self.assertIn('inputsValidated":@YES', self.assembler)
@@ -67,7 +75,7 @@ class ModernGuestPackageContractTests(unittest.TestCase):
     def test_catalog_component_download_leaves_the_manifest_used_by_preparation_navigation(self):
         self.assertIn('URLByAppendingPathComponent:@"extracted" isDirectory:YES', self.range_download)
         self.assertIn('URLByAppendingPathComponent:@"BuildManifest.plist"', self.range_download)
-        self.assertIn('copyItemAtURL:manifestURL toURL:manifestCopy', self.range_download)
+        self.assertIn('IPSWRangeInstallManifestCopy(manifestURL, folder, data, error)', self.range_download)
         downloads_ui = self.ui[self.ui.index("@interface IPSWDownloadsController"):]
         row_action = objc_method(
             downloads_ui,
@@ -76,6 +84,78 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         )
         self.assertIn('[self showPreparation:item]', row_action)
         self.assertIn('URLByAppendingPathComponent:@"extracted"', row_action)
+
+    def test_staged_component_retry_preserves_old_receipts_and_never_auto_upgrades(self):
+        self.assertIn("if (!revision) return 1", self.tasks)
+        self.assertIn('item[@"componentAttemptedRevision"] = @(IPSWRangeStagingRevision)', self.tasks)
+        self.assertIn('self.record[@"componentStagingRevision"] = @(revision)', self.tasks)
+        self.assertIn('IPSWRangeSHA256(manifest.bytes, manifest.length)', self.tasks)
+        self.assertIn('componentDownloadError', self.tasks)
+        self.assertIn('componentDownloadCanceled', self.tasks)
+        self.assertIn('if (!problem && revision != IPSWRangeStagingRevision)', self.tasks)
+        resume = objc_method(self.tasks, "- (void)resumePending", "- (void)finish:")
+        self.assertNotIn("components-downloaded", resume)
+        self.assertIn('beginComponentDownload:self.record', self.ui)
+
+    def test_recovered_local_stage_replays_before_network_and_full_archive_wins(self):
+        self.assertIn('restoreCompletedComponentStage:(NSDictionary *)item', self.tasks)
+        self.assertIn('IPSWHasLocalArchive(item)', self.tasks)
+        self.assertIn('[self extractRecord:item];', self.tasks)
+        self.assertIn('IPSWHasLocalArchive(metadata)', self.tasks)
+        resume = objc_method(self.tasks, "- (void)resumePending", "- (void)finish:")
+        self.assertLess(resume.index('IPSWHasLocalArchive(item)'), resume.index('beginComponentDownload:item'))
+        restore = objc_method(self.tasks, "- (BOOL)restoreCompletedComponentStage:", "- (void)resumePending")
+        self.assertIn('components-downloaded', restore)
+        self.assertIn('SaveIPSWRecord(folder, restored)', restore)
+        self.assertIn('bootable', self.tasks)
+        self.assertIn('IPSWRangeVerifyReceiptPayload', restore)
+        self.assertIn('IPSWRangeVerifyReceiptPayload(folder, item, receipt', restore)
+        self.assertIn('dispatch_get_global_queue(QOS_CLASS_UTILITY, 0)', restore)
+        self.assertIn('IPSWRangeVerifyPlainFile', self.range_download)
+        self.assertIn('IPSWRangeVerifyReceiptComponent', self.range_download)
+        self.assertIn('IPSWRangeDigestData', self.range_download)
+        self.assertIn('CC_SHA384_Init(&sha512)', self.range_download)
+        self.assertIn('CC_SHA384_Update(&sha512', self.range_download)
+        self.assertIn('CC_SHA512_Init(&sha512)', self.range_download)
+        hash_fixtures = (ROOT / 'tests/firmware-ipsw-range-fixtures.py').read_text(encoding='utf-8')
+        self.assertIn('hashlib.sha384(components[key]).digest()', hash_fixtures)
+        self.assertIn('hashlib.sha512(components[key]).digest()', hash_fixtures)
+        self.assertIn('IPSWRangeInstallManifestCopy', self.range_download)
+        self.assertIn('removeObjectForKey:@"folder"', self.tasks)
+        self.assertIn('zipCRC32', self.local_stage)
+        self.assertIn('zipCRC32', self.range_download)
+        self.assertIn('IPSWRangeStagingRevision = 3', self.range_download)
+        self.assertIn('number >= 3', self.tasks)
+        self.assertIn('IPSWRangeReceiptEntryHasCRC(item)', self.tasks)
+        self.assertIn('sameSizeCorruptTree', (ROOT / 'tests/firmware-ipsw-range.m').read_text(encoding='utf-8'))
+        range_fixture = (ROOT / 'tests/firmware-ipsw-range.m').read_text(encoding='utf-8')
+        for regression_case in (
+            'missingOS', 'missingManifestExpanded', 'wrongMember', 'wrongFile', 'wrongIdentity',
+            'osSidecar', 'divergentManifest', 'restagedLocalReceipt',
+        ):
+            self.assertIn(regression_case, range_fixture)
+        self.assertIn('IPSWRangeCheckFreeSpace', self.local_stage)
+        self.assertIn('IPSWRangeCheckFreeSpace', self.range_download)
+
+    def test_complete_local_modern_ipsw_uses_component_staging_without_boot_authorization(self):
+        self.assertIn('#import "IPSWLocalStage.inc"', self.tasks)
+        self.assertIn('IPSWStageLocalArchive(archive, metadata, folder', self.tasks)
+        self.assertIn('IPSWRangeSelectIdentity(build, candidate, &identityError)', self.local_stage)
+        self.assertIn('IPSWRangeSHA256(manifestData.bytes, manifestData.length)', self.local_stage)
+        self.assertIn('"source":@"local-ipsw"', self.local_stage)
+        self.assertIn('@"appleBootAuthorizationVerified":@NO', self.local_stage)
+        self.assertIn('@"bootable":@NO', self.local_stage)
+        self.assertIn('ROOT/\'firmware/ios/IPSWLocalStage.inc\'', self.build)
+        self.assertIn('IPSWRangeInstallManifestCopy(stagedManifest, folder, manifestData, error)', self.local_stage)
+
+    def test_component_transfer_progress_is_not_reported_as_full_boot_preparation(self):
+        self.assertIn('当前组件传输：%@', self.tasks)
+        self.assertIn("components ? .1 + self.fraction * .35", self.tasks)
+        self.assertIn("继续补齐官方组件", self.ui)
+
+    def test_legacy_firmware_preparation_callback_is_retained(self):
+        self.assertIn("IPSWPrepareAfterExtraction(ready)", self.tasks)
+        self.assertIn("generate:self.record", self.ui)
 
     def test_abandoned_format_two_staging_is_recovered_before_serialized_assembly(self):
         self.assertIn("ONFModernRemoveAbandonedGuestPackageStaging(error)", self.assembler)

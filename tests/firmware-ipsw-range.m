@@ -14,16 +14,10 @@ static NSMutableArray<NSString *> *IPSWRangeFixtureRequests;
 @interface IPSWRangeTestURLProtocol : NSURLProtocol @end
 static Class IPSWRangeTestingURLProtocolClass(void) { return IPSWRangeTestURLProtocol.class; }
 
-static NSArray<NSString *> *IPSWRequiredComponents(NSDictionary *record) {
-    return record[@"components"] ?: @[@"KernelCache", @"DeviceTree", @"StaticTrustCache",
-        @"Cryptex1,SystemTrustCache", @"OS", @"Cryptex1,SystemOS"];
-}
-static NSString *IPSWRequiredComponentsSummary(NSDictionary *record) {
-    return [IPSWRequiredComponents(record) componentsJoinedByString:@", " ];
-}
-
 #define IPSW_RANGE_TESTING 1
+#import "../firmware/ios/IPSWRequiredComponents.inc"
 #import "../firmware/ios/IPSWRangeDownload.inc"
+#import "../firmware/ios/IPSWLocalStage.inc"
 
 @implementation IPSWRangeTestURLProtocol
 + (BOOL)canInitWithRequest:(NSURLRequest *)request {
@@ -55,6 +49,19 @@ static NSString *IPSWRequiredComponentsSummary(NSDictionary *record) {
 
 static NSData *ReadJSON(NSURL *url) { return [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil]; }
 static NSString *SHA256(NSData *data) { return IPSWRangeSHA256(data.bytes, data.length); }
+static NSDictionary *ReadReceipt(NSURL *folder) {
+    NSData *data = ReadJSON([folder URLByAppendingPathComponent:@"modern-components.json"]);
+    id receipt = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    assert([receipt isKindOfClass:NSDictionary.class]);
+    return receipt;
+}
+static NSMutableDictionary *MutableReceipt(NSDictionary *receipt) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:receipt options:0 error:nil];
+    assert(data);
+    id result = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil];
+    assert([result isKindOfClass:NSMutableDictionary.class]);
+    return result;
+}
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -67,6 +74,7 @@ int main(int argc, char **argv) {
         NSDictionary *metadata = [NSJSONSerialization JSONObjectWithData:ReadJSON([fixtures URLByAppendingPathComponent:@"fixture.json"]) options:0 error:nil];
         NSMutableDictionary *record = [metadata mutableCopy];
         record[@"url"] = @"http://ipsw-range.test/restore.ipsw";
+        record[@"device"] = metadata[@"product"];
         record[@"profile"] = @"ipados-17.7.11-21H461";
         record[@"components"] = IPSWRequiredComponents(record);
         NSError *error = nil; __block atomic_bool cancel; atomic_init(&cancel, false);
@@ -83,12 +91,18 @@ int main(int argc, char **argv) {
         error = nil; atomic_store_explicit(&cancel, false, memory_order_release);
         NSDictionary *receipt = IPSWRangeDownloadComponents(record, output, ^BOOL { return NO; }, nil, &error);
         assert(receipt && !error && [receipt[@"bootable"] isEqual:@NO]);
-        assert([receipt[@"components"] count] == 6);
+        assert([receipt[@"components"] count] == [metadata[@"components"] count]);
+        assert([receipt[@"stagingRevision"] isEqual:@(IPSWRangeStagingRevision)]);
+        assert([receipt[@"manifestSHA256"] length] == 64);
+        assert(IPSWRangeVerifyReceiptPayload(output, record, ReadReceipt(output),
+            ^BOOL { return NO; }, nil));
+        assert([receipt[@"appleBootAuthorizationVerified"] isEqual:@NO]);
         assert([receipt[@"requiresAEAKeyService"] isEqual:@YES]);
         NSDictionary *manifestInfo = receipt[@"identity"];
         assert([manifestInfo[@"Variant"] isEqual:@"Customer Erase Install (IPSW)"]);
-        for (NSString *component in IPSWRequiredComponents(record)) {
+        for (NSString *component in metadata[@"components"]) {
             NSDictionary *entry = receipt[@"components"][component];
+            assert(IPSWRangeReceiptEntryHasCRC(entry));
             NSURL *file = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:entry[@"file"]];
             NSData *actual = ReadJSON(file);
             assert(actual && [SHA256(actual) isEqual:metadata[@"components"][component][@"sha256"]]);
@@ -101,22 +115,179 @@ int main(int argc, char **argv) {
                 assert(ReadJSON(aeaFile));
             }
         }
+        assert([receipt[@"components"] count] >= IPSWRequiredComponents(record).count);
+        assert([receipt[@"personalizationRequiredComponents"] containsObject:@"iBoot"]);
+        assert([receipt[@"personalizationRequiredComponents"] containsObject:@"KernelCache"]);
+        assert([receipt[@"personalizationRequiredComponents"] containsObject:@"Cryptex1,AppOS"]);
+        assert([receipt[@"components"][@"iBoot"][@"requiresImage4"] isEqual:@YES]);
+        assert([receipt[@"components"][@"iBoot"][@"manifestDigest"] length] > 0);
         [IPSWRangeFixtureLock lock]; NSUInteger requestsBeforeRecheck = IPSWRangeFixtureRequests.count; [IPSWRangeFixtureLock unlock];
         error = nil; NSDictionary *again = IPSWRangeDownloadComponents(record, output, ^BOOL { return NO; }, nil, &error);
         [IPSWRangeFixtureLock lock]; NSUInteger requestsAfterRecheck = IPSWRangeFixtureRequests.count; [IPSWRangeFixtureLock unlock];
         assert(again && !error && requestsAfterRecheck > requestsBeforeRecheck);
 
         NSDictionary *deviceTree = receipt[@"components"][@"DeviceTree"];
-        NSURL *treeURL = [[output URLByAppendingPathComponent:@"components" isDirectory:YES] URLByAppendingPathComponent:deviceTree[@"file"]];
-        assert([@"corrupt" writeToURL:treeURL atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+        NSURL *stagedComponents = [output URLByAppendingPathComponent:@"components" isDirectory:YES];
+        NSURL *treeURL = [stagedComponents URLByAppendingPathComponent:deviceTree[@"file"]];
+        NSData *originalTree = [NSData dataWithContentsOfURL:treeURL];
+        NSMutableData *sameSizeCorruptTree = [originalTree mutableCopy];
+        assert(sameSizeCorruptTree.length > 0);
+        ((uint8_t *)sameSizeCorruptTree.mutableBytes)[0] ^= 0x80;
+        assert(sameSizeCorruptTree.length == originalTree.length);
+        assert([sameSizeCorruptTree writeToURL:treeURL atomically:YES]);
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, receipt,
+            ^BOOL { return NO; }, nil));
         error = nil; NSDictionary *repaired = IPSWRangeDownloadComponents(record, output, ^BOOL { return NO; }, nil, &error);
         assert(repaired && !error);
         NSData *repairedTree = ReadJSON(treeURL);
         assert([SHA256(repairedTree) isEqual:metadata[@"components"][@"DeviceTree"][@"sha256"]]);
 
+        // A completed stage is reusable only when the full selected identity's
+        // manifest component set, names and metadata match the receipt.
+        NSMutableDictionary *missingOS = MutableReceipt(receipt);
+        [missingOS[@"components"] removeObjectForKey:@"OS"];
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, missingOS, ^BOOL { return NO; }, nil));
+        assert(![IPSWRequiredComponents(record) containsObject:@"iBoot"] && receipt[@"components"][@"iBoot"]);
+        NSMutableDictionary *missingManifestExpanded = MutableReceipt(receipt);
+        [missingManifestExpanded[@"components"] removeObjectForKey:@"iBoot"];
+        [missingManifestExpanded[@"personalizationRequiredComponents"] removeObject:@"iBoot"];
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, missingManifestExpanded, ^BOOL { return NO; }, nil));
+        NSMutableDictionary *wrongMember = MutableReceipt(receipt);
+        wrongMember[@"components"][@"DeviceTree"][@"member"] = [@"Other/" stringByAppendingString:deviceTree[@"file"]];
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, wrongMember, ^BOOL { return NO; }, nil));
+        // An exact copy at another safe file name still has the original
+        // size and CRC; the receipt must name the manifest's expected file.
+        NSURL *wrongFileURL = [stagedComponents URLByAppendingPathComponent:@"same-bytes-wrong-name.im4p"];
+        assert([repairedTree writeToURL:wrongFileURL atomically:YES]);
+        NSMutableDictionary *wrongFile = MutableReceipt(receipt);
+        wrongFile[@"components"][@"DeviceTree"][@"file"] = wrongFileURL.lastPathComponent;
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, wrongFile, ^BOOL { return NO; }, nil));
+        assert([NSFileManager.defaultManager removeItemAtURL:wrongFileURL error:nil]);
+        NSMutableDictionary *wrongIdentity = MutableReceipt(receipt);
+        wrongIdentity[@"identity"][@"Variant"] = @"Recovery Customer Install";
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, wrongIdentity, ^BOOL { return NO; }, nil));
+
+        NSDictionary *osEntry = receipt[@"components"][@"OS"];
+        assert([osEntry[@"aeaMetadataFile"] isKindOfClass:NSString.class]);
+        NSURL *osSidecar = [stagedComponents URLByAppendingPathComponent:osEntry[@"aeaMetadataFile"]];
+        NSData *osSidecarBytes = ReadJSON(osSidecar);
+        assert(osSidecarBytes.length > 0);
+        assert([NSFileManager.defaultManager removeItemAtURL:osSidecar error:nil]);
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, receipt, ^BOOL { return NO; }, nil));
+        NSMutableDictionary *modifiedSidecar = [osEntry[@"aeaMetadata"] mutableCopy];
+        modifiedSidecar[@"com.apple.wkms.fcs-response"] = @"unrelated synthetic metadata";
+        NSData *modifiedBytes = [NSJSONSerialization dataWithJSONObject:modifiedSidecar options:0 error:nil];
+        assert([modifiedBytes writeToURL:osSidecar atomically:YES]);
+        assert(!IPSWRangeVerifyReceiptPayload(output, record, receipt, ^BOOL { return NO; }, nil));
+        assert([osSidecarBytes writeToURL:osSidecar atomically:YES]);
+        assert(IPSWRangeVerifyReceiptPayload(output, record, ReadReceipt(output), ^BOOL { return NO; }, nil));
+
         NSMutableDictionary *wrongBuild = [record mutableCopy]; wrongBuild[@"build"] = @"WRONG"; error = nil;
         assert(!IPSWRangeDownloadComponents(wrongBuild, output, ^BOOL { return NO; }, nil, &error));
         assert(error && [error.localizedDescription containsString:@"build/version"]);
-        printf("%s", @"Selective IPSW Range contract passed: ZIP64 manifest identity, stored/deflate members, CRC, AEA metadata, recheck and corrupt-member recovery. No Apple firmware/key or guest used.\n".UTF8String);
+
+        // A complete local IPSW uses the same bounded member reader and CRC
+        // path as HTTP Range acquisition. It must never issue a network
+        // request, and it is staging evidence only, not boot authorization.
+        NSMutableDictionary *localRecord = [metadata mutableCopy];
+        localRecord[@"device"] = metadata[@"product"];
+        localRecord[@"profile"] = @"ipados-17.7.11-21H461";
+        localRecord[@"components"] = IPSWRequiredComponents(localRecord);
+        NSArray *catalog = @[localRecord.copy];
+        NSURL *localArchive = [fixtures URLByAppendingPathComponent:@"modern-range-fixture.ipsw"];
+        NSURL *localOutput = [output URLByAppendingPathComponent:@"local-stage" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:localOutput withIntermediateDirectories:YES attributes:nil error:nil]);
+        [IPSWRangeFixtureLock lock]; NSUInteger requestsBeforeLocal = IPSWRangeFixtureRequests.count; [IPSWRangeFixtureLock unlock];
+        __block NSUInteger localProgressCalls = 0;
+        NSDictionary *resolvedRecord = nil;
+        error = nil;
+        NSDictionary *localReceipt = IPSWStageLocalArchive(localArchive, localRecord, localOutput, catalog,
+            ^BOOL { return NO; }, ^(NSString *phase, uint64_t done, uint64_t total) {
+                assert(phase.length && done <= total); localProgressCalls++;
+            }, &resolvedRecord, &error);
+        assert(localReceipt && !error && localProgressCalls > 0);
+        assert([localReceipt[@"source"] isEqual:@"local-ipsw"]);
+        assert([localReceipt[@"bootable"] isEqual:@NO]);
+        assert([localReceipt[@"appleBootAuthorizationVerified"] isEqual:@NO]);
+        assert([localReceipt[@"components"] count] == [metadata[@"components"] count]);
+        assert(IPSWRangeVerifyReceiptPayload(localOutput, localRecord, ReadReceipt(localOutput),
+            ^BOOL { return NO; }, nil));
+        assert(resolvedRecord && [resolvedRecord[@"device"] isEqual:@"iPad7,1"] &&
+            [resolvedRecord[@"board"] isEqual:@"j120ap"] && [resolvedRecord[@"build"] isEqual:@"21H461"]);
+        NSURL *localReceiptFile = [localOutput URLByAppendingPathComponent:@"modern-components.json"];
+        assert(ReadJSON(localReceiptFile));
+        NSURL *extractedManifest = [localOutput URLByAppendingPathComponent:@"extracted/BuildManifest.plist"];
+        NSData *manifestCopyData = ReadJSON(extractedManifest);
+        assert(manifestCopyData.length > 0 && [SHA256(manifestCopyData) isEqual:localReceipt[@"manifestSHA256"]]);
+        NSMutableData *divergentManifest = [manifestCopyData mutableCopy];
+        ((uint8_t *)divergentManifest.mutableBytes)[0] ^= 0x80;
+        assert([divergentManifest writeToURL:extractedManifest atomically:YES]);
+        assert(!IPSWRangeVerifyReceiptPayload(localOutput, localRecord, localReceipt, ^BOOL { return NO; }, nil));
+        error = nil;
+        NSDictionary *restagedLocalReceipt = IPSWStageLocalArchive(localArchive, localRecord, localOutput, catalog,
+            ^BOOL { return NO; }, nil, NULL, &error);
+        assert(restagedLocalReceipt && !error);
+        assert([SHA256(ReadJSON(extractedManifest)) isEqual:restagedLocalReceipt[@"manifestSHA256"]]);
+        assert(IPSWRangeVerifyReceiptPayload(localOutput, localRecord, ReadReceipt(localOutput), ^BOOL { return NO; }, nil));
+        NSURL *localComponents = [localOutput URLByAppendingPathComponent:@"components" isDirectory:YES];
+        for (NSString *component in metadata[@"components"]) {
+            NSDictionary *entry = localReceipt[@"components"][component];
+            assert(IPSWRangeReceiptEntryHasCRC(entry));
+            NSURL *file = [localComponents URLByAppendingPathComponent:entry[@"file"]];
+            NSData *actual = ReadJSON(file);
+            assert(actual && [SHA256(actual) isEqual:metadata[@"components"][component][@"sha256"]]);
+            id sidecar = receipt[@"components"][component][@"aeaMetadataFile"];
+            if (sidecar) {
+                assert([entry[@"aeaMetadataFile"] isEqual:sidecar]);
+                NSData *localMetadata = ReadJSON([localComponents URLByAppendingPathComponent:sidecar]);
+                NSData *rangeMetadata = ReadJSON([stagedComponents URLByAppendingPathComponent:sidecar]);
+                assert(localMetadata.length && rangeMetadata.length);
+                id localJSON = [NSJSONSerialization JSONObjectWithData:localMetadata options:0 error:nil];
+                id rangeJSON = [NSJSONSerialization JSONObjectWithData:rangeMetadata options:0 error:nil];
+                assert([localJSON isKindOfClass:NSDictionary.class] && [localJSON isEqual:rangeJSON]);
+            }
+        }
+        [IPSWRangeFixtureLock lock]; NSUInteger requestsAfterLocal = IPSWRangeFixtureRequests.count; [IPSWRangeFixtureLock unlock];
+        assert(requestsAfterLocal == requestsBeforeLocal);
+
+        // An explicit board mismatch is a hard error; no broad product match
+        // may silently stage bytes for a different board.
+        NSMutableDictionary *wrongBoard = [localRecord mutableCopy]; wrongBoard[@"board"] = @"wrongap";
+        NSURL *wrongOutput = [output URLByAppendingPathComponent:@"local-wrong-board" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:wrongOutput withIntermediateDirectories:YES attributes:nil error:nil]);
+        error = nil; NSDictionary *wrongBoardResult = IPSWStageLocalArchive(localArchive, wrongBoard, wrongOutput, catalog,
+            ^BOOL { return NO; }, nil, NULL, &error);
+        assert(!wrongBoardResult && error);
+
+        // An old IPSW is outside the modern staging route. It is a clean
+        // no-op so the existing legacy preparation pipeline remains owner of
+        // those inputs.
+        NSMutableDictionary *legacyRecord = [@{ @"device":@"iPod5,1", @"board":@"n42ap",
+            @"version":@"6.1.3", @"build":@"10B329", @"profile":@"legacy-fixture" } mutableCopy];
+        NSURL *legacyOutput = [output URLByAppendingPathComponent:@"local-legacy" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:legacyOutput withIntermediateDirectories:YES attributes:nil error:nil]);
+        error = nil; NSDictionary *legacyResult = IPSWStageLocalArchive(
+            [fixtures URLByAppendingPathComponent:@"legacy-range-fixture.ipsw"], legacyRecord, legacyOutput, @[],
+            ^BOOL { return NO; }, nil, NULL, &error);
+        assert(!legacyResult && !error);
+
+        // A plain document import starts with no catalog metadata. A clean
+        // no-op lets the established extractor handle Restore.plist-only IPSWs.
+        NSURL *restoreOnly = [fixtures URLByAppendingPathComponent:@"legacy-restore-only.ipsw"];
+        NSURL *restoreOutput = [output URLByAppendingPathComponent:@"local-legacy-restore" isDirectory:YES];
+        assert(!IPSWStageLocalArchive(restoreOnly, @{}, restoreOutput, @[], ^BOOL { return NO; }, nil, NULL, &error));
+        assert(!error && ![NSFileManager.defaultManager fileExistsAtPath:restoreOutput.path]);
+        assert(!IPSWStageLocalArchive(restoreOnly, localRecord, restoreOutput, catalog, ^BOOL { return NO; }, nil, NULL, &error));
+        assert([error.domain isEqual:IPSWRangeErrorDomain] && error.code == IPSWZIPMissingMember);
+
+        // Restore.plist must not hide an invalid or ambiguous BuildManifest.
+        for (NSString *name in @[@"legacy-invalid-buildmanifest.ipsw", @"legacy-duplicate-buildmanifest.ipsw"]) {
+            NSURL *badArchive = [fixtures URLByAppendingPathComponent:name];
+            NSURL *badOutput = [output URLByAppendingPathComponent:[@"local-" stringByAppendingString:name] isDirectory:YES];
+            error = nil;
+            assert(!IPSWStageLocalArchive(badArchive, @{}, badOutput, @[], ^BOOL { return NO; }, nil, NULL, &error));
+            assert(error && !([error.domain isEqual:IPSWRangeErrorDomain] && error.code == IPSWZIPMissingMember));
+        }
+        printf("%s", @"Selective IPSW Range contract passed: exact receipt recovery, full identity component binding, AEA sidecar validation, manifest-copy repair, corrupt-member recovery and legacy Restore.plist routing. No Apple firmware/key or guest used.\n".UTF8String);
     }
 }

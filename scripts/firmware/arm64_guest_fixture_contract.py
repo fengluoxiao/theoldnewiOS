@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Static contract for the authored AArch64 M0 guest ROM.
+"""Static contract for the authored full-system AArch64 guest ROM.
 
 This checker compiles only the authored assembly and inspects its ELF sections
 and relocations. It never launches QEMU, loads Apple firmware, reads keys, or
-executes a guest. The current frame engine is arm-softmmu/ARM32; a native run
-requires a separately built qemu-system-aarch64 machine target.
+executes a guest. Native execution and guest input remain separate checks.
 """
 from __future__ import annotations
 
@@ -12,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -20,7 +20,8 @@ import argparse
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / 'tests/firmware-arm64-guest.S'
-EXPECTED_MARKERS = b'ABC'
+TOUCH_FIXTURE = ROOT / 'tests/firmware-arm64-touch.inc'
+EXPECTED_MARKERS = b'ABCTD'
 
 
 def sha(path: Path) -> str:
@@ -79,8 +80,38 @@ def inspect(compiler: str | None = None, output: Path | None = None) -> dict:
     if completed.returncode:
         raise RuntimeError('AArch64 fixture assembly failed:\n' + completed.stderr[-4000:])
     fixture_text = FIXTURE.read_text(encoding='utf-8')
-    if 'mov x0, #SYS_EXIT' not in fixture_text or 'ADP_STOPPED_APPLICATION_EXIT' not in fixture_text or '.Lexit:' not in fixture_text:
+    touch_text = TOUCH_FIXTURE.read_text(encoding='utf-8')
+    has_exit_operation = bool(re.search(r'^\s*mov\s+x0,\s*#SYS_EXIT\b',
+                                        fixture_text, re.MULTILINE))
+    if not has_exit_operation or 'ADP_STOPPED_APPLICATION_EXIT' not in fixture_text or '.Lexit:' not in fixture_text:
         raise RuntimeError('A64 semihost exit parameter block is incomplete')
+    stack_ready = all(item in fixture_text for item in (
+        'msr     SPSel, #1', 'adrp    x9, .Lstack_top',
+        'mov     sp, x9', '.space  0x4000'))
+    svc_oracle = all(item in fixture_text for item in (
+        'msr     VBAR_EL1, x5', 'svc     #0x47', 'mrs     x6, ESR_EL1',
+        'cmp     x7, #0x15', 'eret'))
+    touch_entry = all(item in fixture_text for item in (
+        '#include "firmware-arm64-touch.inc"', 'bl      onios_probe_touch',
+        'cbnz    w0, .Lfail', "mov     w0, #'D'"))
+    event_section = touch_text.split('.Ltouch_expected_events:', 1)[-1].split(
+        '.section .bss', 1)[0]
+    touch_event_words = len(re.findall(r'(?m)^\s*\.word\s+', event_section))
+    touch_oracle = (touch_text.count("mov     w0, #'T'") == 1 and
+                    'cmp     w2, #17' in touch_text and
+                    'cmp     w25, #17' in touch_text and
+                    touch_event_words == 17)
+    checks = {
+        'aligned_el1_stack_is_initialized_before_first_host_call': stack_ready,
+        'svc_exception_syndrome_is_checked_before_return': svc_oracle,
+        'guest_verifies_touch_before_success_marker': touch_entry,
+        'guest_matches_all_17_input_events': touch_oracle,
+        'guest_status_stays_explicit': has_exit_operation,
+    }
+    if not all(checks.values()):
+        raise RuntimeError('Authored guest source contract failed: ' +
+                           ', '.join(name for name, passed in checks.items()
+                                     if not passed))
     report = {
         'schema': 1,
         'scope': 'authored AArch64 ELF64 assembly and relocation contract only; no QEMU/iOS/guest execution',
@@ -88,25 +119,31 @@ def inspect(compiler: str | None = None, output: Path | None = None) -> dict:
         'compiler': command, 'compile_stderr': completed.stderr,
         'elf': _elf_contract(obj),
         'markers': {'required': EXPECTED_MARKERS.decode(),
-                    'source_contains_all': all(bytes([value]) in FIXTURE.read_bytes()
-                                               for value in EXPECTED_MARKERS)},
+                    'source_contains_all': all(
+                        bytes([value]) in (FIXTURE.read_bytes() + TOUCH_FIXTURE.read_bytes())
+                        for value in EXPECTED_MARKERS)},
+        'guest_source_checks': checks,
+        'touch_queue_oracle': {
+            'expected_events': touch_event_words,
+            'expected_event_words': touch_event_words,
+            'guest_completion_marker': 'D',
+        },
         'semihost_exit_contract': {
-            'a64_operation_in_x0': 'mov x0, #SYS_EXIT' in fixture_text,
+            'a64_operation_in_x0': has_exit_operation,
             'parameter_block': 'ADP_STOPPED_APPLICATION_EXIT' in fixture_text and '.Lexit:' in fixture_text,
         },
         'current_engine_boundary': {
-            'configured_target': 'arm-softmmu',
-            'current_authored_roms': 'ARMv6/ARM1176 and Cortex-A8 32-bit',
-            'host_backend': 'AArch64 TCTI is a host execution backend, not an AArch64 guest machine',
+            'configured_target': 'aarch64-softmmu full-system `virt` for the isolated probe',
+            'host_backend': 'embedded QEMU native TCG JIT behind an iOS27 host bridge',
             'native_execution': False,
         },
-        'required_future_modules': [
-            'qemu-system-aarch64 build target and an AArch64 machine model',
-            'AArch64 reset/EL1 CPU state, exception vectors, and guest RAM map',
-            'AArch64 semihost or test-console device with explicit exit status',
-            'guest page-table/MMU model for 4K or 16K granules and synchronous aborts',
-            'iOS27 Simulator host bridge that distinguishes guest exit from screenshot/UI completion',
+        'authored_guest_checks': [
+            'full-system AArch64 reset at 0x40000000 with a 16 KiB guest stack',
+            'current-EL SVC vector and validated AArch64 syndrome before ERET',
+            'virtio-mmio input queue receives and validates a three-event touch gesture',
+            'QEMU guest output and status remain distinct from host lifecycle status',
         ],
+        'next_boundary': 'run the exact linked ROM through embedded QEMU in an xcode-27 iOS27 Simulator and verify guest-consumed touch events',
         'apple_inputs': {'firmware': False, 'keys': False, 'trust_cache': False,
                          'preparer': False, 'protected_path': False},
     }

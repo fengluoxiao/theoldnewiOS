@@ -418,18 +418,37 @@ static BOOL ONFModernValidateVResearchManifest(NSURL *root, NSDictionary *manife
         if (error) *error = ONFModernFailure(@"vresearch101 固件清单无效", nil, 70);
         return NO;
     }
-    if (!ONFModernValidateAppleBootInputShape(root, manifest, error)) return NO;
-    for (NSString *key in @[@"name", @"osVersion", @"machine"]) {
+    for (NSString *key in @[@"name", @"osVersion", @"build", @"machine", @"board"]) {
         if (![manifest[key] isKindOfClass:NSString.class] || ![manifest[key] length]) {
             if (error) *error = ONFModernFailure(@"vresearch101 清单缺少文本字段", key, 71);
             return NO;
         }
     }
     NSString *device = manifest[@"machine"];
-    if (!([device hasPrefix:@"iPhone"] || [device hasPrefix:@"iPad"])) {
-        if (error) *error = ONFModernFailure(@"vresearch101 设备型号无效", device, 72);
+    // This pinned virtual platform is sourced from the vphone600 CloudOS
+    // route. Bind the product to its actual IPSW board, not only a display
+    // string. iPad17,3 is an M5 iPad Pro (J820AP); the vphone Windows report
+    // says its iPad guest was an iPad mini (iPad16,1 / J410AP).
+    NSDictionary<NSString *, NSString *> *vphoneBoards = @{
+        @"iPhone17,3": @"D47AP",
+        @"iPad16,1": @"J410AP",
+    };
+    NSDictionary *pairedCloudOS = manifest[@"pairedCloudOS"];
+    BOOL vphoneReferenceProfile = vphoneBoards[device] &&
+        [manifest[@"board"] isEqual:vphoneBoards[device]] &&
+        [manifest[@"osVersion"] isEqual:@"27.0.1"] &&
+        [manifest[@"build"] isEqual:@"24A446"] &&
+        [pairedCloudOS isKindOfClass:NSDictionary.class] &&
+        [pairedCloudOS[@"version"] isEqual:@"26.4"] &&
+        [pairedCloudOS[@"build"] isEqual:@"23E5207q"] &&
+        [pairedCloudOS[@"role"] isEqual:@"vphone600ap boot-chain provider"];
+    if (!vphoneReferenceProfile) {
+        if (error) *error = ONFModernFailure(
+            @"vresearch101 不接受未声明的客体设备/系统组合",
+            @"当前参考仅声明 iPhone17,3 / D47AP 或 iPad16,1 / J410AP、27.0.1 / 24A446，并要求匹配的 CloudOS 26.4 / 23E5207q；iPad7,1 / j120ap / 17.7.11 / 21H461 需要独立的 iPad 启动路径。", 82);
         return NO;
     }
+    if (!ONFModernValidateAppleBootInputShape(root, manifest, error)) return NO;
     NSString *ecid = manifest[@"ecid"];
     if (![ecid isKindOfClass:NSString.class] || ecid.length != 16 ||
         [ecid rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:
@@ -516,8 +535,8 @@ static NSArray<NSString *> *ONFModernVResearchArguments(NSURL *root,
 {
     if (!ONFModernValidateVResearchManifest(root, manifest, error)) return nil;
     if (error) *error = ONFModernFailure(
-        @"当前没有可验证 Apple 启动授权的原生验签器",
-        @"清单中的 externalVerifier 字段和摘要只证明文件自洽；它们不能代替 Apple BootROM/iBoot 对 iPad7,1 的启动授权。QEMU 启动保持关闭。", 85);
+        @"当前没有可验证 vResearch 启动授权的原生验签器",
+        @"清单中的 externalVerifier 字段和摘要只证明文件自洽；它们不能代替与所选 vResearch/vphone 客体和 ECID 绑定的 Apple 启动授权。QEMU 启动保持关闭。", 85);
     return nil;
 #if !ONFW_VRESEARCH_GPU_BRIDGE_READY
     if (error) *error = ONFModernFailure(@"vresearch101 尚未接入宿主 GPU 与显示",

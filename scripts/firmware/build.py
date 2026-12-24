@@ -128,6 +128,48 @@ def validate_jit_entitlements(path=JIT_ENTITLEMENTS):
     return declared
 
 
+def validate_internal_aarch64_backend(enabled):
+    """Accept only the device dylib built in this checkout's current run.
+
+    The package workflow does not accept an artifact path from a dispatch
+    input or external download. It opts in to the fixed workspace output from
+    aarch64_ios_device_build.py/aarch64_ios_embed.py, then validates both the
+    generator receipt and the Mach-O bytes before copying them into the IPA.
+    """
+    injected = os.environ.get('OLDNEW_AARCH64_DYLIB', '').strip()
+    if injected:
+        raise RuntimeError('OLDNEW_AARCH64_DYLIB is not accepted; build the pinned device dylib in this workflow')
+    if not enabled:
+        return None
+    from verify import inspect_aarch64_dylib
+    directory = ROOT / 'build/aarch64-ios-device'
+    dylib = directory / 'libAArch64System.dylib'
+    embed_path = directory / 'aarch64-ios-embed.json'
+    device_path = directory / 'evidence/aarch64-ios-device-build.json'
+    if not all(path.is_file() for path in (dylib, embed_path, device_path)):
+        raise RuntimeError('Internal AArch64 package input is incomplete; build it in this xcode-27 job first')
+    data = dylib.read_bytes()
+    # The build script signs embedded dylibs after copying them into the app.
+    # Validate all structural/ABI properties now, and let the final IPA
+    # verifier require the post-codesign signature range.
+    image = inspect_aarch64_dylib(data, require_signature=False)
+    embed = json.loads(embed_path.read_text(encoding='utf-8'))
+    device = json.loads(device_path.read_text(encoding='utf-8'))
+    expected_qemu = LOCK['modern_aarch64_qemu']['commit']
+    if embed.get('schema') != 1 or embed.get('output', {}).get('sha256') != hashlib.sha256(data).hexdigest() or \
+            embed.get('exports_verified') != list(image['exports']) or \
+            embed.get('guest_execution') is not False or embed.get('ios_boot') is not False or \
+            embed.get('macho', {}).get('platform') != 2 or embed.get('macho', {}).get('filetype') != 'MH_DYLIB' or \
+            device.get('target_kind') != 'device' or device.get('target') != 'arm64-apple-ios16.0' or \
+            device.get('qemu_commit') != expected_qemu or \
+            device.get('acceleration_config', {}).get('backend') != 'tcg-jit' or \
+            device.get('guest_execution') is not False or device.get('ios_boot') is not False or \
+            image['platform'] != 2 or image['sdk_major'] != 27:
+        raise RuntimeError('Internal AArch64 device dylib failed source, platform, ABI, or boot-boundary validation')
+    return {'path': dylib, 'embed_report': embed, 'embed_report_sha256': hashlib.sha256(embed_path.read_bytes()).hexdigest(),
+            'qemu_commit': expected_qemu, 'macho': image}
+
+
 def fetch(name, spec):
     archive = WORK / 'downloads' / spec['archive']
     archive.parent.mkdir(parents=True, exist_ok=True)
@@ -152,6 +194,8 @@ def main():
     if not xcode.startswith('Xcode 27.') or not sdk_version.startswith('27.'):
         raise SystemExit('Xcode27 and iPhoneOS27 SDK required')
     validate_jit_entitlements()
+    include_aarch64 = os.environ.get('OLDNEW_INCLUDE_AARCH64', '').strip().lower() in ('1', 'true', 'yes')
+    aarch64_input = validate_internal_aarch64_backend(include_aarch64)
     tcg_backend = os.environ.get('OLDNEW_FIRMWARE_TCG_BACKEND', 'tcti').strip().lower()
     if tcg_backend not in ('tci', 'tcti'):
         raise SystemExit('OLDNEW_FIRMWARE_TCG_BACKEND must be tci or tcti')
@@ -159,11 +203,7 @@ def main():
     public_key_report = validate_public_firmware_keys()
     commit = run(['git', 'rev-parse', 'HEAD'], capture=True).strip()
     engine_name = 'libOldFirmware-' + commit[:7] + '.dylib'
-    aarch64_dylib = os.environ.get('OLDNEW_AARCH64_DYLIB', '').strip()
-    if aarch64_dylib:
-        aarch64_dylib = str(Path(aarch64_dylib).resolve())
-        if not Path(aarch64_dylib).is_file():
-            raise SystemExit('OLDNEW_AARCH64_DYLIB does not point to a file: ' + aarch64_dylib)
+    aarch64_dylib = str(aarch64_input['path']) if aarch64_input else ''
     class_namespace = 'ONFW_' + commit[:7] + '_'
     host_classes = {}
     for leaf in (ROOT/'firmware/ios').iterdir():
@@ -740,6 +780,7 @@ def main():
     shutil.copy2(library, app / 'Frameworks'/engine_name)
     if aarch64_dylib:
         shutil.copy2(aarch64_dylib, app / 'Frameworks/libAArch64System.dylib')
+        shutil.copy2(ROOT/'build/aarch64-ios-device/aarch64-ios-embed.json', app/'AArch64EmbedReceipt.json')
     shutil.copy2(preparer_resource/'PreparationCatalog.json', app/'PreparationCatalog.json')
     (app/'GuestTools').mkdir(exist_ok=True)
     for path in preparer_resource.iterdir():
@@ -800,7 +841,15 @@ def main():
         performance_receipt['guest_aot'] = False
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
                    aarch64_backend={'resource': 'Frameworks/libAArch64System.dylib' if aarch64_dylib else None,
-                                    'source': aarch64_dylib or None, 'embedded': bool(aarch64_dylib),
+                                    'embedded': bool(aarch64_dylib),
+                                    'artifact_sha256': hashlib.sha256(Path(aarch64_dylib).read_bytes()).hexdigest() if aarch64_dylib else None,
+                                    'embed_receipt': 'AArch64EmbedReceipt.json' if aarch64_dylib else None,
+                                    'embed_receipt_sha256': aarch64_input['embed_report_sha256'] if aarch64_input else None,
+                                    'qemu_commit': aarch64_input['qemu_commit'] if aarch64_input else None,
+                                    'platform': aarch64_input['macho']['platform'] if aarch64_input else None,
+                                    'minimum_ios_major': aarch64_input['macho']['minimum_ios_major'] if aarch64_input else None,
+                                    'sdk_major': aarch64_input['macho']['sdk_major'] if aarch64_input else None,
+                                    'exports': list(aarch64_input['macho']['exports']) if aarch64_input else [],
                                     'guest_execution_proven': False, 'ios_boot_proven': False},
                    preparer={'library':'linked:oldnew-preparer','catalog':'PreparationCatalog.json',
                              'guest_tools':'GuestTools/','entries':len(build_preparation_catalog(preparer_source)['entries']),
@@ -873,6 +922,7 @@ def main():
                      ROOT/'firmware/ios/RuntimeLog.inc', ROOT/'firmware/ios/IPSWDownloads.inc',
                      ROOT/'firmware/ios/IPSWArchive.inc',
                      ROOT/'firmware/ios/IPSWTasks.inc', ROOT/'firmware/ios/IPSWRangeDownload.inc',
+                     ROOT/'firmware/ios/IPSWLocalStage.inc',
                      ROOT/'firmware/ios/IPSWRequiredComponents.inc', ROOT/'firmware/ios/DeviceSkin.inc',
                      ROOT/'firmware/ios/IPSWTaskScheduler.inc', ROOT/'tests/firmware-scheduler.m',
                      ROOT/'tests/firmware-ipsw-range.m', ROOT/'tests/firmware-ipsw-range-fixtures.py',
@@ -906,6 +956,11 @@ def main():
                      ROOT/'firmware/engine/tcti/aarch64-tcti/tcg-vector-lowering.inc',
                       ROOT/'firmware/engine/tcti/aarch64-tcti/tcti_memory.py',
                       ROOT/'firmware/engine/tcti/aarch64-tcti/tcti-layout.h',
+                     ROOT/'firmware/engine/aarch64_qemu_ui.c', ROOT/'firmware/engine/aarch64_qemu_ui.h',
+                     ROOT/'firmware/engine/aarch64_qemu_entry.c', ROOT/'firmware/engine/aarch64_host_bridge.c',
+                     ROOT/'scripts/firmware/aarch64_ios_embed.py',
+                     ROOT/'scripts/firmware/aarch64_ios_device_build.py',
+                     ROOT/'scripts/firmware/verify.py',
                       ROOT/'scripts/firmware/tcti_native_contracts.py',
                       ROOT/'scripts/firmware/tcti_call_contract.py',
                       ROOT/'tests/firmware-tcti-call.c',

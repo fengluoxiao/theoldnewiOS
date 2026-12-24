@@ -71,6 +71,10 @@ int qemu_ios_ui_tablet_touch(enum onios_aarch64_tablet_action action,
 /* Press and release Home on QEMU's virtio-keyboard. */
 int qemu_ios_ui_home(void);
 
+/* Pause/resume QEMU's VM runstate on its main-loop thread. */
+int qemu_ios_ui_pause(void);
+int qemu_ios_ui_resume(void);
+
 /* Release active touch slots and ask QEMU to stop its main loop. */
 int qemu_ios_ui_shutdown(void);
 

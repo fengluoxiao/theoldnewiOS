@@ -21,11 +21,23 @@ jobs:
       - name: Install build tools
         run: |
           set -euo pipefail
-          for package in meson ninja pkg-config glib pixman llvm; do
-            brew list "$package" >/dev/null 2>&1 || brew install "$package"
-          done
-          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
-          test -x "$(brew --prefix llvm)/bin/ld.lld"
+          {
+            for package in meson ninja pkg-config glib pixman lld; do
+              brew list "$package" >/dev/null 2>&1 || brew install "$package"
+            done
+            lld_bin="$(brew --prefix lld)/bin"
+            "$lld_bin/ld.lld" --version
+            echo "$lld_bin" >> "$GITHUB_PATH"
+          } 2>&1 | tee -a aarch64-simulator-workflow.log
+      - name: Preflight guest ELF assembly and link before QEMU build
+        run: |
+          set -euo pipefail
+          {
+            clang="$(xcrun --sdk iphonesimulator -f clang)"
+            python3 -u scripts/firmware/aarch64_guest_elf_contract.py \
+              --compiler "$clang" \
+              --output build/aarch64-ios-simulator-host-preflight/guest
+          } 2>&1 | tee -a aarch64-simulator-workflow.log
       - name: Restore isolated AArch64 Simulator dependencies
         id: aarch64-deps-cache
         uses: actions/cache/restore@v4
@@ -51,6 +63,7 @@ jobs:
           python3 -m unittest -v tests.test_aarch64_ios_embed_inputs
           python3 scripts/firmware/aarch64_qemu_ui_contract.py \
             --output build/aarch64-host-bridge-contract/aarch64-qemu-ui-contract.json
+          python3 -m unittest -v tests.test_aarch64_ios_simulator_check tests.test_aarch64_qemu_ui_fifo
           python3 -m unittest -v tests.test_aarch64_app_backend_contract
           python3 -m unittest -v tests.test_apple_boot_chain_contract
           clang -std=c11 -Wall -Wextra -Werror -pthread -Ifirmware/engine \
@@ -65,7 +78,8 @@ jobs:
             --target-kind simulator \
             --work build/aarch64-ios-simulator \
             --evidence build/aarch64-ios-simulator/evidence \
-            | tee aarch64-ios-simulator-build.log
+            2>&1 | tee aarch64-ios-simulator-build.log \
+            | tee -a aarch64-simulator-workflow.log
       - name: Read an authored LZFSE UDIF with pinned QEMU
         run: |
           set -euo pipefail
@@ -74,21 +88,24 @@ jobs:
             --lzfse-source build/aarch64-ios-simulator/sources/lzfse-1.0-88e2d278 \
             --work build/aarch64-dmg-smoke \
             --evidence build/aarch64-dmg-smoke/evidence \
-            | tee aarch64-dmg-smoke.log
+            2>&1 | tee aarch64-dmg-smoke.log \
+            | tee -a aarch64-simulator-workflow.log
       - name: Relink embedded Simulator dylib
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/aarch64_ios_embed.py \
             --build build/aarch64-ios-simulator/qemu-build \
             --qemu-source build/aarch64-ios-simulator/sources/qemu \
-            --output build/aarch64-ios-simulator/libAArch64System.dylib
+            --output build/aarch64-ios-simulator/libAArch64System.dylib \
+            2>&1 | tee -a aarch64-simulator-workflow.log
       - name: Execute authored guest in an iOS27 application
         run: |
           set -euo pipefail
           python3 -u scripts/firmware/aarch64_ios_simulator_check.py \
             --embed-report build/aarch64-ios-simulator/aarch64-ios-embed.json \
             --work build/aarch64-ios-simulator-host \
-            | tee aarch64-ios-simulator-host.log
+            2>&1 | tee aarch64-ios-simulator-host.log \
+            | tee -a aarch64-simulator-workflow.log
       - name: Save isolated AArch64 Simulator dependencies
         if: ${{ always() && steps.aarch64-deps-cache.outputs.cache-primary-key != '' && steps.aarch64-deps-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v4
@@ -107,6 +124,9 @@ jobs:
             aarch64-ios-simulator-build.log
             aarch64-dmg-smoke.log
             aarch64-ios-simulator-host.log
+            aarch64-simulator-workflow.log
+            build/aarch64-ios-simulator-host-preflight/guest/aarch64-guest-elf-contract.json
+            build/aarch64-ios-simulator-host-preflight/guest/firmware-arm64-guest.elf
             build/aarch64-ios-simulator/evidence/
             build/aarch64-ios-simulator/libAArch64System.dylib
             build/aarch64-ios-simulator/aarch64-ios-embed.json

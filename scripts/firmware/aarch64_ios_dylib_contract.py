@@ -22,7 +22,8 @@ def audit(output: Path) -> dict:
                 "qemu_ios_ui_attach", "qemu_ios_ui_detach",
                 "qemu_ios_ui_display_info", "qemu_ios_ui_copy_frame",
                 "qemu_ios_ui_touch", "qemu_ios_ui_tablet_touch",
-                "qemu_ios_ui_home", "qemu_ios_ui_shutdown",
+                "qemu_ios_ui_home", "qemu_ios_ui_pause", "qemu_ios_ui_resume",
+                "qemu_ios_ui_shutdown",
                 "AARCH64_IOS_DYLIB_LOADED"]
     checks = {item: item in text for item in required}
     checks["embed_export_table_matches_probe"] = all(
