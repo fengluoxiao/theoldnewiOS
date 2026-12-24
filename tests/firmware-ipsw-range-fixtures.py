@@ -37,6 +37,8 @@ components = {
     "iBSS": b"iBSS-personalizable-fixture" * 89,
     "iBEC": b"iBEC-personalizable-fixture" * 101,
     "SEP": b"SEP-personalizable-fixture" * 109,
+    "AOP": b"AOP-board-runtime-fixture" * 83,
+    "AVE": b"AVE-board-runtime-fixture" * 79,
     "Ap,SystemVolumeCanonicalMetadata": b"Apple system volume mtree fixture" * 67,
     "SystemVolume": b"Apple system volume root hash fixture" * 61,
     "Cryptex1,SystemVolume": b"Apple cryptex system volume root hash fixture" * 59,

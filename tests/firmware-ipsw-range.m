@@ -116,6 +116,7 @@ int main(int argc, char **argv) {
             }
         }
         assert([receipt[@"components"] count] >= IPSWRequiredComponents(record).count);
+        assert(receipt[@"components"][@"AOP"] && receipt[@"components"][@"AVE"]);
         assert([receipt[@"personalizationRequiredComponents"] containsObject:@"iBoot"]);
         assert([receipt[@"personalizationRequiredComponents"] containsObject:@"KernelCache"]);
         assert([receipt[@"personalizationRequiredComponents"] containsObject:@"Cryptex1,AppOS"]);
@@ -209,6 +210,7 @@ int main(int argc, char **argv) {
         assert([localReceipt[@"source"] isEqual:@"local-ipsw"]);
         assert([localReceipt[@"bootable"] isEqual:@NO]);
         assert([localReceipt[@"appleBootAuthorizationVerified"] isEqual:@NO]);
+        assert(localReceipt[@"components"][@"AOP"] && localReceipt[@"components"][@"AVE"]);
         assert([localReceipt[@"components"] count] == [metadata[@"components"] count]);
         assert(IPSWRangeVerifyReceiptPayload(localOutput, localRecord, ReadReceipt(localOutput),
             ^BOOL { return NO; }, nil));

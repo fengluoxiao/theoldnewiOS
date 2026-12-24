@@ -21,7 +21,7 @@ static Class IPSWRangeTestingURLProtocolClass(void);
 #endif
 
 static const NSUInteger IPSWRangeManifestHashRevision = 2;
-static const NSUInteger IPSWRangeStagingRevision = 3;
+static const NSUInteger IPSWRangeStagingRevision = 4;
 static const uint64_t IPSWManifestMaximumSize = 16ull << 20;
 static const uint64_t IPSWMemberMaximumSize = 64ull << 30;
 typedef NSData *(^IPSWZIPRead)(uint64_t, uint64_t, NSError **);

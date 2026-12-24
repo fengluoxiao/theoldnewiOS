@@ -22,11 +22,13 @@ static NSString *IPSWRequiredComponentsSummary(NSDictionary *record) {
 }
 
 static NSArray<NSString *> *IPSWComponentsForIdentity(NSArray<NSString *> *required, NSDictionary *manifest) {
-    // Keep the catalog requirements, and also include common boot and signed
-    // volume metadata when the current identity provides it. In particular,
-    // older cached plans listed only six runtime components.
+    // Keep the catalog requirements, and also include common boot, board
+    // processor firmware, and signed volume metadata when this identity
+    // provides them. Older cached plans listed only six runtime components;
+    // AOP/AVE are part of the runtime firmware inventory on boards such as
+    // j120ap, even though their absence must not make a receipt bootable.
     NSMutableOrderedSet<NSString *> *result = [NSMutableOrderedSet orderedSetWithArray:required];
-    for (NSString *component in @[@"iBoot", @"LLB", @"iBSS", @"iBEC", @"SEP",
+    for (NSString *component in @[@"iBoot", @"LLB", @"iBSS", @"iBEC", @"SEP", @"AOP", @"AVE",
         @"Ap,SystemVolumeCanonicalMetadata", @"SystemVolume", @"Cryptex1,SystemVolume",
         @"Cryptex1,AppOS", @"Cryptex1,AppTrustCache", @"Cryptex1,AppVolume"])
         if (manifest[component]) [result addObject:component];
