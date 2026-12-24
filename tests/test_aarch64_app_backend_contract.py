@@ -460,10 +460,11 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             self.assertIn(fragment, RANGE_DOWNLOADER)
         self.assertIn('range-fetching', IPSW_TASKS)
         self.assertIn('beginComponentDownload:item', IPSW_TASKS)
-        self.assertIn('导入并组装已准备的五件套', IPSW_DOWNLOAD_UI)
-        self.assertIn('choosePreparedInputs', IPSW_DOWNLOAD_UI)
-        self.assertIn('ONFModernCreateGuestPackage(readable, record, &problem)', IPSW_DOWNLOAD_UI)
-        self.assertIn('AEA 加密卷会被拒绝', IPSW_DOWNLOAD_UI)
+        self.assertIn('自动启动镜像尚未生成', IPSW_DOWNLOAD_UI)
+        self.assertIn('你不需要手工准备或导入五件套', IPSW_DOWNLOAD_UI)
+        self.assertNotIn('导入并组装已准备的五件套', IPSW_DOWNLOAD_UI)
+        self.assertNotIn('choosePreparedInputs', IPSW_DOWNLOAD_UI)
+        self.assertNotIn('ONFModernCreateGuestPackage(readable, record, &problem)', IPSW_DOWNLOAD_UI)
 
     def test_qemu_storage_input_and_display_arguments_are_real_devices(self):
         for argument in (

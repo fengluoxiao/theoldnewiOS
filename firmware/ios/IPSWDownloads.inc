@@ -2,12 +2,9 @@
 #import "IPSWTasks.inc"
 #import "IPSWPrepareInspect.inc"
 #import "IPSWGeneration.inc"
-@interface IPSWPreparationController : UITableViewController <UIDocumentPickerDelegate>
+@interface IPSWPreparationController : UITableViewController
 @property(nonatomic) NSDictionary *summary;
 @property(nonatomic) NSDictionary *record;
-@property(nonatomic) BOOL packageBusy;
-@property(nonatomic,copy) NSString *packageStatus;
-@property(nonatomic,copy) void (^onImportPreparedDevice)(void);
 - (instancetype)initWithRecord:(NSDictionary *)record;
 @end
 @implementation IPSWPreparationController
@@ -30,8 +27,8 @@
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 8 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section]; }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) return @"现代 IPSW 下载只取得 BuildManifest 选中的原始组件。这里可以校验并组装已有的五件套输入目录；不会从 IPSW 自行生成 UEFI、ESP 或 DarwinBoot payload，也不会把组装完成当成系统启动成功。";
-    if (section == 2) return @"选择包含 guest-inputs.json 及 firmware、variables、ESP、OS、SystemOS 的已准备目录。AEA 加密卷会被拒绝；通过文件结构校验只证明包可读，不证明 Apple 系统可启动。";
+    if (section == 1) return @"现代 IPSW 下载取得 Apple 清单指定的原始组件。目前应用还不能把这些组件生成并验证成可启动的系统镜像。你不需要自行整理或导入五件套。";
+    if (section == 2) return @"此入口不会要求你选择外部文件。当前设备的自动启动镜像生成和 Apple 启动授权验证尚未接通，因此此固件暂时不能启动。";
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -48,26 +45,23 @@
         IPSWGenerationManager *manager=IPSWGenerationManager.shared;
         BOOL modern = IPSWRequiredComponents(self.record).count > 0;
         BOOL componentsReady = [self.record[@"state"] isEqual:@"components-downloaded"];
-        NSData *receiptData = modern ? [NSData dataWithContentsOfURL:[[self.record[@"folder"] URLByAppendingPathComponent:@"modern-components.json"] standardizedURL]] : nil;
-        NSDictionary *receipt = receiptData ? [NSJSONSerialization JSONObjectWithData:receiptData options:0 error:nil] : nil;
-        BOOL needsAEA = [receipt[@"requiresAEAKeyService"] boolValue];
         if (self.summary[@"error"]) titleText = @"无法读取清单";
-        else if (self.packageBusy) titleText = @"正在校验并组装输入目录";
-        else if (self.packageStatus.length) titleText = [self.packageStatus hasPrefix:@"输入已验证"] ? @"输入已验证并组装" : @"客体输入组装状态";
         else if (manager.busy) titleText = @"正在准备旧版设备";
-        else if (modern && componentsReady) titleText = @"UniXNU IPSW 组件已下载";
+        else if (modern && componentsReady) titleText = @"已下载原始组件；启动镜像未生成";
         else titleText = modern ? @"现代 IPSW 组件已检查" : @"手机端设备准备";
-        detailText = self.summary[@"error"] ?: (self.packageBusy || self.packageStatus.length ? self.packageStatus : modern
+        detailText = self.summary[@"error"] ?: (modern
             ? (componentsReady
-                ? (needsAEA ? @"IPSW 成员已通过 ZIP CRC 校验；OS/SystemOS 仍为 AEA1。准备目录选择器只接受已经合法解密并配好启动组件的输入，不会解密 Apple 卷或生成 DarwinBoot。" : @"IPSW 成员已通过 ZIP CRC 校验；UEFI、variables、ESP 与 DarwinBoot payload 仍需准备。下载完成不可启动。")
-                : @"已按 IPSW BuildManifest 选择 Customer Erase 成员；下载与解压不会产生 UEFI、variables、ESP 或 DarwinBoot payload。")
+                ? @"Apple 原始组件已下载并校验，但应用尚不能据此生成可启动系统。无需你准备或导入文件。"
+                : @"这里只检查或下载 IPSW 原始组件；应用端自动启动镜像生成尚未完成。")
             : (manager.message ?: @"点击下方生成设备，完成后返回主页启动。"));
         cell.accessoryType = UITableViewCellAccessoryNone;
     } else {
         BOOL modern = IPSWRequiredComponents(self.record).count > 0;
-        titleText = self.packageBusy ? @"正在组装" : IPSWGenerationManager.shared.busy ? @"取消生成" : modern ? @"导入并组装已准备的五件套" : @"在手机上生成设备";
-        detailText = self.packageBusy ? @"正在检查文件格式、版本匹配与可用空间" : modern ? @"选择已经包含 UEFI、variables、ESP、OS、SystemOS 的目录。应用不会把下载到的 IPSW 冒充成已生成的可启动系统。" : @"解密、初始化并写入本机固件库";
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        titleText = modern ? @"自动启动镜像尚未生成" : IPSWGenerationManager.shared.busy ? @"取消生成" : @"在手机上生成设备";
+        detailText = modern
+            ? @"你不需要手工准备或导入五件套。应用目前缺少该设备的启动链生成与 Apple 授权验证，因此不能启动此系统。"
+            : @"解密、初始化并写入本机固件库";
+        cell.accessoryType = modern ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
     }
     UILabel *titleLabel = [UILabel new];
     titleLabel.text = titleText;
@@ -83,7 +77,9 @@
     stack.spacing = 4.0;
     UIView *container = stack;
     if (indexPath.section == 2) {
-        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"folder.badge.plus"]];
+        BOOL modern = IPSWRequiredComponents(self.record).count > 0;
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:
+            modern ? @"exclamationmark.circle" : @"gearshape.2"]];
         icon.contentMode = UIViewContentModeScaleAspectFit;
         [icon setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         [icon setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -102,61 +98,18 @@
         [container.topAnchor constraintEqualToAnchor:guide.topAnchor constant:8.0],
         [container.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor constant:-8.0]
     ]];
-    cell.selectionStyle = indexPath.section == 2 ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    BOOL modernPreparation = indexPath.section == 2 && IPSWRequiredComponents(self.record).count > 0;
+    cell.selectionStyle = indexPath.section == 2 && !modernPreparation
+        ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 2) {
-        if (self.packageBusy) return;
-        if (IPSWRequiredComponents(self.record).count) [self choosePreparedInputs];
-        else if(IPSWGenerationManager.shared.busy) atomic_store(&PreparationCanceled,true);
+        if (IPSWRequiredComponents(self.record).count) return;
+        if(IPSWGenerationManager.shared.busy) atomic_store(&PreparationCanceled,true);
         else [IPSWGenerationManager.shared generate:self.record];
     }
-}
-- (void)choosePreparedInputs {
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
-        initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen];
-    picker.delegate = self;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)controller
- didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    NSURL *source = urls.firstObject;
-    if (!source || self.packageBusy) return;
-    self.packageBusy = YES;
-    self.packageStatus = @"正在检查输入清单、镜像和空闲空间…";
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:1] withRowAnimation:UITableViewRowAnimationNone];
-    __weak typeof(self) weakSelf = self;
-    NSDictionary *record = self.record;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        BOOL access = [source startAccessingSecurityScopedResource];
-        __block NSError *problem = nil;
-        __block NSURL *package = nil;
-        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
-        [coordinator coordinateReadingItemAtURL:source options:0 error:&problem byAccessor:^(NSURL *readable) {
-            package = ONFModernCreateGuestPackage(readable, record, &problem);
-        }];
-        if (access) [source stopAccessingSecurityScopedResource];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            IPSWPreparationController *controller = weakSelf;
-            if (!controller) return;
-            controller.packageBusy = NO;
-            controller.packageStatus = package
-                ? [NSString stringWithFormat:@"输入已验证并组装到 %@。本次只证明输入文件结构及版本匹配，客体启动尚未验证。", package.lastPathComponent]
-                : (problem.localizedDescription ?: @"输入目录无法读取；没有创建客体包。");
-            [controller.tableView reloadData];
-            if (!package) return;
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"客体输入已组装"
-                message:@"五件套文件已校验并写入固件库；这不代表 Apple 系统已启动。后续仍需真实客体运行证据。"
-                preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"返回固件库" style:UIAlertActionStyleDefault
-                handler:^(__unused UIAlertAction *action) {
-                    if (controller.onImportPreparedDevice) controller.onImportPreparedDevice();
-                }]];
-            [controller presentViewController:alert animated:YES completion:nil];
-        });
-    });
 }
 @end
 
@@ -166,7 +119,6 @@
 @property(nonatomic) UILabel *progressLabel;
 @property(nonatomic) UIProgressView *progressBar;
 @property(nonatomic) UIButton *prepareButton;
-@property(nonatomic,copy) void (^onImportPreparedDevice)(void);
 @end
 @implementation IPSWDownloadsController
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
@@ -228,8 +180,6 @@
 }
 - (void)showPreparation:(NSDictionary *)record {
     IPSWPreparationController *controller = [[IPSWPreparationController alloc] initWithRecord:record];
-    __weak typeof(self) weakSelf = self;
-    controller.onImportPreparedDevice = ^{ if (weakSelf.onImportPreparedDevice) weakSelf.onImportPreparedDevice(); };
     [self.navigationController pushViewController:controller animated:YES];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }

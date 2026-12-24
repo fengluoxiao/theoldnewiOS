@@ -76,7 +76,6 @@ static NSURL *Component(NSURL *root, id relative, BOOL directory, NSError **erro
 
 #import "BootProfile.inc"
 #import "ModernFirmwareBackend.inc"
-#import "ModernGuestPackage.inc"
 
 static NSDictionary *Validate(NSURL *root, NSError **error) {
     NSURL *manifestURL = Component(root, @"firmware.json", NO, error);
@@ -401,11 +400,6 @@ static void *RunVM(void *opaque) {
 }
 - (void)showDownloads {
     IPSWDownloadsController *controller = [IPSWDownloadsController new];
-    __weak typeof(self) weakSelf = self;
-    controller.onImportPreparedDevice = ^{
-        [weakSelf.navigationController popToRootViewControllerAnimated:YES];
-        if (weakSelf && !weakSelf.started) [weakSelf refresh];
-    };
     [self.navigationController pushViewController:controller animated:YES];
 }
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }

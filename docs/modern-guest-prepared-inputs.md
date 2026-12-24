@@ -1,10 +1,16 @@
 # Prepared AArch64 guest input bundle (format 2)
 
-This describes the input contract consumed by `ONFModernCreateGuestPackage` in
+This is the retained source contract for `ONFModernCreateGuestPackage` in
 `firmware/ios/ModernGuestPackage.inc`. The helper assembles and validates files
 that have already been prepared. It does **not** create UEFI firmware, an EFI
-system partition, an OS disk, or a SystemOS disk from an IPSW. Downloading or
+system partition, an OS disk, or a SystemOS disk from an IPSW. The shipping app
+no longer includes or exposes that incomplete helper. Downloading or
 extracting an IPSW is not preparation of these inputs.
+
+The current device-preparation screen does not ask users to make or import this
+bundle. It reports that automatic modern-system preparation is unavailable.
+This file is an internal format contract only; following it does not make a
+stock Apple iOS guest bootable.
 
 The helper does not decrypt IPSW/AES/AEA content, obtain Apple keys, or bypass
 Apple signature or trust checks. An AEA1 input is rejected. This format-2 QEMU

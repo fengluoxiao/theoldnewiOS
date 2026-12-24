@@ -35,52 +35,31 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         cls.range_download = RANGE_PATH.read_text(encoding="utf-8")
         cls.docs = DOC_PATH.read_text(encoding="utf-8")
 
-    def test_production_assembler_is_included_after_shared_format_two_helpers(self):
-        backend_include = '#import "ModernFirmwareBackend.inc"'
-        assembler_include = '#import "ModernGuestPackage.inc"'
-        self.assertIn(backend_include, self.main)
-        self.assertIn(assembler_include, self.main)
-        self.assertLess(self.main.index(backend_include), self.main.index(assembler_include))
+    def test_unvalidated_prepared_input_assembler_is_not_shipped_as_a_modern_boot_flow(self):
+        self.assertIn('#import "ModernFirmwareBackend.inc"', self.main)
+        self.assertNotIn('#import "ModernGuestPackage.inc"', self.main)
         self.assertIn("static NSURL *ONFModernCreateGuestPackage(", self.assembler)
 
-    def test_modern_prepare_action_selects_a_folder_and_calls_the_assembler(self):
-        self.assertIn("<UIDocumentPickerDelegate>", self.ui)
-        self.assertIn('initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen', self.ui)
+    def test_modern_prepare_screen_never_asks_the_user_to_supply_a_five_file_bundle(self):
+        preparation_screen = self.ui.split("@interface IPSWDownloadsController", 1)[0]
+        self.assertNotIn("UIDocumentPickerDelegate", preparation_screen)
+        self.assertNotIn("choosePreparedInputs", preparation_screen)
+        self.assertNotIn("ONFModernCreateGuestPackage(readable, record, &problem)", preparation_screen)
+        self.assertIn("自动启动镜像尚未生成", preparation_screen)
+        self.assertIn("你不需要手工准备或导入五件套", preparation_screen)
 
         section_action = objc_method(
-            self.ui,
+            preparation_screen,
             "- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:",
-            "- (void)choosePreparedInputs",
-        )
-        self.assertIn("IPSWRequiredComponents(self.record).count", section_action)
-        self.assertIn("[self choosePreparedInputs]", section_action)
-
-        pick_method = objc_method(
-            self.ui,
-            "- (void)choosePreparedInputs",
-            "- (void)documentPicker:",
-        )
-        self.assertIn("picker.delegate = self", pick_method)
-        self.assertIn("presentViewController:picker", pick_method)
-
-        import_method = objc_method(
-            self.ui,
-            "- (void)documentPicker:(UIDocumentPickerViewController *)controller\n didPickDocumentsAtURLs:",
             "@end",
         )
-        self.assertIn("dispatch_get_global_queue(QOS_CLASS_UTILITY", import_method)
-        self.assertIn("startAccessingSecurityScopedResource", import_method)
-        self.assertIn("coordinateReadingItemAtURL:source", import_method)
-        self.assertIn("ONFModernCreateGuestPackage(readable, record, &problem)", import_method)
-        self.assertIn("stopAccessingSecurityScopedResource", import_method)
-        self.assertIn("客体启动尚未验证", import_method)
-        self.assertIn("guestBootVerified", self.assembler)
-        self.assertNotIn("start:package", import_method)
+        self.assertIn("if (IPSWRequiredComponents(self.record).count) return;", section_action)
+        self.assertNotIn("choosePreparedInputs", section_action)
 
     def test_preparation_page_does_not_treat_download_or_assembly_as_guest_boot(self):
-        self.assertIn("不会从 IPSW 自行生成 UEFI", self.ui)
-        self.assertIn("下载完成不可启动", self.ui)
-        self.assertIn("这不代表 Apple 系统已启动", self.ui)
+        self.assertIn("自动启动镜像生成尚未完成", self.ui)
+        self.assertIn("当前设备的自动启动镜像生成和 Apple 启动授权验证尚未接通", self.ui)
+        self.assertNotIn("导入并组装已准备的五件套", self.ui)
         self.assertIn('guestBootVerified":@NO', self.assembler)
         self.assertIn('inputsValidated":@YES', self.assembler)
         self.assertNotIn('guestBootVerified":@YES', self.assembler)
