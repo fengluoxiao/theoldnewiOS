@@ -22,6 +22,10 @@ class J120DartFixtureReceiptTests(unittest.TestCase):
             {"node": "dart-apcie0", "irq": 271, "connected": True,
              "note": "only one DT interrupt and one model output"}
         ])
+        operations = result["receipt"]["dartProfile"]["operations"]
+        self.assertIn("two-level 4 KiB page walk writes and reads through IOMMU memory region",
+                      operations)
+        self.assertIn("invalid second-level PTE reports PTE_INVLD and IOVA", operations)
         self.assertFalse(result["receipt"]["guestBoundary"]["springBoardVerified"])
         self.assertFalse(result["receipt"]["guestBoundary"]["touchVerified"])
 
