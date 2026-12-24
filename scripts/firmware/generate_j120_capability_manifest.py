@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import j120_fixture_receipt
+import j120_dart_fixture_receipt
 from j120_fixture_receipt import validate_receipt
 
 
@@ -37,6 +38,15 @@ _FIXTURE_NODES_BY_PROFILE = {
         **{f"/device-tree/arm-io/i2c{i}":
            f"Apple I2C{i} DT geometry/MMIO/IRQ/transfer/NACK/reset fixture" for i in range(4)},
     },
+}
+_DART_PROFILE = "j120-dart-mapper-fixture-v1"
+_DART_FIXTURE_NODES = {
+    "/device-tree/arm-io/dart-disp0":
+        "Apple DART disp0 SID0/page-walk/fault/W1C/reset; DT secondary IRQs unrouted",
+    "/device-tree/arm-io/dart-ave":
+        "Apple DART AVE SID0/page-walk/fault/W1C/reset; DT secondary IRQs unrouted",
+    "/device-tree/arm-io/dart-apcie0":
+        "Apple DART APCIE0 SID0/page-walk/fault/W1C/reset; IRQ271 connected",
 }
 
 # A source implementation can be reused as a starting point, but the J120 DT
@@ -242,8 +252,15 @@ def fixture_nodes_for_audit(validation: dict[str, Any], audit_sha256: str) -> di
     return _FIXTURE_NODES_BY_PROFILE.get(profile, {})
 
 
+def dart_fixture_nodes_for_audit(validation: dict[str, Any], audit_sha256: str) -> dict[str, str]:
+    if validation.get("binding") != "bound" or audit_sha256 != j120_fixture_receipt.J120_DT_AUDIT_SHA256:
+        return {}
+    return dict(_DART_FIXTURE_NODES) if validation.get("profile") == _DART_PROFILE else {}
+
+
 def generate(audit_path: Path, qemu_source: Path, receipt_path: Path,
-             device_tree_path: Path | None = None) -> dict[str, Any]:
+             device_tree_path: Path | None = None,
+             dart_receipt_path: Path | None = None) -> dict[str, Any]:
     if audit_path.is_symlink() or not audit_path.is_file() or audit_path.stat().st_size > 16 * 1024 * 1024:
         raise ValueError("hardware audit path is not a bounded regular file")
     raw_audit = audit_path.read_bytes()
@@ -270,6 +287,17 @@ def generate(audit_path: Path, qemu_source: Path, receipt_path: Path,
     receipt_derived = receipt_validation.get("derived", {})
     fixture_profile = receipt_derived.get("profile", "unknown")
     fixture_nodes = fixture_nodes_for_audit(receipt_validation, audit_sha256)
+    primary_fixture_nodes = dict(fixture_nodes)
+    dart_validation: dict[str, Any] = {"binding": "absent", "checks": {}, "derived": {}, "receipt": {}}
+    if dart_receipt_path is not None:
+        dart_validation = j120_dart_fixture_receipt.validate(dart_receipt_path)
+        dart_nodes = dart_fixture_nodes_for_audit(
+            {"binding": dart_validation.get("binding"),
+             "profile": dart_validation.get("receipt", {}).get("artifact")},
+            audit_sha256)
+        fixture_nodes.update(dart_nodes)
+    else:
+        dart_nodes = {}
     fixture_compiled = bool(receipt_bound and receipt_derived.get("machineHelpNames") ==
                             ["j120-peripheral-probe", "none"])
     fixture_executed = bool(receipt_bound and receipt_derived.get("markerLineCount") == 1)
@@ -351,7 +379,17 @@ def generate(audit_path: Path, qemu_source: Path, receipt_path: Path,
                 "bindingChecks": receipt_checks,
                 "derived": receipt_validation.get("derived", {}),
                 "profile": fixture_profile,
-                "validatedPathsForAudit": sorted(fixture_nodes),
+                "validatedPathsForAudit": sorted(primary_fixture_nodes),
+                "combinedValidatedPathsForAudit": sorted(fixture_nodes),
+            },
+            "dartReceipt": {
+                "path": str(dart_receipt_path.resolve()) if dart_receipt_path else None,
+                "sha256": sha256(dart_receipt_path) if dart_receipt_path else None,
+                "binding": dart_validation.get("binding", "absent"),
+                "bindingChecks": dart_validation.get("checks", {}),
+                "derived": dart_validation.get("derived", {}),
+                "profile": dart_validation.get("receipt", {}).get("artifact") if dart_receipt_path else None,
+                "validatedPathsForAudit": sorted(dart_nodes),
             },
         },
         "summary": {
@@ -365,6 +403,7 @@ def generate(audit_path: Path, qemu_source: Path, receipt_path: Path,
             "nativeFixtureCompiled": fixture_compiled,
             "nativeFixtureExecuted": fixture_executed,
             "fixtureProfile": fixture_profile,
+            "dartFixtureProfile": dart_validation.get("receipt", {}).get("artifact") if dart_receipt_path else None,
         },
         "nodes": classified,
     }
@@ -394,7 +433,7 @@ def markdown(manifest: dict[str, Any]) -> str:
         "## Fixture evidence",
         "",
         f"- Receipt provenance: **{binding}**.",
-        f"- Profile: `{fixture['profile']}`. Validated fixture paths for the selected audit: {len(fixture['validatedPathsForAudit'])}.",
+        f"- Profile: `{fixture['profile']}`. Validated paths from this receipt: {len(fixture['validatedPathsForAudit'])}; combined with optional DART evidence: {len(fixture['combinedValidatedPathsForAudit'])}.",
     ])
     if "sourceSnapshotRoot" in derived:
         lines.append(f"- Changed-source snapshot verified: **{fixture['bindingChecks'].get('sourceSnapshotHashes', False)}**.")
@@ -406,6 +445,9 @@ def markdown(manifest: dict[str, Any]) -> str:
         "- SpringBoard visible: false.",
         "- Guest touch round trip: false.",
     ])
+    dart = manifest["inputs"].get("dartReceipt", {})
+    if dart.get("binding") != "absent":
+        lines.insert(-4, f"- DART mapper receipt: **{dart.get('binding')}** (`{dart.get('profile')}`); validated paths: {len(dart.get('validatedPathsForAudit', []))}.")
     return "\n".join(lines) + "\n"
 
 
@@ -414,12 +456,15 @@ def main() -> int:
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--qemu-source", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--dart-receipt", type=Path,
+                        help="optional bound DART mapper fixture receipt")
     parser.add_argument("--device-tree", type=Path, help="decoded Apple DeviceTree blob; includes all nodes")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--markdown", type=Path)
     args = parser.parse_args()
 
-    manifest = generate(args.audit, args.qemu_source, args.receipt, args.device_tree)
+    manifest = generate(args.audit, args.qemu_source, args.receipt, args.device_tree,
+                        args.dart_receipt)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     if args.markdown:
