@@ -187,6 +187,24 @@ class AArch64AppBackendContractTests(unittest.TestCase):
                 "- name: Restore isolated AArch64 Simulator dependencies", 1)[0]
         self.assertIn("2>&1 | tee -a aarch64-simulator-workflow.log", preflight)
 
+    def test_standalone_aarch64_workflow_checkout_and_evidence_are_self_contained(self):
+        workflow = (ROOT / ".github/workflows/ios.yml").read_text(encoding="utf-8")
+        job = workflow.split("  aarch64-engine-build:\n", 1)[1].split(
+            "  firmware-device:\n", 1)[0]
+        for path in (
+            "/firmware/sources.json",
+            "/scripts/firmware/vresearch101.devices.mak",
+            "/scripts/firmware/aarch64_ios_device_build.py",
+            "/scripts/firmware/simulator_engine.py",
+            "/firmware/engine/aarch64_qemu_entry.c",
+            "/firmware/dependencies.json",
+            "/tests/firmware-frame-host.m",
+        ):
+            self.assertIn(path, job)
+        self.assertIn("build/aarch64-host-bridge-contract/aarch64-host-bridge-test", job)
+        self.assertNotIn("qemu-host-run.log", job)
+        self.assertNotIn('test "$status" -eq 0', job)
+
     def test_adhoc_host_signature_carries_and_checks_get_task_allow(self):
         # The runtime refuses to request StikDebug unless SecTask reports this
         # entitlement. Keep it on the host executable only and verify the

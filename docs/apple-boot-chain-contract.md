@@ -16,17 +16,24 @@ The contract validates paths, identity, file digests and the provenance shape.
 It does not implement Image4/CMS verification and never treats a JSON boolean
 as cryptographic proof. The `externalAppleRootVerificationReceiptClaimPresent`
 field means only that the input contains a receipt file and a matching digest;
-it does not authenticate that receipt or the verifier. `launchAllowed` remains
-`false` and `appleBootAuthorizationVerified` remains `false` until an
-authorized platform-specific verifier cryptographically validates a real
-receipt bound to this board and boot chain, and an independent iOS 27 run
-proves the DarwinBoot handoff, XNU/launchd, SpringBoard and guest touch. The
-current iOS app has no such verifier and rejects the modern QEMU launch even
-when all manifest-supplied hashes are internally consistent.
+it does not authenticate that receipt or its verifier. This contract always
+reports `launchAllowed=false` and
+`appleBootAuthorizationVerified=false`. The current iOS app has no platform
+verifier and rejects the modern QEMU launch even when all manifest-supplied
+hashes are internally consistent.
 
-Until this contract and the external verifier succeed, the host must not turn
-the download receipt into a QEMU launch command. Owner-root policies, patched
-code pages, AMFI weakening, and self-authored trust receipts are rejected.
+A future authorized verifier may admit an internal launch only after it
+cryptographically validates genuine Apple authorization for this exact board
+and boot chain. That is a pre-launch requirement, separate from release
+acceptance: only an independent iOS 27 run that proves the DarwinBoot handoff,
+XNU/launchd, visible SpringBoard and guest touch may report guest boot
+verified or produce a deliverable IPA. A ticket-shaped file or an internal
+admission result must not imply those post-launch facts.
+
+Until a platform verifier authenticates the Apple receipt and the boot app
+consumes that verified result, the host must not turn a download receipt into
+a QEMU launch command. Owner-root policies, patched code pages, AMFI weakening,
+and self-authored trust receipts are rejected.
 
 ## Public provider check — 2026-12-24
 

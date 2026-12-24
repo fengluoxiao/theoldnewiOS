@@ -3,7 +3,7 @@
 2026-12-24 核对 Henge 上游 main，提交
 `86c81d05745541f23ee6d1bc8c253d2c689aa5ba`。这是文档和源码核查，没有在本项目运行 Henge，也没有验证 iPadOS 客体。
 
-Henge 确实报告能在 iOS/iPadOS 17 及以上的宿主设备运行 macOS 客体；README 称 macOS 可在 iPhone 17 Pro 到达锁屏。宿主最低要求是 A14/M1，macOS 客体覆盖 Ventura 13.6、Sonoma 14.6.1、Sequoia 15.6.1、Tahoe 26.6.2 和 macOS 27.2.1。它明确要求 JIT，且 README 说当前只在 iPhone 17 Pro 真机测试，iPad 支持尚未真机测试。
+Henge 确实报告能在 iOS/iPadOS 17 及以上的宿主设备运行 macOS 客体；README 称 macOS 可在 iPhone 17 Pro 到达锁屏。宿主最低要求是 A14/M1，[安装目录](https://github.com/Leviidev/Henge/blob/86c81d05745541f23ee6d1bc8c253d2c689aa5ba/ios/Henge/Installer.swift#L17)列出 Ventura 13.6、Sonoma 14.6.1、Sequoia 15.6.1、Tahoe 26.6.2 和 macOS 27.2（26B123）。它明确要求 JIT，且 README 说当前只在 iPhone 17 Pro 真机测试，iPad 支持尚未真机测试。
 
 这不是“在 iPhone 上直接运行 iPadOS”。Henge 的 CPU、MMU、设备模型与恢复流程共同模拟的是虚拟 Mac：
 

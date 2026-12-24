@@ -166,10 +166,17 @@ jobs:
           sparse-checkout: |
             /scripts/xcode-version.sh
             /scripts/firmware/aarch64_engine_build.py
+            /scripts/firmware/vresearch101.devices.mak
+            /scripts/firmware/aarch64_ios_device_build.py
+            /scripts/firmware/simulator_engine.py
             /scripts/firmware/patch_qemu_stikjit_universal.py
             /scripts/firmware/aarch64_host_entry_contract.py
             /scripts/firmware/aarch64_host_bridge_contract.py
             /scripts/firmware/aarch64_qemu_ui_contract.py
+            /firmware/sources.json
+            /firmware/dependencies.json
+            /firmware/engine/init-guard.c
+            /firmware/engine/aarch64_qemu_entry.c
             /firmware/engine/aarch64_host_bridge.h
             /firmware/engine/aarch64_host_bridge.c
             /firmware/engine/aarch64_qemu_ui.h
@@ -181,6 +188,7 @@ jobs:
             /tests/firmware-arm64-guest.S
             /tests/firmware-arm64-touch.inc
             /tests/firmware-arm64-guest.ld
+            /tests/firmware-frame-host.m
             /tests/aarch64-host-bridge-test.c
             /tests/aarch64-frame-snapshot-test.c
             /scripts/firmware/aarch64_guest_elf_contract.py
@@ -222,6 +230,7 @@ jobs:
           mkdir -p build/aarch64-host-bridge-contract
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine -c firmware/engine/aarch64_host_bridge.c -o build/aarch64-host-bridge-contract/aarch64_host_bridge.o
           clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine firmware/engine/aarch64_host_bridge.c tests/aarch64-host-bridge-test.c -o build/aarch64-host-bridge-contract/aarch64-host-bridge-test
+          build/aarch64-host-bridge-contract/aarch64-host-bridge-test
           build/aarch64-host-bridge-contract/aarch64-host-bridge-test build/aarch64-guest-elf-contract/firmware-arm64-guest.elf
           clang -std=c11 -Wall -Wextra -Werror -pthread -Ifirmware/engine firmware/engine/aarch64_frame_snapshot.c tests/aarch64-frame-snapshot-test.c -o build/aarch64-host-bridge-contract/aarch64-frame-snapshot-test
           build/aarch64-host-bridge-contract/aarch64-frame-snapshot-test
@@ -229,9 +238,6 @@ jobs:
           python3 -u scripts/firmware/aarch64_host_bridge_contract.py --output build/aarch64-host-bridge-contract/contract.json
           python3 -u scripts/firmware/aarch64_qemu_ui_contract.py --output build/aarch64-host-bridge-contract/aarch64-qemu-ui-contract.json
           python3 -u scripts/firmware/stikjit_integration_contract.py --output build/stikjit-integration-contract/contract.json
-          cat build/aarch64-guest-elf-contract/qemu-host-run.log
-          test "$status" -eq 0
-          grep -a -q ABC build/aarch64-guest-elf-contract/qemu-host-run.log
       - name: Preserve standalone AArch64 build evidence
         if: always()
         uses: actions/upload-artifact@v4

@@ -19,9 +19,13 @@ an IPSW. A downloaded or decompressed IPSW therefore stays an inspected source
 archive and must not be marked bootable.
 
 The listed 26/27 profiles are useful implementation targets, not runtime
-evidence. A valid claim for each profile still requires a matching generated
-format-2 directory, an iOS 27 host build, a QEMU run, and evidence that the
-guest reaches `launchd` and `SpringBoard`.
+evidence. A valid claim requires matching board-specific boot inputs and
+device support, cryptographically authenticated Apple authorization where the
+guest uses Apple's secure boot chain, an iOS 27 host build and QEMU run, and
+evidence that the guest reaches `launchd` and `SpringBoard`. A profile
+manifest or downloaded IPSW alone cannot meet these boundaries. In particular,
+the listed j120ap guest has no authenticated launch path or matching device
+model in this app today.
 
 The firmware app catalog records Apple CDN URLs and profile-specific component
 keys, including `KernelCache`, `DeviceTree`, `StaticTrustCache`,

@@ -14,6 +14,12 @@ static void put32(uint8_t *p, uint32_t v) {
 static void put64(uint8_t *p, uint64_t v) {
     put32(p, (uint32_t)v); put32(p + 4, (uint32_t)(v >> 32));
 }
+static uint64_t get64(const uint8_t *p) {
+    return (uint64_t)p[0] | ((uint64_t)p[1] << 8) |
+           ((uint64_t)p[2] << 16) | ((uint64_t)p[3] << 24) |
+           ((uint64_t)p[4] << 32) | ((uint64_t)p[5] << 40) |
+           ((uint64_t)p[6] << 48) | ((uint64_t)p[7] << 56);
+}
 
 static uint8_t console_byte;
 static void console(void *opaque, uint8_t byte) {
@@ -87,6 +93,7 @@ int main(int argc, char **argv) {
     assert(onios_aarch64_host_state(host) == ONIOS_AARCH64_HOST_LOADED);
     assert(onios_aarch64_host_set_jit_ready(host, true) == 0);
     assert(onios_aarch64_host_prepare(host) == 0);
+    assert(onios_aarch64_host_error(host) == 0);
     assert(onios_aarch64_host_entry(host) == 0x40000000);
     assert(onios_aarch64_host_guest_started(host, onios_aarch64_host_entry(host)) == 0);
     assert(onios_aarch64_host_semihost_writec(host, 'A') == 0);
@@ -95,9 +102,7 @@ int main(int argc, char **argv) {
     assert(onios_aarch64_host_state(host) == ONIOS_AARCH64_HOST_EXITED);
     assert(onios_aarch64_host_exit_status(host) == 7);
     assert(!onios_aarch64_host_full_system(host));
-    printf("AARCH64_HOST_BRIDGE_OK entry=0x%llx exit=%d\n",
-           (unsigned long long)onios_aarch64_host_entry(host),
-           onios_aarch64_host_exit_status(host));
+    uint64_t elf_entry = onios_aarch64_host_entry(host);
     onios_aarch64_host_destroy(host);
 
     /*
@@ -117,22 +122,35 @@ int main(int argc, char **argv) {
     struct onios_aarch64_host *system = NULL;
     assert(onios_aarch64_host_create(&full, &system) == 0);
     assert(onios_aarch64_host_full_system(system));
+    uint64_t system_pc = file_image ? get64(file_image + 24) :
+                                      0x000000000fe00000ULL;
     assert(onios_aarch64_host_load_elf(system, image_bytes, image_size) == -27);
     assert(onios_aarch64_host_prepare(system) == -25);
     assert(onios_aarch64_host_error(system) == -25);
     assert(onios_aarch64_host_state(system) == ONIOS_AARCH64_HOST_NEW);
+    assert(onios_aarch64_host_guest_started(system, system_pc) == -21);
+    assert(onios_aarch64_host_error(system) == -21);
+    assert(onios_aarch64_host_entry(system) == 0);
     assert(onios_aarch64_host_set_jit_ready(system, true) == 0);
     assert(onios_aarch64_host_prepare(system) == 0);
+    assert(onios_aarch64_host_error(system) == 0);
     assert(onios_aarch64_host_state(system) == ONIOS_AARCH64_HOST_READY);
-    /* This PC is intentionally outside the unused descriptor RAM range. */
-    assert(onios_aarch64_host_guest_started(system, 0x000000000fe00000ULL) == 0);
-    assert(onios_aarch64_host_entry(system) == 0x000000000fe00000ULL);
+    assert(onios_aarch64_host_entry(system) == 0);
+    /* Full-system mode accepts a CPU PC independently of the unused RAM
+     * descriptor. When supplied, use the real authored ELF entry from the
+     * same file that passed the ELF-loader contract above. */
+    assert(onios_aarch64_host_guest_started(system, system_pc) == 0);
+    assert(onios_aarch64_host_entry(system) == system_pc);
+    assert(onios_aarch64_host_error(system) == 0);
     assert(onios_aarch64_host_semihost_writec(system, 'S') == 0);
     assert(console_byte == 'S');
     assert(onios_aarch64_host_guest_exit(system, 0) == 0);
     assert(onios_aarch64_host_state(system) == ONIOS_AARCH64_HOST_EXITED);
+    assert(onios_aarch64_host_entry(system) == system_pc);
     onios_aarch64_host_destroy(system);
 
     free(file_image);
+    printf("AARCH64_HOST_BRIDGE_OK elf_entry=0x%llx full_system_pc=0x%llx\n",
+           (unsigned long long)elf_entry, (unsigned long long)system_pc);
     return 0;
 }

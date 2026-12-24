@@ -48,7 +48,7 @@ jobs:
             build/aarch64-ios-simulator/stamp-*.json
             build/aarch64-ios-simulator/prefix-ios27-simulator
           key: ios27-aarch64-simulator-deps-v1-${{ hashFiles('firmware/dependencies.json', 'firmware/sources.json', 'scripts/firmware/simulator_engine.py', 'scripts/firmware/aarch64_ios_device_build.py', 'scripts/firmware/aarch64_guest_elf_contract.py', 'scripts/firmware/patch_qemu_stikjit_universal.py') }}
-      - name: Check static AArch64 contracts
+      - name: Check host contracts before QEMU compilation
         run: |
           set -euo pipefail
           mkdir -p build/aarch64-ios-simulator/evidence
@@ -66,6 +66,12 @@ jobs:
           python3 -m unittest -v tests.test_aarch64_ios_simulator_check tests.test_aarch64_qemu_ui_fifo
           python3 -m unittest -v tests.test_aarch64_app_backend_contract
           python3 -m unittest -v tests.test_apple_boot_chain_contract
+          clang -std=c11 -Wall -Wextra -Werror -Ifirmware/engine \
+            firmware/engine/aarch64_host_bridge.c tests/aarch64-host-bridge-test.c \
+            -o build/aarch64-host-bridge-contract/aarch64-host-bridge-test
+          build/aarch64-host-bridge-contract/aarch64-host-bridge-test
+          build/aarch64-host-bridge-contract/aarch64-host-bridge-test \
+            build/aarch64-ios-simulator-host-preflight/guest/firmware-arm64-guest.elf
           clang -std=c11 -Wall -Wextra -Werror -pthread -Ifirmware/engine \
             firmware/engine/aarch64_frame_snapshot.c \
             tests/aarch64-frame-snapshot-test.c \

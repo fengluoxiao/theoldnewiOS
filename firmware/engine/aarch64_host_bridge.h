@@ -78,6 +78,7 @@ int onios_aarch64_host_fail(struct onios_aarch64_host *host, int error);
 
 enum onios_aarch64_host_state onios_aarch64_host_state(
     const struct onios_aarch64_host *host);
+/* ELF entry, or in full-system mode the first PC reported by the CPU adapter. */
 uint64_t onios_aarch64_host_entry(const struct onios_aarch64_host *host);
 int onios_aarch64_host_exit_status(const struct onios_aarch64_host *host);
 int onios_aarch64_host_error(const struct onios_aarch64_host *host);

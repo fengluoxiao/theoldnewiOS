@@ -120,6 +120,7 @@ int onios_aarch64_host_prepare(struct onios_aarch64_host *host) {
         host->error = -25;
         return -25;
     }
+    host->error = 0;
     transition(host, ONIOS_AARCH64_HOST_READY);
     return 0;
 }
@@ -145,6 +146,7 @@ int onios_aarch64_host_guest_started(struct onios_aarch64_host *host, uint64_t p
         host->error = -21;
         return -21;
     }
+    host->error = 0;
     host->pc = pc;
     transition(host, ONIOS_AARCH64_HOST_RUNNING);
     return 0;
@@ -173,7 +175,10 @@ int onios_aarch64_host_fail(struct onios_aarch64_host *host, int error) {
 enum onios_aarch64_host_state onios_aarch64_host_state(const struct onios_aarch64_host *host) {
     return host ? host->state : ONIOS_AARCH64_HOST_FAILED;
 }
-uint64_t onios_aarch64_host_entry(const struct onios_aarch64_host *host) { return host ? host->entry : 0; }
+uint64_t onios_aarch64_host_entry(const struct onios_aarch64_host *host) {
+    if (!host) return 0;
+    return host->config.full_system ? host->pc : host->entry;
+}
 int onios_aarch64_host_exit_status(const struct onios_aarch64_host *host) { return host ? host->exit_status : -1; }
 int onios_aarch64_host_error(const struct onios_aarch64_host *host) { return host ? host->error : -1; }
 bool onios_aarch64_host_full_system(const struct onios_aarch64_host *host) {
