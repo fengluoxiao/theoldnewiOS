@@ -326,9 +326,10 @@ static BOOL ONFModernValidateManifest(NSURL *root, NSDictionary *manifest,
 }
 
 // The generic five-file virt contract is deliberately not a launch path for
-// the selected stock iPadOS 17.7.11 profile.  That profile needs DarwinBoot,
-// ADT, trust policy and writable Data; allowing a UEFI/ESP/two-disk bundle to
-// run here would turn a structural import into a misleading boot claim.
+// the selected stock iPadOS 17.7.11 profile. That profile needs the real
+// Apple BuildIdentity, personalized IMG4 ticket, signed iBoot components,
+// DeviceTree/kernel/trust and volume-seal metadata plus writable Data. A
+// UniXNU DarwinBoot.efi or owner root policy is not an Apple IPSW component.
 static BOOL ONFModernIsStockIPadOS17(NSDictionary *manifest)
 {
     return [manifest[@"format"] isEqual:@2] &&
@@ -349,6 +350,13 @@ static BOOL ONFModernIsSHA256(id value)
             @"0123456789abcdefABCDEF"] invertedSet]].location == NSNotFound;
 }
 
+static BOOL ONFModernEqualSHA256(id claim, id roleDigest)
+{
+    if (!ONFModernIsSHA256(claim) || !ONFModernIsSHA256(roleDigest)) return NO;
+    return [[(NSString *)claim lowercaseString] isEqualToString:
+        [(NSString *)roleDigest lowercaseString]];
+}
+
 static BOOL ONFModernValidateAppleBootInputShape(NSURL *root,
                                                   NSDictionary *manifest,
                                                   NSError **error)
@@ -364,16 +372,22 @@ static BOOL ONFModernValidateAppleBootInputShape(NSURL *root,
     NSDictionary *bootDigests = [bootChain isKindOfClass:NSDictionary.class]
         ? bootChain[@"sha256"] : nil;
     NSSet *requiredRoles = [NSSet setWithArray:@[
-        @"buildManifest", @"bootManifest", @"darwinBoot", @"kernelcache",
-        @"adt", @"staticTrustCache", @"systemTrustCache", @"rootPolicy",
-        @"data", @"os", @"systemOS", @"appleRootReceipt"]];
+        @"buildManifest", @"apImg4Ticket", @"iBSS", @"iBEC", @"llb", @"iboot",
+        @"deviceTree", @"kernelcache", @"staticTrustCache", @"systemTrustCache",
+        @"systemVolumeRootHash", @"cryptexSystemVolumeRootHash",
+        @"systemVolumeCanonicalMetadata", @"os", @"systemOS", @"sep",
+        @"data", @"appleRootReceipt"]];
+    NSString *buildIdentityVariant = [bootChain isKindOfClass:NSDictionary.class]
+        ? bootChain[@"buildIdentityVariant"] : nil;
+    id ticketSha = [bootChain isKindOfClass:NSDictionary.class]
+        ? bootChain[@"apImg4TicketSha256"] : nil;
     if (![security isKindOfClass:NSDictionary.class] ||
         ![security[@"secureBoot"] isEqual:@YES] ||
         ![security[@"appleSignatureVerification"] isEqual:@YES] ||
         ![security[@"amfi"] isEqual:@YES] ||
         ![security[@"allowTextFixups"] isEqual:@NO] ||
         ![security[@"rootAuthorization"] isEqual:
-            @"Apple BootROM/iBoot and Apple-signed boot manifest"] ||
+            @"Apple BootROM/iBoot roots, Apple-signed IMG4 components, and an Apple TSS IMG4 ticket"] ||
         [security[@"ownerRootPolicy"] isEqual:@YES] ||
         ![security[@"textFixups"] isKindOfClass:NSArray.class] ||
         [security[@"textFixups"] count] != 0 ||
@@ -387,13 +401,13 @@ static BOOL ONFModernValidateAppleBootInputShape(NSURL *root,
         ![verifier[@"status"] isEqual:@"apple-root-verified"] ||
         ![verifier[@"name"] isKindOfClass:NSString.class] ||
         ![(NSString *)verifier[@"name"] length] ||
-        !ONFModernIsSHA256(verifier[@"receiptSha256"]) ||
-        !ONFModernIsSHA256(bootDigests[@"appleRootReceipt"]) ||
-        ![(NSString *)verifier[@"receiptSha256"] isEqualToString:
-            [bootDigests[@"appleRootReceipt"] lowercaseString]]) {
+        ![buildIdentityVariant isKindOfClass:NSString.class] ||
+        ![buildIdentityVariant isEqual:@"Customer Erase Install (IPSW)"] ||
+        !ONFModernEqualSHA256(verifier[@"receiptSha256"], bootDigests[@"appleRootReceipt"]) ||
+        !ONFModernEqualSHA256(ticketSha, bootDigests[@"apImg4Ticket"])) {
         if (error) *error = ONFModernFailure(
             @"现代固件缺少 Apple 启动链验证收据",
-            @"必须绑定 DarwinBoot、kernelcache、ADT、静态/System trust cache、root policy、Data、OS/SystemOS 和 Apple 根验证收据；不能用 owner root 或自写布尔值代替", 80);
+            @"必须绑定真实 Apple BuildIdentity、AP IMG4 ticket、iBoot/iBEC/iBSS/LLB、DeviceTree、kernelcache、trust/root-hash 元数据、Data、OS/SystemOS 和 Apple 根验证收据；不能用 DarwinBoot.efi、owner root 或自写布尔值代替", 80);
         return NO;
     }
     for (NSString *role in requiredRoles) {
@@ -660,7 +674,7 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
     if (ONFModernIsStockIPadOS17(manifest)) {
         if (error) *error = ONFModernFailure(
             @"iPadOS 17.7.11 不能使用通用 format-2 启动器",
-            @"该 profile 需要 DarwinBoot、ADT、静态/System trust cache、root policy 和可写 Data；请先通过 unixnu-guest.json 的完整输入审计，不能把五件套导入当成原版系统启动。", 37);
+            @"该 profile 需要匹配的 Apple Customer Erase BuildIdentity、AP IMG4 个性化票据、iBSS/iBEC/LLB/iBoot、DeviceTree/KernelCache、trust 与系统卷 root-hash 元数据、SEP、Data、OS/SystemOS，以及真实 Apple 根验签；当前通用五件套不包含这些输入，也没有匹配的 j120ap/T8011 QEMU 设备。UniXNU DarwinBoot.efi/owner root 不能冒充原版 Apple 启动链。", 37);
         return nil;
     }
     NSDictionary *files = manifest[@"files"];
@@ -804,6 +818,25 @@ static void ONFModernStateChanged(void *opaque, enum onios_aarch64_host_state st
     dispatch_async(dispatch_get_main_queue(), ^{ callback(state); });
 }
 
+static void ONFModernGuestMilestone(void *opaque,
+                                    enum onios_aarch64_guest_milestone milestone,
+                                    uint64_t value)
+{
+    ONFModernSession *session = (ONFModernSession *)opaque;
+    const char *name = "unknown";
+    switch (milestone) {
+    case ONIOS_AARCH64_GUEST_BOOT_HANDOFF: name = "apple-boot-handoff"; break;
+    case ONIOS_AARCH64_GUEST_XNU_STARTED: name = "xnu-started"; break;
+    case ONIOS_AARCH64_GUEST_LAUNCHD_STARTED: name = "launchd-started"; break;
+    case ONIOS_AARCH64_GUEST_SPRINGBOARD_VISIBLE: name = "springboard-visible"; break;
+    case ONIOS_AARCH64_GUEST_TOUCH_CONSUMED: name = "guest-touch-consumed"; break;
+    }
+    fprintf(stderr, "[AARCH64-GUEST-MILESTONE] name=%s value=0x%llx\n",
+            name, (unsigned long long)value);
+    fflush(stderr);
+    (void)session;
+}
+
 static void *ONFModernVMThreadEntry(void *opaque);
 
 @implementation ONFModernBackend {
@@ -897,6 +930,7 @@ static void *ONFModernVMThreadEntry(void *opaque);
         .full_system = true,
         .console = ONFModernConsoleByte,
         .state_changed = ONFModernStateChanged,
+        .milestone = ONFModernGuestMilestone,
         .opaque = _session,
     };
     int result = _session->api.hostCreate(&config, &_session->bridge);
@@ -1078,8 +1112,13 @@ static void *ONFModernVMThreadEntry(void *opaque)
     _session->owner = nil;
     if (_session->bridge) api.hostDestroy(_session->bridge);
     _session->bridge = NULL;
-    if (_session->handle) dlclose(_session->handle);
-    _session->handle = NULL;
+    /* qemu_ios_main() has returned, but QEMU's MTTCG cleanup does not expose
+     * a join/quiescence contract for every vCPU and async callback.  Keep the
+     * image mapped for this process lifetime: unloading it here can leave a
+     * halted vCPU or callback returning into unmapped code.  The failed-load
+     * paths above still close their handles, and this backend is one-shot.
+     * A future reusable session must add a real engine quiescence/join export
+     * before changing this to dlclose. */
     memset(&_session->api, 0, sizeof(_session->api));
     pthread_mutex_unlock(&_session->lock);
     void (^stopped)(NSError *) = self.stopped;

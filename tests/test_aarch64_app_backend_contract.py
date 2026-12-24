@@ -20,6 +20,8 @@ JIT_ENTITLEMENTS_FILE = ROOT / "ios/Config/OldNewiOS.entitlements"
 UI = (ROOT / "firmware/engine/aarch64_qemu_ui.h").read_text(encoding="utf-8")
 UI_SOURCE = (ROOT / "firmware/engine/aarch64_qemu_ui.c").read_text(encoding="utf-8")
 QEMU_ENTRY = (ROOT / "firmware/engine/aarch64_qemu_entry.c").read_text(encoding="utf-8")
+HOST_BRIDGE_HEADER = (ROOT / "firmware/engine/aarch64_host_bridge.h").read_text(encoding="utf-8")
+HOST_BRIDGE_SOURCE = (ROOT / "firmware/engine/aarch64_host_bridge.c").read_text(encoding="utf-8")
 JIT_HANDSHAKE = (ROOT / "firmware/ios/StikDebugHandshake.inc").read_text(encoding="utf-8")
 JIT_PATCHER = (ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py").read_text(encoding="utf-8")
 ENTITLEMENTS = (ROOT / "ios/Config/OldNewiOS.entitlements").read_text(encoding="utf-8")
@@ -30,9 +32,16 @@ COMPONENT_PLAN = (ROOT / "firmware/ios/IPSWRequiredComponents.inc").read_text(en
 RANGE_DOWNLOADER = (ROOT / "firmware/ios/IPSWRangeDownload.inc").read_text(encoding="utf-8")
 IPSW_TASKS = (ROOT / "firmware/ios/IPSWTasks.inc").read_text(encoding="utf-8")
 IPSW_DOWNLOAD_UI = (ROOT / "firmware/ios/IPSWDownloads.inc").read_text(encoding="utf-8")
+SIMULATOR_WORKFLOW = (ROOT / ".github/workflows/aarch64-simulator-host.yml").read_text(encoding="utf-8")
 
 
 class AArch64AppBackendContractTests(unittest.TestCase):
+    def test_xcode27_simulator_installs_the_separate_lld_formula(self):
+        self.assertIn("runs-on: xcode-27", SIMULATOR_WORKFLOW)
+        self.assertIn("pixman lld; do", SIMULATOR_WORKFLOW)
+        self.assertIn('brew --prefix lld)/bin', SIMULATOR_WORKFLOW)
+        self.assertNotIn("pixman llvm; do", SIMULATOR_WORKFLOW)
+
     def test_folder_picker_avoids_as_copy_hook(self):
         self.assertIn('initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen', MAIN)
         self.assertIn('FileImportFix hooks the modern asCopy initializer', MAIN)
@@ -69,10 +78,11 @@ class AArch64AppBackendContractTests(unittest.TestCase):
 
     def test_format_three_requires_apple_boot_chain_admission(self):
         self.assertIn('ONFModernValidateAppleBootInputShape(root, manifest, error)', BACKEND)
-        for role in ('DarwinBoot', 'kernelcache', 'ADT', 'trust cache', 'root policy', 'Data',
-                     'buildManifest', 'bootManifest', 'staticTrustCache', 'systemTrustCache'):
+        for role in ('AP IMG4 ticket', 'iBoot', 'iBEC', 'iBSS', 'LLB', 'DeviceTree',
+                     'kernelcache', 'trust', 'root-hash', 'Data', 'buildManifest',
+                     'staticTrustCache', 'systemTrustCache'):
             self.assertIn(role, BACKEND)
-        self.assertIn('ONFModernIsSHA256(bootDigests[@"appleRootReceipt"])', BACKEND)
+        self.assertIn('bootChain[@"buildIdentityVariant"]', BACKEND)
         self.assertIn('apple-root-verified', BACKEND)
         self.assertIn('owner root', BACKEND)
         self.assertIn('现代固件缺少 Apple 启动链验证收据', BACKEND)
@@ -90,6 +100,49 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('当前没有可验证 vResearch 启动授权的原生验签器', arguments)
         self.assertIn('不能代替与所选 vResearch/vphone 客体和 ECID 绑定的 Apple 启动授权', arguments)
         self.assertLess(arguments.index('return nil;'), arguments.index('ONFW_VRESEARCH_GPU_BRIDGE_READY'))
+
+    def test_j120_component_staging_pins_buildmanifest_and_keeps_source_provenance(self):
+        profiles = [item for item in CATALOG["firmwares"]
+                    if item.get("device") == "iPad7,1" and item.get("build") == "21H461"]
+        self.assertEqual(len(profiles), 1)
+        self.assertEqual(profiles[0]["board"], "j120ap")
+        self.assertEqual(
+            profiles[0]["buildManifestSHA256"],
+            "199fb5de41c26d86c080b4e8e402c40309c5f42e7bda18c210451b09bcb49bf7",
+        )
+        self.assertIn("IPSWRangeCheckedManifestHash(manifestData, record, nil, nil)", RANGE_DOWNLOADER)
+        self.assertIn(
+            '199fb5de41c26d86c080b4e8e402c40309c5f42e7bda18c210451b09bcb49bf7',
+            RANGE_DOWNLOADER,
+        )
+        self.assertIn("IPSWRangeCheckedManifestHash(manifestData, resolved, catalog, error)",
+                      (ROOT / "firmware/ios/IPSWLocalStage.inc").read_text(encoding="utf-8"))
+        self.assertIn('@"source":@"apple-cdn-range"', RANGE_DOWNLOADER)
+        self.assertIn('@"source":@"local-ipsw"',
+                      (ROOT / "firmware/ios/IPSWLocalStage.inc").read_text(encoding="utf-8"))
+        self.assertIn("来源：本机导入 IPSW", IPSW_DOWNLOAD_UI)
+        self.assertIn("当前页面只检查缓存文件存在和长度", IPSW_DOWNLOAD_UI)
+
+    def test_import_digest_comparison_guards_both_json_values(self):
+        comparison, _, admission = BACKEND.split('static BOOL ONFModernEqualSHA256(', 1)[1].partition(
+            'static BOOL ONFModernValidateAppleBootInputShape(')
+        admission = admission.split('static BOOL ONFModernValidateVResearchManifest(', 1)[0]
+        for claim, role in (('verifier[@"receiptSha256"]', 'appleRootReceipt'),
+                            ('ticketSha', 'apImg4Ticket')):
+            self.assertIn(f'!ONFModernEqualSHA256({claim}, bootDigests[@"{role}"])', admission)
+        self.assertNotIn('lowercaseString', admission)
+        guard = comparison.index('return NO;')
+        for value in ('claim', 'roleDigest'):
+            self.assertLess(comparison.index(f'ONFModernIsSHA256({value})'), guard)
+            self.assertGreater(comparison.index(f'[(NSString *){value} lowercaseString]'), guard)
+
+    def test_apple_boot_root_claim_schema_matches_the_offline_admission_contract(self):
+        from scripts.firmware.apple_boot_chain_contract import APPLE_ROOT_AUTHORIZATION
+
+        contract_source = (ROOT / "scripts/firmware/apple_boot_chain_contract.py").read_text(encoding="utf-8")
+        self.assertIn(f'@"{APPLE_ROOT_AUTHORIZATION}"', BACKEND)
+        self.assertIn(f'"{APPLE_ROOT_AUTHORIZATION}"', contract_source)
+        self.assertIn("validate Image4/CMS", BACKEND)
 
     def test_unverified_modern_guest_is_rejected_before_stikdebug_request(self):
         start = MAIN.split('- (void)start:(NSURL *)folder {', 1)[1].split(
@@ -411,6 +464,36 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             "static void HostFinish(", 1)[0]
         self.assertIn("qemu_cleanup() can leave a halted MTTCG vCPU", qemu_cleanup)
         self.assertNotIn("dlclose(handle)", qemu_cleanup)
+
+    def test_modern_backend_keeps_engine_image_mapped_without_quiescence_api(self):
+        backend = BACKEND
+        execute = backend.rsplit("- (void)executeOnVMThread", 1)[1]
+        cleanup = execute.split("void (^stopped)", 1)[0]
+        self.assertIn("qemu_ios_main() has returned", cleanup)
+        self.assertIn("image mapped", cleanup)
+        self.assertNotIn("dlclose(_session->handle)", cleanup)
+        self.assertIn("if (_session->handle) dlclose(_session->handle);", backend.split(
+            "failed:", 1)[1].split("// Kept as a named C entry", 1)[0])
+
+    def test_guest_milestones_are_ordered_and_separate_from_cpu_running(self):
+        for name in (
+            "ONIOS_AARCH64_GUEST_BOOT_HANDOFF",
+            "ONIOS_AARCH64_GUEST_XNU_STARTED",
+            "ONIOS_AARCH64_GUEST_LAUNCHD_STARTED",
+            "ONIOS_AARCH64_GUEST_SPRINGBOARD_VISIBLE",
+            "ONIOS_AARCH64_GUEST_TOUCH_CONSUMED",
+        ):
+            self.assertIn(name, HOST_BRIDGE_HEADER)
+        self.assertIn("onios_aarch64_host_note_milestone", HOST_BRIDGE_HEADER)
+        self.assertIn("Events must be emitted exactly in enum", HOST_BRIDGE_HEADER)
+        self.assertIn("const unsigned expected", HOST_BRIDGE_SOURCE)
+        self.assertIn("host->state != ONIOS_AARCH64_HOST_RUNNING", HOST_BRIDGE_SOURCE)
+        self.assertIn("transition(host, ONIOS_AARCH64_HOST_FAILED)", HOST_BRIDGE_SOURCE)
+        self.assertIn("qemu_ios_guest_milestone", QEMU_ENTRY)
+        self.assertIn("onios_aarch64_host_note_milestone(qemu_ios_host", QEMU_ENTRY)
+        self.assertIn("ONFModernGuestMilestone", BACKEND)
+        self.assertIn('name = "springboard-visible"', BACKEND)
+        self.assertIn('name = "guest-touch-consumed"', BACKEND)
 
     def test_guest_gate_follows_prepared_region_and_simulator_bypass_is_explicit(self):
         patcher_path = ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py"
