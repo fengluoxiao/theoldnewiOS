@@ -280,7 +280,7 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
         ![@[@"range-fetching", @"paused"] containsObject:item[@"state"]]) return NO;
     NSDictionary *receipt = IPSWReadStagedComponents(item);
     NSUInteger revision = IPSWComponentReceiptRevision(item, receipt);
-    if (!receipt || revision < IPSWRangeStagingRevision) return NO;
+    if (!receipt || revision != IPSWRangeStagingRevision) return NO;
     NSURL *folder = item[@"folder"];
     NSMutableDictionary *restored = [item mutableCopy];
     [self adopt:item]; self.busy = self.processing = YES; [self beginPermission];
@@ -301,10 +301,11 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
                 [restored removeObjectForKey:@"componentDownloadError"];
                 [restored removeObjectForKey:@"componentDownloadCanceled"];
                 [restored removeObjectForKey:@"folder"];
+                self.record = restored;
                 SaveIPSWRecord(folder, restored);
-                [NSNotificationCenter.defaultCenter postNotificationName:IPSWChanged object:self];
                 [self endPermission:YES];
-                [self publish:@"已在后台复核暂存组件；CRC 仅用于检测意外损坏，仍未验证 Apple 启动授权。" fraction:1];
+                [self publish:@"已在后台复核暂存组件；Apple 启动授权仍未验证。" fraction:1];
+                [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareSourcesChanged" object:nil];
             } else if (!self.canceled && !self.interrupted && [restored[@"componentFetch"] boolValue]) {
                 [self beginComponentDownload:restored];
             } else {

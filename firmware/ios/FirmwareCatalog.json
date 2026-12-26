@@ -94,6 +94,19 @@
       "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS", "iBoot", "LLB", "iBSS", "iBEC", "SEP", "Ap,SystemVolumeCanonicalMetadata", "SystemVolume", "Cryptex1,SystemVolume", "Cryptex1,AppOS", "Cryptex1,AppTrustCache", "Cryptex1,AppVolume"]
     },
     {
+      "device": "iPhone11,8",
+      "name": "iPhone XR",
+      "board": "n841ap",
+      "version": "18.7.13",
+      "build": "22H401",
+      "url": "https://updates.cdn-apple.com/2026WinterFCS/51681690-e863-4114-baca-7e373222f6c2/iPhone11,8_18.7.13_22H401_Restore.ipsw",
+      "size": 8683862315,
+      "sha256": "eb898ddc59af70e25a2021c343330f532360e0a473a43ec0ce89381f7f394d0c",
+      "buildManifestSHA256": "04781857cb64b59ea685e3cacb7bc24e70591185f5fedf3ff92615e4883294fc",
+      "profile": "ios-18.7.13-22H401",
+      "components": ["KernelCache", "DeviceTree", "StaticTrustCache", "Cryptex1,SystemTrustCache", "OS", "Cryptex1,SystemOS", "iBoot", "LLB", "iBSS", "iBEC", "SEP", "AOP", "AVE", "Ap,SystemVolumeCanonicalMetadata", "SystemVolume", "Cryptex1,SystemVolume", "Cryptex1,AppOS", "Cryptex1,AppTrustCache", "Cryptex1,AppVolume"]
+    },
+    {
       "device": "iPad16,1",
       "name": "iPad mini (A17 Pro, WiFi)",
       "board": "J410AP",

@@ -45,6 +45,56 @@ are not verified. That fork cannot meet the requested original-byte Apple
 trust condition. Android booting or Android touch input would be a separate
 runtime milestone and cannot count as iOS SpringBoard.
 
+The existing firmware download catalog previously omitted this exact XR build,
+so an official local IPSW could not pass the app's catalog-bound component
+staging route. The catalog now has the Apple CDN URL, 8,683,862,315-byte size
+and public-feed digest for `iPhone11,8 / n841ap / 18.7.13 / 22H401`. A bounded
+range review against Apple's own BuildManifest read 145,707 bytes and found one
+`n841ap` Customer Erase identity, with all selected roles present. This enables
+the normal on-device download or local-archive staging flow; it does not change
+the QEMU admission gate or turn a staged component receipt into a boot package.
+The metadata digest comes from `api.ipsw.me`; the whole 8.68 GB IPSW was not
+downloaded or rehashed in this review.
+
+The extracted `BuildManifest.plist` itself was bounded-read from the same Apple
+CDN IPSW, ZIP-CRC checked, and pinned at 272,385 bytes with SHA-256
+`04781857cb64b59ea685e3cacb7bc24e70591185f5fedf3ff92615e4883294fc`. Eleven
+complete member ranges were also inflated or read and matched against their
+48-byte BuildManifest SHA-384 values, including both volume seals, both trust
+caches, DeviceTree, LLB/iBSS, and AOP/AVE. This is sample validation, not a
+claim that all 8.34 GB of planned component bodies were read in this review.
+The native staging paths now check the pinned manifest digest and each
+component's full member digest, in addition to the ZIP CRC.
+
+The component recheck had a concrete iOS-arm64 performance defect: it allocated
+a 1 MiB buffer but `read()` used `sizeof(buffer)`, which is the 8-byte pointer
+size on the target. Verifying the planned 8.34 GB could therefore issue about
+1.04 billion read calls. It now requests up to 1 MiB, rejects short/truncated
+files and in-place mutation, and checks cancellation during and after each
+component. Cached member reuse and both Apple-CDN/local-archive repair paths
+also require the BuildManifest Digest; a corrupt member gets one bounded
+re-fetch and then a concrete integrity error rather than a retry loop.
+
+Manual rechecks are owned by a cancelable page-scoped token. Leaving or
+reloading the preparation page cancels the read loop and invalidates queued
+progress/completion updates; normal download and extraction ownership remains
+in the background task manager. Older records only offer source routes that
+actually exist, newer unsupported receipt revisions remain non-actionable, and
+the preparation card distinguishes local IPSW recovery from Apple CDN access.
+The source contracts pass; native Xcode execution is pending.
+
+The pinned host adapter now has a separate Xcode 27 iOS Simulator fixture that
+compiles a dev-authored loader into a test-only app and exercises actual Metal
+frames, touch handoff, stop ordering, data-directory isolation and relaunch
+refusal. The production iPhone factory remains simulator-restricted, and the
+fixture has no Andarium binaries or Apple firmware. Its runner result is
+pending. Even a passing fixture proves only the host adapter and Simulator
+surface, never Android or the XR guest.
+
+The home screen and launch argument planner now share an explicit modern-route
+classifier, so the stock XR profile and other closed profiles cannot use the
+generic `virt` argument path after their cards are disabled.
+
 The [pinned Kernarium architecture](https://github.com/imxieyi/Kernarium/blob/68f954512524ad797966eaffb8b9eb6517384f74/README.md)
 links User-mode Linux as native code and emulates guest userspace instructions.
 It does not present the XR's A12 board and hardware reset environment to iBoot.
@@ -104,17 +154,19 @@ compiler transcript when its steps do run. A successful link-only run would
 still not build/install an IPA, prove the capability is granted, boot Android,
 or satisfy the XR desktop/touch target.
 
-The corrected source at `ae95a2e` also has not received an Xcode result yet.
-Public run `51893143546` and private run `51893601299` were both cancelled
-after repeated hosted-runner acquisition attempts, before any workflow step.
-Their annotations report unavailable hosted runners; neither is source-build
-evidence.
+Public run `51893143546` and private run `51893601299` for `ae95a2e` were both
+cancelled after repeated hosted-runner acquisition attempts, before any
+workflow step. Their annotations report unavailable hosted runners; neither is
+source-build evidence.
 
 The public runner acquired and compiled the corrected main host source on
 commit `5ec0fb9`. Its separate Andarium harness link failed because that
 compile-only command omitted `CoreGraphics`, leaving the expected CGRect and
-CGSize symbols unresolved. The workflow now links CoreGraphics explicitly.
-The private-account run `51895373602` has not been inspected for a result.
+CGSize symbols unresolved. Commit `e6026be` links CoreGraphics explicitly; its
+public [Xcode 27.1 host check](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51895667398)
+passed the 27 source contracts, compiled the product `main.m` translation unit
+and linked the native Andarium validation harness. This is compile/link
+evidence only. The private-account copy of that run did not receive a runner.
 
 The first acquired compile caught actual host source errors: QEMU's legacy and
 AArch64 headers declared conflicting pause/resume names; the modern backend
@@ -124,6 +176,13 @@ its definition. The pause/resume prototypes now receive AArch64-local aliases,
 the unwired milestone placeholder was removed, and the hash helper is forward
 declared. The rerun must compile the host translation unit before these changes
 can be called verified.
+
+All exact-XR catalog, trust-pin, integrity, preparation-UI and route-classifier
+changes after the successful `e6026be` check still need a fresh Xcode 27 compile.
+The added CI job now also compiles and runs the synthetic IPSW range contract
+under address/undefined-behavior sanitizers, then runs the authored host adapter
+in an actual iOS 27 Simulator. Neither native result has run for this source
+revision yet.
 
 ## Evidence boundary
 

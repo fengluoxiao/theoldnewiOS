@@ -7,6 +7,10 @@
 #include <atomic>
 #include <cmath>
 
+#if defined(ONF_ANDARIUM_SIMULATOR_FIXTURE) && !TARGET_OS_SIMULATOR
+#error The authored Andarium fixture is restricted to the iOS Simulator
+#endif
+
 namespace {
 constexpr uint32_t guestWidth = 720;
 constexpr uint32_t guestHeight = 1280;
@@ -351,3 +355,13 @@ id<ONFGuestRuntimeBackend> ONFMakeEmbeddedAndariumRuntimeForValidation(NSError *
     if (error) *error = failure;
     return nil;
 }
+
+#if defined(ONF_ANDARIUM_SIMULATOR_FIXTURE)
+// Only the separate Simulator target links an authored loader in place of the
+// upstream loader. It still exercises this adapter's view, worker and controls.
+extern "C" id<ONFGuestRuntimeBackend>
+ONFMakeAndariumSimulatorFixture(id<MTLDevice> device, NSURL *release, NSURL *disk) {
+    if (!NSThread.isMainThread || !device || !release.isFileURL || !disk.isFileURL) return nil;
+    return [[ONFAndariumRuntime alloc] initWithDevice:device release:release disk:disk];
+}
+#endif

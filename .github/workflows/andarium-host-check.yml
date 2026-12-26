@@ -13,9 +13,16 @@ on:
       - firmware/dependencies.json
       - scripts/firmware/andarium_*.py
       - tests/firmware-andarium-*.mm
+      - tests/firmware-ipsw-range-fixtures.py
+      - tests/firmware-ipsw-range.m
+      - tests/firmware-frame-screenshot.c
       - tests/test_andarium_*.py
+      - tests/test_andarium_simulator_fixture_contract.py
       - tests/test_embedded_native_view_contract.py
+      - tests/test_modern_guest_package_contract.py
+      - tests/test_xr18_stock_staging_contract.py
       - docs/andarium-single-app-ios27-progress-20261226.md
+      - docs/andarium-ios27-simulator-fixture.md
   workflow_dispatch:
 
 permissions:
@@ -24,7 +31,7 @@ permissions:
 jobs:
   andarium-host-check:
     runs-on: xcode-27
-    timeout-minutes: 8
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,7 +52,17 @@ jobs:
             bash scripts/xcode-version.sh
             test "$(git -C .kernarium-host-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
             python3 -B -m unittest -v tests.test_andarium_runtime_adapter_contract \
-              tests.test_embedded_native_view_contract tests.test_andarium_embed_preflight
+              tests.test_embedded_native_view_contract tests.test_andarium_embed_preflight \
+              tests.test_andarium_simulator_fixture_contract tests.test_xr18_stock_staging_contract \
+              tests.test_modern_guest_package_contract
+            fixture="$RUNNER_TEMP/ipsw-range-fixture"
+            python3 -B tests/firmware-ipsw-range-fixtures.py "$fixture"
+            xcrun --sdk macosx clang -fobjc-arc -fblocks -g -O1 \
+              -fsanitize=address,undefined -fno-omit-frame-pointer \
+              tests/firmware-ipsw-range.m -framework Foundation -framework QuartzCore -lz \
+              -o "$RUNNER_TEMP/ipsw-range-check"
+            "$RUNNER_TEMP/ipsw-range-check" "$fixture" "$RUNNER_TEMP/ipsw-range-output"
+            printf '%s\n' 'Synthetic IPSW receipt, full member digest, cache-repair, and local-archive contract passed; no Apple archive or key used.'
             sdk=$(xcrun --sdk iphoneos --show-sdk-path)
             clang=$(xcrun --sdk iphoneos --find clang)
             clangxx=$(xcrun --sdk iphoneos --find clang++)
@@ -69,13 +86,17 @@ jobs:
               -Wl,-rpath,@executable_path/Frameworks -o "$output"
             xcrun vtool -show-build "$output"
             printf '%s\n' 'iPhoneOS device-app compile/link only: no Andarium payload, signing, entitlement, IPA or guest launch.'
+            evidence="$RUNNER_TEMP/andarium-simulator-evidence"
+            python3 -B scripts/firmware/andarium_simulator_fixture.py \
+              --loader-source "$GITHUB_WORKSPACE/.kernarium-host-source/GuestHost/Sources" \
+              --work "$RUNNER_TEMP/andarium-simulator-work" --evidence "$evidence" --deadline 120
           } 2>&1 | tee "$log"
       - name: Publish compiler output
         if: always()
         shell: bash
         run: |
           set -euo pipefail
-          echo '### Xcode 27 Andarium host compile/link' >> "$GITHUB_STEP_SUMMARY"
+          echo '### Xcode 27 Andarium host and iOS 27 Simulator fixture' >> "$GITHUB_STEP_SUMMARY"
           log="$RUNNER_TEMP/andarium-host-check.log"
           if [[ -f "$log" ]]; then
             echo '```text' >> "$GITHUB_STEP_SUMMARY"
@@ -88,7 +109,12 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: andarium-xcode27-host-link-log-${{ github.run_id }}
-          path: ${{ runner.temp }}/andarium-host-check.log
+          name: andarium-xcode27-host-check-evidence-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/andarium-host-check.log
+            ${{ runner.temp }}/andarium-simulator-evidence
+            ${{ runner.temp }}/andarium-simulator-work
+            ${{ runner.temp }}/ipsw-range-fixture
+            ${{ runner.temp }}/ipsw-range-output
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 14

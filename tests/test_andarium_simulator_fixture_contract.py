@@ -1,0 +1,164 @@
+"""Evidence and scope guards for the iOS 27-only authored loader fixture."""
+
+from pathlib import Path
+import importlib.util
+import json
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "tests/firmware-andarium-simulator-fixture.mm"
+ADAPTER = ROOT / "firmware/ios/AndariumRuntime.mm"
+PRODUCT_BUILDER = ROOT / "scripts/firmware/build.py"
+SCRIPT = ROOT / "scripts/firmware/andarium_simulator_fixture.py"
+WORKFLOW = ROOT / ".github/workflows/andarium-host-check.yml"
+
+spec = importlib.util.spec_from_file_location("andarium_simulator_fixture", SCRIPT)
+runner = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+sys.path.insert(0, str(SCRIPT.parent))
+spec.loader.exec_module(runner)
+
+
+def good_state() -> tuple[dict, list[dict]]:
+    events = [
+        "select", "run", "frame-1", "touch:0:8192:24575:1",
+        "touch:0:16384:16384:1", "touch:0:24575:8192:0", "frame-2",
+        "cancel:1", "sync", "stop", "run-return",
+    ]
+    screens = [
+        {"sha256": "a" * 64, "pixel_oracle": {"passed": True}},
+        {"sha256": "b" * 64, "pixel_oracle": {"passed": True}},
+    ]
+    state = {
+        "schema": 1, "test": "authored-andarium-loader-ios27-simulator",
+        "phase": "completed", "nonce": "fixture-nonce",
+        "physical_device": False, "android_boot_verified": False,
+        "apple_guest_boot_verified": False,
+        "production_factory_refused_simulator": True,
+        "cancelled_before_start": True, "overlap_rejected": True,
+        "forced_stop_status": -81, "stop_callbacks": 1,
+        "view_detached_after_stop": True, "restart_rejected_after_failure": True,
+        "isolated_data_written": True, "bundle_sentinel_preserved": True,
+        "states": [1, 3, 5], "events": events,
+    }
+    return state, screens
+
+
+class AndariumSimulatorFixtureContract(unittest.TestCase):
+    def test_product_contains_no_fixture_export_or_compile_flag(self):
+        adapter = ADAPTER.read_text(encoding="utf-8")
+        product = PRODUCT_BUILDER.read_text(encoding="utf-8")
+        self.assertIn(
+            "#if defined(ONF_ANDARIUM_SIMULATOR_FIXTURE) && !TARGET_OS_SIMULATOR",
+            adapter,
+        )
+        self.assertIn("ONFMakeAndariumSimulatorFixture", adapter)
+        self.assertIn("#if defined(ONF_ANDARIUM_SIMULATOR_FIXTURE)", adapter)
+        self.assertNotIn("ONF_ANDARIUM_SIMULATOR_FIXTURE", product)
+        self.assertNotIn("ONFMakeAndariumSimulatorFixture", product)
+
+    def test_authored_loader_does_not_link_or_download_a_guest_runtime(self):
+        source = SOURCE.read_text(encoding="utf-8")
+        script = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("#if !TARGET_OS_SIMULATOR", source)
+        self.assertIn("int kernarium_runtime_loader_run(MTKView *view", source)
+        self.assertNotIn("kernarium_runtime_loader_select" + "(", PRODUCT_BUILDER.read_text(encoding="utf-8"))
+        self.assertIn("upstream", script)
+        self.assertIn("authored loader", script)
+
+    def test_both_relative_header_paths_resolve_under_the_upstream_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "kernarium"
+            loader_directory = root / "GuestHost/Sources"
+            runtime_directory = root / "Kernarium/Runtime"
+            loader_directory.mkdir(parents=True)
+            runtime_directory.mkdir(parents=True)
+            (loader_directory / "KernariumRuntimeLoader.h").write_text("loader\n", encoding="utf-8")
+            (runtime_directory / "KernariumRuntime.h").write_text("runtime\n", encoding="utf-8")
+            repository, headers = runner.header_sources(loader_directory)
+            self.assertEqual(root.resolve(), repository)
+            self.assertEqual(
+                "loader\n",
+                headers[Path("GuestHost/Sources/KernariumRuntimeLoader.h")].read_text(encoding="utf-8"),
+            )
+            self.assertEqual(
+                "runtime\n",
+                headers[Path("Kernarium/Runtime/KernariumRuntime.h")].read_text(encoding="utf-8"),
+            )
+
+    def test_receipt_requires_pixels_input_order_and_refusal_as_separate_facts(self):
+        state, screens = good_state()
+        runner.validate(state, "fixture-nonce", screens)
+
+        bad = dict(state)
+        bad["android_boot_verified"] = True
+        with self.assertRaises(RuntimeError):
+            runner.validate(bad, "fixture-nonce", screens)
+
+        bad = dict(state)
+        bad["events"] = ["select", "run", "frame-1", "stop", "touch:0:1:2:1", "run-return"]
+        with self.assertRaises((RuntimeError, KeyError, IndexError)):
+            runner.validate(bad, "fixture-nonce", screens)
+
+        bad_screens = [dict(screens[0]), dict(screens[1])]
+        bad_screens[1] = {"sha256": "b" * 64, "pixel_oracle": {"passed": False}}
+        with self.assertRaises(RuntimeError):
+            runner.validate(state, "fixture-nonce", bad_screens)
+
+    def test_forced_stop_cannot_pass_as_a_clean_exit(self):
+        state, screens = good_state()
+        state["states"] = [1, 3, 4]
+        with self.assertRaisesRegex(RuntimeError, "Unexpected main-adapter state sequence"):
+            runner.validate(state, "fixture-nonce", screens)
+
+    def test_launcher_passes_nonce_in_child_environment_and_preserves_toolchain(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary)
+            original = {"DEVELOPER_DIR": "/Applications/Xcode-27.app/Contents/Developer"}
+            with (patch.object(runner.graphics, "COMMAND_ENV", original),
+                  patch.object(runner.graphics, "command", return_value=(0, "fixture: 123\n")) as command):
+                self.assertEqual(runner.launch_fixture("fixture-udid", "run-nonce", evidence),
+                                 "fixture: 123\n")
+            command.assert_called_once_with(
+                ["xcrun", "simctl", "launch", "--terminate-running-process", "fixture-udid", runner.BUNDLE],
+                timeout=60, check=False,
+                env=dict(original, SIMCTL_CHILD_ONF_ANDARIUM_FIXTURE_NONCE="run-nonce"),
+            )
+            self.assertNotIn("SIMCTL_CHILD_ONF_ANDARIUM_FIXTURE_NONCE", original)
+            self.assertEqual((evidence / "simctl-launch.log").read_text(encoding="utf-8"), "fixture: 123\n")
+
+    def test_wrong_or_malformed_nonce_receipt_is_ignored(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            documents = Path(temporary)
+            receipt = documents / runner.STATE_NAME
+            for invalid in ('{"nonce":"different-run","phase":"completed"}', '[]', '{'):
+                receipt.write_text(invalid, encoding="utf-8")
+                self.assertEqual(runner.read_state(documents, "current-run"), {})
+            receipt.write_text('{"nonce":"current-run","phase":"completed"}', encoding="utf-8")
+            self.assertEqual(runner.read_state(documents, "current-run")["phase"], "completed")
+
+    def test_documentation_and_action_select_ios27_simulator_only(self):
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("runs-on: xcode-27", workflow)
+        self.assertIn("--loader-source", workflow)
+        self.assertIn("--evidence", workflow)
+        self.assertNotRegex(workflow, r"(?m)\bruns-on:\s*ubuntu")
+        self.assertNotIn("codesign", workflow)
+        self.assertNotIn(".ipa", workflow.lower())
+        self.assertIn("iOS 27 Simulator", workflow)
+
+    def test_outputs_must_be_new_direct_children(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary)
+            destination = runner.new_directory(parent / "new", parent)
+            self.assertTrue(destination.is_dir())
+            with self.assertRaises(ValueError):
+                runner.new_directory(destination, parent)
+
+
+if __name__ == "__main__":
+    unittest.main()

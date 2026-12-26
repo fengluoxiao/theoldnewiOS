@@ -25,6 +25,7 @@ static UILabel *FirmwareHeading(NSString *text) {
 }
 static UIControl *FirmwareCard(NSString *title, NSString *detail, NSString *symbol, UIColor *tint, void (^action)(void)) {
     UIControl *card = [UIControl new];
+    card.enabled = action != nil;
     card.layer.cornerRadius = 26; card.layer.cornerCurve = kCACornerCurveContinuous; card.clipsToBounds = YES;
     UIVisualEffectView *material = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial]];
     material.userInteractionEnabled = NO; material.translatesAutoresizingMaskIntoConstraints = NO; [card addSubview:material];
@@ -39,10 +40,14 @@ static UIControl *FirmwareCard(NSString *title, NSString *detail, NSString *symb
     subtitle.textColor = UIColor.secondaryLabelColor; subtitle.numberOfLines = 0;
     UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[name, subtitle]];
     text.axis = UILayoutConstraintAxisVertical; text.spacing = 5;
-    UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
-    chevron.tintColor = UIColor.tertiaryLabelColor; chevron.contentMode = UIViewContentModeCenter;
-    [chevron.widthAnchor constraintEqualToConstant:14].active = YES;
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[icon, text, chevron]];
+    NSArray<UIView *> *columns = @[icon, text];
+    if (action) {
+        UIImageView *chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+        chevron.tintColor = UIColor.tertiaryLabelColor; chevron.contentMode = UIViewContentModeCenter;
+        [chevron.widthAnchor constraintEqualToConstant:14].active = YES;
+        columns = [columns arrayByAddingObject:chevron];
+    }
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:columns];
     row.spacing = 14; row.alignment = UIStackViewAlignmentCenter; row.userInteractionEnabled = NO;
     row.translatesAutoresizingMaskIntoConstraints = NO; [card addSubview:row];
     [NSLayoutConstraint activateConstraints:@[
@@ -51,7 +56,8 @@ static UIControl *FirmwareCard(NSString *title, NSString *detail, NSString *symb
         [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16], [row.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
         [row.topAnchor constraintEqualToAnchor:card.topAnchor constant:18], [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18]]];
     card.isAccessibilityElement = YES; card.accessibilityLabel = title; card.accessibilityValue = detail;
-    card.accessibilityTraits = UIAccessibilityTraitButton;
-    [card addAction:[UIAction actionWithHandler:^(UIAction *sender) { if (action) action(); }] forControlEvents:UIControlEventTouchUpInside];
+    card.accessibilityTraits = action ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+    if (action) [card addAction:[UIAction actionWithHandler:^(UIAction *sender) { action(); }]
+        forControlEvents:UIControlEventTouchUpInside];
     return card;
 }

@@ -402,16 +402,16 @@ static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSD
         else if (digestLength == CC_SHA384_DIGEST_LENGTH) CC_SHA384_Init(&sha512);
         else if (digestLength == CC_SHA512_DIGEST_LENGTH) CC_SHA512_Init(&sha512);
     }
-    uint8_t *buffer = malloc(1 << 20); if (!buffer) { close(fd); return NO; }
+    const size_t chunkSize = 1u << 20;
+    uint8_t *buffer = malloc(chunkSize); if (!buffer) { close(fd); return NO; }
     uint64_t total = 0;
     uint32_t crc = crc32(0L, Z_NULL, 0);
-    while (ok) {
+    while (ok && total < size) {
         if (canceled && canceled()) { ok = NO; break; }
-        ssize_t count = read(fd, buffer, sizeof(buffer));
+        size_t requested = (size_t)MIN(size - total, chunkSize);
+        ssize_t count = read(fd, buffer, requested);
         if (count < 0 && errno == EINTR) continue;
-        if (!count) break;
-        if (count < 0 || total > (uint64_t)before.st_size ||
-            (uint64_t)count > (uint64_t)before.st_size - total) { ok = NO; break; }
+        if (count <= 0) { ok = NO; break; }
         crc = crc32(crc, buffer, (uInt)count);
         if (digestLength == CC_SHA1_DIGEST_LENGTH) CC_SHA1_Update(&sha1, buffer, (CC_LONG)count);
         else if (digestLength == CC_SHA256_DIGEST_LENGTH) CC_SHA256_Update(&sha256, buffer, (CC_LONG)count);
@@ -421,9 +421,11 @@ static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSD
         if (progress) progress(total, size);
     }
     uint8_t actual[CC_SHA512_DIGEST_LENGTH]; struct stat after;
-    ok = ok && total == (uint64_t)before.st_size && fstat(fd, &after) == 0 && after.st_dev == before.st_dev &&
-        after.st_ino == before.st_ino && after.st_size == before.st_size && after.st_mtime == before.st_mtime &&
-        after.st_ctime == before.st_ctime && crc == [entry[@"zipCRC32"] unsignedIntValue];
+    ok = ok && !(canceled && canceled()) && total == size && fstat(fd, &after) == 0 &&
+        after.st_dev == before.st_dev && after.st_ino == before.st_ino && after.st_size == before.st_size &&
+        after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec && after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec &&
+        after.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec && after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec &&
+        crc == [entry[@"zipCRC32"] unsignedIntValue];
     if (ok) {
         if (digestLength == CC_SHA1_DIGEST_LENGTH) CC_SHA1_Final(actual, &sha1);
         else if (digestLength == CC_SHA256_DIGEST_LENGTH) CC_SHA256_Final(actual, &sha256);
@@ -432,6 +434,14 @@ static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSD
         if (digestLength) ok = memcmp(actual, expected.bytes, digestLength) == 0;
     }
     free(buffer); close(fd); return ok;
+}
+
+static BOOL IPSWRangeVerifyZIPMember(NSURL *fileURL, NSDictionary *member, NSData *expectedDigest,
+    BOOL (^canceled)(void)) {
+    if (!expectedDigest) return IPSWRangeVerifyPlainFile(fileURL, member, canceled, nil);
+    NSDictionary *entry = @{ @"file":IPSWRangeSafeFileName(member[@"name"]) ?: @"",
+        @"bytes":member[@"size"] ?: @0, @"zipCRC32":member[@"crc"] ?: @0 };
+    return IPSWRangeVerifyReceiptComponent(fileURL, entry, expectedDigest, canceled, nil);
 }
 
 static BOOL IPSWRangeVerifyReceiptPayload(NSURL *folder, NSDictionary *record, NSDictionary *receipt,
@@ -447,7 +457,12 @@ static BOOL IPSWRangeVerifyReceiptPayload(NSURL *folder, NSDictionary *record, N
     unsigned long long manifestBytes = [attributes[NSFileSize] unsignedLongLongValue];
     NSData *manifestData = [attributes[NSFileType] isEqual:NSFileTypeRegular] && manifestBytes > 0 &&
         manifestBytes <= IPSWManifestMaximumSize ? [NSData dataWithContentsOfURL:manifestURL] : nil;
-    if (!manifestData || ![IPSWRangeSHA256(manifestData.bytes, manifestData.length) isEqual:receipt[@"manifestSHA256"]]) return NO;
+    NSString *manifestSHA256 = manifestData ? IPSWRangeSHA256(manifestData.bytes, manifestData.length) : nil;
+    if (!manifestSHA256 || ![manifestSHA256 isEqual:receipt[@"manifestSHA256"]]) return NO;
+    NSString *pinnedManifestHash = [record[@"buildManifestSHA256"] isKindOfClass:NSString.class]
+        ? record[@"buildManifestSHA256"] : nil;
+    if (pinnedManifestHash.length &&
+        ![[manifestSHA256 lowercaseString] isEqualToString:[pinnedManifestHash lowercaseString]]) return NO;
     id buildValue = [NSPropertyListSerialization propertyListWithData:manifestData options:NSPropertyListImmutable format:nil error:nil];
     if (![buildValue isKindOfClass:NSDictionary.class]) return NO;
     NSDictionary *build = buildValue;
@@ -617,14 +632,28 @@ static NSString *IPSWRangeHashAt(int descriptor, size_t length, uint64_t offset)
     NSString *result = IPSWRangeSHA256(buffer, length); free(buffer); return result;
 }
 
-static NSURL *IPSWRangeFetchMember(NSURL *url, NSDictionary *archive, NSURL *directory, NSDictionary *member, BOOL (^canceled)(void),
+static NSURL *IPSWRangeFetchMember(NSURL *url, NSDictionary *archive, NSURL *directory, NSDictionary *member,
+    NSData *expectedDigest, BOOL (^canceled)(void),
     void (^progress)(uint64_t done, uint64_t total), NSError **error) {
     NSString *name = member[@"name"], *fileName = IPSWRangeSafeFileName(name);
     if (!fileName) { if (error) *error = IPSWRangeError(31, @"Unsafe IPSW member filename"); return nil; }
     uint64_t archiveSize = [archive[@"total"] unsignedLongLongValue];
     NSString *etag = archive[@"etag"];
     NSURL *finalURL = [directory URLByAppendingPathComponent:fileName];
-    if ([NSFileManager.defaultManager fileExistsAtPath:finalURL.path]) { if (IPSWRangeVerifyPlainFile(finalURL, member, canceled, nil)) { if (progress) progress([member[@"compressed"] unsignedLongLongValue], [member[@"compressed"] unsignedLongLongValue]); return finalURL; } if (canceled && canceled()) { if (error) *error = IPSWRangeError(25, @"IPSW component acquisition cancelled"); return nil; } [NSFileManager.defaultManager removeItemAtURL:finalURL error:nil]; }
+    if ([NSFileManager.defaultManager fileExistsAtPath:finalURL.path]) {
+        // CRC and SHA share a single read; most of a restore is large stored
+        // members. A bad cache is acquired again once, never marked complete.
+        if (IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
+            uint64_t size = [member[@"compressed"] unsignedLongLongValue];
+            if (progress) progress(size, size);
+            return finalURL;
+        }
+        if (canceled && canceled()) {
+            if (error) *error = IPSWRangeError(25, @"IPSW component acquisition cancelled");
+            return nil;
+        }
+        if (![NSFileManager.defaultManager removeItemAtURL:finalURL error:error]) return nil;
+    }
     NSURL *cache = [directory URLByAppendingPathComponent:@".range-cache" isDirectory:YES]; if (![NSFileManager.defaultManager createDirectoryAtURL:cache withIntermediateDirectories:YES attributes:nil error:error]) return nil;
     NSData *hashData = [name dataUsingEncoding:NSUTF8StringEncoding]; uint8_t digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(hashData.bytes, (CC_LONG)hashData.length, digest); NSMutableString *hex = [NSMutableString string]; for (unsigned i = 0; i < sizeof(digest); i++) [hex appendFormat:@"%02x", digest[i]];
     NSURL *partURL = [cache URLByAppendingPathComponent:[hex stringByAppendingString:@".zip-part"]]; NSURL *marksURL = [cache URLByAppendingPathComponent:[hex stringByAppendingString:@".resume.json"]];
@@ -689,10 +718,17 @@ static NSURL *IPSWRangeFetchMember(NSURL *url, NSDictionary *archive, NSURL *dir
     if (progress) progress(downloaded, compressed);
     BOOL ok = NO;
     if ([member[@"method"] intValue] == 0) {
-        ok = IPSWRangeVerifyPlainFile(partURL, member, canceled, nil);
+        ok = IPSWRangeVerifyZIPMember(partURL, member, expectedDigest, canceled);
         if (ok) ok = [NSFileManager.defaultManager moveItemAtURL:partURL toURL:finalURL error:error];
-        else if (error) *error = IPSWRangeError(35, @"Stored IPSW component failed size or CRC32 validation");
-    } else ok = IPSWRangeInflate(partURL, finalURL, member, canceled, progress, error);
+        else if (error) *error = IPSWRangeError(35, @"Stored IPSW component failed CRC or BuildManifest digest validation");
+    } else {
+        ok = IPSWRangeInflate(partURL, finalURL, member, canceled, progress, error);
+        if (ok && expectedDigest && !IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
+            [NSFileManager.defaultManager removeItemAtURL:finalURL error:nil];
+            ok = NO;
+            if (error) *error = IPSWRangeError(35, @"Inflated IPSW component failed BuildManifest digest validation");
+        }
+    }
     if (!ok) {
         BOOL wasCanceled = canceled && canceled();
         if (!wasCanceled && error && *error && [[*error domain] isEqual:@"IPSWRange"] && ([*error code] == 35 || [*error code] == 30 || [*error code] == 29)) {
@@ -741,13 +777,22 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
         [manifestMember[@"size"] unsignedLongLongValue] > IPSWManifestMaximumSize) {
         if (error) *error = IPSWRangeError(43, @"BuildManifest.plist exceeds the 16 MiB safety limit"); return nil;
     }
-    NSURL *manifestURL = IPSWRangeFetchMember(url, archive, componentDirectory, manifestMember, canceled,
+    NSData *manifestDigestPin = IPSWRangeDigestData(record[@"buildManifestSHA256"]);
+    NSURL *manifestURL = IPSWRangeFetchMember(url, archive, componentDirectory, manifestMember, manifestDigestPin, canceled,
         ^(uint64_t d, uint64_t t) { if (progress) progress(@"BuildManifest", d, t); }, error);
     if (!manifestURL) return nil;
     NSData *data = [NSData dataWithContentsOfURL:manifestURL options:NSDataReadingMappedIfSafe error:error];
     id value = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nil error:error] : nil;
     if (![value isKindOfClass:NSDictionary.class]) { if (error && !*error) *error = IPSWRangeError(43, @"Downloaded BuildManifest.plist is invalid"); return nil; }
     NSDictionary *build = value;
+    NSString *pinnedManifestHash = [record[@"buildManifestSHA256"] isKindOfClass:NSString.class]
+        ? record[@"buildManifestSHA256"] : nil;
+    if (pinnedManifestHash.length &&
+        ![[IPSWRangeSHA256(data.bytes, data.length) lowercaseString]
+            isEqualToString:[pinnedManifestHash lowercaseString]]) {
+        if (error) *error = IPSWRangeError(44, @"Apple BuildManifest SHA-256 does not match the pinned catalog entry");
+        return nil;
+    }
     if (![build[@"ProductBuildVersion"] isEqual:record[@"build"]] || ![build[@"ProductVersion"] isEqual:record[@"version"]]) { if (error) *error = IPSWRangeError(44, @"Apple CDN IPSW build/version does not match the catalog profile"); return nil; }
     NSDictionary *identity = IPSWRangeSelectIdentity(build, record, error); if (!identity) return nil;
     NSDictionary *manifest = identity[@"Manifest"];
@@ -769,7 +814,13 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
         claimedOutputNames[outputKey] = memberName;
         NSDictionary *zipMember = IPSWRangeFindMember(url, archive, memberName, canceled, error);
         if (!zipMember) return nil;
-        NSURL *memberURL = IPSWRangeFetchMember(url, archive, componentDirectory, zipMember, canceled,
+        id digestValue = [item isKindOfClass:NSDictionary.class] ? item[@"Digest"] : nil;
+        NSData *componentDigest = IPSWRangeDigestData(digestValue);
+        if (digestValue && !componentDigest) {
+            if (error) *error = IPSWRangeError(44, @"Apple BuildManifest component Digest is malformed");
+            return nil;
+        }
+        NSURL *memberURL = IPSWRangeFetchMember(url, archive, componentDirectory, zipMember, componentDigest, canceled,
             ^(uint64_t d, uint64_t t) { if (progress) progress(component, d, t); }, error);
         if (!memberURL) return nil;
         NSFileHandle *head = [NSFileHandle fileHandleForReadingAtPath:memberURL.path]; NSData *magic = [head readDataOfLength:4]; [head closeFile];
@@ -783,7 +834,6 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
             NSDictionary *conditions = [rule[@"Conditions"] isKindOfClass:NSDictionary.class] ? rule[@"Conditions"] : @{};
             if ([conditions[@"ApRequiresImage4"] isEqual:@YES]) { requiresImage4 = YES; break; }
         }
-        id digestValue = [item isKindOfClass:NSDictionary.class] ? item[@"Digest"] : nil;
         NSString *manifestDigest = [digestValue isKindOfClass:NSData.class]
             ? [digestValue base64EncodedStringWithOptions:0]
             : [digestValue isKindOfClass:NSString.class] ? digestValue : @"";

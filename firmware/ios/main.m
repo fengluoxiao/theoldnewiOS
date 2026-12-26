@@ -581,16 +581,18 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         devices++;
         NSString *subtitle = @"已准备 · 轻点启动";
         UIColor *accent = UIColor.systemBlueColor;
-        if ([manifest[@"format"] isEqual:@3] ||
-            ONFModernIsStockIOS18XR(manifest) || ONFModernIsStockIPadOS17(manifest)) {
+        BOOL admissionClosed = ONFModernLaunchAdmissionClosed(manifest);
+        if (admissionClosed) {
             subtitle = @"Apple 启动授权尚未验证 · 启动已关闭";
             accent = UIColor.systemOrangeColor;
         } else if ([manifest[@"format"] isEqual:@2]) {
             subtitle = @"客体镜像已导入 · 系统启动尚未验证";
             accent = UIColor.systemOrangeColor;
         }
+        void (^launch)(void) = nil;
+        if (!admissionClosed) launch = ^{ [weakSelf start:folder]; };
         [self.list addArrangedSubview:FirmwareCard(manifest[@"name"] ?: folder.lastPathComponent,
-            subtitle, @"play.rectangle.fill", accent, ^{ [weakSelf start:folder]; })];
+            subtitle, admissionClosed ? @"lock.shield" : @"play.rectangle.fill", accent, launch)];
     }
     if (!devices) [self.list addArrangedSubview:FirmwareCard(@"添加第一个设备", @"导入已准备的固件文件夹", @"plus", UIColor.systemBlueColor,
         ^{ [weakSelf importFolder]; })];

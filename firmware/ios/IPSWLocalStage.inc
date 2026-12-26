@@ -35,12 +35,13 @@ static NSData *IPSWLocalRead(NSURL *archiveURL, uint64_t offset, uint64_t length
 }
 
 static NSURL *IPSWLocalFetchMember(NSURL *archiveURL, NSURL *directory,
-    NSDictionary *member, BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t), NSError **error) {
+    NSDictionary *member, NSData *expectedDigest, BOOL (^canceled)(void),
+    void (^progress)(uint64_t, uint64_t), NSError **error) {
     NSString *name = member[@"name"], *fileName = IPSWRangeSafeFileName(name);
     if (!fileName) { if (error) *error = IPSWRangeError(31, @"Unsafe IPSW member filename"); return nil; }
     NSURL *finalURL = [directory URLByAppendingPathComponent:fileName];
     if ([NSFileManager.defaultManager fileExistsAtPath:finalURL.path]) {
-        if (IPSWRangeVerifyPlainFile(finalURL, member, canceled, nil)) {
+        if (IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
             if (progress) progress([member[@"compressed"] unsignedLongLongValue], [member[@"compressed"] unsignedLongLongValue]);
             return finalURL;
         }
@@ -84,8 +85,15 @@ static NSURL *IPSWLocalFetchMember(NSURL *archiveURL, NSURL *directory,
     close(in);
     if (close(out) != 0 && ok) { ok = NO; if (error && !*error) *error = IPSWRangeError(33, @"无法关闭本地 IPSW 暂存文件"); }
     if (ok && canceled && canceled()) { ok = NO; if (error) *error = IPSWRangeError(25, @"本地 IPSW 处理已取消"); }
-    if (ok) ok = stored ? [NSFileManager.defaultManager moveItemAtURL:temporary toURL:finalURL error:error]
-        : IPSWRangeInflate(temporary, finalURL, member, canceled, progress, error);
+    if (ok) {
+        ok = stored ? [NSFileManager.defaultManager moveItemAtURL:temporary toURL:finalURL error:error]
+                    : IPSWRangeInflate(temporary, finalURL, member, canceled, progress, error);
+        if (ok && expectedDigest && !IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
+            [NSFileManager.defaultManager removeItemAtURL:finalURL error:nil];
+            ok = NO;
+            if (error) *error = IPSWRangeError(35, @"解压后的 IPSW 组件未通过 Apple BuildManifest Digest 校验");
+        }
+    }
     [NSFileManager.defaultManager removeItemAtURL:temporary error:nil];
     return ok ? finalURL : nil;
 }
@@ -156,13 +164,22 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
         if (error) *error = IPSWRangeError(43, @"BuildManifest.plist exceeds the 16 MiB safety limit"); return nil;
     }
     NSURL *components = [folder URLByAppendingPathComponent:@"components" isDirectory:YES];
-    NSURL *manifestURL = IPSWLocalFetchMember(archiveURL, components, manifestMember, canceled,
+    NSURL *manifestURL = IPSWLocalFetchMember(archiveURL, components, manifestMember,
+        IPSWRangeDigestData(record[@"buildManifestSHA256"]), canceled,
         ^(uint64_t done, uint64_t count) { if (progress) progress(@"BuildManifest", done, count); }, error);
     if (!manifestURL) return nil;
     NSData *manifestData = [NSData dataWithContentsOfURL:manifestURL options:NSDataReadingMappedIfSafe error:error];
     id object = manifestData ? [NSPropertyListSerialization propertyListWithData:manifestData options:NSPropertyListImmutable format:nil error:error] : nil;
     if (![object isKindOfClass:NSDictionary.class]) { if (error && !*error) *error = IPSWRangeError(43, @"本地 IPSW 的 BuildManifest.plist 无效"); return nil; }
     NSDictionary *build = object;
+    NSString *pinnedManifestHash = [record[@"buildManifestSHA256"] isKindOfClass:NSString.class]
+        ? record[@"buildManifestSHA256"] : nil;
+    if (pinnedManifestHash.length &&
+        ![[IPSWRangeSHA256(manifestData.bytes, manifestData.length) lowercaseString]
+            isEqualToString:[pinnedManifestHash lowercaseString]]) {
+        if (error) *error = IPSWRangeError(44, @"本地 IPSW 的 BuildManifest 与内置 Apple 清单摘要不匹配");
+        return nil;
+    }
     NSString *buildVersion = [build[@"ProductVersion"] isKindOfClass:NSString.class] ? build[@"ProductVersion"] : nil;
     NSString *buildNumber = [build[@"ProductBuildVersion"] isKindOfClass:NSString.class] ? build[@"ProductBuildVersion"] : nil;
     if (!buildVersion.length || !buildNumber.length) {
@@ -173,6 +190,14 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
     if (buildVersion.doubleValue < 17.0) return nil;
     if (!catalog.count) catalog = IPSWLocalFirmwareCatalog();
     NSDictionary *resolved = IPSWLocalResolveRecord(record, build, catalog, error); if (!resolved) return nil;
+    NSString *pinnedResolvedManifestHash = [resolved[@"buildManifestSHA256"] isKindOfClass:NSString.class]
+        ? resolved[@"buildManifestSHA256"] : nil;
+    if (pinnedResolvedManifestHash.length &&
+        ![[IPSWRangeSHA256(manifestData.bytes, manifestData.length) lowercaseString]
+            isEqualToString:[pinnedResolvedManifestHash lowercaseString]]) {
+        if (error) *error = IPSWRangeError(44, @"本地 IPSW 的 BuildManifest 与内置 Apple 清单摘要不匹配");
+        return nil;
+    }
     if (resolvedRecord) *resolvedRecord = resolved;
     NSArray *required = IPSWRequiredComponents(resolved);
     NSDictionary *identity = IPSWRangeSelectIdentity(build, resolved, error); if (!identity) return nil;
@@ -192,7 +217,7 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
         if (oldMember && ![oldMember isEqual:memberName]) { if (error) *error = IPSWRangeError(48, @"IPSW 组件文件名冲突，已拒绝覆盖"); return nil; }
         claimedNames[outputKey] = memberName;
         NSDictionary *zipMember = IPSWZIPFindMember(archive, read, memberName, error); if (!zipMember) return nil;
-        NSURL *memberURL = IPSWLocalFetchMember(archiveURL, components, zipMember, canceled,
+        NSURL *memberURL = IPSWLocalFetchMember(archiveURL, components, zipMember, expectedDigest, canceled,
             ^(uint64_t done, uint64_t count) { if (progress) progress(component, done, count); }, error);
         if (!memberURL) return nil;
         NSFileHandle *head = [NSFileHandle fileHandleForReadingAtPath:memberURL.path]; NSData *magic = [head readDataOfLength:4]; [head closeFile];
@@ -204,7 +229,20 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
             NSDictionary *conditions = [rule[@"Conditions"] isKindOfClass:NSDictionary.class] ? rule[@"Conditions"] : @{};
             if ([conditions[@"ApRequiresImage4"] isEqual:@YES]) { requiresImage4 = YES; break; }
         }
-        id digest = item[@"Digest"]; NSString *digestText = [digest isKindOfClass:NSData.class] ? [digest base64EncodedStringWithOptions:0] : [digest isKindOfClass:NSString.class] ? digest : @"";
+        id digest = item[@"Digest"];
+        NSData *expectedDigest = IPSWRangeDigestData(digest);
+        if (digest && !expectedDigest) {
+            if (error) *error = IPSWRangeError(44, @"本地 IPSW 的 Apple BuildManifest 组件摘要格式无效");
+            return nil;
+        }
+        NSDictionary *verifiedEntry = @{ @"file":memberURL.lastPathComponent,
+            @"bytes":zipMember[@"size"], @"zipCRC32":zipMember[@"crc"] };
+        if (!IPSWRangeVerifyReceiptComponent(memberURL, verifiedEntry, expectedDigest, canceled, nil)) {
+            if (error) *error = IPSWRangeError(44,
+                @"本地 IPSW 组件与 Apple BuildManifest Digest 不匹配，已拒绝暂存");
+            return nil;
+        }
+        NSString *digestText = [digest isKindOfClass:NSData.class] ? [digest base64EncodedStringWithOptions:0] : [digest isKindOfClass:NSString.class] ? digest : @"";
         NSMutableDictionary *infoOut = [@{@"member":memberName, @"file":memberURL.lastPathComponent,
             @"bytes":zipMember[@"size"], @"zipCRC32":zipMember[@"crc"],
             @"container":isAEA ? @"AEA1" : @"plain", @"needsAEAKey":@(isAEA), @"personalize":@(personalize),

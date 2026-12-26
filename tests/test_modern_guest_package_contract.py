@@ -52,8 +52,8 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertNotIn("choosePreparedInputs", preparation_screen)
         self.assertNotIn("ONFModernCreateGuestPackage(readable, record, &problem)", preparation_screen)
         self.assertIn("此系统暂不能启动", preparation_screen)
-        self.assertIn("继续补齐官方组件", preparation_screen)
-        self.assertIn("无需手工准备文件", preparation_screen)
+        self.assertIn("继续暂存官方组件", preparation_screen)
+        self.assertIn("无需手工准备其他文件", preparation_screen)
 
         section_action = objc_method(
             preparation_screen,
@@ -61,11 +61,16 @@ class ModernGuestPackageContractTests(unittest.TestCase):
             "@end",
         )
         self.assertIn("if (IPSWIsComponentRecord(self.record))", section_action)
-        self.assertIn("beginComponentDownload:self.record", section_action)
+        self.assertIn("reverifyStagedComponents", section_action)
+        self.assertIn("IPSWRangeVerifyReceiptPayload(folder, record, receipt", preparation_screen)
+        self.assertIn("beginComponentDownload:self.record", preparation_screen)
+        self.assertIn("NSProgress *cachedVerificationTask", preparation_screen)
+        self.assertIn("[self.cachedVerificationTask cancel]", preparation_screen)
+        self.assertIn("revision == IPSWRangeStagingRevision", preparation_screen)
         self.assertNotIn("choosePreparedInputs", section_action)
 
     def test_preparation_page_does_not_treat_download_or_assembly_as_guest_boot(self):
-        self.assertIn("自动启动镜像生成及 Apple 启动授权验证尚未接通", self.ui)
+        self.assertIn("Apple 启动授权验证尚未接通", self.ui)
         self.assertIn("Apple 启动授权验证", self.ui)
         self.assertNotIn("导入并组装已准备的五件套", self.ui)
         self.assertIn('guestBootVerified":@NO', self.assembler)
@@ -158,7 +163,7 @@ class ModernGuestPackageContractTests(unittest.TestCase):
     def test_component_transfer_progress_is_not_reported_as_full_boot_preparation(self):
         self.assertIn('当前组件传输：%@', self.tasks)
         self.assertIn("components ? .1 + self.fraction * .35", self.tasks)
-        self.assertIn("继续补齐官方组件", self.ui)
+        self.assertIn("继续暂存官方组件", self.ui)
 
     def test_legacy_firmware_preparation_callback_is_retained(self):
         self.assertIn("IPSWPrepareAfterExtraction(ready)", self.tasks)

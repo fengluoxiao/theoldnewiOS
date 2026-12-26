@@ -370,6 +370,28 @@ static BOOL ONFModernIsStockIOS18XR(NSDictionary *manifest)
         [manifest[@"build"] isEqual:@"22H401"];
 }
 
+typedef NS_ENUM(NSUInteger, ONFModernRoute) {
+    ONFModernRouteVirt,
+    ONFModernRouteVResearchPending,
+    ONFModernRouteStockXRPending,
+    ONFModernRouteStockIPadPending,
+};
+
+// The home screen and the actual argument planner use one route classifier.
+// None of the Apple profiles with unverified boot authorization reach virt.
+static ONFModernRoute ONFModernRouteForManifest(NSDictionary *manifest)
+{
+    if ([manifest[@"format"] isEqual:@3]) return ONFModernRouteVResearchPending;
+    if (ONFModernIsStockIOS18XR(manifest)) return ONFModernRouteStockXRPending;
+    if (ONFModernIsStockIPadOS17(manifest)) return ONFModernRouteStockIPadPending;
+    return ONFModernRouteVirt;
+}
+
+static BOOL ONFModernLaunchAdmissionClosed(NSDictionary *manifest)
+{
+    return ONFModernRouteForManifest(manifest) != ONFModernRouteVirt;
+}
+
 // This fast UI/import check validates file paths and receipt/digest shape only.
 // It does not read multi-gigabyte volumes or validate Image4/CMS, and cannot
 // authorize a QEMU launch. The offline contract performs full digest reads.
@@ -702,19 +724,7 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
                                                     NSDictionary *manifest,
                                                     NSError **error)
 {
-    if (ONFModernIsStockIOS18XR(manifest)) {
-        if (error) *error = ONFModernFailure(
-            @"iPhone XR 的 iOS 18.7.13 启动授权尚未验证",
-            @"已下载的 Apple 固件组件只能暂存。当前没有可验证此客体启动和代码签名的运行时，不能用通用 format-2 镜像启动。", 86);
-        return nil;
-    }
     if (!ONFModernValidateManifest(root, manifest, error)) return nil;
-    if (ONFModernIsStockIPadOS17(manifest)) {
-        if (error) *error = ONFModernFailure(
-            @"iPadOS 17.7.11 不能使用通用 format-2 启动器",
-            @"该 profile 需要匹配的 Apple Customer Erase BuildIdentity、AP IMG4 个性化票据、iBSS/iBEC/LLB/iBoot、DeviceTree/KernelCache、trust 与系统卷 root-hash 元数据、SEP、Data、OS/SystemOS，以及真实 Apple 根验签；当前通用五件套不包含这些输入，也没有匹配的 j120ap/T8011 QEMU 设备。UniXNU DarwinBoot.efi/owner root 不能冒充原版 Apple 启动链。", 37);
-        return nil;
-    }
     NSDictionary *files = manifest[@"files"];
     NSURL *firmware = [root URLByAppendingPathComponent:files[@"firmware"]];
     NSURL *variables = [root URLByAppendingPathComponent:files[@"variables"]];
@@ -768,9 +778,23 @@ static NSArray<NSString *> *ONFModernArguments(NSURL *root,
                                                NSDictionary *manifest,
                                                NSError **error)
 {
-    if ([manifest[@"format"] isEqual:@3])
-        return ONFModernVResearchArguments(root, manifest, error);
-    return ONFModernQEMUArguments(root, manifest, error);
+    switch (ONFModernRouteForManifest(manifest)) {
+        case ONFModernRouteVResearchPending:
+            return ONFModernVResearchArguments(root, manifest, error);
+        case ONFModernRouteStockXRPending:
+            if (error) *error = ONFModernFailure(
+                @"iPhone XR 的 iOS 18.7.13 启动授权尚未验证",
+                @"已下载的 Apple 固件组件只能暂存。当前没有可验证此客体启动和代码签名的运行时，不能用通用 format-2 镜像启动。", 86);
+            return nil;
+        case ONFModernRouteStockIPadPending:
+            if (error) *error = ONFModernFailure(
+                @"iPadOS 17.7.11 不能使用通用 format-2 启动器",
+                @"该 profile 需要匹配的 Apple Customer Erase BuildIdentity、AP IMG4 个性化票据、iBSS/iBEC/LLB/iBoot、DeviceTree/KernelCache、trust 与系统卷 root-hash 元数据、SEP、Data、OS/SystemOS，以及真实 Apple 根验签；当前通用五件套不包含这些输入，也没有匹配的 j120ap/T8011 QEMU 设备。UniXNU DarwinBoot.efi/owner root 不能冒充原版 Apple 启动链。", 37);
+            return nil;
+        case ONFModernRouteVirt:
+            return ONFModernQEMUArguments(root, manifest, error);
+    }
+    return nil;
 }
 
 static void *ONFModernLookup(void *handle, const char *name, NSError **error)
