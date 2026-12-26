@@ -148,6 +148,10 @@ class ModernGuestPackageContractTests(unittest.TestCase):
             self.assertIn(regression_case, range_fixture)
         self.assertIn('IPSWRangeCheckFreeSpace', self.local_stage)
         self.assertIn('IPSWRangeCheckFreeSpace', self.range_download)
+        digest_parse = self.local_stage.index('NSData *expectedDigest = IPSWRangeDigestData(digest);')
+        local_fetch = self.local_stage.index('IPSWLocalFetchMember(archiveURL, components, zipMember, expectedDigest')
+        self.assertLess(digest_parse, local_fetch)
+        self.assertIn('IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest', self.local_stage)
 
     def test_complete_local_modern_ipsw_uses_component_staging_without_boot_authorization(self):
         self.assertIn('#import "IPSWLocalStage.inc"', self.tasks)
@@ -159,6 +163,14 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertIn('@"bootable":@NO', self.local_stage)
         self.assertIn('ROOT/\'firmware/ios/IPSWLocalStage.inc\'', self.build)
         self.assertIn('IPSWRangeInstallManifestCopy(stagedManifest, folder, manifestData, error)', self.local_stage)
+
+    def test_apple_range_member_digest_is_checked_on_cache_reuse_and_before_stage(self):
+        digest_parse = self.range_download.index('NSData *componentDigest = IPSWRangeDigestData(digestValue);')
+        member_fetch = self.range_download.index(
+            'IPSWRangeFetchMember(url, archive, componentDirectory, zipMember, componentDigest')
+        self.assertLess(digest_parse, member_fetch)
+        self.assertIn('IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest', self.range_download)
+        self.assertIn('IPSWRangeVerifyZIPMember(partURL, member, expectedDigest', self.range_download)
 
     def test_component_transfer_progress_is_not_reported_as_full_boot_preparation(self):
         self.assertIn('当前组件传输：%@', self.tasks)

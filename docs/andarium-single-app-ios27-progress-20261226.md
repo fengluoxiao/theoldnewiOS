@@ -184,6 +184,18 @@ under address/undefined-behavior sanitizers, then runs the authored host adapter
 in an actual iOS 27 Simulator. Neither native result has run for this source
 revision yet.
 
+Commit `0b527a1` acquired Xcode 27.1. Its 53 Python source contracts and
+sanitized harness fixture generation passed. Product `main.m` and the existing
+iPhoneOS device-host link both compiled. The native range harness then caught
+an Objective-C local-staging call that referenced the component digest just
+before its declaration. The digest is now parsed and rejected on invalid input
+before the fetch call, and the duplicate post-fetch whole-file read was removed
+because the fetch helper already validates that cache/new file before return.
+The source contract now pins this declaration-before-use order. The previous
+run is a build failure, not device, simulator, or XR evidence. A fresh Xcode
+27 run is needed to continue into the range harness and iOS 27 Simulator
+fixture.
+
 ## Evidence boundary
 
 Windows source contracts and parser checks are local logic evidence only.

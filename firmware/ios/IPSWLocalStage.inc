@@ -217,6 +217,12 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
         if (oldMember && ![oldMember isEqual:memberName]) { if (error) *error = IPSWRangeError(48, @"IPSW 组件文件名冲突，已拒绝覆盖"); return nil; }
         claimedNames[outputKey] = memberName;
         NSDictionary *zipMember = IPSWZIPFindMember(archive, read, memberName, error); if (!zipMember) return nil;
+        id digest = item[@"Digest"];
+        NSData *expectedDigest = IPSWRangeDigestData(digest);
+        if (digest && !expectedDigest) {
+            if (error) *error = IPSWRangeError(44, @"本地 IPSW 的 Apple BuildManifest 组件摘要格式无效");
+            return nil;
+        }
         NSURL *memberURL = IPSWLocalFetchMember(archiveURL, components, zipMember, expectedDigest, canceled,
             ^(uint64_t done, uint64_t count) { if (progress) progress(component, done, count); }, error);
         if (!memberURL) return nil;
@@ -228,19 +234,6 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
             NSDictionary *rule = [value isKindOfClass:NSDictionary.class] ? value : nil;
             NSDictionary *conditions = [rule[@"Conditions"] isKindOfClass:NSDictionary.class] ? rule[@"Conditions"] : @{};
             if ([conditions[@"ApRequiresImage4"] isEqual:@YES]) { requiresImage4 = YES; break; }
-        }
-        id digest = item[@"Digest"];
-        NSData *expectedDigest = IPSWRangeDigestData(digest);
-        if (digest && !expectedDigest) {
-            if (error) *error = IPSWRangeError(44, @"本地 IPSW 的 Apple BuildManifest 组件摘要格式无效");
-            return nil;
-        }
-        NSDictionary *verifiedEntry = @{ @"file":memberURL.lastPathComponent,
-            @"bytes":zipMember[@"size"], @"zipCRC32":zipMember[@"crc"] };
-        if (!IPSWRangeVerifyReceiptComponent(memberURL, verifiedEntry, expectedDigest, canceled, nil)) {
-            if (error) *error = IPSWRangeError(44,
-                @"本地 IPSW 组件与 Apple BuildManifest Digest 不匹配，已拒绝暂存");
-            return nil;
         }
         NSString *digestText = [digest isKindOfClass:NSData.class] ? [digest base64EncodedStringWithOptions:0] : [digest isKindOfClass:NSString.class] ? digest : @"";
         NSMutableDictionary *infoOut = [@{@"member":memberName, @"file":memberURL.lastPathComponent,
