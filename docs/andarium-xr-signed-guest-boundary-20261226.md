@@ -84,6 +84,31 @@ and [Hypervisor](https://developer.apple.com/documentation/hypervisor) APIs
 list macOS as host; no documented vendor-supported local iOS-host XR restore
 route was found.
 
+The 2026-12-26 follow-up checked nearby current projects by the features they
+actually publish. [LiveSimBooter](https://github.com/khanhduytran0/LiveSimBooter/blob/d68e361010b2c833e489607c79ac9aba5638df12/README.md)
+reports SpringBoard on an iPhone 18 Pro running iOS 27, but starts a fixed
+iOS 26 Simulator guest that shares the host kernel; it does not boot an XR
+IPSW. The current [vphone-cli](https://github.com/Lakr233/vphone-cli/blob/d18ba0bbaed60fbc3d85997d1c916837378e0c63/README.md)
+documents an Apple Silicon Mac host, so its boot chain cannot be embedded as
+an on-device iOS 27 runtime by the published path. [Corellium's REST API](https://support.corellium.com/sdk/apis/rest/)
+documents cloud and appliance targets; its reviewed release notes mention
+18.7.12, not XR build 22H401. The newly checked [S5LBox](https://github.com/j0shua-SYSON/S5LBox)
+at commit `2638c7b7cb4f441fbe258340d953b9da334f19c4` is the closest public
+example of a full classic iPhone OS guest in an iOS app. Its [architecture](https://github.com/j0shua-SYSON/S5LBox/blob/2638c7b7cb4f441fbe258340d953b9da334f19c4/docs/ARCHITECTURE.md)
+emulates an iPhone 3G S5L8900/ARMv6 machine and interprets the guest CPU on
+iOS. Its [boot-chain notes](https://github.com/j0shua-SYSON/S5LBox/blob/2638c7b7cb4f441fbe258340d953b9da334f19c4/docs/BOOT_CHAIN.md)
+say SecureROM is not modeled, iBoot is not run, and the synthetic handoff
+enters XNU directly. IMG3 SHSH/CERT presence is recorded without RSA
+verification; the checked 3.1.3 kernel is patched. “No JIT or jailbreak” in
+its README refers to the host iOS device, not preservation of the guest's
+Apple secure-boot checks. Its portable interpreter and host display/input
+adapters are architectural references only; this ARMv6/IMG3 route cannot boot
+A12/ARM64 XR build 22H401. [ClassicTouch](https://github.com/Yuki-1018/ClassicTouch)
+also targets legacy 32-bit hardware through iOS 10.3.4, and [Bootbox](https://github.com/yu314-coder/Bootbox)
+documents QEMU-Wasm Linux and Android guests. None publishes the required local
+XR/22H401 Apple-rooted boot path. These checks narrow available integration
+routes; they do not prove that no private or future backend exists.
+
 OldNewiOS's prepared-input contract accordingly leaves
 `appleBootAuthorizationVerified=false` and `guestBootVerified=false` until an
 actual authorized boot is independently observed.
