@@ -15,9 +15,13 @@
 #import "../engine/aarch64_host_bridge.h"
 #define qemu_ios_ui_attach onfw_aarch64_qemu_ui_attach_decl
 #define qemu_ios_ui_touch onfw_aarch64_qemu_ui_touch_decl
+#define qemu_ios_ui_pause onfw_aarch64_qemu_ui_pause_decl
+#define qemu_ios_ui_resume onfw_aarch64_qemu_ui_resume_decl
 #import "../engine/aarch64_qemu_ui.h"
 #undef qemu_ios_ui_attach
 #undef qemu_ios_ui_touch
+#undef qemu_ios_ui_pause
+#undef qemu_ios_ui_resume
 
 // Set only by a build that includes the iOS-safe Reims-vGPU/MoltenVK bridge
 // and has a native iOS27 framebuffer integration receipt. The current build
@@ -854,25 +858,6 @@ static void ONFModernStateChanged(void *opaque, enum onios_aarch64_host_state st
     dispatch_async(dispatch_get_main_queue(), ^{ callback(runtimeState); });
 }
 
-static void ONFModernGuestMilestone(void *opaque,
-                                    enum onios_aarch64_guest_milestone milestone,
-                                    uint64_t value)
-{
-    ONFModernSession *session = (ONFModernSession *)opaque;
-    const char *name = "unknown";
-    switch (milestone) {
-    case ONIOS_AARCH64_GUEST_BOOT_HANDOFF: name = "apple-boot-handoff"; break;
-    case ONIOS_AARCH64_GUEST_XNU_STARTED: name = "xnu-started"; break;
-    case ONIOS_AARCH64_GUEST_LAUNCHD_STARTED: name = "launchd-started"; break;
-    case ONIOS_AARCH64_GUEST_SPRINGBOARD_VISIBLE: name = "springboard-visible"; break;
-    case ONIOS_AARCH64_GUEST_TOUCH_CONSUMED: name = "guest-touch-consumed"; break;
-    }
-    fprintf(stderr, "[AARCH64-GUEST-MILESTONE] name=%s value=0x%llx\n",
-            name, (unsigned long long)value);
-    fflush(stderr);
-    (void)session;
-}
-
 static void *ONFModernVMThreadEntry(void *opaque);
 
 @implementation ONFModernBackend {
@@ -972,7 +957,6 @@ static void *ONFModernVMThreadEntry(void *opaque);
         .full_system = true,
         .console = ONFModernConsoleByte,
         .state_changed = ONFModernStateChanged,
-        .milestone = ONFModernGuestMilestone,
         .opaque = _session,
     };
     int result = _session->api.hostCreate(&config, &_session->bridge);

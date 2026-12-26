@@ -104,6 +104,15 @@ compiler transcript when its steps do run. A successful link-only run would
 still not build/install an IPA, prove the capability is granted, boot Android,
 or satisfy the XR desktop/touch target.
 
+The first acquired compile caught actual host source errors: QEMU's legacy and
+AArch64 headers declared conflicting pause/resume names; the modern backend
+referenced an AArch64 guest milestone callback that its pinned bridge header
+does not define; and an IPSW receipt validator called `IPSWRangeSHA256` before
+its definition. The pause/resume prototypes now receive AArch64-local aliases,
+the unwired milestone placeholder was removed, and the hash helper is forward
+declared. The rerun must compile the host translation unit before these changes
+can be called verified.
+
 ## Evidence boundary
 
 Windows source contracts and parser checks are local logic evidence only.
