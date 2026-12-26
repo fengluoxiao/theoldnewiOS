@@ -49,53 +49,11 @@ static NSURL *IPSWLocalFetchMember(NSURL *archiveURL, NSURL *directory,
         if (![NSFileManager.defaultManager removeItemAtURL:finalURL error:error]) return nil;
     }
     if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:error]) return nil;
-    uint64_t compressed = [member[@"compressed"] unsignedLongLongValue], offset = [member[@"data"] unsignedLongLongValue];
     uint64_t size = [member[@"size"] unsignedLongLongValue];
-    BOOL stored = [member[@"method"] intValue] == 0;
-    if (!compressed || !size || compressed > IPSWMemberMaximumSize || size > IPSWMemberMaximumSize ||
-        offset > (uint64_t)INT64_MAX - compressed || (stored && compressed != size)) {
-        if (error) *error = IPSWRangeError(39, @"IPSW component exceeds the safety bound"); return nil;
-    }
-    if (!IPSWRangeCheckFreeSpace(directory, fileName, compressed + (stored ? 0 : size), error)) return nil;
-    NSURL *temporary = [directory URLByAppendingPathComponent:[@".local-" stringByAppendingString:NSUUID.UUID.UUIDString]];
-    int in = open(archiveURL.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW);
-    int out = open(temporary.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-    if (in < 0 || out < 0) {
-        if (in >= 0) close(in); if (out >= 0) close(out);
-        [NSFileManager.defaultManager removeItemAtURL:temporary error:nil];
-        if (error) *error = IPSWRangeError(47, @"无法读取本地 IPSW 组件"); return nil;
-    }
-    uint8_t *buffer = malloc(1 << 20); uint64_t done = 0; BOOL ok = buffer != NULL;
-    uint32_t crc = crc32(0L, Z_NULL, 0);
-    while (ok && done < compressed) {
-        if (canceled && canceled()) { ok = NO; if (error) *error = IPSWRangeError(25, @"本地 IPSW 处理已取消"); break; }
-        size_t length = (size_t)MIN((uint64_t)(1 << 20), compressed - done);
-        ssize_t got = pread(in, buffer, length, (off_t)(offset + done));
-        if (got < 0 && errno == EINTR) continue;
-        if (got <= 0 || !IPSWRangeWriteAt(out, buffer, (size_t)got, done)) { ok = NO; if (error) *error = IPSWRangeError(47, @"本地 IPSW 组件读取失败"); break; }
-        if (stored) crc = crc32(crc, buffer, (uInt)got);
-        done += (size_t)got; if (progress) progress(done, compressed);
-    }
-    if (!buffer && error) *error = IPSWRangeError(24, @"Not enough memory to verify a component");
-    if (buffer) free(buffer);
-    if (ok && stored && crc != [member[@"crc"] unsignedIntValue]) {
-        ok = NO; if (error) *error = IPSWRangeError(35, @"本地 IPSW 原样组件 CRC32 不匹配");
-    }
-    if (ok && fsync(out) != 0) { ok = NO; if (error && !*error) *error = IPSWRangeError(33, @"无法持久化本地 IPSW 组件"); }
-    close(in);
-    if (close(out) != 0 && ok) { ok = NO; if (error && !*error) *error = IPSWRangeError(33, @"无法关闭本地 IPSW 暂存文件"); }
-    if (ok && canceled && canceled()) { ok = NO; if (error) *error = IPSWRangeError(25, @"本地 IPSW 处理已取消"); }
-    if (ok) {
-        ok = stored ? [NSFileManager.defaultManager moveItemAtURL:temporary toURL:finalURL error:error]
-                    : IPSWRangeInflate(temporary, finalURL, member, canceled, progress, error);
-        if (ok && expectedDigest && !IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
-            [NSFileManager.defaultManager removeItemAtURL:finalURL error:nil];
-            ok = NO;
-            if (error) *error = IPSWRangeError(35, @"解压后的 IPSW 组件未通过 Apple BuildManifest Digest 校验");
-        }
-    }
-    [NSFileManager.defaultManager removeItemAtURL:temporary error:nil];
-    return ok ? finalURL : nil;
+    if (!IPSWRangeCheckFreeSpace(directory, fileName, size, error)) return nil;
+    uint64_t offset = [member[@"data"] unsignedLongLongValue];
+    return IPSWRangeStageMember(archiveURL, offset, finalURL, member, expectedDigest, canceled, progress, error)
+        ? finalURL : nil;
 }
 
 static NSDictionary *IPSWLocalResolveRecord(NSDictionary *record, NSDictionary *build,

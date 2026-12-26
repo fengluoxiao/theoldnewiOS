@@ -119,9 +119,9 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertIn('IPSWRangeVerifyPlainFile', self.range_download)
         self.assertIn('IPSWRangeVerifyReceiptComponent', self.range_download)
         self.assertIn('IPSWRangeDigestData', self.range_download)
-        self.assertIn('CC_SHA384_Init(&sha512)', self.range_download)
-        self.assertIn('CC_SHA384_Update(&sha512', self.range_download)
-        self.assertIn('CC_SHA512_Init(&sha512)', self.range_download)
+        self.assertIn('CC_SHA384_Init(&state->context.sha512)', self.range_download)
+        self.assertIn('CC_SHA384_Update(&state->context.sha512', self.range_download)
+        self.assertIn('CC_SHA512_Init(&state->context.sha512)', self.range_download)
         hash_fixtures = (ROOT / 'tests/firmware-ipsw-range-fixtures.py').read_text(encoding='utf-8')
         self.assertIn('hashlib.sha384(components[key]).digest()', hash_fixtures)
         self.assertIn('hashlib.sha512(components[key]).digest()', hash_fixtures)
@@ -151,7 +151,7 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         digest_parse = self.local_stage.index('NSData *expectedDigest = IPSWRangeDigestData(digest);')
         local_fetch = self.local_stage.index('IPSWLocalFetchMember(archiveURL, components, zipMember, expectedDigest')
         self.assertLess(digest_parse, local_fetch)
-        self.assertIn('IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest', self.local_stage)
+        self.assertIn('IPSWRangeStageMember(archiveURL, offset, finalURL, member, expectedDigest', self.local_stage)
 
     def test_complete_local_modern_ipsw_uses_component_staging_without_boot_authorization(self):
         self.assertIn('#import "IPSWLocalStage.inc"', self.tasks)
@@ -171,6 +171,8 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertLess(digest_parse, member_fetch)
         self.assertIn('IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest', self.range_download)
         self.assertIn('IPSWRangeVerifyZIPMember(partURL, member, expectedDigest', self.range_download)
+        self.assertIn('IPSWRangeStageMember(partURL, 0, finalURL, member, expectedDigest', self.range_download)
+        self.assertIn('IPSWMemberDigestUpdate(&digest, bytes, produced)', self.range_download)
 
     def test_component_transfer_progress_is_not_reported_as_full_boot_preparation(self):
         self.assertIn('当前组件传输：%@', self.tasks)

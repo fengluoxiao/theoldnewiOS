@@ -63,6 +63,63 @@ static NSMutableDictionary *MutableReceipt(NSDictionary *receipt) {
     return result;
 }
 
+static void CheckStreamingStage(NSURL *archiveURL, NSURL *output, NSDictionary *metadata) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    assert([files createDirectoryAtURL:output withIntermediateDirectories:YES attributes:nil error:nil]);
+    IPSWZIPRead read = ^NSData *(uint64_t offset, uint64_t length, NSError **failure) {
+        return IPSWLocalRead(archiveURL, offset, length, failure);
+    };
+    NSError *error = nil;
+    NSDictionary *archive = IPSWZIPOpenArchive(IPSWRangeFixtureArchive.length, read, &error);
+    assert(archive && !error);
+    NSURL *target = [output URLByAppendingPathComponent:@"verified.bin"];
+    for (NSString *role in @[@"KernelCache", @"DeviceTree"]) {
+        NSDictionary *component = metadata[@"components"][role];
+        NSDictionary *member = IPSWZIPFindMember(archive, read, component[@"path"], &error);
+        uint64_t memberOffset = [member[@"data"] unsignedLongLongValue];
+        NSData *digest = IPSWRangeDigestData(component[@"sha256"]);
+        assert(memberOffset && digest.length == CC_SHA256_DIGEST_LENGTH && !error);
+        __block NSUInteger writes = 0;
+        assert(IPSWRangeStageMember(archiveURL, memberOffset, target, member, digest, nil,
+            ^(uint64_t done, uint64_t total) { assert(done <= total); writes++; }, &error));
+        assert(!error && writes >= 2 && [SHA256(ReadJSON(target)) isEqual:component[@"sha256"]]);
+        assert([files removeItemAtURL:target error:&error] && !error);
+
+        // Valid ZIP CRC and length are insufficient: mismatched manifest
+        // digests fail before anything is visible under the final name.
+        NSMutableData *wrongDigest = [digest mutableCopy];
+        ((uint8_t *)wrongDigest.mutableBytes)[0] ^= 0x80;
+        assert(!IPSWRangeStageMember(archiveURL, memberOffset, target, member, wrongDigest, nil, nil, &error));
+        assert(error.code == 35 && ![files fileExistsAtPath:target.path]);
+        error = nil;
+
+        // The inverse also fails: a matching digest cannot hide a bad ZIP CRC.
+        NSMutableDictionary *wrongCRC = [member mutableCopy];
+        wrongCRC[@"crc"] = @([member[@"crc"] unsignedIntValue] ^ 1u);
+        assert(!IPSWRangeStageMember(archiveURL, memberOffset, target, wrongCRC, digest, nil, nil, &error));
+        assert(error.code == 30 && ![files fileExistsAtPath:target.path]);
+        error = nil;
+
+        __block BOOL cancel = NO;
+        assert(!IPSWRangeStageMember(archiveURL, memberOffset, target, member, digest,
+            ^BOOL { return cancel; }, ^(__unused uint64_t done, __unused uint64_t total) { cancel = YES; }, &error));
+        assert(error.code == 25 && ![files fileExistsAtPath:target.path]);
+        error = nil;
+
+        if ([member[@"method"] intValue] == 8) {
+            for (int delta = -1; delta <= 1; delta += 2) {
+                NSMutableDictionary *wrongLength = [member mutableCopy];
+                wrongLength[@"compressed"] = @([member[@"compressed"] longLongValue] + delta);
+                assert(!IPSWRangeStageMember(archiveURL, memberOffset, target, wrongLength, digest, nil, nil, &error));
+                assert(error.code == 29 && ![files fileExistsAtPath:target.path]);
+                error = nil;
+            }
+        }
+    }
+    NSArray *leftovers = [files contentsOfDirectoryAtURL:output includingPropertiesForKeys:nil options:0 error:&error];
+    assert(leftovers && leftovers.count == 0 && !error);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         assert(argc == 3);
@@ -198,6 +255,7 @@ int main(int argc, char **argv) {
         NSURL *localArchive = [fixtures URLByAppendingPathComponent:@"modern-range-fixture.ipsw"];
         NSURL *localOutput = [output URLByAppendingPathComponent:@"local-stage" isDirectory:YES];
         assert([NSFileManager.defaultManager createDirectoryAtURL:localOutput withIntermediateDirectories:YES attributes:nil error:nil]);
+        CheckStreamingStage(localArchive, [output URLByAppendingPathComponent:@"member-streaming" isDirectory:YES], metadata);
         [IPSWRangeFixtureLock lock]; NSUInteger requestsBeforeLocal = IPSWRangeFixtureRequests.count; [IPSWRangeFixtureLock unlock];
         __block NSUInteger localProgressCalls = 0;
         NSDictionary *resolvedRecord = nil;
@@ -290,6 +348,6 @@ int main(int argc, char **argv) {
             assert(!IPSWStageLocalArchive(badArchive, @{}, badOutput, @[], ^BOOL { return NO; }, nil, NULL, &error));
             assert(error && !([error.domain isEqual:IPSWRangeErrorDomain] && error.code == IPSWZIPMissingMember));
         }
-        printf("%s", @"Selective IPSW Range contract passed: exact receipt recovery, full identity component binding, AEA sidecar validation, manifest-copy repair, corrupt-member recovery and legacy Restore.plist routing. No Apple firmware/key or guest used.\n".UTF8String);
+        printf("%s", @"Selective IPSW Range contract passed: streaming stored and deflate members, digest and CRC mismatch, truncation, trailing bytes, cancellation, receipt recovery, identity binding, AEA metadata and legacy routing. No Apple firmware/key or guest used.\n".UTF8String);
     }
 }

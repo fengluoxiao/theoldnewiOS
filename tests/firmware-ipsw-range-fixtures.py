@@ -26,8 +26,10 @@ def aea_fixture(payload: bytes) -> bytes:
     return b"AEA1" + struct.pack("<I", 1) + struct.pack("<I", len(auth)) + auth + payload
 
 components = {
-    "KernelCache": os.urandom(400_321),
-    "DeviceTree": b"device-tree-fixture" * 211,
+    # Stored input spans multiple 1 MiB reads. The other member requires
+    # multiple inflater output buffers even though its compressed data is small.
+    "KernelCache": os.urandom(2_100_321),
+    "DeviceTree": b"device-tree-fixture" * 115_000,
     "StaticTrustCache": b"static-trust-cache-fixture" * 177,
     "Cryptex1,SystemTrustCache": b"system-trust-cache-fixture" * 197,
     "OS": aea_fixture(os.urandom(9_117)),

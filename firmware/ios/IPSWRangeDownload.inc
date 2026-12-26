@@ -285,35 +285,150 @@ static BOOL IPSWRangeCheckFreeSpace(NSURL *directory, NSString *name, uint64_t b
     return NO;
 }
 
-static BOOL IPSWRangeInflate(NSURL *compressedURL, NSURL *outputURL, NSDictionary *member, BOOL (^canceled)(void),
-    void (^progress)(uint64_t, uint64_t), NSError **error) {
-    NSString *temporary = [outputURL.path stringByAppendingString:@".partial"]; FILE *input = fopen(compressedURL.fileSystemRepresentation, "rb"); FILE *output = fopen(temporary.fileSystemRepresentation, "wb");
-    if (!input || !output) { if (input) fclose(input); if (output) fclose(output); if (error) *error = IPSWRangeError(23, @"Could not open component staging files"); return NO; }
-    uint32_t crc = crc32(0L, Z_NULL, 0); uint64_t written = 0; BOOL ok = YES; uint8_t *in = malloc(1 << 20), *out = malloc(1 << 20);
-    if (!in || !out) { ok = NO; if (error) *error = IPSWRangeError(24, @"Not enough memory to verify a component"); }
-    uint64_t compressedRead = 0, compressedTotal = [member[@"compressed"] unsignedLongLongValue];
-    uint64_t expectedSize = [member[@"size"] unsignedLongLongValue];
-    if (ok && [member[@"method"] intValue] == 0) {
-        while (ok) { if (canceled && canceled()) { ok = NO; if (error) *error = IPSWRangeError(25, @"IPSW component acquisition cancelled"); break; } size_t n = fread(in, 1, 1 << 20, input); if (!n) { if (ferror(input)) { ok = NO; if (error) *error = IPSWRangeError(26, @"Component staging read failed"); } break; } if (n > expectedSize - written || n > compressedTotal - compressedRead) { ok = NO; if (error) *error = IPSWRangeError(30, @"IPSW component output exceeds its declared size"); break; } if (fwrite(in, 1, n, output) != n) { ok = NO; if (error) *error = IPSWRangeError(27, @"Component staging write failed"); break; } crc = crc32(crc, in, (uInt)n); written += n; compressedRead += n; if (progress) progress(compressedRead, compressedTotal); }
-    } else if (ok) {
-        z_stream stream = {0}; BOOL initialized = inflateInit2(&stream, -MAX_WBITS) == Z_OK;
-        if (!initialized) { ok = NO; if (error) *error = IPSWRangeError(28, @"Could not initialize ZIP deflate decoder"); }
-        int status = Z_OK;
-        while (ok && status != Z_STREAM_END) {
-            if (canceled && canceled()) { ok = NO; if (error) *error = IPSWRangeError(25, @"IPSW component acquisition cancelled"); break; }
-            size_t n = fread(in, 1, 1 << 20, input);
-            if (!n) { if (ferror(input)) { ok = NO; if (error) *error = IPSWRangeError(26, @"Component staging read failed"); } else if (status != Z_STREAM_END) { ok = NO; if (error) *error = IPSWRangeError(29, @"IPSW ZIP deflate stream ended before its final block"); } break; }
-            if (n > compressedTotal - compressedRead) { ok = NO; if (error) *error = IPSWRangeError(29, @"IPSW compressed input exceeds its declared size"); break; }
-            stream.next_in = in; stream.avail_in = (uInt)n;
-            compressedRead += n; if (progress) progress(compressedRead, compressedTotal);
-            do { stream.next_out = out; stream.avail_out = 1 << 20; status = inflate(&stream, Z_NO_FLUSH); if (status != Z_OK && status != Z_STREAM_END) { ok = NO; if (error) *error = IPSWRangeError(29, @"IPSW ZIP deflate stream is corrupt"); break; } size_t produced = (1 << 20) - stream.avail_out; if (produced > expectedSize - written) { ok = NO; if (error) *error = IPSWRangeError(30, @"IPSW component output exceeds its declared size"); break; } if (produced && fwrite(out, 1, produced, output) != produced) { ok = NO; if (error) *error = IPSWRangeError(27, @"Component staging write failed"); break; } crc = crc32(crc, out, (uInt)produced); written += produced; if (status == Z_STREAM_END && (stream.avail_in != 0 || compressedRead != compressedTotal)) { ok = NO; if (error) *error = IPSWRangeError(29, @"IPSW ZIP deflate stream has unexpected trailing bytes"); break; } } while (ok && status != Z_STREAM_END && (stream.avail_in || stream.avail_out == 0));
-        }
-        if (initialized) inflateEnd(&stream);
+typedef struct {
+    size_t length;
+    union { CC_SHA1_CTX sha1; CC_SHA256_CTX sha256; CC_SHA512_CTX sha512; } context;
+} IPSWMemberDigest;
+
+static BOOL IPSWMemberDigestBegin(IPSWMemberDigest *state, NSData *expected) {
+    state->length = expected.length;
+    if (!expected) return YES;
+    switch (state->length) {
+        case CC_SHA1_DIGEST_LENGTH: return CC_SHA1_Init(&state->context.sha1) == 1;
+        case CC_SHA256_DIGEST_LENGTH: return CC_SHA256_Init(&state->context.sha256) == 1;
+        case CC_SHA384_DIGEST_LENGTH: return CC_SHA384_Init(&state->context.sha512) == 1;
+        case CC_SHA512_DIGEST_LENGTH: return CC_SHA512_Init(&state->context.sha512) == 1;
+        default: return NO;
     }
-    if (in) free(in); if (out) free(out); if (fclose(input) != 0) ok = NO; if (fflush(output) != 0 || fsync(fileno(output)) != 0) ok = NO; if (fclose(output) != 0) ok = NO;
-    if (ok && (written != expectedSize || compressedRead != compressedTotal || crc != [member[@"crc"] unsignedIntValue])) { ok = NO; if (error) *error = IPSWRangeError(30, @"IPSW component size or CRC32 mismatch"); }
-    if (ok) { if ([NSFileManager.defaultManager fileExistsAtPath:outputURL.path]) [NSFileManager.defaultManager removeItemAtURL:outputURL error:nil]; if (![NSFileManager.defaultManager moveItemAtPath:temporary toPath:outputURL.path error:error]) ok = NO; }
-    if (!ok) [NSFileManager.defaultManager removeItemAtPath:temporary error:nil]; return ok;
+}
+
+static void IPSWMemberDigestUpdate(IPSWMemberDigest *state, const uint8_t *bytes, size_t count) {
+    switch (state->length) {
+        case CC_SHA1_DIGEST_LENGTH: CC_SHA1_Update(&state->context.sha1, bytes, (CC_LONG)count); break;
+        case CC_SHA256_DIGEST_LENGTH: CC_SHA256_Update(&state->context.sha256, bytes, (CC_LONG)count); break;
+        case CC_SHA384_DIGEST_LENGTH: CC_SHA384_Update(&state->context.sha512, bytes, (CC_LONG)count); break;
+        case CC_SHA512_DIGEST_LENGTH: CC_SHA512_Update(&state->context.sha512, bytes, (CC_LONG)count); break;
+    }
+}
+
+static BOOL IPSWMemberDigestMatches(IPSWMemberDigest *state, NSData *expected) {
+    uint8_t actual[CC_SHA512_DIGEST_LENGTH];
+    int ok = 0;
+    switch (state->length) {
+        case 0: return !expected;
+        case CC_SHA1_DIGEST_LENGTH: ok = CC_SHA1_Final(actual, &state->context.sha1); break;
+        case CC_SHA256_DIGEST_LENGTH: ok = CC_SHA256_Final(actual, &state->context.sha256); break;
+        case CC_SHA384_DIGEST_LENGTH: ok = CC_SHA384_Final(actual, &state->context.sha512); break;
+        case CC_SHA512_DIGEST_LENGTH: ok = CC_SHA512_Final(actual, &state->context.sha512); break;
+    }
+    return ok == 1 && state->length == expected.length && memcmp(actual, expected.bytes, state->length) == 0;
+}
+
+static BOOL IPSWRangeSameFileState(const struct stat *before, const struct stat *after) {
+    return before->st_dev == after->st_dev && before->st_ino == after->st_ino && before->st_size == after->st_size &&
+        before->st_mtimespec.tv_sec == after->st_mtimespec.tv_sec && before->st_mtimespec.tv_nsec == after->st_mtimespec.tv_nsec &&
+        before->st_ctimespec.tv_sec == after->st_ctimespec.tv_sec && before->st_ctimespec.tv_nsec == after->st_ctimespec.tv_nsec;
+}
+
+static BOOL IPSWRangeWriteAt(int descriptor, const uint8_t *bytes, size_t length, uint64_t offset);
+
+// For a local IPSW, read the exact ZIP member range directly. For a downloaded
+// deflate member the resume file contains only that member (offset is zero).
+// Never publish the output until every output byte has passed CRC, the optional
+// BuildManifest Digest, and the staging file is durable.
+static BOOL IPSWRangeStageMember(NSURL *source, uint64_t offset, NSURL *outputURL, NSDictionary *member,
+    NSData *expectedDigest, BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t), NSError **error) {
+    uint64_t compressed = [member[@"compressed"] unsignedLongLongValue];
+    uint64_t expectedSize = [member[@"size"] unsignedLongLongValue];
+    int method = [member[@"method"] intValue];
+    BOOL stored = method == 0;
+    IPSWMemberDigest digest;
+    if (!IPSWMemberDigestBegin(&digest, expectedDigest)) {
+        if (error) *error = IPSWRangeError(44, @"Apple BuildManifest component Digest is malformed");
+        return NO;
+    }
+    if ((!stored && method != 8) || !compressed || !expectedSize || compressed > IPSWMemberMaximumSize ||
+        expectedSize > IPSWMemberMaximumSize || offset > (uint64_t)INT64_MAX - compressed || (stored && compressed != expectedSize)) {
+        if (error) *error = IPSWRangeError(39, @"IPSW component exceeds its staging bounds");
+        return NO;
+    }
+    int input = open(source.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    struct stat before;
+    if (input < 0 || fstat(input, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size < 0 ||
+        offset + compressed > (uint64_t)before.st_size) {
+        if (input >= 0) close(input);
+        if (error) *error = IPSWRangeError(26, @"IPSW component source is missing or truncated");
+        return NO;
+    }
+    NSURL *temporary = [[outputURL URLByDeletingLastPathComponent] URLByAppendingPathComponent:
+        [@".member-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    int output = open(temporary.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (output < 0) {
+        close(input);
+        if (error) *error = IPSWRangeError(23, @"Could not create component staging file");
+        return NO;
+    }
+    const size_t chunkSize = 1u << 20;
+    uint8_t *in = malloc(chunkSize), *out = stored ? NULL : malloc(chunkSize);
+    NSError *failure = in && (stored || out) ? nil : IPSWRangeError(24, @"Not enough memory to stage a component");
+    z_stream stream = {0};
+    BOOL initialized = !failure && !stored && inflateInit2(&stream, -MAX_WBITS) == Z_OK;
+    if (!failure && !stored && !initialized) failure = IPSWRangeError(28, @"Could not initialize ZIP deflate decoder");
+    uint64_t readBytes = 0, written = 0;
+    uint32_t crc = crc32(0L, Z_NULL, 0);
+    BOOL ended = NO;
+    while (!failure && !ended) {
+        if (canceled && canceled()) { failure = IPSWRangeError(25, @"IPSW component acquisition cancelled"); break; }
+        size_t produced = 0;
+        if (!stream.avail_in && readBytes < compressed) {
+            ssize_t n = pread(input, in, (size_t)MIN((uint64_t)chunkSize, compressed - readBytes), (off_t)(offset + readBytes));
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) { failure = IPSWRangeError(26, @"IPSW component source changed or ended early"); break; }
+            readBytes += (uint64_t)n;
+            if (stored) { produced = (size_t)n; ended = readBytes == compressed; }
+            else { stream.next_in = in; stream.avail_in = (uInt)n; }
+        }
+        if (!stored) {
+            uInt available = stream.avail_in;
+            stream.next_out = out;
+            stream.avail_out = (uInt)chunkSize;
+            int status = inflate(&stream, Z_NO_FLUSH);
+            produced = chunkSize - stream.avail_out;
+            ended = status == Z_STREAM_END;
+            if ((!ended && (status != Z_OK || (!produced && stream.avail_in == available))) ||
+                (ended && (stream.avail_in || readBytes != compressed))) {
+                failure = IPSWRangeError(29, @"IPSW deflate stream is truncated, corrupt, or has trailing data"); break;
+            }
+        }
+        const uint8_t *bytes = stored ? in : out;
+        if (produced > expectedSize - written) { failure = IPSWRangeError(30, @"IPSW component exceeds its declared size"); break; }
+        if (produced && !IPSWRangeWriteAt(output, bytes, produced, written)) {
+            failure = IPSWRangeError(27, @"Component staging write failed"); break;
+        }
+        if (produced) {
+            crc = crc32(crc, bytes, (uInt)produced);
+            IPSWMemberDigestUpdate(&digest, bytes, produced);
+            written += produced;
+        }
+        if (progress) progress(readBytes, compressed);
+    }
+    if (initialized) inflateEnd(&stream);
+    free(in); free(out);
+    struct stat after;
+    if (!failure && (fstat(input, &after) != 0 || !IPSWRangeSameFileState(&before, &after)))
+        failure = IPSWRangeError(26, @"IPSW component source changed during staging");
+    close(input);
+    if (!failure && (written != expectedSize || crc != [member[@"crc"] unsignedIntValue]))
+        failure = IPSWRangeError(30, @"IPSW component size or CRC32 mismatch");
+    if (!failure && !IPSWMemberDigestMatches(&digest, expectedDigest))
+        failure = IPSWRangeError(35, @"IPSW component failed Apple BuildManifest Digest validation");
+    if (!failure && fsync(output) != 0) failure = IPSWRangeError(33, @"Flushing IPSW staging file failed");
+    if (close(output) != 0 && !failure) failure = IPSWRangeError(33, @"Closing IPSW staging file failed");
+    if (!failure && canceled && canceled()) failure = IPSWRangeError(25, @"IPSW component acquisition cancelled");
+    if (!failure && [NSFileManager.defaultManager moveItemAtURL:temporary toURL:outputURL error:&failure]) return YES;
+    [NSFileManager.defaultManager removeItemAtURL:temporary error:nil];
+    if (error) *error = failure ?: IPSWRangeError(36, @"IPSW component could not be committed");
+    return NO;
 }
 
 static BOOL IPSWRangeVerifyPlainFile(NSURL *fileURL, NSDictionary *member, BOOL (^canceled)(void),
@@ -388,20 +503,12 @@ static NSDictionary *IPSWRangeAEAMetadata(NSURL *fileURL, NSError **error);
 static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSData *expected,
     BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t)) {
     if (!IPSWRangeReceiptEntryHasCRC(entry)) return NO;
-    size_t digestLength = expected.length;
-    if (digestLength && digestLength != CC_SHA1_DIGEST_LENGTH && digestLength != CC_SHA256_DIGEST_LENGTH &&
-        digestLength != CC_SHA384_DIGEST_LENGTH && digestLength != CC_SHA512_DIGEST_LENGTH) return NO;
+    IPSWMemberDigest digest;
+    if (!IPSWMemberDigestBegin(&digest, expected)) return NO;
     uint64_t size = [entry[@"bytes"] unsignedLongLongValue];
     int fd = open(url.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); if (fd < 0) return NO;
     struct stat before; BOOL ok = fstat(fd, &before) == 0 && S_ISREG(before.st_mode) && before.st_size > 0 &&
         (uint64_t)before.st_size == size && size <= IPSWMemberMaximumSize;
-    CC_SHA1_CTX sha1; CC_SHA256_CTX sha256; CC_SHA512_CTX sha512;
-    if (ok) {
-        if (digestLength == CC_SHA1_DIGEST_LENGTH) CC_SHA1_Init(&sha1);
-        else if (digestLength == CC_SHA256_DIGEST_LENGTH) CC_SHA256_Init(&sha256);
-        else if (digestLength == CC_SHA384_DIGEST_LENGTH) CC_SHA384_Init(&sha512);
-        else if (digestLength == CC_SHA512_DIGEST_LENGTH) CC_SHA512_Init(&sha512);
-    }
     const size_t chunkSize = 1u << 20;
     uint8_t *buffer = malloc(chunkSize); if (!buffer) { close(fd); return NO; }
     uint64_t total = 0;
@@ -413,26 +520,14 @@ static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSD
         if (count < 0 && errno == EINTR) continue;
         if (count <= 0) { ok = NO; break; }
         crc = crc32(crc, buffer, (uInt)count);
-        if (digestLength == CC_SHA1_DIGEST_LENGTH) CC_SHA1_Update(&sha1, buffer, (CC_LONG)count);
-        else if (digestLength == CC_SHA256_DIGEST_LENGTH) CC_SHA256_Update(&sha256, buffer, (CC_LONG)count);
-        else if (digestLength == CC_SHA384_DIGEST_LENGTH) CC_SHA384_Update(&sha512, buffer, (CC_LONG)count);
-        else if (digestLength == CC_SHA512_DIGEST_LENGTH) CC_SHA512_Update(&sha512, buffer, (CC_LONG)count);
+        IPSWMemberDigestUpdate(&digest, buffer, (size_t)count);
         total += (uint64_t)count;
         if (progress) progress(total, size);
     }
-    uint8_t actual[CC_SHA512_DIGEST_LENGTH]; struct stat after;
+    struct stat after;
     ok = ok && !(canceled && canceled()) && total == size && fstat(fd, &after) == 0 &&
-        after.st_dev == before.st_dev && after.st_ino == before.st_ino && after.st_size == before.st_size &&
-        after.st_mtimespec.tv_sec == before.st_mtimespec.tv_sec && after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec &&
-        after.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec && after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec &&
-        crc == [entry[@"zipCRC32"] unsignedIntValue];
-    if (ok) {
-        if (digestLength == CC_SHA1_DIGEST_LENGTH) CC_SHA1_Final(actual, &sha1);
-        else if (digestLength == CC_SHA256_DIGEST_LENGTH) CC_SHA256_Final(actual, &sha256);
-        else if (digestLength == CC_SHA384_DIGEST_LENGTH) CC_SHA384_Final(actual, &sha512);
-        else if (digestLength == CC_SHA512_DIGEST_LENGTH) CC_SHA512_Final(actual, &sha512);
-        if (digestLength) ok = memcmp(actual, expected.bytes, digestLength) == 0;
-    }
+        IPSWRangeSameFileState(&before, &after) && crc == [entry[@"zipCRC32"] unsignedIntValue] &&
+        IPSWMemberDigestMatches(&digest, expected);
     free(buffer); close(fd); return ok;
 }
 
@@ -722,12 +817,7 @@ static NSURL *IPSWRangeFetchMember(NSURL *url, NSDictionary *archive, NSURL *dir
         if (ok) ok = [NSFileManager.defaultManager moveItemAtURL:partURL toURL:finalURL error:error];
         else if (error) *error = IPSWRangeError(35, @"Stored IPSW component failed CRC or BuildManifest digest validation");
     } else {
-        ok = IPSWRangeInflate(partURL, finalURL, member, canceled, progress, error);
-        if (ok && expectedDigest && !IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
-            [NSFileManager.defaultManager removeItemAtURL:finalURL error:nil];
-            ok = NO;
-            if (error) *error = IPSWRangeError(35, @"Inflated IPSW component failed BuildManifest digest validation");
-        }
+        ok = IPSWRangeStageMember(partURL, 0, finalURL, member, expectedDigest, canceled, progress, error);
     }
     if (!ok) {
         BOOL wasCanceled = canceled && canceled();
