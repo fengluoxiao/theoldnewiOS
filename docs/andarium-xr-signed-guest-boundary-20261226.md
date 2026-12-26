@@ -109,6 +109,18 @@ documents QEMU-Wasm Linux and Android guests. None publishes the required local
 XR/22H401 Apple-rooted boot path. These checks narrow available integration
 routes; they do not prove that no private or future backend exists.
 
+A follow-up review of [Henge's pinned restore path](https://github.com/Leviidev/Henge/blob/86c81d05745541f23ee6d1bc8c253d2c689aa5ba/host/install.c#L1-L8)
+shows that standard Apple TSS personalization can serve a generated ECID for
+its supported `VirtualMac2,1` guest. Public [idevicerestore](https://github.com/libimobiledevice/idevicerestore/blob/1e04e19a4d3832cfadd3aaaefdba1531fa212b27/src/idevicerestore.c#L2498-L2550)
+and [libtatsu](https://github.com/libimobiledevice/libtatsu/blob/master/src/tss.c#L420-L452)
+code also requires the matching AP nonce and, when supplied, SEP nonce plus
+the selected restore identity. That makes a standard XR TSS request a
+plausible, separate experiment while 22H401 is signed; no such request or
+ticket was made here. Even a returned AP IMG4 ticket would authorize only its
+bound components/ECID/nonces. It would not supply the XR SecureROM or a
+matching SEP execution environment, so this ticket experiment is not an
+XR boot route or a SpringBoard/touch milestone.
+
 OldNewiOS's prepared-input contract accordingly leaves
 `appleBootAuthorizationVerified=false` and `guestBootVerified=false` until an
 actual authorized boot is independently observed.
