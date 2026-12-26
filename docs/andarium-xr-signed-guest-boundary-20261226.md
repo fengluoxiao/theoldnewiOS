@@ -51,12 +51,17 @@ that runtime cannot make the XR guest appear.
   startup has not been established.
 - The pinned Kernarium
   [`LICENSES/README.md`](https://github.com/imxieyi/Kernarium/blob/68f954512524ad797966eaffb8b9eb6517384f74/LICENSES/README.md#L3)
-  says its runtime links a GPL-2.0-only Linux kernel into the same binary, so
-  host code must be GPL-2.0-compatible. OldNewiOS's
-  [MPL-2.0 license](https://github.com/fengluoxiao/theoldnewiOS/blob/7f99d0f/LICENSE)
-  includes Exhibit B, “Incompatible With Secondary Licenses.” Publishing the
-  in-process Android runtime with the current host licensing is therefore a
-  separate unresolved distribution blocker.
+  says its runtime links a GPL-2.0-only Linux kernel into the same binary.
+  OldNewiOS's [license](https://github.com/fengluoxiao/theoldnewiOS/blob/7f99d0f/LICENSE)
+  matches the standard [MPL 2.0 text](https://www.mozilla.org/MPL/2.0/index.txt).
+  The [Mozilla FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/) explains that
+  Exhibit B in the full license text does not by itself attach the opt-out
+  notice to the source. No separate OldNewiOS opt-out notice was identified in
+  the reviewed tree. Before distribution, review the actual source and license
+  provenance of each combined component and payload, confirm MPL §3.3 and GPL
+  obligations for the resulting work, and provide matching source, build
+  scripts and notices. No license was changed and the review does not certify
+  the whole combined app for distribution.
 
 The iDroid XR fork is a useful target-specific research reference: its source
 selects `iPhone11,8 / n841ap / 18.7.13 / 22H401`. It replaces XNU with
@@ -83,7 +88,7 @@ OldNewiOS's prepared-input contract accordingly leaves
 `appleBootAuthorizationVerified=false` and `guestBootVerified=false` until an
 actual authorized boot is independently observed.
 
-## Work in progress
+## Host verification results
 
 Commit `ec01ac4` keeps the Metal 4 device check out of the Simulator-only build
 because the iOS Simulator SDK does not declare the physical-device family
@@ -96,16 +101,16 @@ report to `graphics_check.wait_until_responsive()`, which expects a
 `simulator` record; failure collection hit the same missing key and masked the
 first error. The verified diagnostic artifact is `17897834012`, SHA-256
 `56288b3b49dbcd4a2f7f7bbe0e9c7ea134ab77d1b4c7dff1e937b6bb5a656b3f`.
-The wrapper now passes the live simulator record to readiness and failure
-diagnostics, with a regression test for both paths. The corrected app still
-needs to run its authored frames and touch sequence.
+The next revision passed the live simulator record to readiness and failure
+diagnostics, with a regression test for both paths.
 
 The corrected [Xcode 27.1 run `51913045790`](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51913045790)
 passed 55 source contracts, the sanitized synthetic IPSW range harness, the
 iPhoneOS host compile/link, and the iOS 27.2 iPhone 18 Pro Simulator fixture.
 The actual Simulator test app launched; an independently decoded `simctl`
-screenshot showed red before input and green after `touchSlot`. Both pixel
-oracles verified 253,575 of 253,575 pixels. Lifecycle callbacks were ordered
+screenshot showed red before input and green after the fixture called the
+adapter's `touchSlot` directly. Both pixel oracles verified 253,575 of 253,575
+pixels. Lifecycle callbacks were ordered
 through storage sync, stop, and worker return; cancellation, concurrent-start
 exclusion, isolated data, and refusal to restart after an unclean stop also
 passed. Artifact `17899250076` was verified as SHA-256
@@ -122,9 +127,9 @@ The AArch64 two-vCPU IRQ fixture is a separate generic-QEMU check. It assembles
 and links as ELF64/AArch64 on Windows, but the archived J120-only QEMU executable
 does not implement generic `virt` and rejected it before loading the ELF. A
 read-only review found that the existing Xcode 27 iOS Simulator QEMU host can
-run a new guest variant with SMP, GICv2 and a separate IRQ oracle. That would
-prove only generic `virt` CPU/interrupt operation, not XR hardware, Andarium,
-Apple trust or iOS boot; adaptation has not begun.
+run a guest variant with SMP, GICv2 and a separate IRQ oracle. Such a result
+would establish generic `virt` CPU/interrupt operation. This check covers
+neither XR hardware, Andarium, Apple trust nor iOS boot.
 
 No new IPA is produced by these checks. The outstanding architectural work is
 to locate a documented Apple-authorized boot provider that supports the exact

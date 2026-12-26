@@ -28,7 +28,16 @@ a real touch delivered into that guest, with Apple's guest trust preserved.
   framework Mach-O dependency closure, independent input hashes and GPL source
   notices before it stages bundle-relative frameworks and the four immutable
   Android normal-boot files. Android user data is separate. A release's
-  optional root material is excluded.
+  optional root material is excluded. The pinned Kernarium runtime includes a
+  GPL-2.0-only Linux kernel. OldNewiOS's top-level [LICENSE](../LICENSE)
+  matches the standard [Mozilla MPL 2.0 license text](https://www.mozilla.org/MPL/2.0/index.txt);
+  the Exhibit B section inside the full template is not itself the separate
+  opt-out notice. Mozilla's [FAQ](https://www.mozilla.org/en-US/MPL/2.0/FAQ/)
+  explains this distinction. No source-level MPL opt-out notice was identified
+  in the reviewed OldNewiOS tree. The exact combined-source and payload
+  provenance, MPL §3.3 / GPL obligations, and corresponding source/build-script
+  distribution still require review before publishing a runtime-containing
+  application. No repository license has been changed.
 - An Xcode 27 iPhoneOS link-only workflow and a development host source are
   isolated from the normal product IPA workflow. No Android screen or iPhone XR
   screen is produced or signed by them. The workflow stages the two QEMU API
@@ -81,15 +90,17 @@ progress/completion updates; normal download and extraction ownership remains
 in the background task manager. Older records only offer source routes that
 actually exist, newer unsupported receipt revisions remain non-actionable, and
 the preparation card distinguishes local IPSW recovery from Apple CDN access.
-The source contracts pass; native Xcode execution is pending.
+The then-current source contracts passed; those early logs predate the later
+simulator wrapper correction and are retained here as historical results.
 
 The pinned host adapter now has a separate Xcode 27 iOS Simulator fixture that
 compiles a dev-authored loader into a test-only app and exercises actual Metal
 frames, touch handoff, stop ordering, data-directory isolation and relaunch
 refusal. The production iPhone factory remains simulator-restricted, and the
 fixture has no Andarium binaries or Apple firmware. Its runner result is
-pending. Even a passing fixture proves only the host adapter and Simulator
-surface, never Android or the XR guest.
+Run `51913045790` later passed the adapter fixture in an iOS 27.2 iPhone 18 Pro
+Simulator. Its explicitly authored frames and direct adapter-method touch call
+prove only that test surface, never Android or the XR guest.
 
 The home screen and launch argument planner now share an explicit modern-route
 classifier, so the stock XR profile and other closed profiles cannot use the
@@ -143,7 +154,9 @@ has an embedded provisioning profile. Their archives therefore do not let us
 establish whether the released process had Increased Memory Limit. This result
 does not establish that OldNewiOS can obtain it from its ordinary signing
 profile. The runtime's live entitlement check will still refuse to start if
-the system did not grant the capability.
+the system did not grant the capability. Recheck the exact provisioned signing
+profile and live entitlement on an authorized device before accepting Android
+startup; a plist request or successful compile/link alone is insufficient.
 
 The [public check](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51888584229)
 and the second-account check `51890154463`
@@ -224,9 +237,11 @@ first error and any screenshots already captured.
 Xcode 27 run `51913045790` passed the adapter contracts and sanitized range
 harness, compiled and linked the iPhoneOS host, and ran the adapter fixture in
 an actual iOS 27.2 Simulator. The first independently decoded screenshot had
-253,575/253,575 pixels red; after the fixture routed its synthetic touch
-through `touchSlot`, the next screenshot had 253,575/253,575 pixels green. It
-also passed lifecycle, cancellation, instance-exclusion, storage-isolation
+253,575/253,575 pixels red; after the fixture called the adapter's `touchSlot`
+directly, the next screenshot had 253,575/253,575 pixels green. This proves
+that test adapter's explicit method call changed its development-authored
+frame; it does not test the product UIKit touch-routing path. The run also
+passed lifecycle, cancellation, instance-exclusion, storage-isolation
 and stop checks. Artifact `17899250076` is verified as
 `ff2b5072134ae89d9fe5d2276f923dc058f1150d064326ebef5ebe91deddeb5e` under
 `D:/OldNewiOS/outputs/firmware-research/andarium-xcode27-51913045790`. The
