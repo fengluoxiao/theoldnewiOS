@@ -64,7 +64,7 @@ jobs:
               -I firmware/ios -I "$loader" \
               firmware/ios/AndariumRuntime.mm "$loader/KernariumRuntimeLoader.mm" \
               tests/firmware-andarium-device-host.mm \
-              -framework Foundation -framework UIKit -framework CoreFoundation \
+              -framework Foundation -framework UIKit -framework CoreFoundation -framework CoreGraphics \
               -framework Metal -framework MetalKit -framework QuartzCore -framework Security \
               -Wl,-rpath,@executable_path/Frameworks -o "$output"
             xcrun vtool -show-build "$output"

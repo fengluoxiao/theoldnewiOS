@@ -110,6 +110,12 @@ after repeated hosted-runner acquisition attempts, before any workflow step.
 Their annotations report unavailable hosted runners; neither is source-build
 evidence.
 
+The public runner acquired and compiled the corrected main host source on
+commit `5ec0fb9`. Its separate Andarium harness link failed because that
+compile-only command omitted `CoreGraphics`, leaving the expected CGRect and
+CGSize symbols unresolved. The workflow now links CoreGraphics explicitly.
+The private-account run `51895373602` has not been inspected for a result.
+
 The first acquired compile caught actual host source errors: QEMU's legacy and
 AArch64 headers declared conflicting pause/resume names; the modern backend
 referenced an AArch64 guest milestone callback that its pinned bridge header
