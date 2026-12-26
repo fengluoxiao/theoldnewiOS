@@ -324,8 +324,9 @@ static BOOL AndariumRequiresReopen;
 @end
 
 id<ONFGuestRuntimeBackend> ONFMakeEmbeddedAndariumRuntimeForValidation(NSError **error) {
+#if TARGET_OS_IOS && !TARGET_OS_SIMULATOR && !TARGET_OS_MACCATALYST
     NSError *failure = nil;
-    if (!NSThread.isMainThread || TARGET_OS_SIMULATOR || TARGET_OS_MACCATALYST) {
+    if (!NSThread.isMainThread) {
         failure = AndariumError(5, @"内置 Android 验证要求在 iOS 真机的主线程创建会话。");
     } else {
         id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -353,6 +354,11 @@ id<ONFGuestRuntimeBackend> ONFMakeEmbeddedAndariumRuntimeForValidation(NSError *
         }
     }
     if (error) *error = failure;
+#else
+    // The Simulator SDK does not declare MTLGPUFamilyMetal4. Keep the entire
+    // production capability check and loader setup in the phone-only build.
+    if (error) *error = AndariumError(5, @"内置 Android 验证要求在 iOS 真机的主线程创建会话。");
+#endif
     return nil;
 }
 

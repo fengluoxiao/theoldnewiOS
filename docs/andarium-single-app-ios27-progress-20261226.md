@@ -196,6 +196,18 @@ run is a build failure, not device, simulator, or XR evidence. A fresh Xcode
 27 run is needed to continue into the range harness and iOS 27 Simulator
 fixture.
 
+The [next Xcode 27.1 run](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51909377376)
+on `5f337cd` passed 54 source contracts, the sanitized native synthetic IPSW
+harness (including component verification, cache repair, and local archive
+staging), and the iPhoneOS compile and link checks. Its Simulator SDK did not
+declare `MTLGPUFamilyMetal4`, so the authored fixture stopped at compilation
+before creating or launching a simulator. The adapter now compiles the
+production factory's Metal 4, bundle and entitlement checks only for iOS
+devices. The Simulator production factory still refuses to start, and the
+separate authored fixture still has to show the two frames and input. The
+verified diagnostic archive is artifact `17896642524`, SHA-256
+`8298eef0711cf5cecf56a6eeb489ee98a4f6ff7003cb5e6e036587348db53cf2`.
+
 ## Evidence boundary
 
 Windows source contracts and parser checks are local logic evidence only.
