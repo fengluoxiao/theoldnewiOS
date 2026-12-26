@@ -39,6 +39,18 @@ no documented Apple-authorized virtual restore/boot platform has been found
 for this XR/A12/build. The local firmware catalog and package preparation do
 not produce that authorization.
 
+A source-pinned review used bounded HTTP ranges (not full IPA downloads) on
+public Andarium 1.3 and 1.4 release assets. The 1.3 archive has the r39
+Android 17 user manifest, the pinned ARM64 4 KiB Android kernel, the four
+normal-mode immutable payload files and the five expected iOS 27 ARM64
+frameworks. Its 1.10 GB sparse system disk is bound by the original release
+layout. The root accessory and Magisk APK are present upstream but excluded by
+this normal-Android boot request. The 1.4 release is a newer Android 17/r44
+host distribution, not an iOS guest, and would require pinning its newer loader
+API and source together. The archive member names and direct app-bundle paths
+match the staging helper. This checks archive identity and layout; no system
+disk or framework body was fetched by that audit.
+
 Kernarium's device runtime also requires the app process to have an actually
 granted Increased Memory Limit entitlement. The runtime reads the signed
 process's live capability. Adding its plist key or having an upstream Andarium

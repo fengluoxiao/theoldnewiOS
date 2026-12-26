@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = (ROOT / "firmware/ios/AndariumRuntime.mm").read_text(encoding="utf-8")
 HEADER = (ROOT / "firmware/ios/AndariumRuntime.h").read_text(encoding="utf-8")
 HOST = (ROOT / "firmware/ios/GuestRuntimeBackend.h").read_text(encoding="utf-8")
+DEVICE_HOST = (ROOT / "tests/firmware-andarium-device-host.mm").read_text(encoding="utf-8")
 
 
 class EmbeddedAndariumRuntimeAdapterContractTests(unittest.TestCase):
@@ -18,6 +19,10 @@ class EmbeddedAndariumRuntimeAdapterContractTests(unittest.TestCase):
         self.assertIn("request.android_aot_disabled = 1", ADAPTER)
         self.assertNotIn("request.android_root = 1", ADAPTER)
         self.assertIn("KERNARIUM_RUNTIME_ANDROID_CAMERA_BLOCKED", ADAPTER)
+
+    def test_host_allocations_cover_the_nested_xr_install_floor(self) -> None:
+        self.assertIn("guestMemoryMiB = 4096", ADAPTER)
+        self.assertIn("guestDataGiB = 32", ADAPTER)
 
     def test_refuses_simulator_missing_metal4_payload_and_entitlement(self) -> None:
         for condition in (
@@ -55,6 +60,20 @@ class EmbeddedAndariumRuntimeAdapterContractTests(unittest.TestCase):
         self.assertIn("@optional", HOST)
         self.assertIn("nativeDisplayViewDidLayout", HOST)
         self.assertIn("isReady", HOST)
+
+    def test_device_harness_requires_manual_start_and_does_not_claim_a_desktop(self) -> None:
+        self.assertIn('setTitle:@"启动 Android"', DEVICE_HOST)
+        self.assertIn("action:@selector(start)", DEVICE_HOST)
+        self.assertIn("ONFMakeEmbeddedAndariumRuntimeForValidation", DEVICE_HOST)
+        self.assertIn("Android 已开始执行。请查看实际画面并操作一次。", DEVICE_HOST)
+
+    def test_device_harness_cancels_multitouch_and_quiesces_on_scene_change(self) -> None:
+        self.assertIn("KERNARIUM_RUNTIME_TOUCH_CONTACTS", ADAPTER)
+        self.assertIn("cancelTouches", DEVICE_HOST)
+        self.assertIn("touchesMoved:", DEVICE_HOST)
+        self.assertIn("touchesCancelled:", DEVICE_HOST)
+        self.assertIn("sceneWillResignActive:", DEVICE_HOST)
+        self.assertIn("sceneDidBecomeActive:", DEVICE_HOST)
 
 
 if __name__ == "__main__":

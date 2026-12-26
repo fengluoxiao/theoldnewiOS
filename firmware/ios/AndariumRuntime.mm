@@ -10,9 +10,13 @@
 namespace {
 constexpr uint32_t guestWidth = 720;
 constexpr uint32_t guestHeight = 1280;
-constexpr uint32_t guestMemoryMiB = 2048;
+// iDroid's own XR setup marks 4 GiB as experimental; this is the first
+// realistic Android substrate size without pretending iDroid is validated.
+constexpr uint32_t guestMemoryMiB = 4096;
 constexpr uint32_t guestProcessors = 2;
-constexpr uint32_t guestDataGiB = 8;
+// iDroid documents a 30-GiB fresh install and a 21.75-GiB existing local
+// image. Sparse disk allocation lets Android grow only as data is written.
+constexpr uint32_t guestDataGiB = 32;
 constexpr uint16_t androidHomeKey = 172;
 
 NSError *AndariumError(NSInteger code, NSString *message) {
