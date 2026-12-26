@@ -227,7 +227,8 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         source = (ROOT / "scripts/firmware/aarch64_guest_elf_contract.py").read_text(
             encoding="utf-8")
         self.assertIn("def find_lld(compiler: str)", source)
-        self.assertIn('link_command = [linker, "-T", str(LINKER), "--build-id=none",', source)
+        self.assertIn("linker_script: Path = LINKER", source)
+        self.assertIn('link_command = [linker, "-T", str(linker_script), "--build-id=none",', source)
         self.assertNotIn('"-fuse-ld=" + linker', source)
         self.assertIn('"linker": {"path": linker, "sha256": sha(Path(linker))}', source)
         workflow = (ROOT / ".github/workflows/aarch64-simulator-host.yml").read_text(

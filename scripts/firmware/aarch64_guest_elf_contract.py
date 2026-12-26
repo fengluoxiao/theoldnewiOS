@@ -80,7 +80,8 @@ def inspect_elf(path: Path) -> dict:
     return {"class": "ELF64", "machine": "EM_AARCH64", "entry": entry,
             "load_segments": loads, "sha256": sha(path), "size": path.stat().st_size}
 
-def build(output: Path, compiler: str | None = None) -> dict:
+def build(output: Path, compiler: str | None = None, *,
+          fixture: Path = FIXTURE, linker_script: Path = LINKER) -> dict:
     if platform.system() not in ("Windows", "Darwin"):
         raise RuntimeError("AArch64 ROM contract is restricted to Windows/macOS; no Linux/WSL")
     compiler = compiler or shutil.which("clang")
@@ -88,27 +89,28 @@ def build(output: Path, compiler: str | None = None) -> dict:
         raise RuntimeError("clang is required on the Xcode27 runner")
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    obj = output / "firmware-arm64-guest.o"
-    elf = output / "firmware-arm64-guest.elf"
+    obj = output / f"{fixture.stem}.o"
+    elf = output / f"{fixture.stem}.elf"
     linker = find_lld(compiler)
     compile_command = [compiler, "--target=aarch64-none-eabi", "-c",
-                       "-x", "assembler-with-cpp", str(FIXTURE), "-o", str(obj)]
+                       "-x", "assembler-with-cpp", str(fixture), "-o", str(obj)]
     run(compile_command, output)
-    link_command = [linker, "-T", str(LINKER), "--build-id=none",
+    link_command = [linker, "-T", str(linker_script), "--build-id=none",
                     str(obj), "-o", str(elf)]
     run(link_command, output)
     report = {
         "schema": 1,
         "scope": "authored AArch64 ELF64 link and PT_LOAD contract; no QEMU/guest execution",
-        "fixture": {"path": str(FIXTURE), "sha256": sha(FIXTURE)},
-        "linker_script": {"path": str(LINKER), "sha256": sha(LINKER)},
+        "fixture": {"path": str(fixture), "sha256": sha(fixture)},
+        "linker_script": {"path": str(linker_script), "sha256": sha(linker_script)},
         "compile_command": list(map(str, compile_command)),
         "link_command": list(map(str, link_command)),
         "linker": {"path": linker, "sha256": sha(Path(linker))},
         "object_sha256": sha(obj),
         "elf": inspect_elf(elf),
         "guest_execution": False,
-        "next_boundary": "execute this full-system ELF through the embedded AArch64 QEMU in an iOS 27 Simulator and verify the guest input ring",
+        "next_boundary": ("execute this full-system ELF through the embedded AArch64 QEMU in an iOS 27 Simulator and verify the guest input ring"
+                          if fixture == FIXTURE else "execute this authored ELF with its fixture runner"),
     }
     (output / "aarch64-guest-elf-contract.json").write_text(
         json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")

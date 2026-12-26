@@ -12,6 +12,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -30,6 +31,18 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def tci_config_evidence(path: Path) -> dict:
+    enabled = set(re.findall(
+        r'(?m)^[ \t]*#[ \t]*define[ \t]+(CONFIG_\w+)(?:[ \t]+1)?[ \t]*(?://[^\n]*)?$',
+        path.read_text(encoding='utf-8'),
+    ))
+    if not {'CONFIG_TCG', 'CONFIG_TCG_INTERPRETER'} <= enabled or enabled & {
+        'CONFIG_HVF', 'CONFIG_KVM', 'CONFIG_TCG_THREADED_INTERPRETER',
+    }:
+        raise RuntimeError('Expected the standalone TCG interpreter with no hardware accelerator')
+    return {'name': 'tci', 'config_host_sha256': sha(path)}
+
+
 def run(args, cwd: Path, log: Path, timeout: int = 3600) -> str:
     args = [str(x) for x in args]
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -44,7 +57,7 @@ def run(args, cwd: Path, log: Path, timeout: int = 3600) -> str:
     return result.stdout
 
 
-def build(work: Path, evidence: Path) -> dict:
+def build(work: Path, evidence: Path, *, tcg_interpreter: bool = False) -> dict:
     if platform.system() != 'Darwin' or platform.machine().lower() not in ('arm64', 'aarch64'):
         raise RuntimeError('The AArch64 target build requires an Xcode27 Apple arm64 host')
     # The pinned QEMU tree still contains its legacy macOS Apple-GFX source.
@@ -75,8 +88,9 @@ def build(work: Path, evidence: Path) -> dict:
     aarch64_device_config.parent.mkdir(parents=True, exist_ok=True)
     aarch64_device_config.write_text(VRESEARCH_CONFIG, encoding='utf-8')
     patch_report = evidence / 'stikjit-universal-patch.json'
-    run(['python3', PATCH_SCRIPT, source / 'tcg/region.c', '--output', patch_report],
-        work, evidence / 'stikjit-universal-patch.log', 120)
+    if not tcg_interpreter:
+        run(['python3', PATCH_SCRIPT, source / 'tcg/region.c', '--output', patch_report],
+            work, evidence / 'stikjit-universal-patch.log', 120)
     # The pinned QEMU configure refuses --disable-download until every Meson
     # subproject has been materialized. Download only the pinned public build
     # dependencies from this checkout; this is still an independent target
@@ -104,7 +118,13 @@ def build(work: Path, evidence: Path) -> dict:
                  '--extra-cxxflags=' + extra_cflags,
                  '--extra-objcflags=' + extra_cflags,
                  '--extra-ldflags=' + extra_ldflags]
+    if tcg_interpreter:
+        configure.append('--enable-tcg-interpreter')
     run(configure, build_dir, evidence / 'configure-aarch64.log', 1800)
+    tci_config = None
+    if tcg_interpreter:
+        tci_config = tci_config_evidence(build_dir / 'config-host.h')
+        shutil.copyfile(build_dir / 'config-host.h', evidence / 'config-host.h')
     run(['ninja', '-C', build_dir, 'qemu-system-aarch64'], build_dir,
         evidence / 'ninja-aarch64.log', 3600)
     actual_devices = (build_dir / 'aarch64-softmmu-config-devices.h').read_text(encoding='utf-8')
@@ -154,7 +174,9 @@ def build(work: Path, evidence: Path) -> dict:
         'selected_aarch64_device_config': str(aarch64_device_config),
         'actual_device_closure_contains_vresearch101': True,
         'guest_gpu_bridge_ready': False,
-        'stikjit_universal_patch': json.loads(patch_report.read_text(encoding='utf-8')),
+        'stikjit_universal_patch': (None if tcg_interpreter else
+                                   json.loads(patch_report.read_text(encoding='utf-8'))),
+        'tcg_backend': tci_config,
         'configure_command': list(map(str, configure)),
         'binary': {'path': str(binary), 'sha256': sha(binary),
                    'size': binary.stat().st_size, 'file': file_output},
@@ -176,7 +198,8 @@ def build(work: Path, evidence: Path) -> dict:
         'apple_inputs': {'firmware': False, 'keys': False, 'trust_cache': False,
                          'preparer': False, 'product_path': False},
         'guest_execution': False, 'ios_simulator_execution': False,
-        'next_boundary': 'embed as a separate iOS27 Simulator dylib/host entry and run authored AArch64 ROM',
+        'next_boundary': ('run the standalone authored SMP IRQ fixture' if tcg_interpreter else
+                          'embed as a separate iOS27 Simulator dylib/host entry and run authored AArch64 ROM'),
     }
     (evidence / 'aarch64-engine-build.json').write_text(
         json.dumps(report, indent=2) + '\n', encoding='utf-8')
@@ -187,5 +210,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work', type=Path, default=Path('build/aarch64-engine'))
     parser.add_argument('--evidence', type=Path, default=Path('build/aarch64-engine/evidence'))
+    parser.add_argument('--tcg-interpreter', action='store_true',
+                        help='Build an independent no-JIT standalone TCI engine for authored ELF tests')
     args = parser.parse_args()
-    print(json.dumps(build(args.work, args.evidence), indent=2))
+    print(json.dumps(build(args.work, args.evidence, tcg_interpreter=args.tcg_interpreter), indent=2))
