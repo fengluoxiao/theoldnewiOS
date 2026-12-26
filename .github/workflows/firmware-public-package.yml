@@ -110,8 +110,8 @@ jobs:
           git add failure.txt
           git commit -m "ci: record firmware build failure ${GITHUB_RUN_ID}"
           git push --force origin HEAD:refs/heads/ci-failure
-      - name: Upload IPA and build evidence
-        if: always()
+      - name: Upload validated IPA and build evidence
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: OldNewFirmware-public-${{ github.sha }}
@@ -122,6 +122,21 @@ jobs:
             firmware-public-build.log
             aarch64-ios-device-build.log
             aarch64-ios-embed.log
+            build/aarch64-ios-device/evidence/**
+            build/aarch64-ios-device/aarch64-ios-embed.json
+            build/firmware/**/meson-logs/meson-log.txt
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload failure diagnostics without IPA
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldNewFirmware-failure-${{ github.sha }}
+          path: |
+            firmware-public-build.log
+            aarch64-ios-device-build.log
+            aarch64-ios-embed.log
+            ci-failure/**
             build/aarch64-ios-device/evidence/**
             build/aarch64-ios-device/aarch64-ios-embed.json
             build/firmware/**/meson-logs/meson-log.txt

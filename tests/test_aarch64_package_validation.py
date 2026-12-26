@@ -110,6 +110,21 @@ class AArch64PackageValidationTests(unittest.TestCase):
         self.assertNotIn("download-artifact@", text)
         self.assertIn("runs-on: xcode-27", text)
 
+    def test_public_workflow_uploads_ipa_only_after_success_and_keeps_failure_logs_separate(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        success_upload = text.split("- name: Upload validated IPA and build evidence", 1)[1].split(
+            "- name:", 1
+        )[0]
+        failure_upload = text.split("- name: Upload failure diagnostics without IPA", 1)[1]
+
+        self.assertIn("if: success()", success_upload)
+        self.assertIn("dist/firmware/OldNewFirmware.ipa\n", success_upload)
+        self.assertIn("dist/firmware/OldNewFirmware.ipa.sha256\n", success_upload)
+        self.assertIn("if: failure()", failure_upload)
+        self.assertIn("firmware-public-build.log", failure_upload)
+        self.assertIn("aarch64-ios-device-build.log", failure_upload)
+        self.assertNotIn(".ipa", failure_upload)
+
     def test_packager_rejects_external_artifact_path_injection(self):
         builder = load_builder()
         with patch.dict(os.environ, {"OLDNEW_AARCH64_DYLIB": "C:/Downloads/untrusted.dylib"}):
