@@ -6,8 +6,11 @@ on:
       - codex/andarium-host-check
     paths:
       - .github/workflows/andarium-host-check.yml
-      - firmware/ios/AndariumRuntime.*
-      - firmware/ios/GuestRuntimeBackend.h
+      - firmware/ios/**
+      - firmware/engine/aarch64_host_bridge.h
+      - firmware/engine/aarch64_qemu_ui.h
+      - firmware/sources.json
+      - firmware/dependencies.json
       - scripts/firmware/andarium_*.py
       - tests/firmware-andarium-*.mm
       - tests/test_andarium_*.py
@@ -48,9 +51,13 @@ jobs:
             clangxx=$(xcrun --sdk iphoneos --find clang++)
             loader="$GITHUB_WORKSPACE/.kernarium-host-source/GuestHost/Sources"
             output="$RUNNER_TEMP/oldnew-andarium-host-check"
+            headers="$RUNNER_TEMP/oldnew-host-headers"
+            python3 -B scripts/firmware/andarium_host_headers.py "$headers"
             "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -std=gnu11 \
               -fobjc-arc -fmodules -Werror=implicit-function-declaration \
-              -I firmware/ios -c firmware/ios/main.m -o "$RUNNER_TEMP/oldnew-main-host-check.o"
+              -DMINIZ_NO_ZLIB_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES \
+              -I firmware/ios -I "$headers" -c firmware/ios/main.m \
+              -o "$RUNNER_TEMP/oldnew-main-host-check.o"
             printf '%s\n' 'Existing OldNewFirmware host translation unit compiles with the optional native view bridge.'
             "$clangxx" -target arm64-apple-ios27.0 -isysroot "$sdk" -std=gnu++20 \
               -fobjc-arc -fmodules -Werror=objc-method-access -Werror=implicit-function-declaration \

@@ -48,8 +48,9 @@ static BOOL AndariumRequiresReopen;
     NSUInteger _contacts;
     uint32_t _bootIndex;
     uint64_t _lastPresented;
-    BOOL _acceptedPause;
-    BOOL _resuming;
+    // Main-queue request state, separate from work on the control queue.
+    BOOL _pauseRequested;
+    NSUInteger _pendingResumes;
     BOOL _stopRequested;
     BOOL _ready;
     BOOL _workerRequiresReopen;
@@ -82,7 +83,7 @@ static BOOL AndariumRequiresReopen;
 - (UIView *)nativeDisplayView { return _display; }
 - (CGSize)nativeGuestDisplaySize { return CGSizeMake(guestWidth, guestHeight); }
 - (BOOL)isExecutionPrepared { return _state == ONFGuestRuntimeStateRunning && [self live]; }
-- (BOOL)isReady { return _ready && !_acceptedPause && !_stopRequested && [self live]; }
+- (BOOL)isReady { return _ready && !_pauseRequested && _pendingResumes == 0 && !_stopRequested && [self live]; }
 - (BOOL)isRunning { return _state == ONFGuestRuntimeStateRunning && [self live]; }
 - (BOOL)live { return ActiveAndarium == self && !_runReturned.load(); }
 
@@ -270,9 +271,9 @@ static BOOL AndariumRequiresReopen;
 }
 
 - (BOOL)pause {
-    if (![self isRunning] || _stopRequested || _acceptedPause) return NO;
+    if (![self isRunning] || _stopRequested || _pauseRequested) return NO;
     [self cancelAllTouches];
-    _acceptedPause = YES;
+    _pauseRequested = YES;
     dispatch_async(_controls, ^{
         if (self->_runReturned.load()) return;
         // Control requests are async; acceptance does not confirm suspension.
@@ -286,14 +287,16 @@ static BOOL AndariumRequiresReopen;
 }
 
 - (BOOL)resume {
-    if (![self live] || _stopRequested || !_acceptedPause || _resuming) return NO;
-    _resuming = YES;
+    if (![self live] || _stopRequested || !_pauseRequested) return NO;
+    // A subsequent pause must be accepted immediately and run after this
+    // resume. Keep input gated until the last accepted resume has returned.
+    _pauseRequested = NO;
+    ++_pendingResumes;
     dispatch_async(_controls, ^{
         if (self->_runReturned.load()) return;
         kernarium_runtime_loader_resume();
         dispatch_async(dispatch_get_main_queue(), ^{
-            self->_acceptedPause = NO;
-            self->_resuming = NO;
+            if ([self live]) --self->_pendingResumes;
         });
     });
     return YES;
