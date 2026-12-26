@@ -104,6 +104,12 @@ compiler transcript when its steps do run. A successful link-only run would
 still not build/install an IPA, prove the capability is granted, boot Android,
 or satisfy the XR desktop/touch target.
 
+The corrected source at `ae95a2e` also has not received an Xcode result yet.
+Public run `51893143546` and private run `51893601299` were both cancelled
+after repeated hosted-runner acquisition attempts, before any workflow step.
+Their annotations report unavailable hosted runners; neither is source-build
+evidence.
+
 The first acquired compile caught actual host source errors: QEMU's legacy and
 AArch64 headers declared conflicting pause/resume names; the modern backend
 referenced an AArch64 guest milestone callback that its pinned bridge header
