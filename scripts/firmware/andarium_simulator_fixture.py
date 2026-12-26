@@ -73,11 +73,7 @@ def wait_responsive(udid: str, evidence: Path, report: dict) -> None:
     # failure. Keep the same live report used by run(), including the identity
     # of this newly-created Simulator, so diagnostics cannot mask the result.
     report.setdefault("simulator", {}).setdefault("udid", udid)
-    try:
-        graphics.wait_until_responsive(udid, evidence, report, timeout=360)
-    except Exception:
-        graphics.collect_simulator_failure_diagnostics(udid, evidence, report)
-        raise
+    graphics.wait_until_responsive(udid, evidence, report, timeout=360)
 
 
 def header_sources(source: Path) -> tuple[Path, dict[Path, Path]]:
@@ -177,13 +173,13 @@ def build_app(work: Path, headers: dict, sdk: str, clangxx: str) -> Path:
 def read_state(documents: Path, token: str) -> dict:
     try:
         state = json.loads((documents / STATE_NAME).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {}
     return state if isinstance(state, dict) and state.get("nonce") == token else {}
 
 
 def wait_state(documents: Path, token: str, phase: str, deadline: float,
-               udid: str, pid: int | None, evidence: Path) -> dict:
+               pid: int | None) -> dict:
     while time.monotonic() < deadline:
         state = read_state(documents, token)
         if state.get("phase") in ("failed", "completed"):
@@ -194,10 +190,8 @@ def wait_state(documents: Path, token: str, phase: str, deadline: float,
             code, _ = graphics.command(["ps", "-p", str(pid), "-o", "pid="],
                                        timeout=8, check=False)
             if code:
-                graphics.collect_simulator_failure_diagnostics(udid, evidence, {})
                 raise RuntimeError("Fixture app exited before its state hand-off")
         time.sleep(0.1)
-    graphics.collect_simulator_failure_diagnostics(udid, evidence, {})
     raise TimeoutError(f"Timed out waiting for fixture phase {phase}")
 
 
@@ -299,7 +293,7 @@ def run(app: Path, runtime: dict, device: dict, evidence: Path, verifier: Path,
         "simulator": {"udid": udid, "runtime": runtime["identifier"], "device_type": device["name"]},
         "screenshots": [],
     }
-    launched = False
+    documents = None
     try:
         graphics.command(["xcrun", "simctl", "boot", udid], timeout=90)
         wait_responsive(udid, evidence, report)
@@ -308,29 +302,25 @@ def run(app: Path, runtime: dict, device: dict, evidence: Path, verifier: Path,
                                            udid, BUNDLE, "data"], timeout=30)[1].strip())
         documents = container / "Documents"
         launch_output = launch_fixture(udid, token, evidence)
-        launched = True
         report["simulator"]["launch"] = launch_output.strip()
         pid = None
         for value in reversed(launch_output.replace(":", " ").split()):
             if value.isdigit():
                 pid = int(value)
                 break
-        state = wait_state(documents, token, "first-frame", time.monotonic() + deadline_seconds,
-                           udid, pid, evidence)
+        state = wait_state(documents, token, "first-frame", time.monotonic() + deadline_seconds, pid)
         if state.get("phase") != "first-frame":
             raise RuntimeError("Fixture ended before its first native frame: " + json.dumps(state))
         report["screenshots"].append(screenshot(udid, (255, 0, 0), "adapter-first-metal-frame",
                                                 evidence, verifier))
         command_file(documents, token, "touch")
-        state = wait_state(documents, token, "touch-frame", time.monotonic() + 30,
-                           udid, pid, evidence)
+        state = wait_state(documents, token, "touch-frame", time.monotonic() + 30, pid)
         if state.get("phase") != "touch-frame":
             raise RuntimeError("Fixture failed between native frames: " + json.dumps(state))
         report["screenshots"].append(screenshot(udid, (0, 255, 0), "adapter-touch-changed-frame",
                                                 evidence, verifier))
         command_file(documents, token, "stop")
-        state = wait_state(documents, token, "completed", time.monotonic() + 30,
-                           udid, pid, evidence)
+        state = wait_state(documents, token, "completed", time.monotonic() + 30, pid)
         if state.get("phase") != "completed":
             raise RuntimeError("Fixture did not complete stop and teardown: " + json.dumps(state))
         validate(state, token, report["screenshots"])
@@ -338,12 +328,21 @@ def run(app: Path, runtime: dict, device: dict, evidence: Path, verifier: Path,
         (evidence / "andarium-simulator-fixture-state.json").write_text(
             json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         return report
+    except Exception as error:
+        report.update(result="failed", error=f"{type(error).__name__}: {error}")
+        if documents is not None:
+            report["fixture_state"] = read_state(documents, token)
+        try:
+            graphics.collect_simulator_failure_diagnostics(udid, evidence, report)
+        except Exception as diagnostic_error:
+            report["simulator_log_error"] = str(diagnostic_error)
+        try:
+            (evidence / "andarium-simulator-failure.json").write_text(
+                json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        except OSError:
+            pass  # Keep the original error in the workflow log and main receipt.
+        raise
     finally:
-        if launched:
-            try:
-                graphics.collect_simulator_failure_diagnostics(udid, evidence, {})
-            except Exception as error:
-                report["simulator_log_error"] = str(error)
         for operation in (("terminate", ["xcrun", "simctl", "terminate", udid, BUNDLE]),
                           ("shutdown", ["xcrun", "simctl", "shutdown", udid]),
                           ("delete", ["xcrun", "simctl", "delete", udid])):

@@ -34,15 +34,52 @@ that runtime cannot make the XR guest appear.
   pinned framework must be built from source on Xcode 27. The simulator lane
   is therefore a possible Android integration milestone, but it cannot advance
   the XR Apple-boot acceptance and would still need an adapter touch test.
+- A bounded public-release range inspection did confirm that
+  `Andarium-1.3-20.ipa` (`asset 882419178`, 1,274,099,672 bytes) contains the
+  iPhoneOS ARM64 framework member for `KRuntime_Android_6_18_4K` and exports
+  `_kernarium_runtime_get_api_v28`, which the pinned source resolves by name.
+  Its corresponding loader, API header and loader header match the OldNewiOS
+  source pin byte-for-byte and declare API 65. The framework-member SHA-256 is
+  `d7625db2afc6b17fa4de529632701908d5e77e50f8b06665c0a808696f258068`; only
+  15,032,643 asset bytes were range-read and CRC checked, never a full IPA.
+  This proves symbol compatibility only. It did not call the symbol or start
+  Android. The receipt is at
+  [andarium-1.3-r39-export-v28.json](D:/OldNewiOS/outputs/firmware-research/andarium-1.3-r39-export-v28.json).
 - The production factory also checks for a live Increased Memory Limit
   entitlement. OldNewiOS's current app entitlement file does not contain that
   capability. Adding a plist field alone would not grant it, so device Android
   startup has not been established.
+- The pinned Kernarium
+  [`LICENSES/README.md`](https://github.com/imxieyi/Kernarium/blob/68f954512524ad797966eaffb8b9eb6517384f74/LICENSES/README.md#L3)
+  says its runtime links a GPL-2.0-only Linux kernel into the same binary, so
+  host code must be GPL-2.0-compatible. OldNewiOS's
+  [MPL-2.0 license](https://github.com/fengluoxiao/theoldnewiOS/blob/7f99d0f/LICENSE)
+  includes Exhibit B, “Incompatible With Secondary Licenses.” Publishing the
+  in-process Android runtime with the current host licensing is therefore a
+  separate unresolved distribution blocker.
 
-The iDroid XR fork is not a safe substitute for this acceptance condition: its
-published preparation changes the shared dyld cache and launchd jobs, and its
-runner documentation says code-signature checks are not verified. OldNewiOS's
-prepared-input contract accordingly leaves
+The iDroid XR fork is a useful target-specific research reference: its source
+selects `iPhone11,8 / n841ap / 18.7.13 / 22H401`. It replaces XNU with
+`ikernel` and starts userspace directly. Firmware preparation modifies the
+installed shared dyld cache and registers launchd jobs. Its
+[`kernel/codesign.cpp`](https://github.com/pnutowo/iDroid-ios18/blob/b534aa4ff51ad004a20562465ad694f84eb6ae03/kernel/codesign.cpp#L1-L5)
+states signatures are parsed for metadata but not verified. No path was found
+that checks executable content against the XR's original trust caches.
+Embedding iDroid inside Andarium would add nested Android process and graphics
+boundaries and still would not restore Apple iBoot-to-XNU verification.
+
+The newer-looking [VirtualPhone](https://github.com/flyingsquirrel0419/VirtualPhone)
+targets iPhone 11/T8030 and iOS 14.x; its roadmap does not verify physical
+SpringBoard, and it needs a modified guest. [SansiOS](https://github.com/jeffda67/SansiOS)
+reports iOS 14.0b5 end-to-end, an iOS 16.6.1 restore hang, an iOS 18.0 restore
+failure, experimental iOS 18.5, and stripped AMFI. Neither meets 22H401's
+trust requirement. Apple's published
+[Virtualization](https://developer.apple.com/documentation/virtualization)
+and [Hypervisor](https://developer.apple.com/documentation/hypervisor) APIs
+list macOS as host; no documented vendor-supported local iOS-host XR restore
+route was found.
+
+OldNewiOS's prepared-input contract accordingly leaves
 `appleBootAuthorizationVerified=false` and `guestBootVerified=false` until an
 actual authorized boot is independently observed.
 
@@ -62,6 +99,24 @@ first error. The verified diagnostic artifact is `17897834012`, SHA-256
 The wrapper now passes the live simulator record to readiness and failure
 diagnostics, with a regression test for both paths. The corrected app still
 needs to run its authored frames and touch sequence.
+
+The corrected [Xcode 27.1 run `51913045790`](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51913045790)
+passed 55 source contracts, the sanitized synthetic IPSW range harness, the
+iPhoneOS host compile/link, and the iOS 27.2 iPhone 18 Pro Simulator fixture.
+The actual Simulator test app launched; an independently decoded `simctl`
+screenshot showed red before input and green after `touchSlot`. Both pixel
+oracles verified 253,575 of 253,575 pixels. Lifecycle callbacks were ordered
+through storage sync, stop, and worker return; cancellation, concurrent-start
+exclusion, isolated data, and refusal to restart after an unclean stop also
+passed. Artifact `17899250076` was verified as SHA-256
+`ff2b5072134ae89d9fe5d2276f923dc058f1150d064326ebef5ebe91deddeb5e` under
+`D:/OldNewiOS/outputs/firmware-research/andarium-xcode27-51913045790`.
+
+The receipt is explicit that this was the production adapter against a
+development-authored loader and Metal renderer, not Andarium, Android, Apple
+firmware, a physical device, or an IPA. The test-app ad-hoc signing is
+Simulator-only evidence and does not test the live memory entitlement or a
+phone signing profile.
 
 The AArch64 two-vCPU IRQ fixture is a separate generic-QEMU check. It assembles
 and links as ELF64/AArch64 on Windows, but the archived J120-only QEMU executable

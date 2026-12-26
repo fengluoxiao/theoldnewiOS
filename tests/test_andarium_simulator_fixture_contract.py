@@ -131,7 +131,7 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             self.assertNotIn("SIMCTL_CHILD_ONF_ANDARIUM_FIXTURE_NONCE", original)
             self.assertEqual((evidence / "simctl-launch.log").read_text(encoding="utf-8"), "fixture: 123\n")
 
-    def test_simulator_readiness_and_failure_diagnostics_share_live_report(self):
+    def test_simulator_readiness_receives_owned_simulator_record(self):
         with tempfile.TemporaryDirectory() as temporary:
             evidence = Path(temporary)
             report = {}
@@ -142,14 +142,38 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
                 {"simulator": {"udid": "owned-simulator"}}, timeout=360,
             )
 
-            report = {"simulator": {"runtime": "iOS 27.2"}}
-            failure = TimeoutError("simulator probe timed out")
-            with (patch.object(runner.graphics, "wait_until_responsive", side_effect=failure),
-                  patch.object(runner.graphics, "collect_simulator_failure_diagnostics") as collect):
-                with self.assertRaisesRegex(TimeoutError, "simulator probe timed out"):
-                    runner.wait_responsive("owned-simulator", evidence, report)
-            collect.assert_called_once_with("owned-simulator", evidence, report)
-            self.assertEqual(report["simulator"]["udid"], "owned-simulator")
+    def test_state_timeout_survives_diagnostic_failure_with_partial_frame_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary)
+            (evidence / "Documents").mkdir()
+            udid = "ca56e822-02ce-4a2a-a593-6b01598dd663"
+            frame = {"image": "first.png", "sha256": "a" * 64}
+
+            def command(args, **kwargs):
+                if args[2] == "create":
+                    return 0, udid
+                if args[2] == "get_app_container":
+                    return 0, str(evidence)
+                return 0, ""
+
+            with (patch.object(runner.graphics, "command", side_effect=command),
+                  patch.object(runner.graphics, "wait_until_responsive"),
+                  patch.object(runner, "launch_fixture", return_value="fixture: 123"),
+                  patch.object(runner, "wait_state", side_effect=[
+                      {"phase": "first-frame"}, TimeoutError("touch-frame timed out"),
+                  ]), patch.object(runner, "screenshot", return_value=frame),
+                  patch.object(runner.graphics, "collect_simulator_failure_diagnostics",
+                               side_effect=OSError("diagnostic output unavailable"))):
+                with self.assertRaisesRegex(TimeoutError, "touch-frame timed out"):
+                    runner.run(evidence / "Fixture.app", {"identifier": "runtime"},
+                               {"identifier": "device", "name": "iPhone"},
+                               evidence, evidence / "verifier", 90)
+
+            failure = json.loads((evidence / "andarium-simulator-failure.json").read_text(encoding="utf-8"))
+            self.assertEqual(failure["simulator"]["udid"], udid)
+            self.assertEqual(failure["error"], "TimeoutError: touch-frame timed out")
+            self.assertEqual(failure["simulator_log_error"], "diagnostic output unavailable")
+            self.assertEqual(failure["screenshots"], [frame])
 
     def test_wrong_or_malformed_nonce_receipt_is_ignored(self):
         with tempfile.TemporaryDirectory() as temporary:

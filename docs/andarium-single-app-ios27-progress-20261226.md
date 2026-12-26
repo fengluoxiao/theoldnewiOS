@@ -216,9 +216,22 @@ report to `graphics_check.wait_until_responsive()`, which expects a `simulator`
 record; failure collection hit the same missing key and masked the first
 error. Its diagnostic artifact is `17897834012`, SHA-256
 `56288b3b49dbcd4a2f7f7bbe0e9c7ea134ab77d1b4c7dff1e937b6bb5a656b3f`. The
-wrapper now passes its live simulator record to both readiness and failure
-diagnostics, with a regression test covering both paths. The corrected app
-still needs to install and execute its authored frames and touch sequence.
+wrapper now passes its live simulator record to readiness and centralizes
+failure collection so diagnostics cannot hide the originating error. A
+regression test checks that failure states retain the simulator identity,
+first error and any screenshots already captured.
+
+Xcode 27 run `51913045790` passed the adapter contracts and sanitized range
+harness, compiled and linked the iPhoneOS host, and ran the adapter fixture in
+an actual iOS 27.2 Simulator. The first independently decoded screenshot had
+253,575/253,575 pixels red; after the fixture routed its synthetic touch
+through `touchSlot`, the next screenshot had 253,575/253,575 pixels green. It
+also passed lifecycle, cancellation, instance-exclusion, storage-isolation
+and stop checks. Artifact `17899250076` is verified as
+`ff2b5072134ae89d9fe5d2276f923dc058f1150d064326ebef5ebe91deddeb5e` under
+`D:/OldNewiOS/outputs/firmware-research/andarium-xcode27-51913045790`. The
+artifact receipt explicitly records no Andarium binary, Android guest, Apple
+firmware, physical-device test or IPA.
 
 ## Evidence boundary
 
