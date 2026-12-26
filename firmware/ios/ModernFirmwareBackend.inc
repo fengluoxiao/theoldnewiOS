@@ -11,6 +11,7 @@
 #import <TargetConditionals.h>
 #import <math.h>
 #import <stdatomic.h>
+#import "GuestRuntimeBackend.h"
 #import "../engine/aarch64_host_bridge.h"
 #define qemu_ios_ui_attach onfw_aarch64_qemu_ui_attach_decl
 #define qemu_ios_ui_touch onfw_aarch64_qemu_ui_touch_decl
@@ -65,34 +66,51 @@ typedef struct {
     ONFModernSimpleUIFunction shutdown;
 } ONFModernAPI;
 
-@class ONFModernBackend;
-
-@interface ONFModernBackend : NSObject
+@interface ONFModernBackend : NSObject <ONFGuestRuntimeBackend>
 @property(nonatomic) NSInteger maximumContacts;
-@property(nonatomic) BOOL debuggerAttached;
-@property(nonatomic, copy) void (^stateChanged)(enum onios_aarch64_host_state state);
+@property(nonatomic, copy) void (^stateChanged)(ONFGuestRuntimeState state);
 @property(nonatomic, copy) void (^stopped)(NSError *error);
+@property(nonatomic) BOOL debuggerAttached;
 - (instancetype)initWithDebuggerAttached:(BOOL)attached;
 - (BOOL)startWithArguments:(NSArray<NSString *> *)arguments error:(NSError **)error;
 - (BOOL)isJITPrepared;
 - (BOOL)cancelPendingJITStart;
-- (BOOL)isReady;
-- (BOOL)isRunning;
-- (BOOL)displayInfoWidth:(uint32_t *)width height:(uint32_t *)height
-                  stride:(uint32_t *)stride serial:(uint32_t *)serial;
-- (int)copyFrameInto:(void *)destination capacity:(size_t)capacity
-                width:(uint32_t *)width height:(uint32_t *)height
-               stride:(uint32_t *)stride serial:(uint32_t *)serial;
-- (BOOL)touchSlot:(unsigned)slot action:(enum onios_aarch64_touch_action)action
-      normalizedX:(double)x normalizedY:(double)y;
-- (BOOL)tabletAction:(enum onios_aarch64_tablet_action)action
-         normalizedX:(double)x normalizedY:(double)y;
-- (BOOL)home;
-- (BOOL)pause;
-- (BOOL)resume;
-- (BOOL)shutdown;
 - (void)executeOnVMThread;
 @end
+
+static enum onios_aarch64_touch_action ONFModernTouchAction(ONFGuestTouchAction action)
+{
+    switch (action) {
+    case ONFGuestTouchActionBegin: return ONIOS_AARCH64_TOUCH_BEGIN;
+    case ONFGuestTouchActionMove: return ONIOS_AARCH64_TOUCH_UPDATE;
+    case ONFGuestTouchActionEnd: return ONIOS_AARCH64_TOUCH_END;
+    case ONFGuestTouchActionCancel: return ONIOS_AARCH64_TOUCH_CANCEL;
+    }
+    return ONIOS_AARCH64_TOUCH_CANCEL;
+}
+
+static ONFGuestRuntimeState ONFModernRuntimeState(enum onios_aarch64_host_state state)
+{
+    switch (state) {
+    case ONIOS_AARCH64_HOST_NEW: return ONFGuestRuntimeStateCreated;
+    case ONIOS_AARCH64_HOST_LOADED: return ONFGuestRuntimeStateLoaded;
+    case ONIOS_AARCH64_HOST_READY: return ONFGuestRuntimeStateReady;
+    case ONIOS_AARCH64_HOST_RUNNING: return ONFGuestRuntimeStateRunning;
+    case ONIOS_AARCH64_HOST_EXITED: return ONFGuestRuntimeStateExited;
+    case ONIOS_AARCH64_HOST_FAILED: return ONFGuestRuntimeStateFailed;
+    }
+    return ONFGuestRuntimeStateFailed;
+}
+
+static enum onios_aarch64_tablet_action ONFModernTabletAction(ONFGuestTabletAction action)
+{
+    switch (action) {
+    case ONFGuestTabletActionUp: return ONIOS_AARCH64_TABLET_UP;
+    case ONFGuestTabletActionDown: return ONIOS_AARCH64_TABLET_DOWN;
+    case ONFGuestTabletActionMove: return ONIOS_AARCH64_TABLET_MOVE;
+    }
+    return ONIOS_AARCH64_TABLET_UP;
+}
 
 typedef struct {
     void *handle;
@@ -336,6 +354,16 @@ static BOOL ONFModernIsStockIPadOS17(NSDictionary *manifest)
         [manifest[@"machine"] isEqual:@"iPad7,1"] &&
         [manifest[@"osVersion"] isEqual:@"17.7.11"] &&
         [manifest[@"build"] isEqual:@"21H461"];
+}
+
+// This catalog profile has a component download recipe only. A generic virt
+// package does not provide authorization for the stock XR guest.
+static BOOL ONFModernIsStockIOS18XR(NSDictionary *manifest)
+{
+    return [manifest[@"format"] isEqual:@2] &&
+        [manifest[@"machine"] isEqual:@"iPhone11,8"] &&
+        [manifest[@"osVersion"] isEqual:@"18.7.13"] &&
+        [manifest[@"build"] isEqual:@"22H401"];
 }
 
 // This fast UI/import check validates file paths and receipt/digest shape only.
@@ -670,6 +698,12 @@ static NSArray<NSString *> *ONFModernQEMUArguments(NSURL *root,
                                                     NSDictionary *manifest,
                                                     NSError **error)
 {
+    if (ONFModernIsStockIOS18XR(manifest)) {
+        if (error) *error = ONFModernFailure(
+            @"iPhone XR 的 iOS 18.7.13 启动授权尚未验证",
+            @"已下载的 Apple 固件组件只能暂存。当前没有可验证此客体启动和代码签名的运行时，不能用通用 format-2 镜像启动。", 86);
+        return nil;
+    }
     if (!ONFModernValidateManifest(root, manifest, error)) return nil;
     if (ONFModernIsStockIPadOS17(manifest)) {
         if (error) *error = ONFModernFailure(
@@ -790,7 +824,9 @@ static BOOL ONFModernLoadAPI(ONFModernSession *session, NSString *path, NSError 
 static void ONFModernConsoleByte(void *opaque, uint8_t byte)
 {
     ONFModernSession *session = (ONFModernSession *)opaque;
-    pthread_mutex_lock(&session->lock);
+    // The engine serializes console callbacks and detaches the bridge before
+    // run returns. Do not acquire session->lock here: JIT cancellation calls
+    // into the engine while holding that lock.
     session->consoleLine[session->consoleLength++] = (char)byte;
     if (byte == '\n' || session->consoleLength == sizeof(session->consoleLine)) {
         fwrite(session->consoleLine, 1, session->consoleLength, stderr);
@@ -798,7 +834,6 @@ static void ONFModernConsoleByte(void *opaque, uint8_t byte)
         fflush(stderr);
         session->consoleLength = 0;
     }
-    pthread_mutex_unlock(&session->lock);
 }
 
 static void ONFModernStateChanged(void *opaque, enum onios_aarch64_host_state state)
@@ -813,9 +848,10 @@ static void ONFModernStateChanged(void *opaque, enum onios_aarch64_host_state st
     }
     ONFModernBackend *owner = session->owner;
     if (!owner) return;
-    void (^callback)(enum onios_aarch64_host_state) = owner.stateChanged;
+    ONFGuestRuntimeState runtimeState = ONFModernRuntimeState(state);
+    void (^callback)(ONFGuestRuntimeState) = owner.stateChanged;
     if (!callback) return;
-    dispatch_async(dispatch_get_main_queue(), ^{ callback(state); });
+    dispatch_async(dispatch_get_main_queue(), ^{ callback(runtimeState); });
 }
 
 static void ONFModernGuestMilestone(void *opaque,
@@ -993,6 +1029,8 @@ static void *ONFModernVMThreadEntry(void *opaque)
 
 - (BOOL)isReady { return atomic_load_explicit(&_session->ready, memory_order_acquire); }
 - (BOOL)isRunning { return atomic_load_explicit(&_session->running, memory_order_acquire); }
+- (BOOL)isExecutionPrepared { return [self isJITPrepared]; }
+- (BOOL)cancelPendingStart { return [self cancelPendingJITStart]; }
 - (BOOL)isJITPrepared
 {
     return atomic_load_explicit(&_session->jitPrepared, memory_order_acquire);
@@ -1036,25 +1074,29 @@ static void *ONFModernVMThreadEntry(void *opaque)
     return result;
 }
 
-- (BOOL)touchSlot:(unsigned)slot action:(enum onios_aarch64_touch_action)action
+- (BOOL)touchSlot:(unsigned)slot action:(ONFGuestTouchAction)action
       normalizedX:(double)x normalizedY:(double)y
 {
     if (slot >= (unsigned)self.maximumContacts || slot >= ONIOS_AARCH64_TOUCH_SLOTS) return NO;
+    enum onios_aarch64_touch_action nativeAction = ONFModernTouchAction(action);
     uint16_t px = (uint16_t)llround(fmin(1, fmax(0, x)) * 65535.0);
     uint16_t py = (uint16_t)llround(fmin(1, fmax(0, y)) * 65535.0);
     pthread_mutex_lock(&_session->lock);
-    int result = _session->handle ? _session->api.touch(slot, action, px, py) : -1;
+    ONFModernTouchFunction touch = _session->api.touch;
+    int result = touch ? touch(slot, nativeAction, px, py) : -1;
     pthread_mutex_unlock(&_session->lock);
     return result == 0;
 }
 
-- (BOOL)tabletAction:(enum onios_aarch64_tablet_action)action
+- (BOOL)tabletAction:(ONFGuestTabletAction)action
          normalizedX:(double)x normalizedY:(double)y
 {
+    enum onios_aarch64_tablet_action nativeAction = ONFModernTabletAction(action);
     uint16_t px = (uint16_t)llround(fmin(1, fmax(0, x)) * 65535.0);
     uint16_t py = (uint16_t)llround(fmin(1, fmax(0, y)) * 65535.0);
     pthread_mutex_lock(&_session->lock);
-    int result = _session->handle ? _session->api.tablet(action, px, py) : -1;
+    ONFModernTabletFunction tablet = _session->api.tablet;
+    int result = tablet ? tablet(nativeAction, px, py) : -1;
     pthread_mutex_unlock(&_session->lock);
     return result == 0;
 }

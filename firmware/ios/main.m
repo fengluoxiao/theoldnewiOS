@@ -1,4 +1,4 @@
-// Host controls only. The displayed system UI comes from the guest framebuffer.
+// Host controls only. The displayed system UI comes from the guest backend.
 // GPL-2.0-or-later
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -11,6 +11,7 @@
 #import <stdlib.h>
 #import <string.h>
 #import <limits.h>
+#import <math.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <zlib.h>
 #import <stdatomic.h>
@@ -211,21 +212,145 @@ static void *RunVM(void *opaque) {
     return NULL;
 }
 
+static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
+    switch (action) {
+    case ONFGuestTouchActionBegin: return QEMU_IOS_TOUCH_BEGIN;
+    case ONFGuestTouchActionMove: return QEMU_IOS_TOUCH_UPDATE;
+    case ONFGuestTouchActionEnd:
+    case ONFGuestTouchActionCancel: return QEMU_IOS_TOUCH_END;
+    }
+    return QEMU_IOS_TOUCH_END;
+}
+
 @interface GuestView : UIView
 @property(nonatomic) NSMutableDictionary<NSValue *, NSNumber *> *contacts;
-@property(nonatomic) CGRect guestRect;
+@property(nonatomic, readonly) CGRect guestRect;
 @property(nonatomic) CGSize nativeSize;
-@property(nonatomic) ONFModernBackend *modernBackend;
+@property(nonatomic, strong) id<ONFGuestRuntimeBackend> guestBackend;
+@property(nonatomic, copy) BOOL (^nativeInputAllowed)(void);
+- (BOOL)refreshNativeDisplay;
 - (void)releaseTouches;
 @end
 
-@implementation GuestView
+@implementation GuestView {
+    UIView *_nativeDisplay;
+    CGSize _nativeGuestSize;
+    CGRect _lastNativeBounds;
+    CGFloat _lastNativeScale;
+    BOOL _nativeLayoutReported;
+}
+@synthesize guestBackend = _guestBackend;
+@synthesize nativeSize = _nativeSize;
+
+- (void)updateGuestRect {
+    CGSize pixels = _nativeDisplay ? _nativeGuestSize : self.nativeSize;
+    CGRect bounds = self.bounds;
+    _guestRect = CGRectZero;
+    if (!isfinite(pixels.width) || pixels.width <= 0 ||
+        !isfinite(pixels.height) || pixels.height <= 0 || CGRectIsEmpty(bounds)) return;
+    CGFloat scale = fmin(CGRectGetWidth(bounds) / pixels.width, CGRectGetHeight(bounds) / pixels.height);
+    CGFloat width = pixels.width * scale, height = pixels.height * scale;
+    if (!isfinite(width) || width <= 0 || !isfinite(height) || height <= 0) return;
+    _guestRect = CGRectMake(CGRectGetMidX(bounds) - width / 2, CGRectGetMidY(bounds) - height / 2,
+                            width, height);
+}
+- (void)setNativeSize:(CGSize)size {
+    if (CGSizeEqualToSize(_nativeSize, size)) return;
+    _nativeSize = size;
+    [self updateGuestRect];
+}
+- (void)removeNativeDisplay {
+    UIView *view = _nativeDisplay;
+    _nativeDisplay = nil;
+    _nativeGuestSize = CGSizeZero;
+    _nativeLayoutReported = NO;
+    [view removeFromSuperview];
+}
+- (void)setGuestBackend:(id<ONFGuestRuntimeBackend>)backend {
+    id<ONFGuestRuntimeBackend> previous = _guestBackend;
+    if (previous == backend) return;
+    [self releaseTouches];
+    if (previous != _guestBackend) return;
+    _guestBackend = backend;
+    self.layer.contents = nil;
+    _nativeSize = CGSizeZero;
+    [self removeNativeDisplay];
+    [self updateGuestRect];
+}
+- (BOOL)refreshNativeDisplay {
+    id<ONFGuestRuntimeBackend> backend = self.guestBackend;
+    UIView *view = nil;
+    if ([backend respondsToSelector:@selector(nativeDisplayView)] &&
+        [backend respondsToSelector:@selector(nativeGuestDisplaySize)]) {
+        view = [backend nativeDisplayView];
+    }
+    // The backend owns a presentation surface, not another controller's view.
+    if (view && ([self isDescendantOfView:view] || (view.superview && view.superview != self))) view = nil;
+    if (backend != self.guestBackend) return YES;
+    if (view != _nativeDisplay || (view && view.superview != self)) {
+        [self releaseTouches];
+        if (backend != self.guestBackend) return YES;
+        [self removeNativeDisplay];
+        if (backend != self.guestBackend) return YES;
+        _nativeDisplay = view;
+        self.layer.contents = nil;
+        _nativeSize = CGSizeZero;
+        if (view) {
+            view.userInteractionEnabled = NO;
+            view.accessibilityElementsHidden = YES;
+            view.translatesAutoresizingMaskIntoConstraints = YES;
+            view.autoresizingMask = UIViewAutoresizingNone;
+            [self addSubview:view];
+        }
+        [self updateGuestRect];
+        [self setNeedsLayout];
+    }
+    if (!view) return NO;
+    CGSize size = [backend nativeGuestDisplaySize];
+    if (backend != self.guestBackend || view != _nativeDisplay) return YES;
+    if (!CGSizeEqualToSize(_nativeGuestSize, size)) {
+        [self releaseTouches];
+        if (backend != self.guestBackend) return YES;
+        _nativeGuestSize = size;
+        _nativeLayoutReported = NO;
+        [self updateGuestRect];
+        [self setNeedsLayout];
+    }
+    return YES;
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) {
+        _nativeLayoutReported = NO;
+        [self releaseTouches];
+    } else if (_nativeDisplay) {
+        [self setNeedsLayout];
+    }
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGSize pixels = self.nativeSize; if (pixels.width <= 0 || pixels.height <= 0) return;
-    CGFloat scale = fmin(self.bounds.size.width / pixels.width, self.bounds.size.height / pixels.height);
-    self.guestRect = CGRectMake((self.bounds.size.width-pixels.width*scale)/2, (self.bounds.size.height-pixels.height*scale)/2,
-        pixels.width*scale, pixels.height*scale);
+    [self updateGuestRect];
+    UIView *view = _nativeDisplay;
+    if (!view || view.superview != self) return;
+    view.frame = self.guestRect;
+    [view layoutIfNeeded];
+    if (view != _nativeDisplay || view.superview != self) return;
+    CGRect bounds = view.bounds;
+    CGFloat scale = view.contentScaleFactor;
+    if (!self.window || view.window != self.window || CGRectIsEmpty(self.guestRect) ||
+        CGRectIsEmpty(bounds) || !isfinite(scale) || scale <= 0) {
+        _nativeLayoutReported = NO;
+        [self releaseTouches];
+        return;
+    }
+    if (_nativeLayoutReported && CGRectEqualToRect(_lastNativeBounds, bounds) && _lastNativeScale == scale) return;
+    _lastNativeBounds = bounds;
+    _lastNativeScale = scale;
+    _nativeLayoutReported = YES;
+    id<ONFGuestRuntimeBackend> backend = self.guestBackend;
+    if ([backend respondsToSelector:@selector(nativeDisplayViewDidLayout:)]) {
+        [backend nativeDisplayViewDidLayout:view];
+    }
 }
 - (instancetype)init {
     if ((self = [super initWithFrame:CGRectZero])) {
@@ -236,51 +361,65 @@ static void *RunVM(void *opaque) {
     }
     return self;
 }
-- (void)deliver:(UITouch *)touch phase:(int)phase {
+- (void)deliver:(UITouch *)touch phase:(ONFGuestTouchAction)phase {
+    if (CGRectIsEmpty(self.guestRect) || (_nativeDisplay && (!_nativeLayoutReported ||
+        !self.window || _nativeDisplay.window != self.window || !self.guestBackend.isRunning ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+        (self.nativeInputAllowed && !self.nativeInputAllowed())))) {
+        [self releaseTouches];
+        return;
+    }
     NSValue *key = [NSValue valueWithNonretainedObject:touch];
     NSNumber *slot = self.contacts[key];
     CGPoint point = [touch locationInView:self];
-    if (!slot && phase == QEMU_IOS_TOUCH_BEGIN && CGRectContainsPoint(self.guestRect, point)) {
-        NSUInteger maximum = self.modernBackend ? self.modernBackend.maximumContacts : 2;
-        for (NSUInteger i = 0; i < maximum; i++) {
+    if (!slot && phase == ONFGuestTouchActionBegin && CGRectContainsPoint(self.guestRect, point)) {
+        NSInteger maximum = self.guestBackend ? self.guestBackend.maximumContacts : 2;
+        for (NSInteger i = 0; i < maximum; i++) {
             if (![self.contacts.allValues containsObject:@(i)]) {
                 slot = @(i); self.contacts[key] = slot; break;
             }
         }
     }
-    if (!slot || CGRectIsEmpty(self.guestRect)) return;
+    if (!slot) return;
     double x = fmin(1, fmax(0, (point.x - self.guestRect.origin.x) / self.guestRect.size.width));
     double y = fmin(1, fmax(0, (point.y - self.guestRect.origin.y) / self.guestRect.size.height));
-    if (self.modernBackend) {
-        [self.modernBackend touchSlot:slot.unsignedIntValue action:(enum onios_aarch64_touch_action)phase
-                         normalizedX:x normalizedY:y];
-    } else if (slot.intValue == 0) qemu_ios_ui_touch(0, phase, x, y);
-    else qemu_ios_ui_touch2(phase, x, y);
-    if (phase == QEMU_IOS_TOUCH_END) [self.contacts removeObjectForKey:key];
-}
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_BEGIN];
-}
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_UPDATE];
-}
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_END];
-}
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    for (UITouch *touch in touches) [self deliver:touch phase:QEMU_IOS_TOUCH_END];
-}
-- (void)releaseTouches {
-    if (self.modernBackend) {
-        for (NSNumber *slot in self.contacts.allValues) {
-            [self.modernBackend touchSlot:slot.unsignedIntValue action:ONIOS_AARCH64_TOUCH_CANCEL
-                             normalizedX:0 normalizedY:0];
+    if (self.guestBackend) {
+        if (![self.guestBackend touchSlot:slot.unsignedIntValue action:phase
+                            normalizedX:x normalizedY:y] && phase == ONFGuestTouchActionBegin) {
+            [self.contacts removeObjectForKey:key];
         }
     } else {
-        if ([self.contacts.allValues containsObject:@0]) qemu_ios_ui_touch(0, QEMU_IOS_TOUCH_END, 0, 0);
-        if ([self.contacts.allValues containsObject:@1]) qemu_ios_ui_touch2(QEMU_IOS_TOUCH_END, 0, 0);
+        int legacyPhase = FirmwareLegacyTouchAction(phase);
+        if (slot.intValue == 0) qemu_ios_ui_touch(0, legacyPhase, x, y);
+        else qemu_ios_ui_touch2(legacyPhase, x, y);
     }
+    if (phase == ONFGuestTouchActionEnd || phase == ONFGuestTouchActionCancel)
+        [self.contacts removeObjectForKey:key];
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:ONFGuestTouchActionBegin];
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:ONFGuestTouchActionMove];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:ONFGuestTouchActionEnd];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    for (UITouch *touch in touches) [self deliver:touch phase:ONFGuestTouchActionCancel];
+}
+- (void)releaseTouches {
+    id<ONFGuestRuntimeBackend> backend = self.guestBackend;
+    NSArray<NSNumber *> *slots = self.contacts.allValues;
     [self.contacts removeAllObjects];
+    if (backend) {
+        for (NSNumber *slot in slots) {
+            [backend touchSlot:slot.unsignedIntValue action:ONFGuestTouchActionCancel normalizedX:0 normalizedY:0];
+        }
+    } else {
+        if ([slots containsObject:@0]) qemu_ios_ui_touch(0, QEMU_IOS_TOUCH_END, 0, 0);
+        if ([slots containsObject:@1]) qemu_ios_ui_touch2(QEMU_IOS_TOUCH_END, 0, 0);
+    }
 }
 @end
 
@@ -290,7 +429,7 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) UILabel *status;
 @property(nonatomic) GuestView *guest;
 @property(nonatomic) FirmwareDeviceSkin *skin;
-@property(nonatomic, strong) ONFModernBackend *modernBackend;
+@property(nonatomic, strong) id<ONFGuestRuntimeBackend> guestBackend;
 @property(nonatomic, strong) ONFStikDebugHandshake *stikDebugHandshake;
 @property(nonatomic) BOOL modernDebuggerAttachedForLaunch;
 @property(nonatomic) CADisplayLink *displayLink;
@@ -303,7 +442,7 @@ static void *RunVM(void *opaque) {
 @property(nonatomic) BOOL engineEnded;
 @property(nonatomic) BOOL poweredOff;
 @property(nonatomic) BOOL restarting;
-@property(nonatomic, copy) NSString *modernBackendName;
+@property(nonatomic, copy) NSString *guestBackendName;
 @property(nonatomic) NSUInteger modernJITWaitGeneration;
 @property(nonatomic) NSURL *activeFolder;
 @property(nonatomic) BOOL ipaPicker;
@@ -334,7 +473,7 @@ static void *RunVM(void *opaque) {
     self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton];
     UIBarButtonItem *home = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"]
         style:UIBarButtonItemStylePlain target:self action:@selector(home)]; home.accessibilityLabel = @"Home";
-    if (self.modernBackend) {
+    if (self.guestBackend) {
         self.navigationItem.leftBarButtonItems = @[home];
     } else {
         UIBarButtonItem *install = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.down"]
@@ -407,9 +546,11 @@ static void *RunVM(void *opaque) {
 }
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
 - (void)engineStopped:(NSNotification *)notification {
+    if (!self.started || self.engineEnded) return;
     self.engineEnded = YES; self.installer.canceled = YES;
     [self.displayLink invalidate]; self.displayLink = nil;
     [self.skin releaseButtons]; [self.guest releaseTouches];
+    self.guest.guestBackend = nil;
     self.skin.hidden = YES; self.homeScroll.hidden = NO; self.navigationItem.titleView = nil; self.title = @"OldNew 固件";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
     self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。", notification.object];
@@ -440,7 +581,8 @@ static void *RunVM(void *opaque) {
         devices++;
         NSString *subtitle = @"已准备 · 轻点启动";
         UIColor *accent = UIColor.systemBlueColor;
-        if ([manifest[@"format"] isEqual:@3]) {
+        if ([manifest[@"format"] isEqual:@3] ||
+            ONFModernIsStockIOS18XR(manifest) || ONFModernIsStockIPadOS17(manifest)) {
             subtitle = @"Apple 启动授权尚未验证 · 启动已关闭";
             accent = UIColor.systemOrangeColor;
         } else if ([manifest[@"format"] isEqual:@2]) {
@@ -523,15 +665,15 @@ static void *RunVM(void *opaque) {
     });
 }
 - (BOOL)guestReady {
-    return self.modernBackend ? self.modernBackend.isRunning : qemu_ios_ui_ready();
+    return self.guestBackend ? self.guestBackend.isRunning : qemu_ios_ui_ready();
 }
 - (void)start:(NSURL *)folder {
     if (IPSWGenerationManager.shared.busy) { [self error:Failure(@"正在准备设备，请等待生成结束")]; return; }
     if (self.started) {
-        if (self.modernBackend && self.engineEnded) {
+        if (self.guestBackend && self.engineEnded) {
             [self error:Failure(@"AArch64 引擎已停止。请完全重开宿主后再启动；镜像已保留。")];
             return;
-        } else if (self.poweredOff && !self.engineEnded && [folder isEqual:self.activeFolder] && !self.modernBackend) {
+        } else if (self.poweredOff && !self.engineEnded && [folder isEqual:self.activeFolder] && !self.guestBackend) {
             onios_set_host_foreground(true);
             if (!onios_power_on()) { [self error:Failure(@"设备暂时无法再次上电，请稍后重试")]; return; }
             self.restarting = YES; self.poweredOff = NO; self.paused = NO; self.serial = 0;
@@ -553,7 +695,7 @@ static void *RunVM(void *opaque) {
     NSDictionary *manifest = Validate(folder, &error);
     if (!manifest) { [self error:error]; return; }
     BOOL modern = [manifest[@"format"] isEqual:@2] || [manifest[@"format"] isEqual:@3];
-    self.modernBackendName = modern ? ONFModernBackendName(manifest) : nil;
+    self.guestBackendName = modern ? ONFModernBackendName(manifest) : nil;
     BOOL prepared = !modern && PreparationOwnsDevice(folder);
     if (!prepared && atomic_load(&FirmwareEngineClaimed)) {
         [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")]; return;
@@ -619,7 +761,7 @@ static void *RunVM(void *opaque) {
     if (modern) self.modernDebuggerAttachedForLaunch = NO;
 
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", modern ? self.modernBackendName.UTF8String : "arm32-legacy",
+    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", modern ? self.guestBackendName.UTF8String : "arm32-legacy",
             [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
 
     self.started = YES; self.engineEnded = NO; self.shuttingDown = NO; self.poweredOff = NO; self.paused = NO;
@@ -632,6 +774,12 @@ static void *RunVM(void *opaque) {
         target:self action:@selector(shutdown)];
     [self runtimeChrome];
     self.guest = [GuestView new];
+    __weak typeof(self) weakInputController = self;
+    self.guest.nativeInputAllowed = ^BOOL {
+        FirmwareController *controller = weakInputController;
+        return controller.started && !controller.engineEnded && !controller.poweredOff &&
+            !controller.paused && !controller.shuttingDown;
+    };
     self.skin = [[FirmwareDeviceSkin alloc] initWithScreen:self.guest machine:machine];
     self.skin.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:self.skin];
@@ -651,19 +799,24 @@ static void *RunVM(void *opaque) {
         if ([display[@"maximumContacts"] respondsToSelector:@selector(unsignedIntegerValue)])
             backend.maximumContacts = [display[@"maximumContacts"] integerValue];
         __weak typeof(self) weakSelf = self;
-        backend.stateChanged = ^(enum onios_aarch64_host_state state) {
-            fprintf(stderr, "[AARCH64-HOST-STATE] state=%d\n", state);
-            if (state == ONIOS_AARCH64_HOST_RUNNING) {
-                weakSelf.status.text = @"AArch64 虚拟机已开始执行，正在启动原始系统…";
+        __weak ONFModernBackend *weakBackend = backend;
+        backend.stateChanged = ^(ONFGuestRuntimeState state) {
+            FirmwareController *controller = weakSelf;
+            ONFModernBackend *active = weakBackend;
+            if (!active || controller.guestBackend != active || controller.engineEnded) return;
+            fprintf(stderr, "[AARCH64-HOST-STATE] state=%ld\n", (long)state);
+            if (state == ONFGuestRuntimeStateRunning) {
+                controller.status.text = @"AArch64 虚拟机已开始执行，正在启动原始系统…";
             }
         };
         backend.stopped = ^(NSError *stopError) {
+            ONFModernBackend *active = weakBackend;
+            if (!active || weakSelf.guestBackend != active || weakSelf.engineEnded) return;
             [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareEngineStopped"
                 object:stopError ?: @0];
         };
-        self.modernBackend = backend;
-        self.guest.modernBackend = backend;
-        __weak ONFModernBackend *weakBackend = backend;
+        self.guestBackend = backend;
+        self.guest.guestBackend = backend;
         self.skin.runtimeReady = ^BOOL { return weakBackend.isRunning; };
         self.skin.buttonHandler = ^(NSUInteger button, BOOL down) {
             if (!down) return;
@@ -673,7 +826,7 @@ static void *RunVM(void *opaque) {
                     (unsigned long)button);
         };
         if (![backend startWithArguments:arguments error:&error]) {
-            self.started = NO; self.modernBackend = nil; self.guest.modernBackend = nil;
+            self.started = NO; self.guestBackend = nil; self.guest.guestBackend = nil;
             [self.displayLink invalidate]; self.displayLink = nil;
             [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
             self.homeScroll.hidden = NO; UIApplication.sharedApplication.idleTimerDisabled = NO;
@@ -689,9 +842,9 @@ static void *RunVM(void *opaque) {
                 ONFModernBackend *startedBackend = weakStartedBackend;
                 if (!strongSelf || !startedBackend ||
                     strongSelf.modernJITWaitGeneration != jitWaitGeneration ||
-                    strongSelf.modernBackend != startedBackend ||
-                    strongSelf.engineEnded || startedBackend.isJITPrepared) return;
-                if (![startedBackend cancelPendingJITStart]) return;
+                    strongSelf.guestBackend != startedBackend ||
+                    strongSelf.engineEnded || startedBackend.isExecutionPrepared) return;
+                if (![startedBackend cancelPendingStart]) return;
                 strongSelf.status.text = @"QEMU 原生 TCG prepare/detach 超时；客体没有开始执行。";
                 [strongSelf error:Failure(
                     @"QEMU 的原生 TCG JIT 区域未在 60 秒内完成 universal.js prepare/detach。客体尚未进入执行；请检查 StikDebug 配对后重试。")];
@@ -730,25 +883,29 @@ static void *RunVM(void *opaque) {
         fprintf(stderr, "[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f backend=%s\n",
             class_getName(self.class), self.guest.superview == self.skin, (unsigned long)self.navigationItem.title.length,
             (unsigned long)self.navigationItem.rightBarButtonItems.count, self.skin.enclosure.size.width,
-                modern ? self.modernBackendName.UTF8String : "arm32-legacy");
+                modern ? self.guestBackendName.UTF8String : "arm32-legacy");
     });
 }
 - (void)frame {
+    if (!self.started || self.engineEnded) return;
     if (self.restarting) {
         int state = onios_power_on_status();
         if (state == 1) return;
         self.restarting = NO;
         if (state < 0) { [self poweredDown]; [self error:Failure(@"设备冷复位未完成，已保持关机状态；原固件与存档保留。")]; return; }
     }
-    BOOL modern = self.modernBackend != nil;
+    BOOL modern = self.guestBackend != nil;
     if (!modern && !self.poweredOff && qemu_ios_ui_ready() && qemu_ios_ui_guest_shutdown_confirmed()) {
         [self poweredDown]; return;
     }
+    // A native backend can need a measured surface before starting. Its
+    // view presents directly; do not copy pixels or advance frame evidence.
+    if (modern && !self.poweredOff && [self.guest refreshNativeDisplay]) return;
     if (![self guestReady] || self.paused) return;
 
     uint32_t modernWidth = 0, modernHeight = 0, modernStride = 0, modernSerial = 0;
     if (modern) {
-        if (![self.modernBackend displayInfoWidth:&modernWidth height:&modernHeight
+        if (![self.guestBackend displayInfoWidth:&modernWidth height:&modernHeight
                                            stride:&modernStride serial:&modernSerial] ||
             (uint64_t)modernWidth * modernHeight * 4 > SIZE_MAX || modernSerial == (uint32_t)self.serial) return;
     } else if (!onios_frame_changed(self.serial)) {
@@ -771,7 +928,7 @@ static void *RunVM(void *opaque) {
     BOOL copiedOK = NO;
     if (modern) {
         uint32_t frameWidth = 0, frameHeight = 0, frameStride = 0, frameSerial = 0;
-        int bytes = [self.modernBackend copyFrameInto:slot->bytes capacity:slot->capacity
+        int bytes = [self.guestBackend copyFrameInto:slot->bytes capacity:slot->capacity
             width:&frameWidth height:&frameHeight stride:&frameStride serial:&frameSerial];
         copiedOK = bytes > 0 && frameWidth == modernWidth && frameHeight == modernHeight &&
                    frameStride == frameWidth * 4 && modernStride == frameStride &&
@@ -800,15 +957,11 @@ static void *RunVM(void *opaque) {
     if (!self.frameReportAt) self.frameReportAt = began;
     if (now - self.frameReportAt >= 5) {
         fprintf(stderr, "[HOST-PRESENT] backend=%s submissions=%llu interval-ms=%.1f copy-avg-ms=%.3f image-avg-ms=%.3f pool-busy=%llu\n",
-            modern ? self.modernBackendName.UTF8String : "arm32-legacy", (unsigned long long)self.frameCount,
+            modern ? self.guestBackendName.UTF8String : "arm32-legacy", (unsigned long long)self.frameCount,
             (now - self.frameReportAt) * 1000, self.frameCopyTime * 1000 / self.frameCount,
             self.frameImageTime * 1000 / self.frameCount, (unsigned long long)self.frameBusy);
         self.frameCount = self.frameBusy = 0; self.frameCopyTime = self.frameImageTime = 0; self.frameReportAt = now;
     }
-    CGSize bounds = self.guest.bounds.size;
-    CGFloat scale = fmin(bounds.width / width, bounds.height / height);
-    self.guest.guestRect = CGRectMake((bounds.width - width * scale) / 2, (bounds.height - height * scale) / 2,
-                                      width * scale, height * scale);
 }
 - (void)poweredDown {
     self.shuttingDown=NO;self.poweredOff=YES;self.paused=YES;
@@ -829,8 +982,8 @@ static void *RunVM(void *opaque) {
     if (![self guestReady] || self.shuttingDown) return;
     [self.guest releaseTouches]; [self.skin releaseButtons];
     BOOL nextPaused = !self.paused;
-    if (self.modernBackend) {
-        if (!(nextPaused ? [self.modernBackend pause] : [self.modernBackend resume])) return;
+    if (self.guestBackend) {
+        if (!(nextPaused ? [self.guestBackend pause] : [self.guestBackend resume])) return;
     } else if (nextPaused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
     self.paused = nextPaused;
     self.pauseButton.title = self.paused ? @"继续" : @"暂停";
@@ -838,7 +991,7 @@ static void *RunVM(void *opaque) {
     self.pauseButton.accessibilityLabel = self.pauseButton.title;
 }
 - (void)importIPA {
-    if (![self guestReady] || self.modernBackend || self.shuttingDown || self.installer.busy) return;
+    if (![self guestReady] || self.guestBackend || self.shuttingDown || self.installer.busy) return;
     self.ipaPicker = YES;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:
         @[[UTType typeWithFilenameExtension:@"ipa"] ?: UTTypeZIP] asCopy:NO];
@@ -846,7 +999,7 @@ static void *RunVM(void *opaque) {
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { self.ipaPicker = NO; }
 - (void)installIPA:(NSURL *)url {
-    if (![self guestReady] || self.modernBackend || self.shuttingDown || self.installer.busy) return;
+    if (![self guestReady] || self.guestBackend || self.shuttingDown || self.installer.busy) return;
     if (self.paused) { self.paused = NO; qemu_ios_ui_resume(); [self runtimeChrome]; }
     self.installer = [GuestIPAInstaller new]; self.shutdownButton.enabled = NO; self.pauseButton.enabled = NO;
     UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"安装 IPA" message:@"正在准备…"
@@ -871,20 +1024,20 @@ static void *RunVM(void *opaque) {
     if (![self guestReady] || self.shuttingDown || self.installer.busy) return;
     [self.guest releaseTouches]; [self.skin releaseButtons];
     if (self.paused) {
-        BOOL resumed = self.modernBackend ? [self.modernBackend resume] : (qemu_ios_ui_resume(), YES);
+        BOOL resumed = self.guestBackend ? [self.guestBackend resume] : (qemu_ios_ui_resume(), YES);
         if (!resumed) { [self error:Failure(@"系统无法恢复运行，暂时不能关机。")]; return; }
         self.paused = NO; self.pauseButton.title = @"暂停";
     }
-    BOOL accepted = self.modernBackend ? [self.modernBackend shutdown] : qemu_ios_ui_shutdown() != 0;
+    BOOL accepted = self.guestBackend ? [self.guestBackend shutdown] : qemu_ios_ui_shutdown() != 0;
     fprintf(stderr, "[HOST-SHUTDOWN backend=%s] accepted=%d\n",
-            self.modernBackend ? self.modernBackendName.UTF8String : "arm32-legacy", accepted);
+            self.guestBackend ? self.guestBackendName.UTF8String : "arm32-legacy", accepted);
     if (!accepted) { [self error:Failure(@"系统暂时无法关机，请稍后再试。")]; return; }
     self.shuttingDown = YES; self.shutdownButton.title = @"关机中";
     self.shutdownButton.enabled = self.pauseButton.enabled = NO;
 }
 - (void)home {
     if (![self guestReady]) return;
-    if (self.modernBackend) { [self.modernBackend home]; return; }
+    if (self.guestBackend) { [self.guestBackend home]; return; }
     qemu_ios_ui_button(QEMU_IOS_BUTTON_HOME, true);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         qemu_ios_ui_button(QEMU_IOS_BUTTON_HOME, false);
@@ -892,8 +1045,8 @@ static void *RunVM(void *opaque) {
 }
 - (void)background {
     [self.guest releaseTouches]; [self.skin releaseButtons];
-    if (self.modernBackend) {
-        if (!self.poweredOff && !self.paused && [self.modernBackend pause]) {
+    if (self.guestBackend) {
+        if (!self.poweredOff && !self.paused && [self.guestBackend pause]) {
             self.paused = YES; self.pauseButton.title = @"继续";
             self.pauseButton.image = [UIImage systemImageNamed:@"play.fill"];
             self.pauseButton.accessibilityLabel = @"继续";
@@ -905,8 +1058,8 @@ static void *RunVM(void *opaque) {
     if (!self.poweredOff && qemu_ios_ui_ready()) qemu_ios_ui_pause();
 }
 - (void)foreground {
-    if (self.modernBackend) {
-        if (self.paused && !self.poweredOff && [self.modernBackend resume]) {
+    if (self.guestBackend) {
+        if (self.paused && !self.poweredOff && [self.guestBackend resume]) {
             self.paused = NO; self.pauseButton.title = @"暂停";
             self.pauseButton.image = [UIImage systemImageNamed:@"pause.fill"];
             self.pauseButton.accessibilityLabel = @"暂停";

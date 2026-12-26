@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Link only: the native validation app must supply the view, signed runtime,
-// release and entitlements. CI does not execute this iPhoneOS binary.
+// Link only: the host project must supply an app-scoped official memory
+// entitlement and the reviewed Android payload before invoking this factory.
 #import "AndariumRuntime.h"
 
 int main(void) {

@@ -3,6 +3,7 @@
 #import "KernariumRuntimeLoader.h"
 #import <MetalKit/MetalKit.h>
 #import <TargetConditionals.h>
+#import <UIKit/UIKit.h>
 #include <atomic>
 #include <cmath>
 
@@ -32,6 +33,7 @@ NSError *AndariumError(NSInteger code, NSString *message) {
 // lifecycle calls address a process-global guest. Keep the claim until the run
 // and all queued control work have returned. Main queue only.
 static ONFAndariumRuntime *ActiveAndarium;
+static BOOL AndariumRequiresReopen;
 
 @implementation ONFAndariumRuntime {
     MTKView *_display;
@@ -46,6 +48,7 @@ static ONFAndariumRuntime *ActiveAndarium;
     BOOL _resuming;
     BOOL _stopRequested;
     BOOL _ready;
+    BOOL _workerRequiresReopen;
     std::atomic_bool _skipRun;
     std::atomic_bool _runReturned;
     // Accessed only by the serial control queue.
@@ -64,6 +67,8 @@ static ONFAndariumRuntime *ActiveAndarium;
         _release = release;
         _disk = disk;
         _state = ONFGuestRuntimeStateCreated;
+        _skipRun.store(false);
+        _runReturned.store(false);
         _controls = dispatch_queue_create("org.oldnewios.andarium.control", DISPATCH_QUEUE_SERIAL);
     }
     return self;
@@ -94,6 +99,10 @@ static ONFAndariumRuntime *ActiveAndarium;
 - (void)nativeDisplayViewDidLayout:(UIView *)view {
     if (_state != ONFGuestRuntimeStateCreated || view != _display || !view.window ||
         CGRectIsEmpty(view.bounds)) return;
+    if (AndariumRequiresReopen) {
+        [self finish:AndariumError(10, @"上次运行未确认正常退出。请重新打开验证宿主，数据盘已保留。")];
+        return;
+    }
     if (ActiveAndarium) {
         [self finish:AndariumError(1, @"另一个 Android 验证会话仍在运行或退出中。")];
         return;
@@ -107,7 +116,10 @@ static ONFAndariumRuntime *ActiveAndarium;
         // Wait for input/statistics/stop/suspend work to drain before another
         // instance can pass the process-global claim.
         dispatch_async(self->_controls, ^{
-            dispatch_async(dispatch_get_main_queue(), ^{ [self finish:error]; });
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self->_workerRequiresReopen) AndariumRequiresReopen = YES;
+                [self finish:error];
+            });
         });
     }}];
     [self scheduleControlTick];
@@ -115,8 +127,10 @@ static ONFAndariumRuntime *ActiveAndarium;
 
 - (NSError *)runOnWorker {
     if (_skipRun.load()) return nil;
-    if (kernarium_runtime_loader_select(KERNARIUM_RUNTIME_GUEST_ANDROID) != 0)
+    if (kernarium_runtime_loader_select(KERNARIUM_RUNTIME_GUEST_ANDROID) != 0) {
+        _workerRequiresReopen = YES;
         return AndariumError(2, @"无法加载内置的 Android 运行时或其 API 不匹配。");
+    }
     if (!kernarium_runtime_loader_guest_memory_admitted(guestMemoryMiB))
         return AndariumError(3, @"宿主当前的地址空间不足以启动 Android 验证会话。");
     const auto budget = kernarium_runtime_loader_launch_memory_set();
@@ -151,6 +165,7 @@ static ONFAndariumRuntime *ActiveAndarium;
     const int status = kernarium_runtime_loader_run(_display, &request);
     // Upstream returns 0 for an Android-confirmed clean power-off. A forced
     // host stop can be nonzero; do not report all requested stops as clean.
+    _workerRequiresReopen = status != 0;
     return status == 0 ? nil : AndariumError(status, [NSString stringWithFormat:
         @"内置 Android 运行时退出（%d）。未确认客体正常关机。", status]);
 }
@@ -168,10 +183,11 @@ static ONFAndariumRuntime *ActiveAndarium;
                                    stats.processor_count != 0;
             if (stopping) {
                 if (executing && !self->_attemptedStopSync) {
-                    self->_attemptedStopSync = YES;
                     kernarium_runtime_settle settle = {};
                     settle.struct_size = sizeof(settle);
                     const int dirty = kernarium_runtime_loader_sync(&settle);
+                    self->_attemptedStopSync = settle.guest_storage != KERNARIUM_RUNTIME_GUEST_STORAGE_NO_GUEST &&
+                                               settle.guest_storage != KERNARIUM_RUNTIME_GUEST_STORAGE_NOT_REPORTED;
                     if (dirty != 0 || settle.guest_storage != KERNARIUM_RUNTIME_GUEST_STORAGE_CONFIRMED)
                         NSLog(@"Andarium Android storage writeback not confirmed (host=%d guest=%u)",
                               dirty, settle.guest_storage);
@@ -286,6 +302,8 @@ static ONFAndariumRuntime *ActiveAndarium;
 }
 
 - (BOOL)shutdown {
+    // This prototype's host Stop control. Android's normal power-off remains
+    // available from its own UI; the stopped callback carries the distinction.
     if (![self live] || _stopRequested) return NO;
     [self cancelAllTouches];
     _stopRequested = YES;
