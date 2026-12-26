@@ -51,17 +51,25 @@ actual authorized boot is independently observed.
 Commit `ec01ac4` keeps the Metal 4 device check out of the Simulator-only build
 because the iOS Simulator SDK does not declare the physical-device family
 constant. It leaves that check in the iPhoneOS build and leaves the Simulator
-factory fail-closed. The 54 source tests, sanitized local-archive harness,
-iPhoneOS compile and link passed on the preceding Xcode 27 run. The next
-[Xcode 27 run](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51910220414)
-is queued to verify the corrected authored adapter fixture; it has not yet
-executed on that runner.
+factory fail-closed. Xcode 27 run `51910220414` passed the adapter contracts,
+sanitized synthetic IPSW harness, iPhoneOS host compile/link, Simulator source
+compile, test-app ad-hoc signature check, and actual Simulator boot/readiness.
+The fixture stopped before installation because the wrapper passed an empty
+report to `graphics_check.wait_until_responsive()`, which expects a
+`simulator` record; failure collection hit the same missing key and masked the
+first error. The verified diagnostic artifact is `17897834012`, SHA-256
+`56288b3b49dbcd4a2f7f7bbe0e9c7ea134ab77d1b4c7dff1e937b6bb5a656b3f`.
+The wrapper now passes the live simulator record to readiness and failure
+diagnostics, with a regression test for both paths. The corrected app still
+needs to run its authored frames and touch sequence.
 
 The AArch64 two-vCPU IRQ fixture is a separate generic-QEMU check. It assembles
 and links as ELF64/AArch64 on Windows, but the archived J120-only QEMU executable
-does not implement generic `virt` and rejected it before loading the ELF. No
-guest execution was obtained, and this fixture is not evidence for XR hardware,
-Andarium, Apple trust or iOS boot.
+does not implement generic `virt` and rejected it before loading the ELF. A
+read-only review found that the existing Xcode 27 iOS Simulator QEMU host can
+run a new guest variant with SMP, GICv2 and a separate IRQ oracle. That would
+prove only generic `virt` CPU/interrupt operation, not XR hardware, Andarium,
+Apple trust or iOS boot; adaptation has not begun.
 
 No new IPA is produced by these checks. The outstanding architectural work is
 to locate a documented Apple-authorized boot provider that supports the exact

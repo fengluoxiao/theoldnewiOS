@@ -208,6 +208,18 @@ separate authored fixture still has to show the two frames and input. The
 verified diagnostic archive is artifact `17896642524`, SHA-256
 `8298eef0711cf5cecf56a6eeb489ee98a4f6ff7003cb5e6e036587348db53cf2`.
 
+Xcode 27 run `51910220414` then passed the adapter contracts, sanitized
+synthetic IPSW harness, iPhoneOS host compile/link, Simulator source compile,
+test-app ad-hoc signature check, and actual Simulator boot/readiness. The
+fixture stopped before app installation because its wrapper passed an empty
+report to `graphics_check.wait_until_responsive()`, which expects a `simulator`
+record; failure collection hit the same missing key and masked the first
+error. Its diagnostic artifact is `17897834012`, SHA-256
+`56288b3b49dbcd4a2f7f7bbe0e9c7ea134ab77d1b4c7dff1e937b6bb5a656b3f`. The
+wrapper now passes its live simulator record to both readiness and failure
+diagnostics, with a regression test covering both paths. The corrected app
+still needs to install and execute its authored frames and touch sequence.
+
 ## Evidence boundary
 
 Windows source contracts and parser checks are local logic evidence only.

@@ -68,11 +68,15 @@ def checked(args: list, *, timeout: int, log: Path, env: dict | None = None) -> 
     return output
 
 
-def wait_responsive(udid: str, evidence: Path) -> None:
+def wait_responsive(udid: str, evidence: Path, report: dict) -> None:
+    # graphics_check annotates a nested simulator record on both success and
+    # failure. Keep the same live report used by run(), including the identity
+    # of this newly-created Simulator, so diagnostics cannot mask the result.
+    report.setdefault("simulator", {}).setdefault("udid", udid)
     try:
-        graphics.wait_until_responsive(udid, evidence, {}, timeout=360)
+        graphics.wait_until_responsive(udid, evidence, report, timeout=360)
     except Exception:
-        graphics.collect_simulator_failure_diagnostics(udid, evidence, {})
+        graphics.collect_simulator_failure_diagnostics(udid, evidence, report)
         raise
 
 
@@ -298,7 +302,7 @@ def run(app: Path, runtime: dict, device: dict, evidence: Path, verifier: Path,
     launched = False
     try:
         graphics.command(["xcrun", "simctl", "boot", udid], timeout=90)
-        wait_responsive(udid, evidence)
+        wait_responsive(udid, evidence, report)
         graphics.command(["xcrun", "simctl", "install", udid, app], timeout=120)
         container = Path(graphics.command(["xcrun", "simctl", "get_app_container",
                                            udid, BUNDLE, "data"], timeout=30)[1].strip())

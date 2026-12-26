@@ -131,6 +131,26 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             self.assertNotIn("SIMCTL_CHILD_ONF_ANDARIUM_FIXTURE_NONCE", original)
             self.assertEqual((evidence / "simctl-launch.log").read_text(encoding="utf-8"), "fixture: 123\n")
 
+    def test_simulator_readiness_and_failure_diagnostics_share_live_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary)
+            report = {}
+            with patch.object(runner.graphics, "wait_until_responsive") as ready:
+                runner.wait_responsive("owned-simulator", evidence, report)
+            ready.assert_called_once_with(
+                "owned-simulator", evidence,
+                {"simulator": {"udid": "owned-simulator"}}, timeout=360,
+            )
+
+            report = {"simulator": {"runtime": "iOS 27.2"}}
+            failure = TimeoutError("simulator probe timed out")
+            with (patch.object(runner.graphics, "wait_until_responsive", side_effect=failure),
+                  patch.object(runner.graphics, "collect_simulator_failure_diagnostics") as collect):
+                with self.assertRaisesRegex(TimeoutError, "simulator probe timed out"):
+                    runner.wait_responsive("owned-simulator", evidence, report)
+            collect.assert_called_once_with("owned-simulator", evidence, report)
+            self.assertEqual(report["simulator"]["udid"], "owned-simulator")
+
     def test_wrong_or_malformed_nonce_receipt_is_ignored(self):
         with tempfile.TemporaryDirectory() as temporary:
             documents = Path(temporary)
