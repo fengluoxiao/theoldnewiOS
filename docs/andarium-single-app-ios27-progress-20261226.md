@@ -14,7 +14,11 @@ a real touch delivered into that guest, with Apple's guest trust preserved.
   Kernarium loader API 28. It selects Android normal mode, disables Android
   AOT activation and root mode, blocks unused cameras, keeps data writable
   under the application-support directory, and checks the runtime's measured
-  Metal 4 and memory conditions. It is not an iOS XR launcher.
+  Metal 4 and memory conditions. Its 4 GiB Android allocation follows the
+  iDroid fork's experimental XR substrate floor; the 32 GiB userdata setting
+  follows its documented fresh-install storage requirement. These reserve a
+  host budget but do not authenticate or start any XR iOS binary. It is not an
+  iOS XR launcher.
 - `andarium_embed.py` verifies the r39 release manifest, exact iPhoneOS/ARM64
   framework Mach-O dependency closure, independent input hashes and GPL source
   notices before it stages bundle-relative frameworks and the four immutable
@@ -57,6 +61,13 @@ process's live capability. Adding its plist key or having an upstream Andarium
 framework that was signed under some other developer's provisioning profile
 does not grant the OldNewiOS app this capability. The current firmware app's
 build path has not been granted or tested with it.
+
+The public Andarium 1.3 and 1.4 IPAs both have code-resource seals and neither
+has an embedded provisioning profile. Their archives therefore do not let us
+establish whether the released process had Increased Memory Limit. This result
+does not establish that OldNewiOS can obtain it from its ordinary signing
+profile. The runtime's live entitlement check will still refuse to start if
+the system did not grant the capability.
 
 The opened public workflow `andarium-host-check.yml` failed in its first
 link-check run, with no successful compile evidence or failure log available

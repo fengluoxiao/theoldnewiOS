@@ -44,9 +44,14 @@ jobs:
             python3 -B -m unittest -v tests.test_andarium_runtime_adapter_contract \
               tests.test_embedded_native_view_contract tests.test_andarium_embed_preflight
             sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+            clang=$(xcrun --sdk iphoneos --find clang)
             clangxx=$(xcrun --sdk iphoneos --find clang++)
             loader="$GITHUB_WORKSPACE/.kernarium-host-source/GuestHost/Sources"
             output="$RUNNER_TEMP/oldnew-andarium-host-check"
+            "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -std=gnu11 \
+              -fobjc-arc -fmodules -Werror=implicit-function-declaration \
+              -I firmware/ios -c firmware/ios/main.m -o "$RUNNER_TEMP/oldnew-main-host-check.o"
+            printf '%s\n' 'Existing OldNewFirmware host translation unit compiles with the optional native view bridge.'
             "$clangxx" -target arm64-apple-ios27.0 -isysroot "$sdk" -std=gnu++20 \
               -fobjc-arc -fmodules -Werror=objc-method-access -Werror=implicit-function-declaration \
               -I firmware/ios -I "$loader" \
