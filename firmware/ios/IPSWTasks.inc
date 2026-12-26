@@ -526,7 +526,7 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
             if (localReceipt || localError) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (localReceipt && !self.canceled && !self.interrupted) {
-                        for (NSString *key in @[@"device", @"board", @"version", @"build", @"profile", @"components", @"url"])
+                        for (NSString *key in @[@"name", @"device", @"board", @"version", @"build", @"profile", @"components", @"url"])
                             if (resolved[key]) self.record[key] = resolved[key];
                         self.record[@"componentFetch"] = @YES;
                         self.record[@"componentSource"] = @"local-ipsw";

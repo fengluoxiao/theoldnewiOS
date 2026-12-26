@@ -17,6 +17,38 @@ static BOOL IPSWComponentTaskMatches(NSDictionary *record, IPSWTaskManager *mana
     return [manager.folder.path isEqual:[record[@"folder"] path]];
 }
 
+static NSString *IPSWDisplayString(id value) {
+    return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
+}
+
+static NSString *IPSWRecordDisplayTitle(NSDictionary *record, NSArray<NSDictionary *> *catalog) {
+    NSString *name = IPSWDisplayString(record[@"name"]) ?: @"IPSW";
+    NSString *device = IPSWDisplayString(record[@"device"]);
+    NSString *board = IPSWDisplayString(record[@"board"]);
+    NSString *version = IPSWDisplayString(record[@"version"]);
+    NSString *build = IPSWDisplayString(record[@"build"]);
+    // Older saved imports kept their filename. Prefer the catalog's device
+    // label only when the entire persisted identity matches.
+    if (device && board && version && build) {
+        for (NSDictionary *entry in catalog) {
+            if ([device isEqual:entry[@"device"]] && [board isEqual:entry[@"board"]] &&
+                [version isEqual:entry[@"version"]] && [build isEqual:entry[@"build"]]) {
+                name = IPSWDisplayString(entry[@"name"]) ?: name;
+                break;
+            }
+        }
+    }
+    NSMutableArray<NSString *> *parts = [NSMutableArray arrayWithObject:name];
+    if (version) {
+        NSInteger major = version.integerValue;
+        NSString *platform = major > 0 && major < 4 ? @"iPhone OS" :
+            [device hasPrefix:@"iPad"] && major >= 13 ? @"iPadOS" : @"iOS";
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", platform, version]];
+    }
+    if (build) [parts addObject:build];
+    return [parts componentsJoinedByString:@" · "];
+}
+
 typedef NS_ENUM(NSUInteger, IPSWComponentAction) {
     IPSWComponentActionNone,
     IPSWComponentActionVerifyCache,
@@ -27,15 +59,17 @@ typedef NS_ENUM(NSUInteger, IPSWComponentAction) {
 @interface IPSWPreparationController : UITableViewController
 @property(nonatomic) NSDictionary *summary;
 @property(nonatomic) NSDictionary *record;
+@property(nonatomic) NSArray<NSDictionary *> *catalog;
 @property(nonatomic) NSDictionary *componentReceipt;
 @property(nonatomic) NSProgress *cachedVerificationTask;
 @property(nonatomic) BOOL cachedPayloadVerified;
 @property(nonatomic) NSString *cachedVerificationMessage;
-- (instancetype)initWithRecord:(NSDictionary *)record;
+- (instancetype)initWithRecord:(NSDictionary *)record catalog:(NSArray<NSDictionary *> *)catalog;
 @end
 @implementation IPSWPreparationController
-- (instancetype)initWithRecord:(NSDictionary *)record {
+- (instancetype)initWithRecord:(NSDictionary *)record catalog:(NSArray<NSDictionary *> *)catalog {
     if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
+        self.catalog = catalog;
         [self loadRecord:record];
     }
     return self;
@@ -177,9 +211,11 @@ typedef NS_ENUM(NSUInteger, IPSWComponentAction) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return section == 0 ? 8 : 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 0) return IPSWRecordDisplayTitle(self.record, self.catalog);
+    if (section == 1) return @"准备状态";
     if (section == 2 && IPSWIsComponentRecord(self.record) && [self componentAction] == IPSWComponentActionNone)
         return @"启动状态";
-    return @[@"IPSW 清单检查", @"准备状态", @"下一步"][section];
+    return @"下一步";
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 1 && IPSWIsComponentRecord(self.record))
@@ -297,19 +333,18 @@ typedef NS_ENUM(NSUInteger, IPSWComponentAction) {
 @property(nonatomic) UILabel *progressLabel;
 @property(nonatomic) UIProgressView *progressBar;
 @property(nonatomic) UIButton *prepareButton;
+@property(nonatomic) BOOL lastUpdateWasGeneration;
 @end
 @implementation IPSWDownloadsController
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"固件下载";
-    NSData *data = [NSData dataWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"FirmwareCatalog" withExtension:@"json"]];
-    id catalog = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-    self.catalog = [catalog isKindOfClass:NSDictionary.class] ? catalog[@"firmwares"] : @[];
+    self.catalog = IPSWLocalFirmwareCatalog();
     self.progressLabel = [UILabel new]; self.progressLabel.numberOfLines = 0;
     self.progressLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     self.progressBar = [UIProgressView new];
     self.prepareButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.prepareButton setTitle:@"继续：设备准备" forState:UIControlStateNormal];
+    [self.prepareButton setTitle:@"选择固件查看准备状态" forState:UIControlStateNormal];
     [self.prepareButton addTarget:self action:@selector(continuePreparation) forControlEvents:UIControlEventTouchUpInside];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[self.progressLabel, self.progressBar, self.prepareButton]];
     stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 12;
@@ -328,8 +363,16 @@ typedef NS_ENUM(NSUInteger, IPSWComponentAction) {
 - (void)taskChanged:(NSNotification *)notification {
     IPSWTaskManager *manager = IPSWTaskManager.shared;
     IPSWGenerationManager *generation=IPSWGenerationManager.shared;
-    self.progressLabel.text = generation.busy || generation.message ? generation.message : manager.message;
-    self.progressBar.progress = generation.busy || generation.message ? generation.fraction : manager.fraction;
+    if (notification.object == manager) self.lastUpdateWasGeneration = NO;
+    else if (notification.object == generation) self.lastUpdateWasGeneration = YES;
+    BOOL showGeneration = !manager.busy && (generation.busy ||
+        (generation.message.length && (self.lastUpdateWasGeneration || !manager.message.length)));
+    NSString *message = showGeneration ? generation.message : manager.message;
+    NSDictionary *activeRecord = showGeneration ? (generation.busy ? generation.record : nil) :
+        (manager.busy ? manager.record : nil);
+    self.progressLabel.text = activeRecord && message.length
+        ? [NSString stringWithFormat:@"%@\n%@", IPSWRecordDisplayTitle(activeRecord, self.catalog), message] : message;
+    self.progressBar.progress = showGeneration ? generation.fraction : manager.fraction;
     self.navigationItem.rightBarButtonItem = manager.busy && !manager.restoring ? [[UIBarButtonItem alloc] initWithTitle:@"取消"
         style:UIBarButtonItemStylePlain target:self action:@selector(cancelWork)] : nil;
     NSArray *records = IPSWRecords();
@@ -346,18 +389,17 @@ typedef NS_ENUM(NSUInteger, IPSWComponentAction) {
     NSMutableArray *ready = [NSMutableArray array];
     for (NSDictionary *record in self.records)
         if (IPSWCanViewPreparation(record)) [ready addObject:record];
-    if (ready.count == 1) { [self showPreparation:ready.firstObject]; return; }
     if (!ready.count) return;
     UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"选择要继续的固件" message:nil preferredStyle:UIAlertControllerStyleAlert];
     for (NSDictionary *record in ready) {
-        NSString *title = [NSString stringWithFormat:@"%@ · iOS %@", record[@"name"] ?: @"IPSW", record[@"version"] ?: @"未知"];
+        NSString *title = IPSWRecordDisplayTitle(record, self.catalog);
         [choice addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self showPreparation:record]; }]];
     }
     [choice addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:choice animated:YES completion:nil];
 }
 - (void)showPreparation:(NSDictionary *)record {
-    IPSWPreparationController *controller = [[IPSWPreparationController alloc] initWithRecord:record];
+    IPSWPreparationController *controller = [[IPSWPreparationController alloc] initWithRecord:record catalog:self.catalog];
     [self.navigationController pushViewController:controller animated:YES];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
@@ -379,14 +421,15 @@ typedef NS_ENUM(NSUInteger, IPSWComponentAction) {
         cell.imageView.image = [UIImage systemImageNamed:indexPath.row ? @"folder" : @"link"];
     } else {
         NSDictionary *item = (indexPath.section == 1 ? self.catalog : self.records)[indexPath.row];
-        cell.textLabel.text = [NSString stringWithFormat:@"%@ · iOS %@", item[@"name"] ?: @"IPSW", item[@"version"] ?: @"未知"];
+        cell.textLabel.text = IPSWRecordDisplayTitle(item, self.catalog);
+        cell.textLabel.numberOfLines = 0;
         if (indexPath.section == 1) {
             NSString *size = [item[@"size"] respondsToSelector:@selector(longLongValue)]
                 ? [NSByteCountFormatter stringFromByteCount:[item[@"size"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]
                 : @"Apple CDN · 大小以服务器响应为准";
             NSArray *components = [item[@"components"] isKindOfClass:NSArray.class] ? item[@"components"] : nil;
             NSString *needed = components.count ? [NSString stringWithFormat:@"\n暂存计划：%@", [components componentsJoinedByString:@", " ]] : @"";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@%@", item[@"build"], size, needed];
+            cell.detailTextLabel.text = [size stringByAppendingString:needed];
             cell.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle"];
         } else {
             NSURL *folder = item[@"folder"];

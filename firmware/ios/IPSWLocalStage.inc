@@ -86,7 +86,8 @@ static NSDictionary *IPSWLocalResolveRecord(NSDictionary *record, NSDictionary *
         return nil;
     }
     NSMutableDictionary *resolved = [matches.firstObject mutableCopy];
-    for (NSString *key in @[@"folder", @"name"]) if (record[key]) resolved[key] = record[key];
+    // The local filename is not the selected device's name.
+    if (record[@"folder"]) resolved[@"folder"] = record[@"folder"];
     return resolved;
 }
 
@@ -99,6 +100,7 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
     NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:archiveURL.path error:error];
     if (![attributes[NSFileType] isEqual:NSFileTypeRegular]) { if (error && !*error) *error = IPSWRangeError(47, @"导入目录中没有 IPSW 文件"); return nil; }
     uint64_t total = [attributes[NSFileSize] unsignedLongLongValue];
+    BOOL expectsModern = IPSWRequiredComponents(record).count > 0 || [record[@"componentFetch"] isEqual:@YES];
     IPSWZIPRead read = ^NSData *(uint64_t offset, uint64_t length, NSError **readError) { return IPSWLocalRead(archiveURL, offset, length, readError); };
     NSDictionary *archive = IPSWZIPOpenArchive(total, read, error); if (!archive) return nil;
     NSError *manifestError = nil;
@@ -107,8 +109,7 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
         // Some old IPSWs have only Restore.plist. The legacy extractor checks
         // its CRC and parses it. A broken or duplicate BuildManifest cannot
         // take this fallback, and neither can a known modern catalog record.
-        if ([manifestError.domain isEqual:IPSWRangeErrorDomain] && manifestError.code == IPSWZIPMissingMember &&
-            !IPSWRequiredComponents(record).count) {
+        if ([manifestError.domain isEqual:IPSWRangeErrorDomain] && manifestError.code == IPSWZIPMissingMember && !expectsModern) {
             NSError *restoreError = nil;
             if (IPSWZIPFindMember(archive, read, @"Restore.plist", &restoreError)) return nil;
             if (restoreError && !([restoreError.domain isEqual:IPSWRangeErrorDomain] && restoreError.code == IPSWZIPMissingMember))
@@ -144,8 +145,14 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
         if (error) *error = IPSWRangeError(44, @"本地 IPSW 清单缺少系统版本或构建号"); return nil;
     }
     // Older iPhoneOS/iOS IPSWs stay on the established extraction path. The
-    // modern component staging contract begins at iOS 17 and above.
-    if (buildVersion.doubleValue < 17.0) return nil;
+    // modern component staging contract begins at iOS 17 and above. An
+    // explicit modern selection must fail rather than hand an older archive
+    // to the legacy extractor.
+    if (buildVersion.doubleValue < 17.0) {
+        if (expectsModern && error)
+            *error = IPSWRangeError(40, @"所选固件与 IPSW 清单版本不符，未转入旧版设备准备");
+        return nil;
+    }
     if (!catalog.count) catalog = IPSWLocalFirmwareCatalog();
     NSDictionary *resolved = IPSWLocalResolveRecord(record, build, catalog, error); if (!resolved) return nil;
     NSString *pinnedResolvedManifestHash = [resolved[@"buildManifestSHA256"] isKindOfClass:NSString.class]

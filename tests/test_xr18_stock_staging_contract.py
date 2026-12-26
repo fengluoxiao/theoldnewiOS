@@ -11,6 +11,8 @@ MAIN = (ROOT / "firmware/ios/main.m").read_text(encoding="utf-8")
 HOME = (ROOT / "firmware/ios/FirmwareHome.inc").read_text(encoding="utf-8")
 MODERN = (ROOT / "firmware/ios/ModernFirmwareBackend.inc").read_text(encoding="utf-8")
 DOWNLOADS = (ROOT / "firmware/ios/IPSWDownloads.inc").read_text(encoding="utf-8")
+LOCAL_STAGE = (ROOT / "firmware/ios/IPSWLocalStage.inc").read_text(encoding="utf-8")
+TASKS = (ROOT / "firmware/ios/IPSWTasks.inc").read_text(encoding="utf-8")
 
 
 class StockIOS18XRStagingContractTests(unittest.TestCase):
@@ -58,6 +60,30 @@ class StockIOS18XRStagingContractTests(unittest.TestCase):
         self.assertIn("card.enabled = action != nil;", HOME)
         self.assertIn("columns = [columns arrayByAddingObject:chevron]", HOME)
         self.assertIn("UIAccessibilityTraitStaticText", HOME)
+
+    def test_catalog_and_import_views_show_resolved_version_identity_not_old_source_name(self) -> None:
+        self.assertIn("static NSString *IPSWRecordDisplayTitle", DOWNLOADS)
+        self.assertIn('entry[@"device"]', DOWNLOADS)
+        self.assertIn('entry[@"board"]', DOWNLOADS)
+        self.assertIn('entry[@"version"]', DOWNLOADS)
+        self.assertIn('entry[@"build"]', DOWNLOADS)
+        self.assertIn('cell.textLabel.text = IPSWRecordDisplayTitle(item, self.catalog);', DOWNLOADS)
+        self.assertIn('if (section == 0) return IPSWRecordDisplayTitle(self.record, self.catalog);', DOWNLOADS)
+        self.assertNotIn('URLByAppendingPathComponent:@"3.1.3"', DOWNLOADS)
+        self.assertIn('for (NSString *key in @[@"name", @"device", @"board", @"version", @"build",', TASKS)
+        self.assertIn('resolved[@"folder"] = record[@"folder"]', LOCAL_STAGE)
+        self.assertNotIn('resolved[@"name"] = record[@"name"]', LOCAL_STAGE)
+
+    def test_progress_banner_names_the_active_transfer_and_cannot_show_old_generation_first(self) -> None:
+        self.assertIn('if (notification.object == manager) self.lastUpdateWasGeneration = NO;', DOWNLOADS)
+        self.assertIn('BOOL showGeneration = !manager.busy && (generation.busy ||', DOWNLOADS)
+        self.assertIn('IPSWRecordDisplayTitle(activeRecord, self.catalog)', DOWNLOADS)
+        self.assertIn('self.progressBar.progress = showGeneration ? generation.fraction : manager.fraction;', DOWNLOADS)
+
+    def test_selected_modern_ipsw_mismatch_cannot_fall_through_to_legacy_extractor(self) -> None:
+        self.assertIn('BOOL expectsModern = IPSWRequiredComponents(record).count > 0', LOCAL_STAGE)
+        self.assertIn('if (expectsModern && error)', LOCAL_STAGE)
+        self.assertIn('所选固件与 IPSW 清单版本不符，未转入旧版设备准备', LOCAL_STAGE)
 
     def test_cached_receipts_offer_full_body_reverification_before_any_boot_claim(self) -> None:
         self.assertIn("IPSWRangeVerifyReceiptPayload(folder, record, receipt", DOWNLOADS)

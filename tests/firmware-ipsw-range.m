@@ -251,7 +251,9 @@ int main(int argc, char **argv) {
         localRecord[@"device"] = metadata[@"product"];
         localRecord[@"profile"] = @"ipados-17.7.11-21H461";
         localRecord[@"components"] = IPSWRequiredComponents(localRecord);
+        localRecord[@"name"] = @"iPad Pro (fixture)";
         NSArray *catalog = @[localRecord.copy];
+        localRecord[@"name"] = @"iPhoneOS-3.1.3.ipsw";
         NSURL *localArchive = [fixtures URLByAppendingPathComponent:@"modern-range-fixture.ipsw"];
         NSURL *localOutput = [output URLByAppendingPathComponent:@"local-stage" isDirectory:YES];
         assert([NSFileManager.defaultManager createDirectoryAtURL:localOutput withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -274,6 +276,7 @@ int main(int argc, char **argv) {
             ^BOOL { return NO; }, nil));
         assert(resolvedRecord && [resolvedRecord[@"device"] isEqual:@"iPad7,1"] &&
             [resolvedRecord[@"board"] isEqual:@"j120ap"] && [resolvedRecord[@"build"] isEqual:@"21H461"]);
+        assert([resolvedRecord[@"name"] isEqual:@"iPad Pro (fixture)"]);
         NSURL *localReceiptFile = [localOutput URLByAppendingPathComponent:@"modern-components.json"];
         assert(ReadJSON(localReceiptFile));
         NSURL *extractedManifest = [localOutput URLByAppendingPathComponent:@"extracted/BuildManifest.plist"];
@@ -324,12 +327,23 @@ int main(int argc, char **argv) {
         // those inputs.
         NSMutableDictionary *legacyRecord = [@{ @"device":@"iPod5,1", @"board":@"n42ap",
             @"version":@"6.1.3", @"build":@"10B329", @"profile":@"legacy-fixture" } mutableCopy];
+        NSURL *legacyArchive = [fixtures URLByAppendingPathComponent:@"legacy-range-fixture.ipsw"];
         NSURL *legacyOutput = [output URLByAppendingPathComponent:@"local-legacy" isDirectory:YES];
         assert([NSFileManager.defaultManager createDirectoryAtURL:legacyOutput withIntermediateDirectories:YES attributes:nil error:nil]);
-        error = nil; NSDictionary *legacyResult = IPSWStageLocalArchive(
-            [fixtures URLByAppendingPathComponent:@"legacy-range-fixture.ipsw"], legacyRecord, legacyOutput, @[],
+        error = nil; NSDictionary *legacyResult = IPSWStageLocalArchive(legacyArchive, legacyRecord, legacyOutput, @[],
             ^BOOL { return NO; }, nil, NULL, &error);
         assert(!legacyResult && !error);
+
+        // A catalog-selected modern target must never return that same
+        // no-op (and route to legacy extraction), even without a pinned hash.
+        NSMutableDictionary *selectedModern = [localRecord mutableCopy];
+        [selectedModern removeObjectForKey:@"buildManifestSHA256"];
+        NSURL *mismatchOutput = [output URLByAppendingPathComponent:@"local-modern-with-legacy-archive" isDirectory:YES];
+        assert(!IPSWStageLocalArchive(legacyArchive, selectedModern, mismatchOutput, catalog,
+            ^BOOL { return NO; }, nil, NULL, &error));
+        assert([error.domain isEqual:IPSWRangeErrorDomain] && error.code == 40);
+        assert(![NSFileManager.defaultManager fileExistsAtPath:
+            [mismatchOutput URLByAppendingPathComponent:@"modern-components.json"].path]);
 
         // A plain document import starts with no catalog metadata. A clean
         // no-op lets the established extractor handle Restore.plist-only IPSWs.
