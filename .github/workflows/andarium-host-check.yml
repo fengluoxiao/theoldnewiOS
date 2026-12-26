@@ -1,0 +1,49 @@
+name: Compile app-local Andarium host for iPhoneOS 27
+
+on:
+  push:
+    branches:
+      - codex/andarium-host-check
+    paths:
+      - .github/workflows/andarium-host-check.yml
+      - firmware/ios/AndariumRuntime.*
+      - firmware/ios/GuestRuntimeBackend.h
+      - tests/firmware-andarium-runtime-link.mm
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  andarium-host-check:
+    runs-on: xcode-27
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: imxieyi/Kernarium
+          ref: 68f954512524ad797966eaffb8b9eb6517384f74
+          path: .kernarium-host-source
+          persist-credentials: false
+      - name: Compile and link against the real iPhoneOS SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/xcode-version.sh
+          test "$(git -C .kernarium-host-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          clangxx=$(xcrun --sdk iphoneos --find clang++)
+          loader="$GITHUB_WORKSPACE/.kernarium-host-source/GuestHost/Sources"
+          output="$RUNNER_TEMP/oldnew-andarium-host-check"
+          "$clangxx" -target arm64-apple-ios27.0 -isysroot "$sdk" -std=gnu++20 \
+            -fobjc-arc -Werror=objc-method-access -I firmware/ios -I "$loader" \
+            firmware/ios/AndariumRuntime.mm "$loader/KernariumRuntimeLoader.mm" \
+            tests/firmware-andarium-runtime-link.mm \
+            -framework Foundation -framework UIKit -framework CoreFoundation \
+            -framework Metal -framework MetalKit -framework QuartzCore -framework Security \
+            -Wl,-rpath,@executable_path/Frameworks -o "$output"
+          xcrun vtool -show-build "$output"
+          printf '%s\n' 'iPhoneOS link check only: no framework embed, signing, guest execution or IPA.'
