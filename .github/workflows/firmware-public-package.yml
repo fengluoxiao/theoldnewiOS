@@ -160,9 +160,19 @@ jobs:
           test -n "$android_home"
           ndk="$android_home/ndk/29.0.14206865"
           ndk_clang="$ndk/toolchains/llvm/prebuilt/darwin-arm64/bin/aarch64-linux-android33-clang++"
-          if [[ ! -f "$ndk/source.properties" ]] || \
-             ! grep -Fxq 'Pkg.Revision = 29.0.14206865' "$ndk/source.properties" || \
-             [[ ! -x "$ndk_clang" ]]; then
+          ndk_revision=''
+          if [[ -f "$ndk/source.properties" ]]; then
+            ndk_revision="$(awk -F= '/^Pkg\.Revision[[:space:]]*=/ { value = $2; gsub(/[[:space:]]/, "", value); print value; exit }' "$ndk/source.properties")"
+          fi
+          if [[ "$ndk_revision" != '29.0.14206865' || ! -x "$ndk_clang" ]]; then
+            if [[ ! -f "$ndk/source.properties" ]]; then
+              echo "Preinstalled Android NDK source.properties is missing: $ndk/source.properties"
+            else
+              echo "Preinstalled Android NDK revision is '${ndk_revision:-missing}', expected 29.0.14206865"
+            fi
+            if [[ ! -x "$ndk_clang" ]]; then
+              echo "Preinstalled Android NDK compiler is missing: $ndk_clang"
+            fi
             set +o pipefail
             yes | sdkmanager --sdk_root="$android_home" --licenses
             set -o pipefail
