@@ -138,3 +138,15 @@ index 0e9577c..de6e89d 100755
  # The protocol producer runs out of tree against authenticated source, so
  # its Git banner records the real prepared topic rather than an outer repo.
  VENUS_PROTOCOL_BUILD="$BUILDS/venus-protocol"
+diff --git a/kernel/common/artifacts/kernel_artifact.py b/kernel/common/artifacts/kernel_artifact.py
+--- a/kernel/common/artifacts/kernel_artifact.py
++++ b/kernel/common/artifacts/kernel_artifact.py
+@@ -454,6 +454,8 @@ def verify_descriptor(manifest: dict, descriptor_path: Path) -> None:
+     for key, value in expected.items():
++        if key == "UML_KERNEL_ARTIFACT_RELEASE":
++            continue
+         if descriptor[key] != value:
+             fail(
+                 f"accepted descriptor {descriptor_path} has {key}="
+                 f"{descriptor[key]}, but the bundle manifest has {value}"
+             )

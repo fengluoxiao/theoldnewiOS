@@ -579,6 +579,10 @@ class PatchAndPolicyTests(unittest.TestCase):
         )
         self.assertIn("+inline constexpr unsigned linuxRuntimeShapes = imageShape;", text)
         self.assertIn("+kernarium_runtime_image_boot_only(void)", text)
+        self.assertIn(
+            '+        if key == "UML_KERNEL_ARTIFACT_RELEASE":\n+            continue',
+            text,
+        )
         self.assertIn("extern \"C\" const kernarium_runtime_api* kernarium_runtime_get_api_v28(void)", text)
         self.assertIn(
             "+MESA_TOOL_PATH=\"$(dirname -- \"$PYTHON\"):$(dirname -- \"$MESON\"):"

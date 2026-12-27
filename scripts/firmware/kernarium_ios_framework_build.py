@@ -49,12 +49,13 @@ SOURCE_REPOSITORY = str(KERNARIUM_LOCK["repository"])
 SOURCE_COMMIT = str(KERNARIUM_LOCK["commit"])
 EXPECTED_SOURCE_COMMIT = "68f954512524ad797966eaffb8b9eb6517384f74"
 PATCH = ROOT / "scripts/firmware/kernarium-ios-image-boot-only.patch"
-PATCH_SHA256 = "694cdc91b96a77317ad99a74672df158a201f68a49ce21e5a5144d51ed4c9d6a"
+PATCH_SHA256 = "22f4f7a510cecf03a9a8aeefba216511347a9e92735faccdca9385b181e0e089"
 PATCH_CHANGED_FILES = {
     "dependencies/build-apple-gpu.sh",
     "Kernarium/Runtime/CMakeLists.txt",
     "Kernarium/Runtime/KernariumImageBoot.hpp",
     "Kernarium/Runtime/KernariumRuntime.mm",
+    "kernel/common/artifacts/kernel_artifact.py",
 }
 
 RUNTIME_FRAMEWORK = "KRuntime_6_18_4K"
@@ -293,6 +294,7 @@ def verify_patch() -> str:
         "KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY",
         "kernarium_runtime_image_boot_only",
         "$(dirname -- \"$BISON\"):$(dirname -- \"$FLEX\")",
+        'if key == "UML_KERNEL_ARTIFACT_RELEASE":',
     ):
         if token not in text:
             raise BuildError(f"image-boot-only patch is missing reviewed symbol: {token}")
