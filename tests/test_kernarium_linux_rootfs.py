@@ -195,6 +195,19 @@ def install_fake_mkfs_erofs(arguments: list[str], **kwargs: object) -> mock.Mock
 
 
 class KernariumLinuxRootfsTests(unittest.TestCase):
+    def test_remove_tree_makes_readonly_directories_writable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "tree"
+            nested = root / "locked"
+            nested.mkdir(parents=True)
+            (nested / "payload").write_bytes(b"fixture")
+            nested.chmod(0o555)
+            root.chmod(0o555)
+
+            builder._remove_tree(root)
+
+            self.assertFalse(root.exists())
+
     def test_stages_format_four_contract_and_lossless_disk_seed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)

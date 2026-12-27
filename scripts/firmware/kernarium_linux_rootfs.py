@@ -2950,6 +2950,22 @@ def _validate_inputs(ios_root: Path, ikernel_path: Path, output: Path,
 def _remove_tree(path: Path) -> None:
     if not os.path.lexists(path):
         return
+    if os.path.islink(path) or not os.path.isdir(path):
+        os.unlink(path)
+        return
+
+    def make_directory_writable(directory: Path) -> None:
+        try:
+            current = os.lstat(directory)
+        except FileNotFoundError:
+            return
+        if stat.S_ISDIR(current.st_mode):
+            os.chmod(directory, stat.S_IMODE(current.st_mode) | 0o700)
+
+    make_directory_writable(path)
+    for root, directories, _files in os.walk(path, topdown=True, followlinks=False):
+        for name in directories:
+            make_directory_writable(Path(root) / name)
 
     def retry(function: Any, failed: str, _error: Any) -> None:
         try:
