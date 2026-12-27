@@ -74,14 +74,17 @@ diff --git a/Kernarium/Runtime/KernariumRuntime.mm b/Kernarium/Runtime/Kernarium
  /* The accepted aarch64 boot base archive and the generic per-run /init
   * (tools/rootfs/boot-ramdisk), linked in beside the kernel. */
  extern const unsigned char uml_boot_base_start[]
-@@ -1566,7 +1566,10 @@ std::string fbconFontArgument(uint32_t dotsPerInch)
+@@ -1562,12 +1562,12 @@ std::string fbconFontArgument(uint32_t dotsPerInch)
+-#if !KERNARIUM_RUNTIME_ANDROID_GUEST
++#if !KERNARIUM_RUNTIME_ANDROID_GUEST && !KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
+ std::string fbconFontArgument(uint32_t dotsPerInch)
+ {
+     static constexpr uint32_t largeConsoleFontDpi = 240U;
+     return dotsPerInch >= largeConsoleFontDpi
          ? "fbcon=font:TER16x32"
          : "fbcon=font:VGA8x16";
  }
  
-+#endif
-+
-+#if !KERNARIUM_RUNTIME_ANDROID_GUEST && !KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
  /* A Linux guest boots the embedded base archive and a segment holding the
   * generic per-run /init and these parameters: the image read-only beneath an
   * overlay whose writable layer is a fresh ext4 filesystem on the overlay

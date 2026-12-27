@@ -580,6 +580,12 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertIn("+inline constexpr unsigned linuxRuntimeShapes = imageShape;", text)
         self.assertIn("+kernarium_runtime_image_boot_only(void)", text)
         self.assertIn(
+            "-#if !KERNARIUM_RUNTIME_ANDROID_GUEST\n"
+            "+#if !KERNARIUM_RUNTIME_ANDROID_GUEST && !KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY\n"
+            " std::string fbconFontArgument",
+            text,
+        )
+        self.assertIn(
             '+        if key == "UML_KERNEL_ARTIFACT_RELEASE":\n+            continue',
             text,
         )
