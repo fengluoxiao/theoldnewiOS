@@ -88,6 +88,7 @@ static NSDictionary *IPSWLocalResolveRecord(NSDictionary *record, NSDictionary *
     NSMutableDictionary *resolved = [matches.firstObject mutableCopy];
     // The local filename is not the selected device's name.
     if (record[@"folder"]) resolved[@"folder"] = record[@"folder"];
+    if (record[@"componentPlan"]) resolved[@"componentPlan"] = record[@"componentPlan"];
     return resolved;
 }
 
@@ -167,7 +168,7 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
     NSArray *required = IPSWRequiredComponents(resolved);
     NSDictionary *identity = IPSWRangeSelectIdentity(build, resolved, error); if (!identity) return nil;
     NSDictionary *manifest = identity[@"Manifest"];
-    NSArray *componentNames = IPSWComponentsForIdentity(required, manifest);
+    NSArray *componentNames = IPSWComponentsForComponentPlan(resolved, required, manifest);
     NSMutableDictionary *componentFiles = [NSMutableDictionary dictionary]; NSMutableArray *personalization = [NSMutableArray array];
     NSMutableDictionary *claimedNames = [@{@"buildmanifest.plist":@"BuildManifest.plist",
         @".range-cache":@"reserved cache directory"} mutableCopy];

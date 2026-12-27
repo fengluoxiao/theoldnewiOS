@@ -1,0 +1,137 @@
+diff --git a/kernel/hostlink.cpp b/kernel/hostlink.cpp
+index dfbf0d3..345d42b 100644
+--- a/kernel/hostlink.cpp
++++ b/kernel/hostlink.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <arpa/inet.h>
+ #include <fcntl.h>
++#include <linux/vm_sockets.h>
+ #include <netinet/in.h>
+ #include <netinet/tcp.h>
+ #include <poll.h>
+@@ -46,6 +47,7 @@ namespace idroid::hostlink {
+ 
+ static pid_t g_audio_owner = 0;  // the process that opened the speaker (audiomxd)
+ int g_port = kDefaultPort;
++int g_vsock_port = 0;
+ const char* g_panel_socket = nullptr;
+ const char* g_audio_socket = nullptr;
+ DeviceInfo boot_keyboards[kKeyboards], boot_mice[kMice], boot_gamepads[kGamepads];
+@@ -56,7 +58,7 @@ void ensure_brightness_watch();
+ namespace {
+ 
+ // Whether there is a panel link at all: a TCP port or a Unix socket.
+-bool served() { return g_port > 0 || g_panel_socket; }
++bool served() { return g_port > 0 || g_vsock_port > 0 || g_panel_socket; }
+ 
+ // A Unix socket's client is one of the app's processes: its user is ikernel's. Only those
+ // can reach the socket in the app's private directory; this says so of each connection.
+@@ -627,6 +629,27 @@ int listen_tcp(int port, int backlog, const char* name, bool retry = false) {
+   return ls;
+ }
+ 
++// The AF_VSOCK listener for an in-process host such as Kernarium. A guest
++// initiates the connection with kernarium_runtime_loader_connect_vsock(); no
++// TCP port forwarding or Android host process is involved.
++int listen_vsock(int port, int backlog, const char* name) {
++  sockaddr_vm address{};
++  address.svm_family = AF_VSOCK;
++  address.svm_cid = VMADDR_CID_ANY;
++  address.svm_port = static_cast<uint32_t>(port);
++  const int listener = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
++  if (listener < 0 || bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof address) != 0 ||
++      listen(listener, backlog) != 0) {
++    const int error = errno;
++    logf("ikernel: %s vsock link: cannot listen on port %d: errno %d", name, port, error);
++    if (listener >= 0) close(listener);
++    errno = error;
++    return -1;
++  }
++  logf("ikernel: %s vsock link on port %d", name, port);
++  return listener;
++}
++
+ // A connection to one of a link's listeners: a TCP client's has no delay, and a Unix
+ // socket's must be the app's (peer_is_self). -1: none, or not one to serve.
+ int accept_link(int ls, bool unix_socket) {
+@@ -645,24 +668,29 @@ int accept_link(int ls, bool unix_socket) {
+   return fd;
+ }
+ 
++int accept_vsock(int listener) {
++  return accept4(listener, nullptr, nullptr, SOCK_CLOEXEC);
++}
++
+ void* listen_main(void*) {
+   const int ls_unix = g_panel_socket ? listen_unix(g_panel_socket, "panel", 4) : -1;
+   if (ls_unix >= 0) logf("ikernel: panel link on %s", g_panel_socket);
+   const int ls_tcp = g_port > 0 ? listen_tcp(g_port, 4, "panel") : -1;
+-  if (ls_unix < 0 && ls_tcp < 0) return nullptr;
++  const int ls_vsock = g_vsock_port > 0 ? listen_vsock(g_vsock_port, 4, "panel") : -1;
++  if (ls_unix < 0 && ls_tcp < 0 && ls_vsock < 0) return nullptr;
+   while (true) {
+     // Watcher startup is independent of g_started: a failed create must retry even
+     // after the listener is up, or IDPW never carries a live brightness.
+     ensure_brightness_watch();
+-    pollfd fds[2] = {{ls_unix, POLLIN, 0}, {ls_tcp, POLLIN, 0}};
++    pollfd fds[3] = {{ls_unix, POLLIN, 0}, {ls_tcp, POLLIN, 0}, {ls_vsock, POLLIN, 0}};
+     const int timeout = g_brightness_watch_started.load(std::memory_order_acquire) ? -1 : 1000;
+-    if (poll(fds, 2, timeout) < 0) {
++    if (poll(fds, 3, timeout) < 0) {
+       if (errno == EINTR) continue;
+       break;
+     }
+-    for (int i = 0; i < 2; ++i) {
++    for (int i = 0; i < 3; ++i) {
+       if (!(fds[i].revents & POLLIN)) continue;
+-      int fd = accept_link(fds[i].fd, i == 0);
++      int fd = i == 2 ? accept_vsock(fds[i].fd) : accept_link(fds[i].fd, i == 0);
+       if (fd < 0) {
+         // Out of descriptors or memory: the connection waits rather than the loop spinning.
+         if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) usleep(100000);
+@@ -682,6 +710,7 @@ void* listen_main(void*) {
+   }
+   if (ls_unix >= 0) close(ls_unix);
+   if (ls_tcp >= 0) close(ls_tcp);
++  if (ls_vsock >= 0) close(ls_vsock);
+   return nullptr;
+ }
+ 
+diff --git a/kernel/hostlink.h b/kernel/hostlink.h
+index 2220e61..a479585 100644
+--- a/kernel/hostlink.h
++++ b/kernel/hostlink.h
+@@ -133,6 +133,7 @@ namespace idroid::hostlink {
+ 
+ inline constexpr int kDefaultPort = 27042;
+ extern int g_port;        // --panel-port; 0: no socket
++extern int g_vsock_port;  // --panel-vsock-port; 0: no AF_VSOCK listener
+ extern const char* g_panel_socket;  // --panel-socket: the panel's Unix socket, or nullptr
+ extern const char* g_audio_socket;  // --audio-socket: the speaker's Unix socket, or nullptr
+ extern int g_refresh_hz;  // --refresh: the panel's refresh rate
+diff --git a/kernel/main.cpp b/kernel/main.cpp
+index 702ec22..ce947af 100644
+--- a/kernel/main.cpp
++++ b/kernel/main.cpp
+@@ -58,7 +58,7 @@ namespace {
+ void usage() {
+   fprintf(stderr,
+           "usage: ikernel --root DIR [--log trap,missing,load,vm,path] [-e KEY=VALUE]... "
+-          "[--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--adaptive-phase] [--no-frame-pace] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
++          "[--phone-display WxH@SCALE] [--dynamic-island activities|always] [--panel-port N] [--panel-vsock-port N] [--panel-socket PATH] [--audio-socket PATH] [--panel WxH[@PPI]] [--touch-rotate DEG] [--refresh HZ] [--glass-lead US] [--adaptive-phase] [--no-frame-pace] [--serial SERIAL] [--sileo] [--tweaks] [--gpu SOCKET | --gpu-record FILE] [--gpu-not PROGRAM]... [--gpu-only PROGRAM]... "
+           "[--bluetooth-socket PATH] "
+           "[--scratch DIR] [--pacga-trap] [--battery-socket PATH] [--torch-socket PATH] [--wifi-socket PATH] "
+           "[--gamepad SLOT VID PID FLAGS UUID NAME]... [--keyboard SLOT VID PID FLAGS UUID NAME]... [--mouse SLOT VID PID FLAGS UUID NAME]... "
+@@ -154,6 +154,11 @@ int main(int argc, char** argv) {
+       iokit::g_dynamic_island = true;
+     }
+     else if (!strcmp(argv[i], "--panel-port") && i + 1 < argc) hostlink::g_port = atoi(argv[++i]);
++    else if (!strcmp(argv[i], "--panel-vsock-port") && i + 1 < argc) {
++      const int port = atoi(argv[++i]);
++      if (port < 0 || port > 65535) usage();
++      hostlink::g_vsock_port = port;
++    }
+     else if (!strcmp(argv[i], "--panel-socket") && i + 1 < argc) {
+       const char* path = argv[++i];
+       hostlink::g_panel_socket = *path ? path : nullptr;

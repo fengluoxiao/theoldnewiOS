@@ -1,0 +1,127 @@
+diff --git a/Kernarium/Runtime/CMakeLists.txt b/Kernarium/Runtime/CMakeLists.txt
+--- a/Kernarium/Runtime/CMakeLists.txt
++++ b/Kernarium/Runtime/CMakeLists.txt
+@@ -38,5 +38,17 @@ else()
+     message(FATAL_ERROR "KernariumRuntime requires the mainline-6.18 or Android 17 artifact")
+ endif()
++option(
++    UML_KERNARIUM_IMAGE_BOOT_ONLY
++    "Build a Linux runtime that carries no boot base and accepts only image boots"
++    OFF
++)
++if(UML_KERNARIUM_IMAGE_BOOT_ONLY AND (KERNARIUM_RUNTIME_ANDROID_GUEST OR KERNARIUM_RUNTIME_X86_64_GUEST))
++    message(FATAL_ERROR "The image-boot-only runtime supports only the arm64 Linux guest")
++endif()
++set(_kernarium_image_boot_only 0)
++if(UML_KERNARIUM_IMAGE_BOOT_ONLY)
++    set(_kernarium_image_boot_only 1)
++endif()
+ # The hardware keyboard, mouse and pointer: an Android guest has them, and so
+ # does the x86-64 Linux guest, which an application with a keyboard runs.
+ if(KERNARIUM_RUNTIME_ANDROID_GUEST OR KERNARIUM_RUNTIME_X86_64_GUEST)
+@@ -192,6 +204,7 @@ target_compile_definitions(
+         KERNARIUM_AUTOMATION_HARNESS=${_kernarium_automation_harness}
+         KERNARIUM_AUTOMATION_ADB_AUTH=${_kernarium_automation_adb_auth}
+         KERNARIUM_SIMULATOR_AUDIO_OUTPUT=${_kernarium_simulator_audio_output}
++        KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY=${_kernarium_image_boot_only}
+ )
+ target_link_options(KernariumRuntime PRIVATE "LINKER:-force_load,$<TARGET_FILE:uml_emulator>")
+ # The framework code signature covers __TEXT pages. The loader aliases the
+@@ -207,6 +220,6 @@ target_link_options(
+ # and the generic per-run /init, carried beside the kernel as uml-darwin
+ # carries them. Android boots its own ramdisk.
+-if(NOT KERNARIUM_RUNTIME_ANDROID_GUEST)
++if(NOT KERNARIUM_RUNTIME_ANDROID_GUEST AND NOT UML_KERNARIUM_IMAGE_BOOT_ONLY)
+     include("${PROJECT_SOURCE_DIR}/tools/rootfs/boot-ramdisk/BootBase.cmake")
+     if(KERNARIUM_RUNTIME_X86_64_GUEST)
+         uml_select_boot_base(x86_64 _kernarium_boot_base)
+diff --git a/Kernarium/Runtime/KernariumImageBoot.hpp b/Kernarium/Runtime/KernariumImageBoot.hpp
+--- a/Kernarium/Runtime/KernariumImageBoot.hpp
++++ b/Kernarium/Runtime/KernariumImageBoot.hpp
+@@ -19,6 +19,10 @@
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <limits.h>
+ #include <unistd.h>
++
++#ifndef KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
++#define KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY 0
++#endif
+ 
+ namespace kernarium::imageboot {
+ 
+@@ -35,7 +39,11 @@ enum Shape : unsigned {
+ };
+ 
+ /* The shapes each kind of runtime boots. */
+-inline constexpr unsigned linuxRuntimeShapes = linuxShape | imageShape;
++#if KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
++inline constexpr unsigned linuxRuntimeShapes = imageShape;
++#else
++inline constexpr unsigned linuxRuntimeShapes = linuxShape | imageShape;
++#endif
+ inline constexpr unsigned androidRuntimeShapes = androidShape;
+ 
+ /* What a request states before the image fields were added to it (runtime
+diff --git a/Kernarium/Runtime/KernariumRuntime.mm b/Kernarium/Runtime/KernariumRuntime.mm
+--- a/Kernarium/Runtime/KernariumRuntime.mm
++++ b/Kernarium/Runtime/KernariumRuntime.mm
+@@ -135,7 +135,7 @@ extern const unsigned char uml_elf_start[]
+     __asm("section$start$__TEXT$__uml_elf");
+ extern const unsigned char uml_elf_end[]
+     __asm("section$end$__TEXT$__uml_elf");
+-#if !KERNARIUM_RUNTIME_ANDROID_GUEST
++#if !KERNARIUM_RUNTIME_ANDROID_GUEST && !KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
+ /* The accepted aarch64 boot base archive and the generic per-run /init
+  * (tools/rootfs/boot-ramdisk), linked in beside the kernel. */
+ extern const unsigned char uml_boot_base_start[]
+@@ -1566,7 +1566,10 @@ std::string fbconFontArgument(uint32_t dotsPerInch)
+         ? "fbcon=font:TER16x32"
+         : "fbcon=font:VGA8x16";
+ }
+ 
++#endif
++
++#if !KERNARIUM_RUNTIME_ANDROID_GUEST && !KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
+ /* A Linux guest boots the embedded base archive and a segment holding the
+  * generic per-run /init and these parameters: the image read-only beneath an
+  * overlay whose writable layer is a fresh ext4 filesystem on the overlay
+@@ -2174,5 +2177,9 @@ class RestartableGuest final : public kernarium::restart::Machine {
+                 arguments.push_back(std::move(argument));
+         } else {
++#if KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
++            throw std::runtime_error(
++                "this runtime boots only an image request");
++#else
+             arguments.emplace_back(request_.initrdArgument);
+             arguments.emplace_back(uml::boot::missingInitArgument);
+             arguments.emplace_back("console=tty0");
+@@ -2181,5 +2188,6 @@ class RestartableGuest final : public kernarium::restart::Machine {
+             arguments.emplace_back(boot->console->kernelArgument());
+             arguments.emplace_back("ubd1=" + request_.overlayPath);
++#endif
+         }
+ #endif
+         boot->descriptors.append_virtio(arguments,
+@@ -3086,6 +3094,6 @@ int runtimeRun(
+              * now and the capability check at each boot finds it done or nearly. */
+             uml::platform::prepareVideoEncodeCapabilities();
+-#if !KERNARIUM_RUNTIME_ANDROID_GUEST
++#if !KERNARIUM_RUNTIME_ANDROID_GUEST && !KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
+             /* The generic Linux boot's initrd, systemd target and automation
+              * payload; an image boot has none of them. */
+             std::optional<RunInitrd> initrd;
+@@ -4372,6 +4380,14 @@ extern "C" __attribute__((used, visibility("default"))) const char
+         "kernarium-runtime-api-version="
+         KERNARIUM_RUNTIME_STAMP_TEXT(KERNARIUM_RUNTIME_API_VERSION);
+ 
++#if KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY
++extern "C" __attribute__((used, visibility("default"))) int
++kernarium_runtime_image_boot_only(void)
++{
++    return 1;
++}
++#endif
++
+ extern "C" const kernarium_runtime_api* kernarium_runtime_get_api_v28(void)
+ {
+     return &runtimeApi;

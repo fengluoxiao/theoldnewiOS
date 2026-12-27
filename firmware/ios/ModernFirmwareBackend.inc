@@ -375,12 +375,14 @@ typedef NS_ENUM(NSUInteger, ONFModernRoute) {
     ONFModernRouteVResearchPending,
     ONFModernRouteStockXRPending,
     ONFModernRouteStockIPadPending,
+    ONFModernRouteKernariumLinux,
 };
 
 // The home screen and the actual argument planner use one route classifier.
 // None of the Apple profiles with unverified boot authorization reach virt.
 static ONFModernRoute ONFModernRouteForManifest(NSDictionary *manifest)
 {
+    if ([manifest[@"format"] isEqual:@4]) return ONFModernRouteKernariumLinux;
     if ([manifest[@"format"] isEqual:@3]) return ONFModernRouteVResearchPending;
     if (ONFModernIsStockIOS18XR(manifest)) return ONFModernRouteStockXRPending;
     if (ONFModernIsStockIPadOS17(manifest)) return ONFModernRouteStockIPadPending;
@@ -389,6 +391,7 @@ static ONFModernRoute ONFModernRouteForManifest(NSDictionary *manifest)
 
 static BOOL ONFModernLaunchAdmissionClosed(NSDictionary *manifest)
 {
+    if ([manifest[@"format"] isEqual:@4]) return NO;
     return ONFModernRouteForManifest(manifest) != ONFModernRouteVirt;
 }
 
@@ -790,6 +793,11 @@ static NSArray<NSString *> *ONFModernArguments(NSURL *root,
             if (error) *error = ONFModernFailure(
                 @"iPadOS 17.7.11 不能使用通用 format-2 启动器",
                 @"该 profile 需要匹配的 Apple Customer Erase BuildIdentity、AP IMG4 个性化票据、iBSS/iBEC/LLB/iBoot、DeviceTree/KernelCache、trust 与系统卷 root-hash 元数据、SEP、Data、OS/SystemOS，以及真实 Apple 根验签；当前通用五件套不包含这些输入，也没有匹配的 j120ap/T8011 QEMU 设备。UniXNU DarwinBoot.efi/owner root 不能冒充原版 Apple 启动链。", 37);
+            return nil;
+        case ONFModernRouteKernariumLinux:
+            if (error) *error = ONFModernFailure(
+                @"Kernarium Linux 格式 4 由原生后端启动",
+                @"格式 4 不得生成 AArch64 QEMU 参数", 87);
             return nil;
         case ONFModernRouteVirt:
             return ONFModernQEMUArguments(root, manifest, error);

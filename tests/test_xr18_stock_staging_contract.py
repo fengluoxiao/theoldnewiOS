@@ -61,6 +61,18 @@ class StockIOS18XRStagingContractTests(unittest.TestCase):
         self.assertIn("columns = [columns arrayByAddingObject:chevron]", HOME)
         self.assertIn("UIAccessibilityTraitStaticText", HOME)
 
+    def test_kernarium_userspace_format_is_explicitly_outside_apple_admission(self) -> None:
+        admission = MODERN.split("static BOOL ONFModernLaunchAdmissionClosed", 1)[1].split("}", 1)[0]
+        self.assertIn('if ([manifest[@"format"] isEqual:@4]) return NO;', admission)
+        self.assertIn("return ONFModernRouteForManifest(manifest) != ONFModernRouteVirt;", admission)
+        self.assertNotIn('manifest[@"format"] isEqual:@2', admission)
+        self.assertNotIn('manifest[@"format"] isEqual:@3', admission)
+        classifier = MODERN.split("static ONFModernRoute ONFModernRouteForManifest", 1)[1].split("}", 1)[0]
+        self.assertIn('if ([manifest[@"format"] isEqual:@4]) return ONFModernRouteKernariumLinux;', classifier)
+        self.assertIn('if ([manifest[@"format"] isEqual:@3]) return ONFModernRouteVResearchPending;', classifier)
+        self.assertIn('if (ONFModernIsStockIOS18XR(manifest)) return ONFModernRouteStockXRPending;', classifier)
+        self.assertIn('if (ONFModernIsStockIPadOS17(manifest)) return ONFModernRouteStockIPadPending;', classifier)
+
     def test_catalog_and_import_views_show_resolved_version_identity_not_old_source_name(self) -> None:
         self.assertIn("static NSString *IPSWRecordDisplayTitle", DOWNLOADS)
         self.assertIn('entry[@"device"]', DOWNLOADS)

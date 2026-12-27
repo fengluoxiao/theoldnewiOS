@@ -1,0 +1,484 @@
+#!/usr/bin/env python3
+"""Source contract for the Android-free generic Kernarium Linux adapter."""
+
+import json
+from pathlib import Path
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+HEADER = (ROOT / "firmware/ios/KernariumLinuxRuntime.h").read_text(encoding="utf-8")
+ADAPTER = (ROOT / "firmware/ios/KernariumLinuxRuntime.mm").read_text(encoding="utf-8")
+PACKAGE = (ROOT / "firmware/ios/KernariumLinuxPackage.inc").read_text(encoding="utf-8")
+APPLE_INPUTS = (ROOT / "firmware/ios/KernariumLinuxAppleInputs.inc").read_text(encoding="utf-8")
+MAIN = (ROOT / "firmware/ios/main.m").read_text(encoding="utf-8")
+MODERN = (ROOT / "firmware/ios/ModernFirmwareBackend.inc").read_text(encoding="utf-8")
+REQUIRED = (ROOT / "firmware/ios/IPSWRequiredComponents.inc").read_text(encoding="utf-8")
+RANGE = (ROOT / "firmware/ios/IPSWRangeDownload.inc").read_text(encoding="utf-8")
+TASKS = (ROOT / "firmware/ios/IPSWTasks.inc").read_text(encoding="utf-8")
+LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
+
+
+class KernariumLinuxRuntimeContractTests(unittest.TestCase):
+    def test_explicit_linux_only_paths_and_configuration(self) -> None:
+        for token in (
+            "ONFKernariumLinuxRuntimeConfiguration",
+            "rootfsURL",
+            "overlayURL",
+            "guestMemoryMiB",
+            "guestProcessorCount",
+            "ONFMakeKernariumLinuxRuntime",
+        ):
+            self.assertIn(token, HEADER)
+        self.assertIn("KERNARIUM_RUNTIME_GUEST_LINUX", ADAPTER)
+        self.assertIn("request.rootfs_path = rootfsPath", ADAPTER)
+        self.assertIn("request.overlay_path = overlayPath", ADAPTER)
+        self.assertNotIn("KERNARIUM_RUNTIME_GUEST_ANDROID", ADAPTER)
+        self.assertNotIn("android_", ADAPTER)
+
+    def test_jit_is_not_requested(self) -> None:
+        self.assertIn("KERNARIUM_RUNTIME_ENGINE_GADGETS", ADAPTER)
+        self.assertNotIn("KERNARIUM_RUNTIME_ENGINE_JIT", ADAPTER)
+
+    def test_format_four_uses_kernarium_instead_of_qemu(self) -> None:
+        self.assertIn("ONFMakeKernariumLinuxRuntime(configuration, &error)", MAIN)
+        self.assertIn("arguments = [NSMutableArray array];", MAIN)
+        self.assertIn("// No QEMU arguments", MAIN)
+        self.assertNotIn("qemu", ADAPTER.lower())
+
+    def test_paths_must_be_regular_rootfs_and_writable_overlay_without_full_compare(self) -> None:
+        self.assertIn("NSURLIsRegularFileKey", ADAPTER)
+        self.assertIn("NSURLFileSizeKey", ADAPTER)
+        self.assertIn("isReadableFileAtPath:rootfs.path", ADAPTER)
+        self.assertIn("isWritableFileAtPath:overlay.path", ADAPTER)
+        self.assertIn("BOOL SameFile(NSURL *firstURL, NSURL *secondURL)", ADAPTER)
+        self.assertIn("first.st_dev == second.st_dev && first.st_ino == second.st_ino", ADAPTER)
+        self.assertNotIn("contentsEqualAtPath", ADAPTER)
+        self.assertIn("rootfsURL", HEADER)
+        self.assertIn("overlayURL", HEADER)
+
+    def test_uses_shared_host_runtime_lifecycle_and_multitouch_contract(self) -> None:
+        self.assertIn("<ONFGuestRuntimeBackend>", ADAPTER)
+        self.assertIn("KERNARIUM_RUNTIME_TOUCH_CONTACTS", ADAPTER)
+        self.assertIn("stats.presented_frames > self->_lastPresented", ADAPTER)
+        self.assertIn("kernarium_runtime_loader_request_stop()", ADAPTER)
+        self.assertIn("kernarium_runtime_loader_quiesce_resident", ADAPTER)
+
+    def test_product_factory_does_not_claim_launchd_or_desktop_boot(self) -> None:
+        self.assertNotIn("ForValidation", HEADER)
+        self.assertNotIn("ForValidation", ADAPTER)
+        self.assertIn("ONFMakeKernariumLinuxRuntime", ADAPTER)
+        self.assertNotIn("launchd", ADAPTER)
+        self.assertNotIn("SpringBoard", ADAPTER)
+
+    def test_userspace_route_explicitly_skips_apple_and_guest_verification(self) -> None:
+        guest = LOCK["ios_userspace"]["guest"]
+        self.assertIs(guest["guest_signature_verification"], False)
+        self.assertIs(guest["apple_boot_authorization_required"], False)
+        self.assertEqual(guest["signature_policy"], "skipped-idroid-parity")
+        self.assertIn(
+            "static BOOL ONFModernLaunchAdmissionClosed(NSDictionary *manifest)\n"
+            "{\n"
+            "    if ([manifest[@\"format\"] isEqual:@4]) return NO;\n",
+            MODERN,
+        )
+        self.assertIn(
+            'if ([manifest[@"format"] isEqual:@4]) return ONFModernRouteKernariumLinux;',
+            MODERN,
+        )
+        self.assertIn("case ONFModernRouteKernariumLinux:", MODERN)
+        self.assertIn("· 已跳过固件验签 · 启动待验证", MAIN)
+
+    def test_package_sets_skipped_policy_without_claiming_verification(self) -> None:
+        self.assertIn(
+            'ONFKernariumLinuxSignaturePolicy = @"skipped-idroid-parity"',
+            PACKAGE,
+        )
+        self.assertIn('resolved[@"_onfLinuxGuestSignatureVerification"] = @NO;', PACKAGE)
+        self.assertIn('resolved[@"_onfLinuxAppleBootAuthorizationRequired"] = @NO;', PACKAGE)
+        self.assertIn('resolved[@"_onfLinuxSignaturePolicy"] = ONFKernariumLinuxSignaturePolicy;', PACKAGE)
+        self.assertNotIn('manifest[@"guestSignatureVerification"]', PACKAGE)
+        self.assertNotIn('manifest[@"appleBootAuthorizationRequired"]', PACKAGE)
+        for verifier in (
+            "SecStaticCodeCheckValidity",
+            "SecTrustEvaluate",
+            "SecCodeCopy",
+            "appleSignatureVerification",
+            "secureBoot",
+            "apImg4Ticket",
+            "StaticTrustCache",
+            "Cryptex1,SystemTrustCache",
+        ):
+            self.assertNotIn(verifier, PACKAGE)
+
+    def test_external_package_contract_accepts_builder_overlay_plan(self) -> None:
+        for token in (
+            "BOOL externalPackage = NO;",
+            "BOOL overlayIncluded = NO;",
+            'manifest[@"externalPackage"]',
+            'manifest[@"overlayIncluded"]',
+            "const long long minimumOverlayGiB = compact ? ONFKernariumLinuxCompactOverlayGiB : 1;",
+            'artifacts[@"overlayBytes"]',
+            'manifest[@"rootfsSHA256"]',
+            'artifacts[@"linuxRootfsSha256"]',
+            'artifacts[@"overlayIncluded"]',
+            'manifest[@"hostlink"]',
+            'ONFKernariumLinuxResolvePath(folder, manifest[@"overlay"], NO, &problem)',
+        ):
+            self.assertIn(token, PACKAGE)
+        self.assertNotIn("48, 256", PACKAGE)
+        self.assertNotIn("至少 48 GiB", PACKAGE)
+
+    def test_compact_package_contract_uses_erofs_api65_and_sparse_data_disk(self) -> None:
+        for token in (
+            'ONFKernariumLinuxCompactPackageMode = @"compact-image-boot"',
+            "ONFKernariumLinuxCompactMinimumRootfsBytes = 32ULL << 20",
+            "ONFKernariumLinuxCompactMaximumRootfsBytes = 128ULL << 20",
+            "ONFKernariumLinuxCompactRootfsAlignment = 16ULL << 20",
+            "ONFKernariumLinuxCompactOverlayGiB = 48",
+            "ONFKernariumLinuxCompactDataLayout = 2",
+            "ONFKernariumLinuxImageBootAPIVersion = 65",
+            '[manifest[@"linuxRootfs"] isEqual:@"linux-rootfs.erofs"]',
+            '[manifest[@"rootfsFormat"] isEqual:@"erofs"]',
+            "[rootfs.pathExtension.lowercaseString isEqual:@\"erofs\"]",
+            "ONFKernariumLinuxIsEROFS(rootfs, &problem)",
+            '[manifest[@"dataDisk"] isEqual:@"linux-data.img"]',
+            '[manifest[@"imageInit"] isEqual:@"/sbin/init"]',
+            '!manifest[@"overlay"] && !manifest[@"overlaySHA256"]',
+            '!artifacts[@"overlaySha256"]',
+            'artifacts[@"dataDiskBytes"]',
+            'artifacts[@"imageBootApiVersion"]',
+            '[manifest[@"ikernelArtifact"] isEqual:@"ikernel"]',
+            'artifacts[@"compactDataSeedBytes"]',
+            'artifacts[@"compactDataSeedSha256"]',
+            'resolved[@"_onfLinuxImageBoot"] = @(compact);',
+            'resolved[@"_onfLinuxDataDiskURL"] = dataDisk;',
+            'resolved[@"_onfLinuxDataLayout"] = manifest[@"dataLayout"];',
+        ):
+            self.assertIn(token, PACKAGE)
+
+        full = PACKAGE.split(
+            "static NSDictionary *ONFKernariumLinuxVerifyPackage(", 1
+        )[1]
+        image_branch = full.split("if (imageBoot) {", 1)[1].split("} else {", 1)[0]
+        legacy_branch = full.split("} else {", 1)[1]
+        self.assertIn("ONFKernariumLinuxSameFile(rootfs, dataDisk)", image_branch)
+        self.assertNotIn("ONFKernariumLinuxEnsureOverlay", image_branch)
+        self.assertNotIn("ONFKernariumLinuxCreateSparseOverlay", image_branch)
+        self.assertIn("ONFKernariumLinuxEnsureOverlay", legacy_branch)
+
+    def test_compact_runtime_requests_image_and_data_disk_not_legacy_overlay(self) -> None:
+        for token in (
+            "configuration.imageURL = manifest[@\"_onfLinuxRootfsURL\"];",
+            "configuration.imageInitPath = manifest[@\"_onfLinuxImageInit\"];",
+            "configuration.dataDiskURL = manifest[@\"_onfLinuxDataDiskURL\"];",
+            "configuration.dataDiskGiB = [manifest[@\"_onfLinuxDataDiskGiB\"] unsignedIntValue];",
+            "configuration.dataLayout = [manifest[@\"_onfLinuxDataLayout\"] unsignedIntValue];",
+            "configuration.appleInputs = usingPreparedLinuxDataDisk",
+            "request.image_path = imagePath;",
+            "request.image_init = _imageInit ? initPath : nullptr;",
+            "request.data_disk_path = dataDiskPath;",
+            "request.data_gib = _dataGiB;",
+            "request.data_layout = _dataLayout;",
+        ):
+            self.assertIn(token, MAIN if token.startswith("configuration.") else ADAPTER)
+        branch = ADAPTER.split(
+            "if (_bootShape == ONFKernariumLinuxBootShapeImageDisk) {", 1
+        )[1].split("} else {", 1)[0]
+        self.assertNotIn("request.rootfs_path", branch)
+        self.assertNotIn("request.overlay_path", branch)
+        self.assertIn("request.rootfs_path = rootfsPath", ADAPTER)
+        self.assertIn("request.overlay_path = overlayPath", ADAPTER)
+
+    def test_listing_validation_is_metadata_only_and_full_sha_is_separate(self) -> None:
+        metadata = PACKAGE.split(
+            "static NSDictionary *ONFKernariumLinuxValidatePackage(", 1
+        )[1].split("static NSDictionary *ONFKernariumLinuxVerifyPackage(", 1)[0]
+        full = PACKAGE.split(
+            "static NSDictionary *ONFKernariumLinuxVerifyPackage(", 1
+        )[1]
+        validate = MAIN.split("static NSDictionary *Validate(", 1)[1].split(
+            "#if defined(ONF_ENABLE_KERNARIUM_LINUX)\nstatic atomic_bool ONFBundled", 1
+        )[0]
+        self.assertIn(
+            "ONFKernariumLinuxValidatePackage(root, manifest, error)",
+            validate,
+        )
+        self.assertNotIn("ONFKernariumLinuxVerifyPackage", validate)
+        self.assertNotIn("ONFKernariumLinuxFileSHA256(", metadata)
+        self.assertIn("ONFKernariumLinuxVerifyPackage", MAIN)
+        self.assertIn("ONFKernariumLinuxFileSHA256(rootfs, error)", full)
+        self.assertIn('verified[@"_onfLinuxPayloadVerified"] = @YES;', full)
+        self.assertIn('resolved[@"_onfLinuxPayloadVerified"] = @NO;', metadata)
+
+    def test_import_and_start_hash_rootfs_on_background_before_moving_or_starting(self) -> None:
+        importer = MAIN.split(
+            "- (void)documentPicker:(UIDocumentPickerViewController *)controller "
+            "didPickDocumentsAtURLs:", 1
+        )[1].split("- (BOOL)guestReady", 1)[0]
+        starter = MAIN.split("- (void)start:(NSURL *)folder {", 1)[1].split(
+            "- (void)frame {", 1
+        )[0]
+        for source in (importer, starter):
+            self.assertIn("dispatch_get_global_queue(QOS_CLASS_UTILITY, 0)", source)
+            self.assertIn("ONFKernariumLinuxVerifyPackage(", source)
+        self.assertIn("ONFKernariumLinuxVerifyPackage(stagedManifest, &error)", importer)
+        self.assertIn("moveItemAtURL:staging toURL:destination", importer)
+        self.assertIn("ONFKernariumLinuxVerifyPackage(manifest, &verifyError)", starter)
+        self.assertIn("strongSelf.verifiedLinuxManifest = verifiedManifest;", starter)
+        self.assertIn("[strongSelf start:folder];", starter)
+        self.assertIn("self.linuxVerificationFolder = folder;", starter)
+        self.assertIn("@\"正在校验外置 Linux rootfs 完整性", starter)
+        self.assertIn("strongSelf.verifiedLinuxManifestFolder = folder;", starter)
+        self.assertIn("[self.verifiedLinuxManifestFolder isEqual:folder]", starter)
+
+    def test_sparse_overlay_is_created_atomically_by_the_app(self) -> None:
+        for token in (
+            "ONFKernariumLinuxCreateSparseOverlay(NSURL *overlay",
+            "O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC",
+            "fchmod(descriptor, 0644)",
+            "ftruncate(descriptor, (off_t)expectedBytes)",
+            "fsync(descriptor)",
+            "fstat(descriptor, &created)",
+            "created.st_blocks * 512ULL >= expectedBytes",
+            "rename(temporary.fileSystemRepresentation, overlay.fileSystemRepresentation)",
+            "return ONFKernariumLinuxCreateSparseOverlay(overlay, expectedBytes, error);",
+            "ONFKernariumLinuxEnsureReadOnlyRootfs",
+            "& ~((mode_t)0222)",
+        ):
+            self.assertIn(token, PACKAGE)
+        self.assertNotIn("contentsEqualAtPath", PACKAGE)
+
+    def test_home_defaults_to_compact_linux_and_keeps_external_import_optional(self) -> None:
+        for token in (
+            'FirmwareCard(@"底层 Linux 空间占用"',
+            "内置 EROFS 32–128 MiB · Apple 三件 8.25 GB · 首次准备占用数十 GiB（实际首次准备峰值待真机测量） · 48 GiB 数据盘按需稀疏增长",
+            "内置 EROFS 引导层 · Apple 三件 8.25 GB · 已跳过固件验签 · 启动待验证",
+            "可选外置诊断包 · 已跳过固件验签 · 启动待验证",
+            'FirmwareCard(@"导入底层 Linux（可选）"',
+            "正常启动无需导入 · 仅外置回退/诊断时使用；支持紧凑 EROFS 或完整 prepared 包（约 28 GB+）",
+            "^{ [weakSelf importLinuxFolder]; }",
+            "- (void)importLinuxFolder",
+            "BOOL requireLinux = self.linuxPicker;",
+            "所选文件夹不是底层 Linux 包（format 4）",
+        ):
+            self.assertIn(token, MAIN)
+        self.assertNotIn("外置 rootfs · 完整 prepared", MAIN)
+        self.assertNotIn("Kernarium Linux + ikernel · 外置 userspace", MAIN)
+        self.assertLess(
+            MAIN.index('FirmwareCard(@"底层 Linux 空间占用"'),
+            MAIN.index('FirmwareCard(@"导入底层 Linux（可选）"'),
+        )
+
+    def test_compact_size_copy_does_not_claim_an_unmeasured_exact_peak(self) -> None:
+        self.assertNotIn("15 GiB", MAIN)
+        self.assertNotIn("15 GiB", ADAPTER)
+        self.assertIn(
+            "首次准备占用数十 GiB（实际首次准备峰值待真机测量）", MAIN
+        )
+        self.assertIn(
+            "首次准备占用数十 GiB，实际首次准备峰值待真机测量", ADAPTER
+        )
+
+    def test_prepared_data_disk_repeat_boot_skips_apple_reverification(self) -> None:
+        for token in (
+            "ONFKernariumLinuxDataDiskIsPrepared",
+            "ONFKernariumLinuxDataDiskMarkPrepared",
+            'FOUNDATION_EXPORT BOOL\nONFKernariumLinuxDataDiskIsPrepared(',
+            'FOUNDATION_EXPORT BOOL\nONFKernariumLinuxDataDiskMarkPrepared(',
+        ):
+            self.assertIn(token, HEADER)
+        for token in (
+            "static NSString *PreparedDataDiskGUID(NSURL *dataDiskURL)",
+            "const ssize_t count = pread(descriptor, raw, sizeof(raw), 512 + 56);",
+            "ONFKernariumLinuxDataDiskIsPrepared(\n    NSURL *dataDiskURL, uint32_t dataGiB)",
+            "ONFKernariumLinuxDataDiskMarkPrepared(\n    NSURL *dataDiskURL, uint32_t dataGiB)",
+            "Kernarium-Linux-Prepared.plist",
+            "ForgetPreparedDataDisk(_dataDisk);",
+            "数据盘 prepared 回执与客体状态不一致",
+        ):
+            self.assertIn(token, ADAPTER)
+        skip = MAIN.split(
+            "if ([manifest[@\"_onfLinuxImageBoot\"] isEqual:@YES] &&", 1
+        )[1].split(
+            "#else", 1
+        )[0]
+        self.assertIn(
+            "ONFKernariumLinuxDataDiskIsPrepared(\n"
+            "                    manifest[@\"_onfLinuxDataDiskURL\"],\n"
+            "                    [manifest[@\"_onfLinuxDataDiskGiB\"] unsignedIntValue])",
+            skip,
+        )
+        self.assertIn("跳过 8.25 GB Apple 输入复核", skip)
+        self.assertIn("usingPreparedLinuxDataDisk = YES;", skip)
+        self.assertIn(
+            "configuration.appleInputs = usingPreparedLinuxDataDisk\n"
+            "                ? @[] : self.verifiedLinuxAppleInputs;",
+            MAIN,
+        )
+        self.assertIn("self.verifiedLinuxAppleInputs = nil;", MAIN)
+        factory = ADAPTER.split(
+            "ONFMakeKernariumLinuxRuntime(\n"
+            "    ONFKernariumLinuxRuntimeConfiguration configuration",
+            1
+        )[1]
+        self.assertIn(
+            "ONFKernariumLinuxDataDiskIsPrepared(dataDisk, configuration.dataDiskGiB)",
+            factory,
+        )
+        self.assertIn(
+            "仅已准备数据盘可直接启动",
+            factory,
+        )
+
+    def test_settings_action_sheet_exposes_optional_linux_import(self) -> None:
+        settings = MAIN.split("- (void)showSettings:(UIBarButtonItem *)sender {", 1)[1].split(
+            "- (void)sourcesChanged:", 1
+        )[0]
+        for token in (
+            'alertControllerWithTitle:@"设置"',
+            "底层 Linux 紧凑包已内置并自动注册。正常启动无需导入 rootfs；仅在未内置或诊断时使用手动导入。",
+            'actionWithTitle:@"导入底层 Linux（可选）"',
+            "dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf importLinuxFolder]; });",
+            "settings.popoverPresentationController.barButtonItem = sender;",
+            "preferredStyle:UIAlertControllerStyleActionSheet",
+            'actionWithTitle:@"取消"',
+        ):
+            self.assertIn(token, settings)
+        self.assertIn('initWithImage:[UIImage systemImageNamed:@"gearshape"]', MAIN)
+        self.assertIn("target:self action:@selector(showSettings:)]", MAIN)
+        self.assertIn('self.settingsButton.accessibilityLabel = @"设置";', MAIN)
+
+    def test_bundled_compact_package_auto_registers_off_main_and_preserves_data(self) -> None:
+        registration = MAIN.split(
+            "static atomic_bool ONFBundledKernariumLinuxRegistrationRunning = false;", 1
+        )[1].split('#import "ArchiveImport.inc"', 1)[0]
+        for token in (
+            "NSBundle.mainBundle",
+            '[bundle.resourceURL URLByAppendingPathComponent:@"KernariumLinux" isDirectory:YES]',
+            '[sourceManifest[@"packageMode"] isEqual:@"compact-image-boot"]',
+            '@"Kernarium-Linux-Bundled"',
+            "copyItemAtURL:source toURL:staging",
+            "ONFKernariumLinuxVerifyPackage(stagedManifest, &error)",
+            'NSURL *originalData = [target URLByAppendingPathComponent:@"linux-data.img"]',
+            "moveItemAtURL:originalData toURL:preservedData",
+            "moveItemAtURL:preservedData toURL:installedData",
+            "moveItemAtURL:preservedData toURL:originalData",
+            "dispatch_get_global_queue(QOS_CLASS_UTILITY, 0)",
+            "ONFBundledKernariumLinuxRegistrationRunning",
+            'postNotificationName:@"FirmwareSourcesChanged"',
+            "static BOOL ONFBundledKernariumLinuxRegistrationActive(void)",
+            "static BOOL ONFIsBundledKernariumLinuxFolder(NSURL *folder)",
+        ):
+            self.assertIn(token, registration)
+        self.assertIn("ScheduleBundledKernariumLinuxRegistration();", MAIN.split(
+            "didFinishLaunchingWithOptions", 1
+        )[1])
+        self.assertLess(
+            registration.index("RegisterBundledKernariumLinuxPackageImpl();"),
+            registration.index("postNotificationName:@\"FirmwareSourcesChanged\""),
+        )
+        self.assertIn("ONFBundledKernariumLinuxRegistrationActive() &&\n"
+                      "        ONFIsBundledKernariumLinuxFolder(folder)", MAIN)
+
+    def test_exact_three_download_waits_only_on_its_matching_record_and_folder(self) -> None:
+        callback = MAIN.split("- (void)inputsDownloadChanged:", 1)[1].split(
+            "#if defined(ONF_ENABLE_KERNARIUM_LINUX)", 1
+        )[0]
+        for token in (
+            "IPSWTaskManager *manager = IPSWTaskManager.shared;",
+            "NSURL *expectedFolder = self.linuxPendingDownloadFolder;",
+            "![expectedFolder isEqual:manager.folder]",
+            "ONFKernariumLinuxCompactComponentPlan",
+            "IPSWRecordedComponentError(manager.record)",
+            "componentDownloadCanceled",
+            "self.linuxPendingDownloadFolder = nil",
+            "[self start:folder];",
+        ):
+            self.assertIn(token, callback)
+        self.assertIn("linuxPendingDownloadFolder = downloadRecord[@\"folder\"]", MAIN)
+        self.assertIn("linuxPendingDownloadFolder = IPSWTaskManager.shared.folder", MAIN)
+        self.assertIn(
+            "compact Apple 三件输入已校验并保存，正在继续启动底层 Linux。",
+            TASKS,
+        )
+
+    def test_guest_provisioning_protocol_is_pinned_kfprov_and_kfpack(self) -> None:
+        for token in (
+            "constexpr uint32_t ProvisioningUploadPort = 27043;",
+            "constexpr uint32_t ProvisioningVersion = 1;",
+            "constexpr size_t ProvisioningHeaderSize = 96;",
+            "constexpr size_t ProvisioningCompletionSize = 16;",
+            "constexpr size_t ProvisioningDigestSize = 48;",
+            '"DeviceTree.n841ap.im4p",\n        37026ULL,',
+            '"094-32062-048.dmg.aea",\n        1677721600ULL,',
+            '"094-31934-048.dmg.aea",\n        6576668672ULL,',
+            "2822c463c4e98fb2f9a74b25faf699cfc9ad7299e50977e3f60301c16903e13a62f802e722ba54a3d5867ff975dd65e4",
+            "f88a1e6d804e9436c8a1bb428b530bd89005db7795f3b2103fb8c80eb71f68ab6d6c27ba94985fa1e95c0ce3b1a71cbb",
+            "29a745ad915645f616561d617d16b48116a8ba4fab38012a70633a577eac6a8522e4babe7b5bd4f1d1a31798eae9eb39",
+            'memcpy(header, "KFPROV01", 8);',
+            "PutLE32(header + 8, ProvisioningVersion);",
+            "PutLE32(header + 12, (uint32_t)ProvisioningHeaderSize);",
+            "PutLE32(header + 16, (uint32_t)index);",
+            "PutLE32(header + 20, 0);",
+            "PutLE32(header + 24, nameLength);",
+            "PutLE32(header + 28, 0);",
+            "PutLE64(header + 32, expected);",
+            "memcpy(header + 40, digest.bytes",
+            "PutLE64(header + 88, 0);",
+            "ReadExactWithCancellation(descriptor, completion, sizeof(completion)",
+            'memcmp(completion, "KFPACK01", 8)',
+            "GetLE32(completion + 8)",
+            "GetLE32(completion + 12)",
+            "case 13: return @\"客体 prepared 状态校验失败\";",
+            "if (_panelConnected.load())",
+            "ONFKernariumLinuxProvisioningPhaseAlreadyPrepared",
+            "strongSelf->_panelConnected.store(false);",
+        ):
+            self.assertIn(token, ADAPTER)
+        self.assertNotIn("@(pinned.component)", ADAPTER)
+        self.assertNotIn("@(pinned.file)", ADAPTER)
+        self.assertNotIn("@(pinned.sha384)", ADAPTER)
+        self.assertIn("NSString *pinnedComponent = [NSString stringWithUTF8String:pinned.component];", ADAPTER)
+        self.assertIn("NSString *pinnedFile = [NSString stringWithUTF8String:pinned.file];", ADAPTER)
+        self.assertIn("NSString *pinnedDigest = [NSString stringWithUTF8String:pinned.sha384];", ADAPTER)
+        positions = [
+            ADAPTER.index('"DeviceTree.n841ap.im4p"'),
+            ADAPTER.index('"094-32062-048.dmg.aea"'),
+            ADAPTER.index('"094-31934-048.dmg.aea"'),
+        ]
+        self.assertEqual(positions, sorted(positions))
+        loop = ADAPTER.split("- (void)provisioningLoop {", 1)[1].split(
+            "- (void)scheduleControlTick", 1
+        )[0]
+        self.assertLess(
+            loop.index("sent += received;"),
+            loop.index("ReadExactWithCancellation(descriptor, completion"),
+        )
+
+    def test_apple_input_cache_only_reuses_exact_three_plan(self) -> None:
+        for token in (
+            'ONFKernariumLinuxCompactComponentPlan = @"compact-linux-exact-three"',
+            "if (!IPSWUsesExactComponentPlan(record) || [components count] != plan.count)",
+            "!IPSWUsesExactComponentPlan(record) ||",
+            "不会复用完整 19 项缓存",
+            "record[@\"componentPlan\"] = ONFKernariumLinuxCompactComponentPlan;",
+        ):
+            self.assertIn(token, APPLE_INPUTS)
+        self.assertNotIn('record[@"componentPlan"] = IPSWCompactLinuxComponentPlan', APPLE_INPUTS)
+
+    def test_compact_linux_uses_only_its_three_required_apple_members(self) -> None:
+        for token in (
+            'IPSWCompactLinuxComponentPlan = @"compact-linux-exact-three"',
+            'return @[@"DeviceTree", @"Cryptex1,SystemOS", @"OS"];',
+            "IPSWComponentsForComponentPlan",
+            "if (IPSWUsesExactComponentPlan(record)) return required;",
+        ):
+            self.assertIn(token, REQUIRED)
+        self.assertIn(
+            "IPSWComponentsForComponentPlan(record, required, manifest)", RANGE
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the pinned interpreter with an iOS27 device SDK. Never execute guest code here."""
+import importlib.util
 import hashlib
 import json
 import os
@@ -26,6 +27,22 @@ PUBLIC_KEYS_COMMIT = '74fd468affa2b522f3b69b04a9c34ba6b998fabe'
 PUBLIC_KEYS_SOURCE_SHA256 = 'ba9fe027cda8e3c7fe35081778ca7e7bb0e851955e3652a2b25dbc840cf60ce1'
 PUBLIC_KEYS_RESOURCE_SHA256 = 'f5367035ba32c57182200176848d029860b6817cff87c09097ddb2faf98ab4b7'
 JIT_ENTITLEMENTS = ROOT / 'ios/Config/OldNewiOS.entitlements'
+EXPECTED_HOST_ENTITLEMENTS = {
+    'get-task-allow': True,
+    'com.apple.developer.kernel.increased-memory-limit': True,
+    'com.apple.developer.kernel.extended-virtual-addressing': True,
+}
+KERNARIUM_FRAMEWORK_NAMES = (
+    'KRuntime_6_18_4K', 'MesaEGL', 'MesaGallium', 'KosmicKrisp',
+)
+KERNARIUM_FRAMEWORK_IDENTIFIERS = {
+    'KRuntime_6_18_4K': 'com.imxieyi.KRuntime-6-18-4K',
+    'MesaEGL': 'org.linux-um-darwin.mesa.EGL',
+    'MesaGallium': 'org.linux-um-darwin.mesa.Gallium',
+    'KosmicKrisp': 'org.linux-um-darwin.KosmicKrisp',
+}
+KERNARIUM_IMAGE_BOOT_PATCH_SHA256 = '96328008a533a311729b913b1b622659fe579f73e21d4aa2b9526d02397d38f3'
+KERNARIUM_PACKAGE_LIMIT_BYTES = 150 * 1024 * 1024
 N42_MANIFEST_FIXTURE = ROOT / 'tests/fixtures/n42-buildmanifest-contract.json'
 N42_MANIFEST_FIXTURE_SHA256 = '51964d416d698a2fde825b34b262e78a58681e84f15b1c5a86593a93956b74eb'
 PUBLIC_KEYS_BUILDS = ('11D257', '12H321', '13G36')
@@ -114,7 +131,10 @@ def read_signed_entitlements(path):
     end = output.find(b'</plist>', start) if start >= 0 else -1
     if start < 0 or end < 0:
         raise RuntimeError('codesign did not return an entitlement plist for the host app')
-    return plistlib.loads(output[start:end + len(b'</plist>')])
+    signed = plistlib.loads(output[start:end + len(b'</plist>')])
+    if not isinstance(signed, dict):
+        raise RuntimeError('codesign returned a non-dictionary entitlement plist for the host app')
+    return signed
 
 def validate_jit_entitlements(path=JIT_ENTITLEMENTS):
     if not path.is_file():
@@ -123,8 +143,10 @@ def validate_jit_entitlements(path=JIT_ENTITLEMENTS):
         declared = plistlib.loads(path.read_bytes())
     except Exception as error:
         raise RuntimeError('The host JIT/debug entitlement file is not a valid plist') from error
-    if declared != {'get-task-allow': True}:
-        raise RuntimeError('The JIT host entitlement file must grant only get-task-allow=true')
+    if declared != EXPECTED_HOST_ENTITLEMENTS:
+        raise RuntimeError(
+            'The host entitlement file must grant exactly get-task-allow=true, '
+            'increased-memory-limit=true and extended-virtual-addressing=true')
     return declared
 
 
@@ -170,6 +192,161 @@ def validate_internal_aarch64_backend(enabled):
             'qemu_commit': expected_qemu, 'macho': image}
 
 
+def validate_kernarium_signature_policy():
+    guest = LOCK['ios_userspace']['guest']
+    if guest.get('guest_signature_verification') is not False or \
+            guest.get('apple_boot_authorization_required') is not False or \
+            guest.get('signature_policy') != 'skipped-idroid-parity':
+        raise RuntimeError('Kernarium userspace must retain the iDroid metadata-only signature policy')
+    return {'guest_signature_verification': False,
+            'apple_boot_authorization_required': False,
+            'signature_policy': 'skipped-idroid-parity'}
+
+
+def validate_kernarium_linux_backend(enabled):
+    """Accept only pinned Linux frameworks and the compact EROFS package."""
+    source = Path(os.environ.get('OLDNEW_KERNARIUM_SOURCE', '')).resolve()
+    framework = Path(os.environ.get('OLDNEW_KERNARIUM_LINUX_FRAMEWORK', '')).resolve()
+    framework_receipt = Path(os.environ.get('OLDNEW_KERNARIUM_LINUX_FRAMEWORK_RECEIPT', '')).resolve()
+    package = Path(os.environ.get('OLDNEW_KERNARIUM_LINUX_PACKAGE', '')).resolve()
+    if not enabled:
+        if any(os.environ.get(name) for name in (
+                'OLDNEW_KERNARIUM_SOURCE', 'OLDNEW_KERNARIUM_LINUX_FRAMEWORK',
+                'OLDNEW_KERNARIUM_LINUX_FRAMEWORK_RECEIPT',
+                'OLDNEW_KERNARIUM_LINUX_PACKAGE')):
+            raise RuntimeError('Do not inject Kernarium runtime paths into an ordinary package build')
+        return None
+    if not source.is_dir() or not framework.is_dir() or not framework_receipt.is_file() or not package.is_dir():
+        raise RuntimeError(
+            'The pinned Kernarium framework set and compact Linux package must be built in this xcode-27 job')
+    signature_policy = validate_kernarium_signature_policy()
+    expected = LOCK['ios_userspace']['kernarium']
+    commit = run(['git', '-C', source, 'rev-parse', 'HEAD'], capture=True).strip()
+    if commit != expected['commit']:
+        raise RuntimeError('Kernarium source checkout does not match the reviewed runtime pin')
+    if run(['git', '-C', source, 'status', '--porcelain'], capture=True).strip():
+        raise RuntimeError('Kernarium source checkout is modified; refusing to embed an unreviewed runtime')
+    expected_name = expected['framework']
+    if framework.name != expected_name or framework.parent.name != 'ios-arm64':
+        raise RuntimeError('Kernarium input must be the complete iOS device framework slice: ' + expected_name)
+    try:
+        built = json.loads(framework_receipt.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RuntimeError('Kernarium framework build receipt is invalid') from error
+    built_source = built.get('source', {})
+    patch = built_source.get('patch', {}) if isinstance(built_source, dict) else {}
+    binaries = built.get('framework_binaries', {})
+    checks = built.get('checks', {})
+    if built.get('complete') is not True or built_source.get('commit') != expected['commit'] or \
+            patch.get('sha256') != KERNARIUM_IMAGE_BOOT_PATCH_SHA256 or \
+            built.get('android_guest_built') is not False or \
+            built.get('android_runtime_packaged') is not False or \
+            built.get('guest_execution_proven') is not False or \
+            built.get('ios_userspace_boot_proven') is not False or \
+            not isinstance(checks, dict) or any(
+                not isinstance(checks.get(name), dict) or checks[name].get('passed') is not True
+                for name in ('runtime_api_version', 'privacy_manifests', 'fexcore_absent',
+                             'x86_engine_absent', 'aot_diagnostics_absent')):
+        raise RuntimeError('Kernarium framework receipt is incomplete or does not prove the image-only policy')
+    loader_header = source / 'GuestHost/Sources/KernariumRuntimeLoader.h'
+    loader_source = source / 'GuestHost/Sources/KernariumRuntimeLoader.mm'
+    runtime_header = source / 'Kernarium/Runtime/KernariumRuntime.h'
+    binary = framework / framework.stem
+    info_path = framework / 'Info.plist'
+    if not all(path.is_file() for path in (loader_header, loader_source, runtime_header, binary, info_path)):
+        raise RuntimeError('Pinned Kernarium Linux runtime source or framework is incomplete')
+    if len(KERNARIUM_FRAMEWORK_NAMES) != len(binaries) or set(binaries) != set(KERNARIUM_FRAMEWORK_NAMES):
+        raise RuntimeError('Kernarium framework receipt does not contain the exact four-framework set')
+    framework_paths = {}
+    binary_hashes = {}
+    for name in KERNARIUM_FRAMEWORK_NAMES:
+        directory = framework.parent / (name + '.framework')
+        candidate = directory / name
+        info_file = directory / 'Info.plist'
+        record = binaries[name]
+        if not directory.is_dir() or not candidate.is_file() or not info_file.is_file():
+            raise RuntimeError('Kernarium Linux device slice is missing ' + name + '.framework')
+        try:
+            info = plistlib.loads(info_file.read_bytes())
+        except (OSError, plistlib.InvalidFileException, ValueError) as error:
+            raise RuntimeError(name + ' framework Info.plist is invalid') from error
+        if not isinstance(info, dict) or info.get('CFBundleExecutable') != name or \
+                info.get('CFBundleIdentifier') != KERNARIUM_FRAMEWORK_IDENTIFIERS[name]:
+            raise RuntimeError(name + ' framework identity is invalid')
+        digest = hashlib.sha256(candidate.read_bytes()).hexdigest()
+        if record.get('binary_sha256') != digest or record.get('framework') != name + '.framework':
+            raise RuntimeError(name + ' framework binary does not match its build receipt')
+        framework_paths[name] = directory
+        binary_hashes[name] = digest
+    if framework_paths['KRuntime_6_18_4K'] != framework:
+        raise RuntimeError('Kernarium runtime path does not match the framework receipt')
+    runtime_api = re.search(r'^#define KERNARIUM_RUNTIME_API_VERSION\s+(\d+)U$',
+                            runtime_header.read_text(encoding='utf-8'), re.MULTILINE)
+    if not runtime_api or int(runtime_api.group(1)) != 65:
+        raise RuntimeError('Pinned Kernarium runtime must support image-boot API 65')
+    architectures = run(['xcrun', 'lipo', '-archs', binary], capture=True).strip().split()
+    load_commands = run(['xcrun', 'otool', '-l', binary], capture=True)
+    symbols = run(['xcrun', 'nm', '-gU', binary], capture=True)
+    required_dependencies = (
+        '@rpath/MesaEGL.framework/MesaEGL',
+        '@rpath/MesaGallium.framework/MesaGallium',
+        '@rpath/KosmicKrisp.framework/KosmicKrisp',
+    )
+    if architectures != ['arm64'] or not re.search(r'platform\s+(?:2|IOS)(?:\s|$)', load_commands) or \
+            '_kernarium_runtime_get_api_v28' not in symbols or \
+            '_kernarium_runtime_image_boot_only' not in symbols or \
+            any(dependency not in load_commands for dependency in required_dependencies):
+        raise RuntimeError('Kernarium framework is not the arm64 iPhoneOS API-65 image-only runtime')
+
+    rootfs_script = ROOT / 'scripts/firmware/kernarium_linux_rootfs.py'
+    spec = importlib.util.spec_from_file_location('oldnew_kernarium_linux_rootfs', rootfs_script)
+    if spec is None or spec.loader is None:
+        raise RuntimeError('Could not load the compact Linux package verifier')
+    rootfs_builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rootfs_builder)
+    compact = rootfs_builder.verify_compact_package_directory(package)
+    package_receipt = compact['receipt']
+    budget = compact['package_budget']
+    if budget['total_bytes'] > KERNARIUM_PACKAGE_LIMIT_BYTES or \
+            package_receipt.get('delivery', {}).get('ipa_embed_limit_bytes') != KERNARIUM_PACKAGE_LIMIT_BYTES or \
+            package_receipt.get('guest_execution_proven') is not False or \
+            package_receipt.get('ios_userspace_boot_proven') is not False or \
+            package_receipt.get('signature_policy') != 'skipped-idroid-parity':
+        raise RuntimeError('Compact Linux package exceeds 150 MiB or carries an invalid verification receipt')
+    package_files = {
+        record['path']: hashlib.sha256((package / record['path']).read_bytes()).hexdigest()
+        for record in budget['file_records']
+    }
+    return {
+        'source': source,
+        'source_commit': commit,
+        'framework': framework,
+        'frameworks': framework_paths,
+        'binary': binary,
+        'binary_sha256': binary_hashes['KRuntime_6_18_4K'],
+        'framework_binaries': binary_hashes,
+        'framework_name': framework.name,
+        'framework_receipt': framework_receipt,
+        'package': package,
+        'package_sha256': hashlib.sha256(
+            ''.join(f'{path} {digest}\n' for path, digest in sorted(package_files.items())).encode()
+        ).hexdigest(),
+        'package_files': package_files,
+        'package_bytes': budget['total_bytes'],
+        'package_limit_bytes': KERNARIUM_PACKAGE_LIMIT_BYTES,
+        'package_manifest_sha256': hashlib.sha256(
+            (package / 'firmware.json').read_bytes()
+        ).hexdigest(),
+        'package_receipt_sha256': hashlib.sha256(
+            (package / 'receipt.json').read_bytes()
+        ).hexdigest(),
+        'guest_flavor': 'KERNARIUM_RUNTIME_GUEST_LINUX',
+        'guest_execution_proven': False,
+        'ios_userspace_boot_proven': False,
+        **signature_policy,
+    }
+
+
 def fetch(name, spec):
     archive = WORK / 'downloads' / spec['archive']
     archive.parent.mkdir(parents=True, exist_ok=True)
@@ -196,6 +373,8 @@ def main():
     validate_jit_entitlements()
     include_aarch64 = os.environ.get('OLDNEW_INCLUDE_AARCH64', '').strip().lower() in ('1', 'true', 'yes')
     aarch64_input = validate_internal_aarch64_backend(include_aarch64)
+    include_kernarium_linux = os.environ.get('OLDNEW_INCLUDE_KERNARIUM_LINUX', '').strip().lower() in ('1', 'true', 'yes')
+    kernarium_linux_input = validate_kernarium_linux_backend(include_kernarium_linux)
     tcg_backend = os.environ.get('OLDNEW_FIRMWARE_TCG_BACKEND', 'tcti').strip().lower()
     if tcg_backend not in ('tci', 'tcti'):
         raise SystemExit('OLDNEW_FIRMWARE_TCG_BACKEND must be tci or tcti')
@@ -273,7 +452,24 @@ def main():
     # Check the whole host source against the real device SDK before spending
     # time compiling the engine. Linking later reuses this exact object.
     host_object = WORK / 'host.o'
-    run([cc, *flags, *class_flags, '-fobjc-arc', '-fmodules', '-ferror-limit=0', '-Werror=implicit-function-declaration',
+    kernarium_include_flags = []
+    kernarium_link_objects = []
+    if kernarium_linux_input:
+        kernarium_root = kernarium_linux_input['source']
+        guesthost_source = kernarium_root / 'GuestHost/Sources'
+        kernarium_include_flags = ['-I', kernarium_root, '-I', guesthost_source, '-DONF_ENABLE_KERNARIUM_LINUX=1']
+        for name, source_path in (
+            ('kernarium-runtime-loader.o', guesthost_source / 'KernariumRuntimeLoader.mm'),
+            ('ikernel-panel-bridge.o', ROOT / 'firmware/ios/IKernelPanelBridge.mm'),
+            ('kernarium-linux-backend.o', ROOT / 'firmware/ios/KernariumLinuxRuntime.mm'),
+        ):
+            object_path = WORK / name
+            run([cxx, *flags, *class_flags, *kernarium_include_flags, '-fobjc-arc', '-fmodules',
+                 '-Werror=objc-method-access', '-Werror=implicit-function-declaration',
+                 '-c', source_path, '-o', object_path], env=env)
+            kernarium_link_objects.append(object_path)
+    host_compile_flags = kernarium_include_flags
+    run([cc, *flags, *class_flags, *host_compile_flags, '-fobjc-arc', '-fmodules', '-ferror-limit=0', '-Werror=implicit-function-declaration',
          *zip_flags,
          '-I', source/'contrib/ios-app', '-I', source/'contrib/macos-app',
          '-c', ROOT/'firmware/ios/main.m', '-o', host_object], env=env)
@@ -781,15 +977,32 @@ def main():
     if aarch64_dylib:
         shutil.copy2(aarch64_dylib, app / 'Frameworks/libAArch64System.dylib')
         shutil.copy2(ROOT/'build/aarch64-ios-device/aarch64-ios-embed.json', app/'AArch64EmbedReceipt.json')
+    if kernarium_linux_input:
+        staged_frameworks = {}
+        for name, source_framework in kernarium_linux_input['frameworks'].items():
+            destination = app / 'Frameworks' / source_framework.name
+            shutil.copytree(source_framework, destination)
+            run(['codesign', '--force', '--sign', '-', destination])
+            staged_binary = destination / name
+            staged_frameworks[name] = {
+                'resource': 'Frameworks/' + destination.name,
+                'binary_sha256': hashlib.sha256(staged_binary.read_bytes()).hexdigest(),
+            }
+        kernarium_linux_input['staged_frameworks'] = staged_frameworks
+        kernarium_linux_input['staged_binary_sha256'] = staged_frameworks['KRuntime_6_18_4K']['binary_sha256']
+        package_destination = app / 'KernariumLinux'
+        shutil.copytree(kernarium_linux_input['package'], package_destination)
     shutil.copy2(preparer_resource/'PreparationCatalog.json', app/'PreparationCatalog.json')
     (app/'GuestTools').mkdir(exist_ok=True)
     for path in preparer_resource.iterdir():
         if path.name != 'PreparationCatalog.json': shutil.copy2(path, app/'GuestTools'/path.name)
     (app/'GuestInstaller-armv6.bin.zlib').write_bytes(zlib.compress(guest_installer.read_bytes(),9))
-    run([cc, *flags, host_object, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',
+    kernarium_frameworks = ['-framework', 'Metal', '-framework', 'MetalKit', '-framework', 'Security'] if kernarium_linux_input else []
+    run([cc, *flags, host_object, *kernarium_link_objects, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
          '-framework', 'Security', '-framework', 'CFNetwork', '-liconv', '-lresolv',
-         '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', '-lz', '-Wl,-rpath,@executable_path/Frameworks',
+         '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', *kernarium_frameworks,
+         '-lz', '-Wl,-rpath,@executable_path/Frameworks',
          '-o', app/'OldNewFirmware'], env=env)
     info = {'CFBundleIdentifier': 'com.fengluoxiao.oldnewios.firmware',
             'CFBundleExecutable': 'OldNewFirmware', 'CFBundleName': 'OldNewFirmware',
@@ -851,6 +1064,32 @@ def main():
                                     'sdk_major': aarch64_input['macho']['sdk_major'] if aarch64_input else None,
                                     'exports': list(aarch64_input['macho']['exports']) if aarch64_input else [],
                                     'guest_execution_proven': False, 'ios_boot_proven': False},
+                   ios_userspace_backend={
+                       'runtime': 'Kernarium Linux + iDroid ikernel' if kernarium_linux_input else None,
+                       'framework': 'Frameworks/' + kernarium_linux_input['framework_name'] if kernarium_linux_input else None,
+                       'framework_sha256': (kernarium_linux_input['staged_binary_sha256']
+                                            if kernarium_linux_input else None),
+                       'frameworks': (kernarium_linux_input['staged_frameworks']
+                                      if kernarium_linux_input else None),
+                       'compact_package': ({
+                           'resource': 'KernariumLinux',
+                           'sha256': kernarium_linux_input['package_sha256'],
+                           'files': kernarium_linux_input['package_files'],
+                           'bytes': kernarium_linux_input['package_bytes'],
+                           'limit_bytes': kernarium_linux_input['package_limit_bytes'],
+                           'manifest_sha256': kernarium_linux_input['package_manifest_sha256'],
+                           'receipt_sha256': kernarium_linux_input['package_receipt_sha256'],
+                       } if kernarium_linux_input else None),
+                       'kernarium_commit': kernarium_linux_input['source_commit'] if kernarium_linux_input else None,
+                       'ikernel_commit': LOCK['ios_userspace']['ikernel']['commit'] if kernarium_linux_input else None,
+                       'android_guest': False,
+                       'guest_signature_verification': False if kernarium_linux_input else None,
+                       'apple_boot_authorization_required': False if kernarium_linux_input else None,
+                       'signature_policy': 'skipped-idroid-parity' if kernarium_linux_input else None,
+                       'guest_execution_proven': False,
+                       'ios_launchd_proven': False,
+                       'springboard_proven': False,
+                   },
                    preparer={'library':'linked:oldnew-preparer','catalog':'PreparationCatalog.json',
                              'guest_tools':'GuestTools/','entries':len(build_preparation_catalog(preparer_source)['entries']),
                              'guest_boot_verified':False},
@@ -859,9 +1098,11 @@ def main():
                                     'resource':'GuestInstaller-armv6.bin.zlib','guest_install_tested':False},
                    engine=engine_receipt, xcode=xcode, sdk=sdk_version, host='iphoneos',
                    interpreter=True, guest_boot_tested=False, guest_firmware_bundled=False,
-                   host_debugging={'get-task-allow': True,
+                   host_debugging={**EXPECTED_HOST_ENTITLEMENTS,
                                    'entitlement_source': 'ios/Config/OldNewiOS.entitlements',
-                                   'signed_entitlement_check': 'performed before IPA archive'},
+                                   'signed_entitlement_check': 'performed before IPA archive',
+                                   'provisioning_profile_authorization_verified': False,
+                                   'live_device_grant_verified': False},
                    n72_wifi_cis={'device': 'Broadcom BCM4325 SDIO',
                                  'common_funce': 'omitted; guest parser logged a common tuple length error',
                                  'mac_funce': 'retained', 'function_funce': 'type-1 retained',
@@ -936,6 +1177,10 @@ def main():
                      ROOT/'firmware/ios/FirmwareKeyCoverage.inc', ROOT/'tests/firmware-key-coverage.m',
                      ROOT/'tests/fixtures/n42-buildmanifest-contract.json',
                      ROOT/'firmware/ios/FirmwareHome.inc', ROOT/'firmware/ios/ZIPPath.h',
+                     ROOT/'firmware/ios/IKernelPanelBridge.h', ROOT/'firmware/ios/IKernelPanelBridge.mm',
+                     ROOT/'firmware/ios/KernariumLinuxAppleInputs.inc',
+                     ROOT/'firmware/ios/KernariumLinuxPackage.inc',
+                     ROOT/'firmware/ios/KernariumLinuxRuntime.h', ROOT/'firmware/ios/KernariumLinuxRuntime.mm',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
                      ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/IPSWPreparationArguments.inc',
                      ROOT/'firmware/ios/IPSWPreparationRuntime.inc',
@@ -993,17 +1238,20 @@ def main():
         path = WORK/'sources'/('glib-' + deps['glib']['version'])/'subprojects/proxy-libintl'/filename
         if path.is_file():
             shutil.copy2(path, licenses/('proxy-libintl-' + filename))
-    # Only the host executable receives get-task-allow so an authorized
-    # StikDebug/AltJIT debugger can attach before QEMU creates its TCG region.
-    # The QEMU dylibs stay ad-hoc signed without process-level entitlements.
+    # Only the host executable receives the three reviewed process
+    # entitlements: debugger attachment plus the two requested memory
+    # capabilities. The QEMU dylibs stay ad-hoc signed without process-level
+    # entitlements.
     run(['codesign', '--force', '--sign', '-', app/'Frameworks'/engine_name])
     if aarch64_dylib:
         run(['codesign', '--force', '--sign', '-', app/'Frameworks/libAArch64System.dylib'])
     run(['codesign', '--force', '--sign', '-', '--entitlements', JIT_ENTITLEMENTS, app])
     run(['codesign', '--verify', '--deep', '--strict', app])
     signed_entitlements = read_signed_entitlements(app)
-    if signed_entitlements.get('get-task-allow') is not True:
-        raise RuntimeError('Signed host app is missing get-task-allow=true; refusing to archive an unusable JIT IPA')
+    if signed_entitlements != EXPECTED_HOST_ENTITLEMENTS:
+        raise RuntimeError(
+            'Signed host app entitlements do not exactly match the three reviewed capabilities; '
+            'refusing to archive an unreviewed IPA')
     run(['ditto', '-c', '-k', '--keepParent', 'Payload', 'OldNewFirmware.ipa'], cwd=out)
     ipa = out/'OldNewFirmware.ipa'
     run([sys.executable, ROOT/'scripts/firmware/verify.py', ipa, receipt['source_commit']])

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import unittest
 import json
+import hashlib
 import importlib.util
 import plistlib
 import struct
@@ -259,38 +260,56 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertNotIn("qemu-host-run.log", job)
         self.assertNotIn('test "$status" -eq 0', job)
 
-    def test_adhoc_host_signature_carries_and_checks_get_task_allow(self):
-        # The runtime refuses to request StikDebug unless SecTask reports this
-        # entitlement. Keep it on the host executable only and verify the
-        # actual signed result before the IPA is archived.
+    def test_adhoc_host_signature_carries_exact_reviewed_memory_entitlements(self):
+        # Keep the debugger and two memory capabilities on the host executable
+        # only, then verify the exact signed result before archiving. Embedding
+        # the request does not prove the provisioning profile or live grant.
+        expected = {
+            "get-task-allow": True,
+            "com.apple.developer.kernel.increased-memory-limit": True,
+            "com.apple.developer.kernel.extended-virtual-addressing": True,
+        }
+        self.assertEqual(plistlib.loads(JIT_ENTITLEMENTS_FILE.read_bytes()), expected)
         self.assertIn("JIT_ENTITLEMENTS = ROOT / 'ios/Config/OldNewiOS.entitlements'", BUILDER)
-        self.assertIn("declared != {'get-task-allow': True}", BUILDER)
+        self.assertIn("EXPECTED_HOST_ENTITLEMENTS = {", BUILDER)
+        self.assertIn("declared != EXPECTED_HOST_ENTITLEMENTS", BUILDER)
         self.assertIn("'--entitlements', JIT_ENTITLEMENTS, app", BUILDER)
-        self.assertIn("signed_entitlements.get('get-task-allow') is not True", BUILDER)
-        self.assertIn("host_debugging={'get-task-allow': True", BUILDER)
+        self.assertIn("signed_entitlements != EXPECTED_HOST_ENTITLEMENTS", BUILDER)
+        self.assertIn("'provisioning_profile_authorization_verified': False", BUILDER)
+        self.assertIn("'live_device_grant_verified': False", BUILDER)
         self.assertIn("run(['codesign', '--force', '--sign', '-', app/'Frameworks'/engine_name])", BUILDER)
         import re
         self.assertRegex(JIT_ENTITLEMENTS_FILE.read_text(encoding='utf-8'),
                          r'<key>get-task-allow</key>\s*<true/>')
+        self.assertRegex(JIT_ENTITLEMENTS_FILE.read_text(encoding='utf-8'),
+                         r'<key>com\.apple\.developer\.kernel\.increased-memory-limit</key>\s*<true/>')
+        self.assertRegex(JIT_ENTITLEMENTS_FILE.read_text(encoding='utf-8'),
+                         r'<key>com\.apple\.developer\.kernel\.extended-virtual-addressing</key>\s*<true/>')
 
     def test_signed_entitlement_reader_checks_codesign_output(self):
         spec = importlib.util.spec_from_file_location(
             "firmware_builder_for_entitlement_test", ROOT / "scripts/firmware/build.py")
         builder = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(builder)
-        self.assertEqual(builder.validate_jit_entitlements(), {"get-task-allow": True})
+        reviewed = {
+            "get-task-allow": True,
+            "com.apple.developer.kernel.increased-memory-limit": True,
+            "com.apple.developer.kernel.extended-virtual-addressing": True,
+        }
+        self.assertEqual(builder.validate_jit_entitlements(), reviewed)
         with tempfile.TemporaryDirectory() as scratch:
             fixture_path = Path(scratch) / "entitlements.plist"
             fixture_path.write_bytes(plistlib.dumps({"get-task-allow": False}, fmt=plistlib.FMT_XML))
-            with self.assertRaisesRegex(RuntimeError, "only get-task-allow=true"):
+            with self.assertRaisesRegex(RuntimeError, "must grant exactly"):
                 builder.validate_jit_entitlements(fixture_path)
-        plist = (b'<?xml version="1.0" encoding="UTF-8"?>'
-                 b'<plist version="1.0"><dict><key>get-task-allow</key>'
-                 b'<true/></dict></plist>')
+            fixture_path.write_bytes(plistlib.dumps({**reviewed, "unexpected": True}, fmt=plistlib.FMT_XML))
+            with self.assertRaisesRegex(RuntimeError, "must grant exactly"):
+                builder.validate_jit_entitlements(fixture_path)
+        plist = plistlib.dumps(reviewed, fmt=plistlib.FMT_XML)
         result = SimpleNamespace(returncode=0, stdout=b'Executable=app\\n' + plist, stderr=b'')
         with patch("subprocess.run", return_value=result) as run:
             signed = builder.read_signed_entitlements(ROOT / "OldNewFirmware.app")
-        self.assertIs(signed.get("get-task-allow"), True)
+        self.assertEqual(signed, reviewed)
         self.assertEqual(run.call_args.args[0][:3],
                          ["codesign", "--display", "--entitlements"])
         self.assertIn("--xml", run.call_args.args[0])
@@ -300,7 +319,12 @@ class AArch64AppBackendContractTests(unittest.TestCase):
             "firmware_verifier_for_entitlement_test", ROOT / "scripts/firmware/verify.py")
         verifier = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(verifier)
-        entitlements = plistlib.dumps({"get-task-allow": True}, fmt=plistlib.FMT_XML)
+        expected = {
+            "get-task-allow": True,
+            "com.apple.developer.kernel.increased-memory-limit": True,
+            "com.apple.developer.kernel.extended-virtual-addressing": True,
+        }
+        entitlements = plistlib.dumps(expected, fmt=plistlib.FMT_XML)
         entitlement_blob = struct.pack(">II", 0xfade7171, len(entitlements) + 8) + entitlements
         signature = (struct.pack(">III", 0xfade0cc0, 20 + len(entitlement_blob), 1) +
                      struct.pack(">II", 5, 20) + entitlement_blob)
@@ -310,10 +334,219 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         image = header + build_command + signature_command + bytes(96 - 72) + signature
         image_report = verifier.inspect_macho(image)
         signed = verifier.embedded_entitlements(image, image_report)
-        self.assertIs(signed.get("get-task-allow"), True)
+        self.assertEqual(signed, expected)
         verifier_source = (ROOT / "scripts/firmware/verify.py").read_text(encoding="utf-8")
         self.assertIn("host_debugger_attach_permitted", verifier_source)
         self.assertNotIn("host_debugger_attached", verifier_source)
+        self.assertIn("host_signature_entitlements != REQUIRED_HOST_ENTITLEMENTS", verifier_source)
+        self.assertIn("provisioning_profile_authorization_verified", verifier_source)
+        self.assertIn("live_device_grant_verified", verifier_source)
+
+    def test_verifier_checks_kernarium_framework_members_hash_and_skip_policy(self):
+        spec = importlib.util.spec_from_file_location(
+            "firmware_verifier_for_kernarium_test", ROOT / "scripts/firmware/verify.py")
+        verifier = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(verifier)
+        root = "Payload/OldNewFirmware.app/"
+        declaration = "Frameworks/KRuntime_6_18_4K.framework"
+        dependencies = (
+            "@rpath/MesaEGL.framework/MesaEGL",
+            "@rpath/MesaGallium.framework/MesaGallium",
+            "@rpath/KosmicKrisp.framework/KosmicKrisp",
+        )
+
+        def framework_binary(export=None, dylib_dependencies=()):
+            commands = [struct.pack("<6I", 0x32, 24, 2, 26 << 16, 27 << 16, 0)]
+            for dependency in dylib_dependencies:
+                encoded = dependency.encode() + b"\0"
+                command_length = 24 + len(encoded) + (-len(encoded) % 4)
+                commands.append(struct.pack("<6I", 0x0c, command_length, 24, 0, 0, 0) +
+                                encoded + bytes(command_length - 24 - len(encoded)))
+            strings = b"\0" + (export.encode() + b"\0" if export else b"")
+            symbol_data = b""
+            if export:
+                symbol_offset = 32 + sum(map(len, commands)) + 24 + 16
+                string_offset = symbol_offset + 16
+                commands.append(struct.pack(
+                    "<6I", 0x2, 24, symbol_offset, 1, string_offset, len(strings)))
+                symbol_data = struct.pack("<IBBHQ", 1, 0x0f, 1, 0, 0) + strings
+            signature = struct.pack(">III", 0xfade0cc0, 12, 0)
+            command_size = sum(map(len, commands)) + 16
+            signature_offset = 32 + command_size + len(symbol_data)
+            commands.append(struct.pack("<4I", 0x1d, 16, signature_offset, len(signature)))
+            header = struct.pack("<8I", 0xfeedfacf, 0x100000c, 0, 6,
+                                 len(commands), command_size, 0, 0)
+            return header + b"".join(commands) + symbol_data + signature
+
+        members = {}
+        framework_receipts = {}
+        for name, identifier in verifier.KERNARIUM_FRAMEWORK_IDENTIFIERS.items():
+            resource = "Frameworks/" + name + ".framework"
+            binary_member = root + resource + "/" + name
+            info_member = root + resource + "/Info.plist"
+            binary = framework_binary(
+                "_kernarium_runtime_get_api_v28" if name == "KRuntime_6_18_4K" else None,
+                dependencies if name == "KRuntime_6_18_4K" else (),
+            )
+            members[binary_member] = binary
+            members[info_member] = plistlib.dumps({
+                "CFBundleExecutable": name,
+                "CFBundleIdentifier": identifier,
+            }, fmt=plistlib.FMT_XML)
+            framework_receipts[name] = {
+                "resource": resource,
+                "binary_sha256": hashlib.sha256(binary).hexdigest(),
+            }
+
+        package_prefix = root + "KernariumLinux/"
+        package_manifest = {
+            "format": 4,
+            "packageMode": "compact-image-boot",
+            "backend": "kernarium-linux-ikernel",
+            "externalPackage": True,
+            "linuxRootfs": "linux-rootfs.erofs",
+            "rootfsSHA256": "",
+            "dataDisk": "linux-data.img",
+            "overlayIncluded": False,
+            "artifacts": {},
+        }
+        package_payloads = {
+            "linux-rootfs.erofs": b"rootfs-image",
+            "ikernel": b"static-ikernel",
+            "fwprep": b"static-fwprep",
+        }
+        package_manifest["rootfsSHA256"] = hashlib.sha256(
+            package_payloads["linux-rootfs.erofs"]).hexdigest()
+        package_manifest["artifacts"] = {
+            "linuxRootfsSha256": hashlib.sha256(package_payloads["linux-rootfs.erofs"]).hexdigest(),
+            "ikernelSha256": hashlib.sha256(package_payloads["ikernel"]).hexdigest(),
+            "fwprepSha256": hashlib.sha256(package_payloads["fwprep"]).hexdigest(),
+        }
+        manifest_bytes = (json.dumps(package_manifest, sort_keys=True) + "\n").encode()
+        package_receipt = {
+            "schema": 1,
+            "package_mode": "compact-image-boot",
+            "delivery": {
+                "ipa_embed_limit_bytes": verifier.KERNARIUM_PACKAGE_LIMIT_BYTES,
+                "data_disk_precreated_by_package": False,
+            },
+            "package_budget": {
+                "transfer_bytes": 0,
+                "limit_bytes": verifier.KERNARIUM_PACKAGE_LIMIT_BYTES,
+            },
+            "source_pins": {
+                "kernarium": {"commit": SOURCES["ios_userspace"]["kernarium"]["commit"]},
+                "ikernel_and_fwprep": {"commit": SOURCES["ios_userspace"]["ikernel"]["commit"]},
+            },
+            "guest_execution_proven": False,
+            "ios_userspace_boot_proven": False,
+            "guest_signature_verification": False,
+            "apple_boot_authorization_required": False,
+            "springboard_visible": False,
+            "signature_policy": "skipped-idroid-parity",
+        }
+        receipt_bytes = b""
+        package_payloads["firmware.json"] = manifest_bytes
+        package_payloads["manifest.json"] = manifest_bytes
+        package_payloads["receipt.json"] = b""
+        package_payloads["linux-rootfs-receipt.json"] = b""
+        for relative, data in package_payloads.items():
+            if relative not in ("receipt.json", "linux-rootfs-receipt.json"):
+                members[package_prefix + relative] = data
+        for _ in range(5):
+            receipt_bytes = (json.dumps(package_receipt, sort_keys=True) + "\n").encode()
+            package_payloads["receipt.json"] = receipt_bytes
+            package_payloads["linux-rootfs-receipt.json"] = receipt_bytes
+            package_bytes = sum(len(data) for data in package_payloads.values())
+            if package_receipt["package_budget"]["transfer_bytes"] == package_bytes:
+                break
+            package_receipt["package_budget"]["transfer_bytes"] = package_bytes
+        else:
+            self.fail("synthetic compact receipt budget did not stabilize")
+        package_files = {
+            relative: hashlib.sha256(data).hexdigest()
+            for relative, data in package_payloads.items()
+        }
+        package_sha = hashlib.sha256(
+            "".join(f"{path} {digest}\n" for path, digest in sorted(package_files.items())).encode()
+        ).hexdigest()
+        for relative, data in package_payloads.items():
+            members[package_prefix + relative] = data
+
+        backend = {
+            "runtime": "Kernarium Linux + iDroid ikernel",
+            "framework": declaration,
+            "framework_sha256": framework_receipts["KRuntime_6_18_4K"]["binary_sha256"],
+            "frameworks": framework_receipts,
+            "compact_package": {
+                "resource": "KernariumLinux",
+                "sha256": package_sha,
+                "files": package_files,
+                "bytes": package_bytes,
+                "limit_bytes": verifier.KERNARIUM_PACKAGE_LIMIT_BYTES,
+                "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+                "receipt_sha256": hashlib.sha256(receipt_bytes).hexdigest(),
+            },
+            "kernarium_commit": SOURCES["ios_userspace"]["kernarium"]["commit"],
+            "ikernel_commit": SOURCES["ios_userspace"]["ikernel"]["commit"],
+            "android_guest": False,
+            "guest_signature_verification": False,
+            "apple_boot_authorization_required": False,
+            "signature_policy": "skipped-idroid-parity",
+            "guest_execution_proven": False,
+            "ios_launchd_proven": False,
+            "springboard_proven": False,
+        }
+        result = verifier.validate_ios_userspace_backend(
+            backend, list(members), members.__getitem__, root, SOURCES)
+        self.assertEqual(result["binary_sha256"], framework_receipts["KRuntime_6_18_4K"]["binary_sha256"])
+        self.assertEqual(result["binary"]["exports"], ["_kernarium_runtime_get_api_v28"])
+        self.assertEqual(set(result["frameworks"]), set(verifier.KERNARIUM_FRAMEWORK_IDENTIFIERS))
+        self.assertEqual(result["compact_package"]["bytes"], package_bytes)
+        self.assertEqual(result["signature_policy"], "skipped-idroid-parity")
+        self.assertIn("run(['codesign', '--force', '--sign', '-', destination])", BUILDER)
+        self.assertIn("shutil.copytree(kernarium_linux_input['package'], package_destination)", BUILDER)
+        self.assertLess(
+            BUILDER.index("kernarium_linux_input['staged_binary_sha256']"),
+            BUILDER.index("'framework_sha256':"))
+
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            verifier.validate_ios_userspace_backend(
+                {**backend, "frameworks": {
+                    **framework_receipts,
+                    "KRuntime_6_18_4K": {
+                        **framework_receipts["KRuntime_6_18_4K"],
+                        "binary_sha256": "0" * 64,
+                    },
+                }},
+                list(members), members.__getitem__, root, SOURCES)
+        extra = dict(members)
+        extra[root + "Frameworks/KRuntime_Android_6_18_4K.framework/Info.plist"] = members[
+            root + "Frameworks/KRuntime_6_18_4K.framework/Info.plist"]
+        with self.assertRaisesRegex(ValueError, "Undeclared Kernarium framework"):
+            verifier.validate_ios_userspace_backend(
+                backend, list(extra), extra.__getitem__, root, SOURCES)
+        disabled = {
+            "runtime": None,
+            "framework": None,
+            "framework_sha256": None,
+            "frameworks": None,
+            "compact_package": None,
+            "kernarium_commit": None,
+            "ikernel_commit": None,
+            "android_guest": False,
+            "guest_signature_verification": None,
+            "apple_boot_authorization_required": None,
+            "signature_policy": None,
+            "guest_execution_proven": False,
+            "ios_launchd_proven": False,
+            "springboard_proven": False,
+        }
+        self.assertIsNone(verifier.validate_ios_userspace_backend(
+            disabled, [], {}.__getitem__, root, SOURCES))
+        with self.assertRaisesRegex(ValueError, "Undeclared Kernarium framework"):
+            verifier.validate_ios_userspace_backend(
+                disabled, list(extra), extra.__getitem__, root, SOURCES)
 
     def test_stikdebug_url_is_only_a_request_and_checks_attachment(self):
         self.assertIn('get-task-allow', JIT_HANDSHAKE)

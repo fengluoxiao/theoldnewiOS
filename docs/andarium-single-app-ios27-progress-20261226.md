@@ -3,7 +3,9 @@
 The active target is a single OldNewiOS app, with no separately installed
 Andarium app. Its runtime and guest would need to operate on an iOS 27 device;
 final acceptance requires the actual iPhone XR iOS 18.7.13 system desktop and
-a real touch delivered into that guest, with Apple's guest trust preserved.
+a real touch delivered into that guest. For this route the user explicitly
+waived Apple boot authorization and guest signature verification, matching
+iDroid's metadata-only behavior. This is a skipped check, not a verified pass.
 
 ## Implemented host-side pieces
 
@@ -47,12 +49,22 @@ a real touch delivered into that guest, with Apple's guest trust preserved.
 
 ## Independent gates that remain closed
 
+The current format-4 Kernarium Linux userspace route is not gated on guest
+signatures, trust caches, an IM4M ticket or Apple boot authorization. The
+paragraphs below explain why the historical full-system and signed routes
+remain closed; they do not reopen those checks for format 4. The remaining
+acceptance gates are actual Linux-guest execution, `ikernel` mapping and
+entering the prepared iOS userspace, PID 1/system-service startup, SpringBoard
+and visible touch response.
+
 The iDroid iOS 18 fork targets the exact XR `iPhone11,8 / n841ap / 18.7.13 /
 22H401`, but its documented image preparation changes the shared dyld cache and
 launchd jobs. Its execution code explicitly says that code-signature checks
-are not verified. That fork cannot meet the requested original-byte Apple
-trust condition. Android booting or Android touch input would be a separate
-runtime milestone and cannot count as iOS SpringBoard.
+are not verified. That behavior is accepted for the current route;
+`guest_signature_verification=false` and
+`apple_boot_authorization_required=false` are recorded in the build receipts.
+Android booting or Android touch input would be a separate runtime milestone
+and cannot count as iOS SpringBoard.
 
 The existing firmware download catalog previously omitted this exact XR build,
 so an official local IPSW could not pass the app's catalog-bound component
@@ -143,11 +155,17 @@ or independently verify the full system disk. The Android assets do not
 provide XR firmware, so they were not bulk downloaded or staged.
 
 Kernarium's device runtime also requires the app process to have an actually
-granted Increased Memory Limit entitlement. The runtime reads the signed
-process's live capability. Adding its plist key or having an upstream Andarium
-framework that was signed under some other developer's provisioning profile
-does not grant the OldNewiOS app this capability. The current firmware app's
-build path has not been granted or tested with it.
+granted Increased Memory Limit capability, and the 4096 MiB guest declaration
+requires Extended Virtual Addressing on a device that otherwise limits the
+guest address range. The runtime reads the signed process's live capability.
+The reviewed OldNewiOS entitlements now request both capabilities alongside
+`get-task-allow`, and the build validates that the exact three-key set is
+present on the signed host executable. That requests the capabilities; it does
+not grant them. The receipt therefore records
+`provisioning_profile_authorization_verified=false` and
+`live_device_grant_verified=false`. A framework signed under another developer's
+profile, an embedded plist request, or a successful compile/link is not
+authorization evidence.
 
 The public Andarium 1.3 and 1.4 IPAs both have code-resource seals and neither
 has an embedded provisioning profile. Their archives therefore do not let us
@@ -155,7 +173,7 @@ establish whether the released process had Increased Memory Limit. This result
 does not establish that OldNewiOS can obtain it from its ordinary signing
 profile. The runtime's live entitlement check will still refuse to start if
 the system did not grant the capability. Recheck the exact provisioned signing
-profile and live entitlement on an authorized device before accepting Android
+profile and live entitlement on an authorized device before accepting userspace
 startup; a plist request or successful compile/link alone is insufficient.
 
 The [public check](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51888584229)

@@ -1,4 +1,30 @@
 {
+  "ios_userspace": {
+    "kernarium": {
+      "repository": "https://github.com/imxieyi/Kernarium.git",
+      "commit": "68f954512524ad797966eaffb8b9eb6517384f74",
+      "license": "GPL-2.0-or-later",
+      "runtime": "KERNARIUM_RUNTIME_GUEST_LINUX",
+      "framework": "KRuntime_6_18_4K.framework"
+    },
+    "ikernel": {
+      "repository": "https://github.com/pnutowo/iDroid-ios18.git",
+      "commit": "b534aa4ff51ad004a20562465ad694f84eb6ae03",
+      "license": "GPL-3.0-or-later",
+      "ndk_revision": "29.0.14206865",
+      "android_api": 33,
+      "target": "arm64-linux-android static ELF inside Kernarium Linux guest"
+    },
+    "guest": {
+      "product": "iPhone 11,8 / n841ap",
+      "os_version": "18.7.13",
+      "build": "22H401",
+      "android_intermediate": false,
+      "guest_signature_verification": false,
+      "apple_boot_authorization_required": false,
+      "signature_policy": "skipped-idroid-parity"
+    }
+  },
   "qemu": {
     "repository": "https://github.com/blake-lucas/qemu-ios.git",
     "commit": "caccc2bd009c066718695ef20ac83e3541c45fcb",

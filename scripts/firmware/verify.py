@@ -2,7 +2,7 @@
 """Offline IPA structure/provenance checks. Not evidence of guest boot."""
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import plistlib
 import re
 import struct
@@ -28,6 +28,19 @@ REQUIRED_AARCH64_EXPORTS = (
     'qemu_ios_ui_home', 'qemu_ios_ui_pause', 'qemu_ios_ui_resume',
     'qemu_ios_ui_shutdown',
 )
+REQUIRED_HOST_ENTITLEMENTS = {
+    'get-task-allow': True,
+    'com.apple.developer.kernel.increased-memory-limit': True,
+    'com.apple.developer.kernel.extended-virtual-addressing': True,
+}
+REQUIRED_KERNARIUM_EXPORTS = ('_kernarium_runtime_get_api_v28',)
+KERNARIUM_FRAMEWORK_IDENTIFIERS = {
+    'KRuntime_6_18_4K': 'com.imxieyi.KRuntime-6-18-4K',
+    'MesaEGL': 'org.linux-um-darwin.mesa.EGL',
+    'MesaGallium': 'org.linux-um-darwin.mesa.Gallium',
+    'KosmicKrisp': 'org.linux-um-darwin.KosmicKrisp',
+}
+KERNARIUM_PACKAGE_LIMIT_BYTES = 150 * 1024 * 1024
 
 
 def inspect_aarch64_dylib(data, require_signature=True):
@@ -171,6 +184,298 @@ def embedded_entitlements(data, image):
     raise ValueError('Missing CSSLOT_ENTITLEMENTS in the host code signature')
 
 
+def inspect_kernarium_framework(data, required_exports=REQUIRED_KERNARIUM_EXPORTS):
+    """Validate a packaged arm64 iOS framework binary and its optional API exports."""
+    if len(data) < 32:
+        raise ValueError('Truncated Kernarium framework Mach-O header')
+    magic, cpu, subtype, kind, count, command_size, flags, reserved = struct.unpack_from('<8I', data)
+    if magic != 0xfeedfacf or cpu != 0x100000c or kind != 6:
+        raise ValueError('Expected an arm64 MH_DYLIB Kernarium framework')
+    if command_size > len(data) - 32:
+        raise ValueError('Invalid Kernarium framework load-command size')
+    platform = minimum = sdk = None
+    code_signature = None
+    symbol_table = None
+    dependencies = []
+    position = 32
+    for _ in range(count):
+        if position + 8 > 32 + command_size:
+            raise ValueError('Truncated Kernarium framework load command')
+        command, length = struct.unpack_from('<II', data, position)
+        if length < 8 or position + length > 32 + command_size:
+            raise ValueError('Invalid Kernarium framework load command')
+        if command == 0x32:  # LC_BUILD_VERSION
+            if length < 24:
+                raise ValueError('Truncated Kernarium framework LC_BUILD_VERSION')
+            platform, minimum, sdk = struct.unpack_from('<III', data, position + 8)
+        elif command == 0x1d:  # LC_CODE_SIGNATURE
+            if length < 16:
+                raise ValueError('Truncated Kernarium framework LC_CODE_SIGNATURE')
+            code_signature = struct.unpack_from('<II', data, position + 8)
+        elif command == 0x2:  # LC_SYMTAB
+            if length < 24:
+                raise ValueError('Truncated Kernarium framework LC_SYMTAB')
+            symbol_table = struct.unpack_from('<IIII', data, position + 8)
+        elif command in (0x0c, 0x18, 0x1f, 0x20, 0x23,
+                         0x80000018, 0x8000001f, 0x80000023):
+            if length < 24:
+                raise ValueError('Truncated Kernarium framework dylib load command')
+            name_offset = struct.unpack_from('<I', data, position + 8)[0]
+            if name_offset < 24 or name_offset >= length:
+                raise ValueError('Invalid Kernarium framework dylib name offset')
+            end = data.find(b'\0', position + name_offset, position + length)
+            if end < 0:
+                raise ValueError('Unterminated Kernarium framework dylib dependency')
+            dependencies.append(data[position + name_offset:end].decode('utf-8', 'strict'))
+        position += length
+    if platform != 2 or minimum is None or sdk is None:
+        raise ValueError('Kernarium framework must target the iOS device platform (platform 2)')
+    minimum_major, sdk_major = minimum >> 16, sdk >> 16
+    if not 16 <= minimum_major <= 27 or sdk_major != 27:
+        raise ValueError('Kernarium framework requires iOS 16..27 and the iOS 27 SDK')
+    if not code_signature:
+        raise ValueError('Kernarium framework binary is not signed')
+    signature_offset, signature_size = code_signature
+    if signature_offset > len(data) or signature_size < 12 or \
+            signature_size > len(data) - signature_offset:
+        raise ValueError('Invalid Kernarium framework code-signature range')
+    if struct.unpack_from('>I', data, signature_offset)[0] != 0xfade0cc0:
+        raise ValueError('Invalid Kernarium framework code-signature superblob')
+    if required_exports and not symbol_table:
+        raise ValueError('Kernarium framework binary has no exported symbol table')
+    defined = set()
+    if symbol_table:
+        symbol_offset, symbol_count, string_offset, string_size = symbol_table
+        if symbol_offset > len(data) or symbol_count > (len(data) - symbol_offset) // 16 or \
+                string_offset > len(data) or string_size > len(data) - string_offset:
+            raise ValueError('Invalid Kernarium framework symbol-table ranges')
+        strings = data[string_offset:string_offset + string_size]
+        for index in range(symbol_count):
+            name_offset, symbol_type = struct.unpack_from('<IB', data, symbol_offset + index * 16)
+            if not symbol_type & 0x01 or symbol_type & 0x0e == 0:
+                continue
+            if name_offset >= len(strings):
+                raise ValueError('Invalid Kernarium framework symbol string-table offset')
+            end = strings.find(b'\0', name_offset)
+            if end < 0:
+                raise ValueError('Unterminated Kernarium framework symbol name')
+            defined.add(strings[name_offset:end].decode('utf-8', 'strict'))
+    missing = [name for name in required_exports if name not in defined]
+    if missing:
+        raise ValueError('Kernarium framework is missing mandatory host exports: ' + ', '.join(missing))
+    return dict(architecture='arm64', filetype='MH_DYLIB', platform=platform,
+                minimum_ios_major=minimum_major, sdk_major=sdk_major,
+                code_signature_offset=signature_offset,
+                code_signature_size=signature_size,
+                exports=list(required_exports), dependencies=dependencies)
+
+
+def validate_ios_userspace_backend(backend, names, read_member, root, source_lock):
+    """Bind the complete Kernarium framework set and compact Linux package to IPA members."""
+    if not isinstance(backend, dict):
+        raise ValueError('Missing ios_userspace_backend receipt')
+    ios_lock = source_lock.get('ios_userspace', {})
+    kernarium_lock = ios_lock.get('kernarium', {})
+    ikernel_lock = ios_lock.get('ikernel', {})
+    guest_lock = ios_lock.get('guest', {})
+    expected_name = kernarium_lock.get('framework')
+    if expected_name != 'KRuntime_6_18_4K.framework' or \
+            kernarium_lock.get('commit') != '68f954512524ad797966eaffb8b9eb6517384f74' or \
+            ikernel_lock.get('commit') != 'b534aa4ff51ad004a20562465ad694f84eb6ae03' or \
+            guest_lock.get('guest_signature_verification') is not False or \
+            guest_lock.get('apple_boot_authorization_required') is not False or \
+            guest_lock.get('signature_policy') != 'skipped-idroid-parity':
+        raise ValueError('Kernarium/ikernel source lock or skipped-signature policy is invalid')
+    expected_frameworks = tuple(KERNARIUM_FRAMEWORK_IDENTIFIERS)
+    framework_resources = {
+        'Frameworks/' + name + '.framework' for name in expected_frameworks
+    }
+    package_resource = 'KernariumLinux'
+    declaration = 'Frameworks/' + expected_name
+    package_prefix = root + package_resource + '/'
+    framework_prefixes = {root + resource + '/' for resource in framework_resources}
+    all_runtime_frameworks = [
+        name for name in names
+        if name.startswith(root + 'Frameworks/') and
+        any(token in name for token in ('KRuntime_', 'MesaEGL', 'MesaGallium', 'KosmicKrisp'))
+    ]
+    if any(not any(name.startswith(prefix) for prefix in framework_prefixes)
+           for name in all_runtime_frameworks):
+        raise ValueError('Undeclared Kernarium framework data is present in the IPA')
+
+    enabled = backend.get('runtime') is not None
+    proof_fields = ('guest_execution_proven', 'ios_launchd_proven', 'springboard_proven')
+    if not enabled:
+        for field in ('runtime', 'framework', 'framework_sha256', 'kernarium_commit', 'ikernel_commit',
+                      'frameworks', 'compact_package', 'guest_signature_verification',
+                      'apple_boot_authorization_required', 'signature_policy'):
+            if backend.get(field) is not None:
+                raise ValueError('Disabled ios_userspace_backend declares unexpected ' + field)
+        if backend.get('android_guest') is not False or any(backend.get(field) is not False for field in proof_fields):
+            raise ValueError('Disabled ios_userspace_backend carries unexpected guest claims')
+        if all_runtime_frameworks or any(name.startswith(package_prefix) for name in names):
+            raise ValueError('Undeclared Kernarium framework or Linux package data is present in the IPA')
+        return None
+
+    if backend.get('runtime') != 'Kernarium Linux + iDroid ikernel' or \
+            backend.get('framework') != declaration or \
+            backend.get('kernarium_commit') != kernarium_lock.get('commit') or \
+            backend.get('ikernel_commit') != ikernel_lock.get('commit') or \
+            backend.get('android_guest') is not False or \
+            backend.get('guest_signature_verification') is not False or \
+            backend.get('apple_boot_authorization_required') is not False or \
+            backend.get('signature_policy') != 'skipped-idroid-parity' or \
+            any(backend.get(field) is not False for field in proof_fields):
+        raise ValueError('Kernarium Linux backend receipt is inconsistent or overclaims guest execution')
+    declared_sha = backend.get('framework_sha256')
+    if not isinstance(declared_sha, str) or len(declared_sha) != 64 or \
+            any(character not in '0123456789abcdef' for character in declared_sha):
+        raise ValueError('Kernarium framework receipt is missing a valid SHA-256')
+    frameworks = backend.get('frameworks')
+    if not isinstance(frameworks, dict) or set(frameworks) != set(expected_frameworks):
+        raise ValueError('Kernarium framework receipt does not contain the exact four-framework set')
+    framework_reports = {}
+    for framework_name in expected_frameworks:
+        resource = 'Frameworks/' + framework_name + '.framework'
+        expected_framework = frameworks[framework_name]
+        binary_member = root + resource + '/' + framework_name
+        info_member = root + resource + '/Info.plist'
+        if not isinstance(expected_framework, dict) or expected_framework.get('resource') != resource or \
+                binary_member not in names or info_member not in names:
+            raise ValueError('Packaged Kernarium framework binary or Info.plist is missing: ' + framework_name)
+        digest = expected_framework.get('binary_sha256')
+        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise ValueError('Kernarium framework receipt is missing a valid SHA-256: ' + framework_name)
+        binary_bytes = read_member(binary_member)
+        actual_digest = hashlib.sha256(binary_bytes).hexdigest()
+        if actual_digest != digest:
+            raise ValueError('Kernarium framework SHA-256 does not match the build receipt: ' + framework_name)
+        info = plistlib.loads(read_member(info_member))
+        expected_identifier = KERNARIUM_FRAMEWORK_IDENTIFIERS[framework_name]
+        if not isinstance(info, dict) or info.get('CFBundleExecutable') != framework_name or \
+                info.get('CFBundleIdentifier') != expected_identifier:
+            raise ValueError('Kernarium framework Info.plist identity is invalid: ' + framework_name)
+        framework_reports[framework_name] = inspect_kernarium_framework(
+            binary_bytes,
+            required_exports=(REQUIRED_KERNARIUM_EXPORTS if framework_name == 'KRuntime_6_18_4K' else ()),
+        )
+    runtime_report = framework_reports['KRuntime_6_18_4K']
+    required_dependencies = {
+        '@rpath/MesaEGL.framework/MesaEGL',
+        '@rpath/MesaGallium.framework/MesaGallium',
+        '@rpath/KosmicKrisp.framework/KosmicKrisp',
+    }
+    if declared_sha != frameworks['KRuntime_6_18_4K']['binary_sha256'] or \
+            not required_dependencies.issubset(set(runtime_report['dependencies'])):
+        raise ValueError('Kernarium runtime framework receipt or dependency set is invalid')
+
+    compact = backend.get('compact_package')
+    if not isinstance(compact, dict) or compact.get('resource') != package_resource or \
+            compact.get('limit_bytes') != KERNARIUM_PACKAGE_LIMIT_BYTES:
+        raise ValueError('Compact Linux package receipt is missing its exact resource and 150 MiB limit')
+    files = compact.get('files')
+    if not isinstance(files, dict) or not files:
+        raise ValueError('Compact Linux package receipt does not enumerate files')
+    package_members = {
+        name for name in names
+        if name.startswith(package_prefix) and not name.endswith('/')
+    }
+    expected_package_members = set()
+    package_bytes = 0
+    for relative, expected_digest in files.items():
+        relative_path = PurePosixPath(relative) if isinstance(relative, str) else None
+        if relative_path is None or relative_path.is_absolute() or \
+                any(part in ('', '.', '..') for part in relative_path.parts) or \
+                relative_path.as_posix() != relative or '\\' in relative or \
+                not isinstance(expected_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_digest):
+            raise ValueError('Compact Linux package receipt contains an unsafe path or invalid hash')
+        member = package_prefix + relative_path.as_posix()
+        expected_package_members.add(member)
+        if member not in names:
+            raise ValueError('Compact Linux package member is missing: ' + relative_path.as_posix())
+        data = read_member(member)
+        package_bytes += len(data)
+        if hashlib.sha256(data).hexdigest() != expected_digest:
+            raise ValueError('Compact Linux package member SHA-256 mismatch: ' + relative_path.as_posix())
+    if package_members != expected_package_members:
+        raise ValueError('Compact Linux package contains unreceipted or missing IPA members')
+    package_sha = hashlib.sha256(
+        ''.join(f'{path} {digest}\n' for path, digest in sorted(files.items())).encode()
+    ).hexdigest()
+    if compact.get('bytes') != package_bytes or package_bytes > KERNARIUM_PACKAGE_LIMIT_BYTES or \
+            compact.get('sha256') != package_sha:
+        raise ValueError('Compact Linux package exceeds or mismatches the 150 MiB package receipt')
+    manifest_member = package_prefix + 'firmware.json'
+    alias_manifest_member = package_prefix + 'manifest.json'
+    receipt_member = package_prefix + 'receipt.json'
+    alias_receipt_member = package_prefix + 'linux-rootfs-receipt.json'
+    if not all(member in package_members for member in (
+            manifest_member, alias_manifest_member, receipt_member, alias_receipt_member)):
+        raise ValueError('Compact Linux package metadata members are incomplete')
+    manifest_bytes = read_member(manifest_member)
+    receipt_bytes = read_member(receipt_member)
+    if manifest_bytes != read_member(alias_manifest_member) or receipt_bytes != read_member(alias_receipt_member):
+        raise ValueError('Compact Linux package compatibility metadata does not match')
+    try:
+        manifest = json.loads(manifest_bytes)
+        package_receipt = json.loads(receipt_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ValueError('Compact Linux package metadata is not valid UTF-8 JSON') from error
+    if not isinstance(manifest, dict) or manifest.get('format') != 4 or \
+            manifest.get('packageMode') != 'compact-image-boot' or \
+            manifest.get('backend') != 'kernarium-linux-ikernel' or \
+            manifest.get('externalPackage') is not True or \
+            manifest.get('linuxRootfs') != 'linux-rootfs.erofs' or \
+            manifest.get('dataDisk') != 'linux-data.img' or manifest.get('overlayIncluded') is not False or \
+            'linux-data.img' in files or 'linux-overlay.ext4' in files:
+        raise ValueError('Compact Linux manifest identity or no-precreated-disk contract is invalid')
+    if not isinstance(package_receipt, dict):
+        raise ValueError('Compact Linux package receipt is not a JSON object')
+    delivery = package_receipt.get('delivery')
+    recorded_budget = package_receipt.get('package_budget')
+    artifacts = manifest.get('artifacts')
+    pins = package_receipt.get('source_pins')
+    if not isinstance(delivery, dict) or not isinstance(recorded_budget, dict) or \
+            not isinstance(artifacts, dict) or not isinstance(pins, dict) or \
+            package_receipt.get('schema') != 1 or \
+            package_receipt.get('package_mode') != 'compact-image-boot' or \
+            delivery.get('ipa_embed_limit_bytes') != KERNARIUM_PACKAGE_LIMIT_BYTES or \
+            delivery.get('data_disk_precreated_by_package') is not False or \
+            recorded_budget.get('transfer_bytes') != package_bytes or \
+            recorded_budget.get('limit_bytes') != KERNARIUM_PACKAGE_LIMIT_BYTES or \
+            package_receipt.get('guest_execution_proven') is not False or \
+            package_receipt.get('ios_userspace_boot_proven') is not False or \
+            package_receipt.get('guest_signature_verification') is not False or \
+            package_receipt.get('apple_boot_authorization_required') is not False or \
+            package_receipt.get('springboard_visible') is not False or \
+            package_receipt.get('signature_policy') != 'skipped-idroid-parity':
+        raise ValueError('Compact Linux package receipt is invalid or carries guest-boot claims')
+    kernarium_pin = pins.get('kernarium')
+    ikernel_pin = pins.get('ikernel_and_fwprep')
+    if not isinstance(kernarium_pin, dict) or not isinstance(ikernel_pin, dict):
+        raise ValueError('Compact Linux source pin receipt is malformed')
+    if manifest.get('rootfsSHA256') != files.get('linux-rootfs.erofs') or \
+            artifacts.get('linuxRootfsSha256') != files.get('linux-rootfs.erofs') or \
+            artifacts.get('ikernelSha256') != files.get('ikernel') or \
+            artifacts.get('fwprepSha256') != files.get('fwprep') or \
+            kernarium_pin.get('commit') != kernarium_lock.get('commit') or \
+            ikernel_pin.get('commit') != ikernel_lock.get('commit'):
+        raise ValueError('Compact Linux package artifacts or source pins do not match their receipt')
+    if hashlib.sha256(manifest_bytes).hexdigest() != compact.get('manifest_sha256') or \
+            hashlib.sha256(receipt_bytes).hexdigest() != compact.get('receipt_sha256'):
+        raise ValueError('Compact Linux package metadata does not match the host build receipt')
+    return dict(resource=declaration, binary_member=root + declaration + '/KRuntime_6_18_4K',
+                binary_sha256=declared_sha, binary=runtime_report,
+                frameworks=framework_reports, compact_package={
+                    'resource': package_resource, 'sha256': package_sha, 'bytes': package_bytes,
+                    'limit_bytes': KERNARIUM_PACKAGE_LIMIT_BYTES,
+                    'manifest_sha256': compact['manifest_sha256'],
+                    'receipt_sha256': compact['receipt_sha256'],
+                }, guest_signature_verification=False, apple_boot_authorization_required=False,
+                signature_policy='skipped-idroid-parity', guest_execution_proven=False,
+                ios_launchd_proven=False, springboard_proven=False)
+
+
 def verify(path, expected_commit=None):
     with zipfile.ZipFile(path) as package:
         root = 'Payload/OldNewFirmware.app/'
@@ -195,10 +500,12 @@ def verify(path, expected_commit=None):
         if not receipt['interpreter'] or receipt['guest_boot_tested'] or receipt['guest_firmware_bundled']:
             raise ValueError('Unexpected build/test claims')
         host_debugging = receipt.get('host_debugging', {})
-        if host_debugging.get('get-task-allow') is not True or \
+        if any(host_debugging.get(key) is not value for key, value in REQUIRED_HOST_ENTITLEMENTS.items()) or \
                 host_debugging.get('entitlement_source') != 'ios/Config/OldNewiOS.entitlements' or \
-                host_debugging.get('signed_entitlement_check') != 'performed before IPA archive':
-            raise ValueError('Missing signed host debugger entitlement receipt')
+                host_debugging.get('signed_entitlement_check') != 'performed before IPA archive' or \
+                host_debugging.get('provisioning_profile_authorization_verified') is not False or \
+                host_debugging.get('live_device_grant_verified') is not False:
+            raise ValueError('Missing exact host entitlement request and explicit unverified device-grant receipt')
         if receipt.get('upstream_boot_environment') != {
                 'IT_LCD_READY': '1', 'IT_TVOUT_READY': '1',
                 'semantics': 'unknown LCD/TV-out readiness reads; not full hardware modeling'}:
@@ -424,10 +731,11 @@ def verify(path, expected_commit=None):
         images = {name: inspect_macho(package.read(root + name)) for name in ['OldNewFirmware',engine_resource]}
         host_binary = package.read(root + info['CFBundleExecutable'])
         host_signature_entitlements = embedded_entitlements(host_binary, images['OldNewFirmware'])
-        if host_signature_entitlements.get('get-task-allow') is not True:
-            raise ValueError('The IPA host signature does not carry get-task-allow=true')
-        # The signature permits an external JIT debugger to attach; IPA
-        # inspection alone cannot prove that a debugger actually attached.
+        if host_signature_entitlements != REQUIRED_HOST_ENTITLEMENTS:
+            raise ValueError('The IPA host signature does not carry exactly the three reviewed entitlements')
+        # The signature permits a debugger to attach and requests the two
+        # memory capabilities; IPA inspection cannot prove the installed
+        # provisioning profile or live process grant.
         images['OldNewFirmware']['host_debugger_attach_permitted'] = True
         if '@rpath/'+engine_resource.split('/')[-1] not in images['OldNewFirmware']['imports']:
             raise ValueError('Host is linked to a different engine version')
@@ -467,6 +775,10 @@ def verify(path, expected_commit=None):
                     aarch64.get('ios_boot_proven') is not False or \
                     root + aarch64_resource in names or root + 'AArch64EmbedReceipt.json' in names:
                 raise ValueError('Unreceipted AArch64 backend data is present in the IPA')
+        ios_userspace = validate_ios_userspace_backend(
+            receipt.get('ios_userspace_backend'), names, package.read, root, source_lock)
+        if ios_userspace:
+            images['kernarium_linux_backend'] = ios_userspace
         if any(n.lower().endswith(('.ipsw', '.itbase', '.pages')) for n in names) or \
                 any(n.lower().endswith('.itpack') and not n.startswith(root+'GuestTools/') for n in names):
             raise ValueError('Guest firmware must remain private')

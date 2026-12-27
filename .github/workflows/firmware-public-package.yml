@@ -16,6 +16,11 @@ on:
         required: true
         default: false
         type: boolean
+      include_ios_userspace:
+        description: Build and include only the pinned Kernarium Linux runtime for the iDroid-style iOS userspace path
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -35,16 +40,63 @@ jobs:
     env:
       OLDNEW_FIRMWARE_TCG_BACKEND: ${{ inputs.tcg_backend || 'tcti' }}
       INCLUDE_MODERN_AARCH64: ${{ inputs.include_modern_aarch64 || false }}
+      INCLUDE_IOS_USERSPACE: ${{ inputs.include_ios_userspace || false }}
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
     steps:
       - uses: actions/checkout@v4
       - name: Confirm Xcode 27
         run: bash scripts/xcode-version.sh
+      - name: Ensure the Xcode Metal Toolchain
+        if: ${{ inputs.include_ios_userspace }}
+        run: |
+          set -euo pipefail
+          if ! xcrun --find metal >/dev/null 2>&1; then
+            xcodebuild -downloadComponent MetalToolchain
+          fi
+          xcrun --find metal
+      - name: Set up Python builder dependencies
+        if: ${{ inputs.include_ios_userspace }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
       - name: Install source build tools
         run: |
           set -euo pipefail
-          for package in meson ninja pkg-config; do
+          for package in cmake ninja meson pkg-config autoconf automake bison flex make rsync llvm libtool gettext gperf groff e2fsprogs erofs-utils; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
+          for package in llvm bison flex make rsync libtool gettext gperf groff; do
+            echo "$(brew --prefix "$package")/bin" >> "$GITHUB_PATH"
+          done
+      - name: Install pinned Kernarium Python modules
+        if: ${{ inputs.include_ios_userspace }}
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check \
+            'Mako==1.3.10' 'packaging==25.0' 'PyYAML==6.0.2'
+          python -c 'import mako, packaging, yaml'
+      - name: Set up pinned Linux guest compilers
+        if: ${{ inputs.include_ios_userspace }}
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Set up pinned Zig
+        if: ${{ inputs.include_ios_userspace }}
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - name: Set up Java for Android SDK tools
+        if: ${{ inputs.include_ios_userspace }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Android SDK manager
+        if: ${{ inputs.include_ios_userspace }}
+        uses: android-actions/setup-android@v3
       - name: Restore firmware source cache
         uses: actions/cache@v4
         with:
@@ -64,6 +116,72 @@ jobs:
             build/aarch64-ios-device/prefix-ios27-device
           key: ios27-aarch64-device-v1-${{ hashFiles('firmware/sources.json', 'scripts/firmware/aarch64_ios_device_build.py', 'scripts/firmware/aarch64_ios_embed.py', 'firmware/engine/aarch64_qemu_*.c', 'firmware/engine/aarch64_*.h') }}
           restore-keys: ios27-aarch64-device-v1-
+      - name: Checkout pinned Kernarium source
+        if: ${{ inputs.include_ios_userspace }}
+        uses: actions/checkout@v4
+        with:
+          repository: imxieyi/Kernarium
+          ref: 68f954512524ad797966eaffb8b9eb6517384f74
+          path: .kernarium-linux-source
+          persist-credentials: false
+      - name: Checkout pinned iDroid guest tools
+        if: ${{ inputs.include_ios_userspace }}
+        uses: actions/checkout@v4
+        with:
+          repository: pnutowo/iDroid-ios18
+          ref: b534aa4ff51ad004a20562465ad694f84eb6ae03
+          path: .idroid-linux-source
+          persist-credentials: false
+      - name: Install pinned Android NDK and build compact Linux inputs
+        if: ${{ inputs.include_ios_userspace }}
+        run: |
+          set -euo pipefail
+          test "$(git -C .kernarium-linux-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
+          test "$(git -C .idroid-linux-source rev-parse HEAD)" = 'b534aa4ff51ad004a20562465ad694f84eb6ae03'
+          android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          test -n "$android_home"
+          sdkmanager --sdk_root="$android_home" 'ndk;29.0.14206865'
+          ndk="$android_home/ndk/29.0.14206865"
+          test -x "$ndk/toolchains/llvm/prebuilt/darwin-arm64/bin/aarch64-linux-android33-clang++"
+          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          python3 -u scripts/firmware/ikernel_static_build.py \
+            --source "$GITHUB_WORKSPACE/.idroid-linux-source" \
+            --ndk "$ndk" \
+            --work "$GITHUB_WORKSPACE/build/ios-userspace/ikernel" \
+            --output "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel" \
+            --receipt "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-build.json"
+          python3 -u scripts/firmware/fwprep_linux_build.py \
+            --source "$GITHUB_WORKSPACE/.idroid-linux-source" \
+            --work "$GITHUB_WORKSPACE/build/ios-userspace/fwprep" \
+            --output "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
+            --receipt "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-build.json"
+          python3 -u scripts/firmware/kernarium_linux_rootfs.py --compact \
+            --ikernel "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel" \
+            --fwprep "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
+            --ndk "$ndk" \
+            --mke2fs "$(brew --prefix e2fsprogs)/sbin/mke2fs" \
+            --erofs "$(command -v mkfs.erofs)" \
+            --output "$GITHUB_WORKSPACE/build/ios-userspace/package"
+      - name: Build pinned Kernarium iOS device frameworks
+        if: ${{ inputs.include_ios_userspace }}
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/kernarium_ios_framework_build.py \
+            --source "$GITHUB_WORKSPACE/.kernarium-linux-source" \
+            --work "$GITHUB_WORKSPACE/build/kernarium-ios-framework" \
+            --output-dir "$GITHUB_WORKSPACE/build/kernarium-ios-framework/package" \
+            --receipt "$GITHUB_WORKSPACE/build/kernarium-ios-framework/receipt.json" \
+            --jobs "$(sysctl -n hw.ncpu)" \
+            --min-free-gb 64
+          framework="$GITHUB_WORKSPACE/build/kernarium-ios-framework/package/ios-arm64/KRuntime_6_18_4K.framework"
+          test -f "$framework/KRuntime_6_18_4K"
+          {
+            echo 'OLDNEW_INCLUDE_KERNARIUM_LINUX=1'
+            echo "OLDNEW_KERNARIUM_SOURCE=$GITHUB_WORKSPACE/.kernarium-linux-source"
+            echo "OLDNEW_KERNARIUM_LINUX_FRAMEWORK=$framework"
+            echo "OLDNEW_KERNARIUM_LINUX_FRAMEWORK_RECEIPT=$GITHUB_WORKSPACE/build/kernarium-ios-framework/receipt.json"
+            echo "OLDNEW_KERNARIUM_LINUX_PACKAGE=$GITHUB_WORKSPACE/build/ios-userspace/package"
+          } >> "$GITHUB_ENV"
       - name: Build IPA and host receipts
         run: |
           set -euo pipefail
@@ -80,36 +198,6 @@ jobs:
             export OLDNEW_INCLUDE_AARCH64=1
           fi
           python3 -u scripts/firmware/build.py 2>&1 | tee firmware-public-build.log
-      - name: Publish failure summary for source-side diagnosis
-        if: failure()
-        env:
-          GIT_AUTHOR_NAME: github-actions[bot]
-          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-          GIT_COMMITTER_NAME: github-actions[bot]
-          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
-        run: |
-          set -euo pipefail
-          mkdir -p ci-failure
-          if [[ -f firmware-public-build.log ]]; then
-            tail -n 300 firmware-public-build.log > ci-failure/latest.log
-          else
-            printf 'firmware-public-build.log was not created\n' > ci-failure/latest.log
-          fi
-          {
-            echo "run_id=${GITHUB_RUN_ID}"
-            echo "sha=${GITHUB_SHA}"
-            echo "runner=${RUNNER_NAME}"
-            echo "xcode=$(xcodebuild -version 2>&1 || true)"
-            cat ci-failure/latest.log
-          } > ci-failure/build-failure-${GITHUB_RUN_ID}.txt
-          git config user.name "$GIT_AUTHOR_NAME"
-          git config user.email "$GIT_AUTHOR_EMAIL"
-          git switch --orphan ci-failure
-          git rm -rf . >/dev/null 2>&1 || true
-          cp ci-failure/build-failure-${GITHUB_RUN_ID}.txt failure.txt
-          git add failure.txt
-          git commit -m "ci: record firmware build failure ${GITHUB_RUN_ID}"
-          git push --force origin HEAD:refs/heads/ci-failure
       - name: Upload validated IPA and build evidence
         if: success()
         uses: actions/upload-artifact@v4
@@ -120,6 +208,8 @@ jobs:
             dist/firmware/OldNewFirmware.ipa.sha256
             dist/firmware/build.json
             firmware-public-build.log
+            build/kernarium-ios-framework/receipt.json
+            build/ios-userspace/**
             aarch64-ios-device-build.log
             aarch64-ios-embed.log
             build/aarch64-ios-device/evidence/**
@@ -134,6 +224,8 @@ jobs:
           name: OldNewFirmware-failure-${{ github.sha }}
           path: |
             firmware-public-build.log
+            build/kernarium-ios-framework/receipt.json
+            build/ios-userspace/**
             aarch64-ios-device-build.log
             aarch64-ios-embed.log
             ci-failure/**

@@ -567,7 +567,8 @@ static BOOL IPSWRangeVerifyReceiptPayload(NSURL *folder, NSDictionary *record, N
     NSDictionary *identity = IPSWRangeSelectIdentity(build, record, nil);
     if (!identity || ![receipt[@"identity"] isEqual:(identity[@"Info"] ?: @{})]) return NO;
     NSDictionary *manifest = identity[@"Manifest"];
-    NSArray *expectedNames = IPSWComponentsForIdentity(IPSWRequiredComponents(record), manifest);
+    NSArray *expectedNames = IPSWComponentsForComponentPlan(
+        record, IPSWRequiredComponents(record), manifest);
     if (!expectedNames.count || expectedNames.count != [components count]) return NO;
     NSSet *expectedSet = [NSSet setWithArray:expectedNames];
     if (![expectedSet isEqual:[NSSet setWithArray:[components allKeys]]]) return NO;
@@ -886,7 +887,7 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
     if (![build[@"ProductBuildVersion"] isEqual:record[@"build"]] || ![build[@"ProductVersion"] isEqual:record[@"version"]]) { if (error) *error = IPSWRangeError(44, @"Apple CDN IPSW build/version does not match the catalog profile"); return nil; }
     NSDictionary *identity = IPSWRangeSelectIdentity(build, record, error); if (!identity) return nil;
     NSDictionary *manifest = identity[@"Manifest"];
-    NSArray *components = IPSWComponentsForIdentity(required, manifest);
+    NSArray *components = IPSWComponentsForComponentPlan(record, required, manifest);
     NSMutableDictionary *componentFiles = [NSMutableDictionary dictionary];
     NSMutableArray<NSString *> *personalizationRequired = [NSMutableArray array];
     NSMutableDictionary *claimedOutputNames = [@{@"buildmanifest.plist":@"BuildManifest.plist",

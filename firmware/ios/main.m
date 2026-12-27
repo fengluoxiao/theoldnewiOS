@@ -17,6 +17,9 @@
 #import <stdatomic.h>
 #import <objc/runtime.h>
 #import "FramePool.h"
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+#import "KernariumLinuxRuntime.h"
+#endif
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
 #import "StikDebugHandshake.inc"
@@ -80,6 +83,9 @@ static NSURL *Component(NSURL *root, id relative, BOOL directory, NSError **erro
 
 #import "BootProfile.inc"
 #import "ModernFirmwareBackend.inc"
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+#import "KernariumLinuxPackage.inc"
+#endif
 
 static NSDictionary *Validate(NSURL *root, NSError **error) {
     NSURL *manifestURL = Component(root, @"firmware.json", NO, error);
@@ -96,6 +102,14 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
     }
     if ([manifest[@"format"] isEqual:@3]) {
         return ONFModernValidateVResearchManifest(root, manifest, error) ? manifest : nil;
+    }
+    if ([manifest[@"format"] isEqual:@4]) {
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+        return ONFKernariumLinuxValidatePackage(root, manifest, error);
+#else
+        *error = Failure(@"当前 IPA 未内置 Kernarium Linux 用户态运行时");
+        return nil;
+#endif
     }
     if (![manifest[@"format"] isEqual:@1]) {
         *error = Failure(@"不支持的 firmware.json 格式"); return nil;
@@ -150,10 +164,167 @@ static NSDictionary *Validate(NSURL *root, NSError **error) {
     return manifest;
 }
 
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+static atomic_bool ONFBundledKernariumLinuxRegistrationRunning = false;
+
+static BOOL ONFBundledKernariumLinuxRegistrationActive(void) {
+    return atomic_load_explicit(&ONFBundledKernariumLinuxRegistrationRunning,
+                                memory_order_acquire);
+}
+
+static NSURL *ONFBundledKernariumLinuxTargetFolder(void) {
+    return [Library() URLByAppendingPathComponent:@"Kernarium-Linux-Bundled"
+                                       isDirectory:YES];
+}
+
+static BOOL ONFIsBundledKernariumLinuxFolder(NSURL *folder) {
+    NSURL *expected = ONFBundledKernariumLinuxTargetFolder().URLByStandardizingPath;
+    NSURL *actual = folder.URLByStandardizingPath;
+    return actual && expected && [actual.path isEqual:expected.path];
+}
+
+static void RegisterBundledKernariumLinuxPackageImpl(void) {
+    @autoreleasepool {
+        NSBundle *bundle = NSBundle.mainBundle;
+        NSURL *source = bundle.resourceURL ?
+            [bundle.resourceURL URLByAppendingPathComponent:@"KernariumLinux" isDirectory:YES] : nil;
+        NSError *error = nil;
+        NSDictionary *sourceAttributes = source ?
+            [NSFileManager.defaultManager attributesOfItemAtPath:source.path error:&error] : nil;
+        if (!sourceAttributes ||
+            ![sourceAttributes[NSFileType] isEqual:NSFileTypeDirectory]) {
+            if (source) NSLog(@"Bundled Kernarium Linux resource not found: %@",
+                              error.localizedDescription ?: source.path);
+            return;
+        }
+        NSDictionary *sourceManifest = Validate(source, &error);
+        if (!sourceManifest ||
+            ![sourceManifest[@"packageMode"] isEqual:@"compact-image-boot"]) {
+            NSLog(@"Bundled Kernarium Linux package rejected: %@",
+                  error.localizedDescription ?: @"not compact-image-boot");
+            return;
+        }
+
+        NSURL *target = ONFBundledKernariumLinuxTargetFolder();
+        NSDictionary *targetManifest = Validate(target, &error);
+        if (targetManifest) {
+            NSData *sourceReceipt = [NSData dataWithContentsOfURL:
+                [source URLByAppendingPathComponent:@"firmware.json"]];
+            NSData *targetReceipt = [NSData dataWithContentsOfURL:
+                [target URLByAppendingPathComponent:@"firmware.json"]];
+            NSString *targetHash = ONFKernariumLinuxFileSHA256(
+                targetManifest[@"_onfLinuxRootfsURL"], &error);
+            if (sourceReceipt && [sourceReceipt isEqualToData:targetReceipt] &&
+                [targetHash isEqual:targetManifest[@"rootfsSHA256"]]) {
+                return;
+            }
+        }
+
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSString *identifier = NSUUID.UUID.UUIDString;
+        NSURL *staging = [Library() URLByAppendingPathComponent:
+            [NSString stringWithFormat:@".kernarium-bundled-%@", identifier]
+                                                       isDirectory:YES];
+        if (![files copyItemAtURL:source toURL:staging error:&error]) {
+            NSLog(@"Could not stage bundled Kernarium Linux package: %@",
+                  error.localizedDescription);
+            return;
+        }
+        NSDictionary *stagedManifest = Validate(staging, &error);
+        if (!stagedManifest) {
+            NSLog(@"Bundled Kernarium Linux staging validation failed: %@",
+                  error.localizedDescription);
+            [files removeItemAtURL:staging error:nil];
+            return;
+        }
+        if (!ONFKernariumLinuxVerifyPackage(stagedManifest, &error)) {
+            NSLog(@"Bundled Kernarium Linux payload verification failed: %@",
+                  error.localizedDescription ?: @"unknown error");
+            [files removeItemAtURL:staging error:nil];
+            return;
+        }
+
+        NSURL *backup = nil;
+        NSURL *preservedData = nil;
+        NSURL *originalData = [target URLByAppendingPathComponent:@"linux-data.img"];
+        if ([files fileExistsAtPath:target.path]) {
+            if ([files fileExistsAtPath:originalData.path]) {
+                preservedData = [Library() URLByAppendingPathComponent:
+                    [NSString stringWithFormat:@".kernarium-data-%@", identifier]];
+                if (![files moveItemAtURL:originalData toURL:preservedData error:&error]) {
+                    NSLog(@"Could not preserve Kernarium data disk during update: %@",
+                          error.localizedDescription);
+                    [files removeItemAtURL:staging error:nil];
+                    return;
+                }
+            }
+            backup = [Library() URLByAppendingPathComponent:
+                [NSString stringWithFormat:@".kernarium-bundled-old-%@", identifier]
+                                                        isDirectory:YES];
+            if (![files moveItemAtURL:target toURL:backup error:&error]) {
+                NSLog(@"Could not replace bundled Kernarium Linux package: %@",
+                      error.localizedDescription);
+                if (preservedData) [files moveItemAtURL:preservedData toURL:originalData error:nil];
+                [files removeItemAtURL:staging error:nil];
+                return;
+            }
+        }
+        if (![files moveItemAtURL:staging toURL:target error:&error]) {
+            NSLog(@"Could not install bundled Kernarium Linux package: %@",
+                  error.localizedDescription);
+            if (backup) [files moveItemAtURL:backup toURL:target error:nil];
+            if (preservedData) [files moveItemAtURL:preservedData toURL:originalData error:nil];
+            [files removeItemAtURL:staging error:nil];
+            return;
+        }
+        if (preservedData) {
+            NSURL *installedData = [target URLByAppendingPathComponent:@"linux-data.img"];
+            if (![files moveItemAtURL:preservedData toURL:installedData error:&error]) {
+                NSLog(@"Could not restore Kernarium data disk after update: %@",
+                      error.localizedDescription);
+                NSURL *rejected = [Library() URLByAppendingPathComponent:
+                    [NSString stringWithFormat:@".kernarium-bundled-rejected-%@", identifier]
+                                                               isDirectory:YES];
+                [files moveItemAtURL:target toURL:rejected error:nil];
+                if (backup) [files moveItemAtURL:backup toURL:target error:nil];
+                [files moveItemAtURL:preservedData toURL:originalData error:nil];
+                return;
+            }
+        }
+        if (backup) [files removeItemAtURL:backup error:nil];
+    }
+}
+
+static void RegisterBundledKernariumLinuxPackage(void) {
+    atomic_store_explicit(&ONFBundledKernariumLinuxRegistrationRunning, true,
+                          memory_order_release);
+    @autoreleasepool {
+        RegisterBundledKernariumLinuxPackageImpl();
+    }
+    atomic_store_explicit(&ONFBundledKernariumLinuxRegistrationRunning, false,
+                          memory_order_release);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareSourcesChanged"
+                                                            object:nil];
+    });
+}
+
+static void ScheduleBundledKernariumLinuxRegistration(void) {
+    atomic_store_explicit(&ONFBundledKernariumLinuxRegistrationRunning, true,
+                          memory_order_release);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        RegisterBundledKernariumLinuxPackage();
+    });
+}
+#endif
+
 #import "ArchiveImport.inc"
 #import "Diagnostics.inc"
 #import "RuntimeLog.inc"
 #import "IPSWDownloads.inc"
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+#import "KernariumLinuxAppleInputs.inc"
+#endif
 #import "FirmwareHome.inc"
 #import "DeviceSkin.inc"
 #import "GuestIPAInstaller.inc"
@@ -423,7 +594,11 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 }
 @end
 
-@interface FirmwareController : UIViewController <UIDocumentPickerDelegate>
+@interface FirmwareController : UIViewController <UIDocumentPickerDelegate
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    , ONFKernariumLinuxProvisioningObserver
+#endif
+>
 @property(nonatomic) UIStackView *list;
 @property(nonatomic) UIScrollView *homeScroll;
 @property(nonatomic) UILabel *status;
@@ -446,10 +621,22 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 @property(nonatomic) NSUInteger modernJITWaitGeneration;
 @property(nonatomic) NSURL *activeFolder;
 @property(nonatomic) BOOL ipaPicker;
+@property(nonatomic) BOOL linuxPicker;
+@property(nonatomic) BOOL importingFirmware;
+@property(nonatomic, copy) NSURL *linuxVerificationFolder;
+@property(nonatomic, strong) NSDictionary *verifiedLinuxManifest;
+@property(nonatomic, copy) NSURL *verifiedLinuxManifestFolder;
+@property(nonatomic, copy) NSArray<NSDictionary *> *verifiedLinuxAppleInputs;
+@property(nonatomic) BOOL linuxWaitingForInputDownload;
+@property(nonatomic, copy) NSURL *linuxPendingInputsFolder;
+@property(nonatomic, copy) NSURL *linuxPendingDownloadFolder;
 @property(nonatomic) NSString *guestVersion;
 @property(nonatomic) GuestIPAInstaller *installer;
 @property(nonatomic, strong) UIBarButtonItem *logButton;
 @property(nonatomic, strong) UIBarButtonItem *importButton;
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+@property(nonatomic, strong) UIBarButtonItem *settingsButton;
+#endif
 @property(nonatomic) uint64_t frameCount;
 @property(nonatomic) uint64_t frameBusy;
 @property(nonatomic) double frameReportAt;
@@ -496,7 +683,14 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         style:UIBarButtonItemStylePlain target:self action:@selector(importFolder)];
     self.logButton = [[UIBarButtonItem alloc] initWithTitle:@"运行日志"
         style:UIBarButtonItemStylePlain target:self action:@selector(showLogs)];
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    self.settingsButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
+        style:UIBarButtonItemStylePlain target:self action:@selector(showSettings:)];
+    self.settingsButton.accessibilityLabel = @"设置";
+    self.navigationItem.rightBarButtonItems = @[self.importButton, self.logButton, self.settingsButton];
+#else
     self.navigationItem.rightBarButtonItems = @[self.importButton, self.logButton];
+#endif
     self.list = [[UIStackView alloc] init];
     self.list.axis = UILayoutConstraintAxisVertical;
     self.list.spacing = 16;
@@ -525,6 +719,8 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sourcesChanged:)
         name:@"FirmwareSourcesChanged" object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inputsDownloadChanged:)
+        name:IPSWChanged object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(background)
         name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(foreground)
@@ -544,7 +740,81 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     IPSWDownloadsController *controller = [IPSWDownloadsController new];
     [self.navigationController pushViewController:controller animated:YES];
 }
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+- (void)showSettings:(UIBarButtonItem *)sender {
+    UIAlertController *settings = [UIAlertController
+        alertControllerWithTitle:@"设置"
+        message:@"底层 Linux 紧凑包已内置并自动注册。正常启动无需导入 rootfs；仅在未内置或诊断时使用手动导入。"
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [settings addAction:[UIAlertAction actionWithTitle:@"导入底层 Linux（可选）"
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            (void)action;
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf importLinuxFolder]; });
+        }]];
+    [settings addAction:[UIAlertAction actionWithTitle:@"取消"
+        style:UIAlertActionStyleCancel handler:nil]];
+    settings.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:settings animated:YES completion:nil];
+}
+#endif
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
+- (void)inputsDownloadChanged:(NSNotification *)notification {
+    if (!self.linuxWaitingForInputDownload) return;
+    IPSWTaskManager *manager = IPSWTaskManager.shared;
+    NSURL *expectedFolder = self.linuxPendingDownloadFolder;
+    if (manager.restoring) {
+        self.status.text = [NSString stringWithFormat:@"正在准备 compact Apple 三件输入（约 8.25 GB）…\n%@",
+                            manager.message ?: @"恢复下载任务"];
+        return;
+    }
+    if (manager.busy) {
+        if (expectedFolder && manager.folder &&
+            ![expectedFolder isEqual:manager.folder]) return;
+        self.status.text = [NSString stringWithFormat:@"正在准备 compact Apple 三件输入（约 8.25 GB）…\n%@",
+                            manager.message ?: @"读取清单并续传"];
+        return;
+    }
+    if (expectedFolder) {
+        if (!manager.folder || ![expectedFolder isEqual:manager.folder]) return;
+    } else if (![manager.record[@"componentPlan"]
+                 isEqual:ONFKernariumLinuxCompactComponentPlan]) {
+        return;
+    }
+    self.linuxWaitingForInputDownload = NO;
+    NSURL *folder = self.linuxPendingInputsFolder;
+    self.linuxPendingInputsFolder = nil;
+    self.linuxPendingDownloadFolder = nil;
+    BOOL downloaded = [manager.record[@"componentPlan"]
+                           isEqual:ONFKernariumLinuxCompactComponentPlan] &&
+        [manager.record[@"state"] isEqual:@"components-downloaded"] &&
+        !IPSWRecordedComponentError(manager.record) &&
+        ![manager.record[@"componentDownloadCanceled"] isEqual:@YES];
+    if (downloaded && folder) {
+        [self start:folder];
+    } else if (folder) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            FirmwareController *strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.started || strongSelf.importingFirmware ||
+                strongSelf.linuxVerificationFolder) return;
+            strongSelf.status.text = @"compact Apple 输入下载未完成；点击对应设备可续传，已下载数据保留。";
+        });
+    }
+}
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+- (void)kernariumLinuxProvisioningPhase:(ONFKernariumLinuxProvisioningPhase)phase
+                                 message:(NSString *)message
+                                    done:(uint64_t)done
+                                   total:(uint64_t)total {
+    (void)done; (void)total;
+    if (!self.started) return;
+    self.status.text = message;
+    if (phase == ONFKernariumLinuxProvisioningPhaseFailed) {
+        fprintf(stderr, "[KERNARIUM-LINUX-PROVISION] %s\n", message.UTF8String);
+    }
+}
+#endif
 - (void)engineStopped:(NSNotification *)notification {
     if (!self.started || self.engineEnded) return;
     self.engineEnded = YES; self.installer.canceled = YES;
@@ -564,9 +834,14 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     fflush(stderr);
 }
 - (void)refresh {
-    if (self.started && !self.poweredOff) return;
+    if ((self.started && !self.poweredOff) || self.importingFirmware || self.linuxVerificationFolder) return;
     for (UIView *view in self.list.arrangedSubviews.copy) if (view != self.status) [view removeFromSuperview];
     self.status.text = self.poweredOff ? @"系统已关机，点击原设备即可再次启动。" : @"让旧时光，在新设备上继续。";
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    if (ONFBundledKernariumLinuxRegistrationActive()) {
+        self.status.text = @"正在自动注册内置底层 Linux（EROFS 引导层 32–128 MiB，无需导入 rootfs）…";
+    }
+#endif
     __weak typeof(self) weakSelf = self;
     [self.list addArrangedSubview:FirmwareCard(@"iPhoneOS · iOS", @"固件库 · 下载、导入与运行", @"iphone.gen1", UIColor.systemIndigoColor,
         ^{ [weakSelf showDownloads]; })];
@@ -585,6 +860,11 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         if (admissionClosed) {
             subtitle = @"Apple 启动授权尚未验证 · 启动已关闭";
             accent = UIColor.systemOrangeColor;
+        } else if ([manifest[@"format"] isEqual:@4]) {
+            subtitle = [manifest[@"packageMode"] isEqual:@"compact-image-boot"]
+                ? @"内置 EROFS 引导层 · Apple 三件 8.25 GB · 已跳过固件验签 · 启动待验证"
+                : @"可选外置诊断包 · 已跳过固件验签 · 启动待验证";
+            accent = UIColor.systemOrangeColor;
         } else if ([manifest[@"format"] isEqual:@2]) {
             subtitle = @"客体镜像已导入 · 系统启动尚未验证";
             accent = UIColor.systemOrangeColor;
@@ -594,12 +874,33 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         [self.list addArrangedSubview:FirmwareCard(manifest[@"name"] ?: folder.lastPathComponent,
             subtitle, admissionClosed ? @"lock.shield" : @"play.rectangle.fill", accent, launch)];
     }
-    if (!devices) [self.list addArrangedSubview:FirmwareCard(@"添加第一个设备", @"导入已准备的固件文件夹", @"plus", UIColor.systemBlueColor,
-        ^{ [weakSelf importFolder]; })];
+    if (!devices) {
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+        if (ONFBundledKernariumLinuxRegistrationActive()) {
+            [self.list addArrangedSubview:FirmwareCard(@"正在注册内置底层 Linux",
+                @"自动校验紧凑 EROFS（32–128 MiB）；无需导入 rootfs",
+                @"internaldrive.fill", UIColor.systemTealColor, nil)];
+        } else
+#endif
+        {
+            [self.list addArrangedSubview:FirmwareCard(@"添加第一个设备", @"导入已准备的固件文件夹", @"plus", UIColor.systemBlueColor,
+                ^{ [weakSelf importFolder]; })];
+        }
+    }
     [self.list addArrangedSubview:FirmwareHeading(@"资源与工具")];
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    [self.list addArrangedSubview:FirmwareCard(@"底层 Linux 空间占用",
+        @"内置 EROFS 32–128 MiB · Apple 三件 8.25 GB · 首次准备占用数十 GiB（实际首次准备峰值待真机测量） · 48 GiB 数据盘按需稀疏增长",
+        @"internaldrive", UIColor.systemTealColor, nil)];
+#endif
     NSUInteger resources = IPSWRecords().count;
     [self.list addArrangedSubview:FirmwareCard(@"下载固件", [NSString stringWithFormat:@"苹果官方下载 · %lu 项资源", (unsigned long)resources],
         @"arrow.down.circle.fill", UIColor.systemTealColor, ^{ [weakSelf showDownloads]; })];
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    [self.list addArrangedSubview:FirmwareCard(@"导入底层 Linux（可选）",
+        @"正常启动无需导入 · 仅外置回退/诊断时使用；支持紧凑 EROFS 或完整 prepared 包（约 28 GB+）",
+        @"internaldrive.fill", UIColor.systemGreenColor, ^{ [weakSelf importLinuxFolder]; })];
+#endif
     [self.list addArrangedSubview:FirmwareCard(@"运行日志", @"实时查看 · 导出完整日志", @"doc.text.magnifyingglass", UIColor.systemPurpleColor,
         ^{ [weakSelf showLogs]; })];
     NSData *buildData = [NSData dataWithContentsOfURL:[NSBundle.mainBundle URLForResource:@"build" withExtension:@"json"]];
@@ -613,7 +914,8 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     [self.list addArrangedSubview:version];
 }
 - (void)importFolder {
-    if (self.started) return;
+    if (self.started || self.importingFirmware || self.linuxVerificationFolder) return;
+    self.linuxPicker = NO;
     // LiveContainer/FileImportFix hooks the modern asCopy initializer and may
     // force asCopy=YES. UIKit throws for folder imports in that mode, even if
     // the caller supplied NO. The legacy open-in-place initializer has no
@@ -623,47 +925,87 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }
+- (void)importLinuxFolder {
+    if (self.started || self.importingFirmware || self.linuxVerificationFolder) return;
+    self.linuxPicker = YES;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initWithDocumentTypes:@[UTTypeFolder.identifier] inMode:UIDocumentPickerModeOpen];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    const BOOL requireLinux = self.linuxPicker;
+    self.linuxPicker = NO;
     NSURL *source = urls.firstObject;
     if (self.ipaPicker) { self.ipaPicker = NO; if (source) [self installIPA:source]; return; }
-    if (!source || self.started) return;
+    if (!source || self.started || self.importingFirmware || self.linuxVerificationFolder) return;
+    self.importingFirmware = YES;
     self.status.text = @"正在复制固件，请保持应用打开…";
     self.importButton.enabled = NO;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        BOOL access = [source startAccessingSecurityScopedResource];
-        __block NSError *error = nil;
-        NSURL *staging = [Library() URLByAppendingPathComponent:[@".import-" stringByAppendingString:NSUUID.UUID.UUIDString]];
-        NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
-        [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *readable) {
-            // Reject links throughout the tree before copying; QEMU writes NAND/NOR.
-            NSDirectoryEnumerator *entries = [[NSFileManager defaultManager] enumeratorAtURL:readable
-                includingPropertiesForKeys:@[NSURLIsSymbolicLinkKey] options:0
-                errorHandler:^BOOL(NSURL *url, NSError *problem) { error = problem; return NO; }];
-            for (NSURL *entry in entries) {
-                NSNumber *link = nil;
-                if (![entry getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] || link.boolValue) {
-                    if (!error) error = Failure(@"固件包含符号链接，导入已取消"); break;
+        @autoreleasepool {
+            BOOL access = [source startAccessingSecurityScopedResource];
+            __block NSError *error = nil;
+            NSURL *staging = [Library() URLByAppendingPathComponent:[@".import-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+            NSFileCoordinator *coordinator = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+            [coordinator coordinateReadingItemAtURL:source options:0 error:&error byAccessor:^(NSURL *readable) {
+                // Reject links throughout the tree before copying; QEMU writes NAND/NOR.
+                NSDirectoryEnumerator *entries = [[NSFileManager defaultManager] enumeratorAtURL:readable
+                    includingPropertiesForKeys:@[NSURLIsSymbolicLinkKey] options:0
+                    errorHandler:^BOOL(NSURL *url, NSError *problem) { error = problem; return NO; }];
+                for (NSURL *entry in entries) {
+                    NSNumber *link = nil;
+                    if (![entry getResourceValue:&link forKey:NSURLIsSymbolicLinkKey error:&error] || link.boolValue) {
+                        if (!error) error = Failure(@"固件包含符号链接，导入已取消"); break;
+                    }
                 }
-            }
-            if (!error) {
-                if ([[NSFileManager defaultManager] fileExistsAtPath:[readable URLByAppendingPathComponent:@"index.json"].path]) {
-                    RestoreArchive(readable, staging, &error);
-                } else if (Validate(readable, &error)) {
-                    [[NSFileManager defaultManager] copyItemAtURL:readable toURL:staging error:&error];
+                if (!error) {
+                    if ([[NSFileManager defaultManager] fileExistsAtPath:[readable URLByAppendingPathComponent:@"index.json"].path]) {
+                        RestoreArchive(readable, staging, &error);
+                    } else {
+                        NSDictionary *sourceManifest = Validate(readable, &error);
+                        if (sourceManifest && requireLinux && ![sourceManifest[@"format"] isEqual:@4]) {
+                            error = Failure(@"所选文件夹不是底层 Linux 包（format 4）");
+                        }
+                        if (!error) {
+                            [[NSFileManager defaultManager] copyItemAtURL:readable toURL:staging error:&error];
+                        }
+                    }
                 }
-                if (!error && Validate(staging, &error)) {
-                    NSURL *destination = [Library() URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
-                    [[NSFileManager defaultManager] moveItemAtURL:staging toURL:destination error:&error];
+                if (!error) {
+                    NSDictionary *stagedManifest = Validate(staging, &error);
+                    if (stagedManifest && requireLinux && ![stagedManifest[@"format"] isEqual:@4]) {
+                        error = Failure(@"所选文件夹不是底层 Linux 包（format 4）");
+                    } else if (stagedManifest && [stagedManifest[@"format"] isEqual:@4]) {
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+                        const BOOL compact =
+                            [stagedManifest[@"packageMode"] isEqual:@"compact-image-boot"];
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            if (!self.started) self.status.text = compact
+                                ? @"正在校验外置紧凑 EROFS（32–128 MiB），请保持应用打开…"
+                                : @"正在校验可选外置诊断 rootfs 并准备稀疏 overlay（约 28 GB+），请保持应用打开…";
+                        });
+                        stagedManifest = ONFKernariumLinuxVerifyPackage(stagedManifest, &error);
+                        if (!stagedManifest && !error) {
+                            error = Failure(@"Linux rootfs 完整性校验失败");
+                        }
+#endif
+                    }
+                    if (!error && Validate(staging, &error)) {
+                        NSURL *destination = [Library() URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+                        [[NSFileManager defaultManager] moveItemAtURL:staging toURL:destination error:&error];
+                    }
                 }
-            }
-        }];
-        [[NSFileManager defaultManager] removeItemAtURL:staging error:nil];
-        if (access) [source stopAccessingSecurityScopedResource];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.importButton.enabled = YES;
-            [self refresh];
-            if (error) [self error:error];
-        });
+            }];
+            [[NSFileManager defaultManager] removeItemAtURL:staging error:nil];
+            if (access) [source stopAccessingSecurityScopedResource];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.importingFirmware = NO;
+                self.importButton.enabled = YES;
+                [self refresh];
+                if (error) [self error:error];
+            });
+        }
     });
 }
 - (BOOL)guestReady {
@@ -671,6 +1013,11 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 }
 - (void)start:(NSURL *)folder {
     if (IPSWGenerationManager.shared.busy) { [self error:Failure(@"正在准备设备，请等待生成结束")]; return; }
+    if (self.importingFirmware) { [self error:Failure(@"正在导入固件，请等待导入完成")]; return; }
+    if (self.linuxWaitingForInputDownload) {
+        self.status.text = @"正在准备 compact Apple 三件输入；完成后会自动继续。";
+        return;
+    }
     if (self.started) {
         if (self.guestBackend && self.engineEnded) {
             [self error:Failure(@"AArch64 引擎已停止。请完全重开宿主后再启动；镜像已保留。")];
@@ -693,12 +1040,159 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
             return;
         }
     }
+    if (self.linuxVerificationFolder) {
+        if ([folder isEqual:self.linuxVerificationFolder]) return;
+        [self error:Failure(@"正在校验另一个底层 Linux 包，请稍候")];
+        return;
+    }
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    if (ONFBundledKernariumLinuxRegistrationActive() &&
+        ONFIsBundledKernariumLinuxFolder(folder)) {
+        self.status.text = @"正在更新内置底层 Linux 引导层，请稍候再次点击…";
+        return;
+    }
+#endif
     NSError *error = nil;
     NSDictionary *manifest = Validate(folder, &error);
-    if (!manifest) { [self error:error]; return; }
+    if (!manifest) {
+        self.verifiedLinuxManifest = nil;
+        self.verifiedLinuxManifestFolder = nil;
+        [self error:error];
+        return;
+    }
     BOOL modern = [manifest[@"format"] isEqual:@2] || [manifest[@"format"] isEqual:@3];
-    self.guestBackendName = modern ? ONFModernBackendName(manifest) : nil;
-    BOOL prepared = !modern && PreparationOwnsDevice(folder);
+    BOOL compactLinux = [manifest[@"packageMode"] isEqual:@"compact-image-boot"];
+    BOOL usingPreparedLinuxDataDisk = NO;
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    BOOL linuxUserspace = [manifest[@"format"] isEqual:@4];
+    if (!linuxUserspace) {
+        self.verifiedLinuxManifest = nil;
+        self.verifiedLinuxManifestFolder = nil;
+    }
+    if (linuxUserspace) {
+        NSDictionary *verified = self.verifiedLinuxManifestFolder &&
+            [self.verifiedLinuxManifestFolder isEqual:folder]
+            ? self.verifiedLinuxManifest : nil;
+        if (verified) {
+            manifest = verified;
+        } else {
+            self.verifiedLinuxManifest = nil;
+            self.verifiedLinuxManifestFolder = nil;
+            self.linuxVerificationFolder = folder;
+            self.importButton.enabled = NO;
+            self.status.text = compactLinux
+                ? @"正在校验紧凑 EROFS 镜像（约 32–128 MiB），请保持应用打开…"
+                : @"正在校验外置 Linux rootfs 完整性（约 28 GB+），请保持应用打开…";
+            __weak typeof(self) weakSelf = self;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                @autoreleasepool {
+                    NSError *verifyError = nil;
+                    NSDictionary *verifiedManifest =
+                        ONFKernariumLinuxVerifyPackage(manifest, &verifyError);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        FirmwareController *strongSelf = weakSelf;
+                        if (!strongSelf) return;
+                        strongSelf.linuxVerificationFolder = nil;
+                        strongSelf.importButton.enabled = YES;
+                        if (!verifiedManifest) {
+                            strongSelf.verifiedLinuxManifest = nil;
+                            strongSelf.verifiedLinuxManifestFolder = nil;
+                            strongSelf.status.text = compactLinux
+                                ? @"紧凑 EROFS 完整性校验失败，未启动。" : @"Linux rootfs 完整性校验失败，未启动。";
+                            [strongSelf error:verifyError ?: Failure(@"Linux rootfs 完整性校验失败")];
+                            return;
+                        }
+                        strongSelf.verifiedLinuxManifest = verifiedManifest;
+                        strongSelf.verifiedLinuxManifestFolder = folder;
+                        [strongSelf start:folder];
+                    });
+                }
+            });
+            return;
+        }
+        if ([manifest[@"_onfLinuxImageBoot"] isEqual:@YES] &&
+            !self.verifiedLinuxAppleInputs.count) {
+            if (ONFKernariumLinuxDataDiskIsPrepared(
+                    manifest[@"_onfLinuxDataDiskURL"],
+                    [manifest[@"_onfLinuxDataDiskGiB"] unsignedIntValue])) {
+                usingPreparedLinuxDataDisk = YES;
+                self.status.text =
+                    @"数据盘已准备，跳过 8.25 GB Apple 输入复核，直接启动底层 Linux…";
+            } else {
+                self.linuxVerificationFolder = folder;
+                self.importButton.enabled = NO;
+                self.status.text = @"正在复核 iPhone XR / 22H401 Apple 三件输入（8.25 GB），请保持应用打开…";
+                __weak typeof(self) weakSelf = self;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    @autoreleasepool {
+                        __block CFTimeInterval lastStatus = 0;
+                        NSError *inputError = nil;
+                        NSDictionary *verifiedInputs = ONFKernariumLinuxFindVerifiedAppleInputs(
+                            ^BOOL { return NO; },
+                            ^(NSString *component, uint64_t done, uint64_t total) {
+                                const CFTimeInterval now = CACurrentMediaTime();
+                                if (now - lastStatus < 0.25 && done < total) return;
+                                lastStatus = now;
+                                NSString *progress = [NSString stringWithFormat:
+                                    @"正在复核 Apple 输入 %@：%@ / %@",
+                                    component,
+                                    [NSByteCountFormatter stringFromByteCount:(long long)done
+                                        countStyle:NSByteCountFormatterCountStyleFile],
+                                    [NSByteCountFormatter stringFromByteCount:(long long)total
+                                        countStyle:NSByteCountFormatterCountStyleFile]];
+                                dispatch_async(dispatch_get_main_queue(), ^{
+                                    FirmwareController *controller = weakSelf;
+                                    if (controller.linuxVerificationFolder) controller.status.text = progress;
+                                });
+                            }, &inputError);
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            FirmwareController *strongSelf = weakSelf;
+                            if (!strongSelf) return;
+                            strongSelf.linuxVerificationFolder = nil;
+                            strongSelf.importButton.enabled = YES;
+                            if (verifiedInputs) {
+                                strongSelf.verifiedLinuxAppleInputs = verifiedInputs[@"components"];
+                                [strongSelf start:folder];
+                                return;
+                            }
+                            NSDictionary *downloadRecord = ONFKernariumLinuxCompactDownloadRecord();
+                            if (!downloadRecord) {
+                                strongSelf.status.text = @"未找到可下载的 exact-three Apple 输入记录。";
+                                [strongSelf error:inputError ?: Failure(@"缺少 compact Apple 输入记录")];
+                                return;
+                            }
+                            if (IPSWTaskManager.shared.busy || IPSWTaskManager.shared.restoring) {
+                                strongSelf.status.text = @"当前有固件下载占用；请稍后点击设备卡片继续。";
+                                return;
+                            }
+                            strongSelf.linuxPendingInputsFolder = folder;
+                            strongSelf.linuxWaitingForInputDownload = YES;
+                            strongSelf.linuxPendingDownloadFolder = downloadRecord[@"folder"];
+                            strongSelf.status.text =
+                                @"正在后台获取 exact-three Apple 输入（约 8.25 GB，不会混用完整 19 项缓存）…";
+                            [IPSWTaskManager.shared beginComponentDownload:downloadRecord];
+                            if (IPSWTaskManager.shared.busy &&
+                                !strongSelf.linuxPendingDownloadFolder) {
+                                strongSelf.linuxPendingDownloadFolder = IPSWTaskManager.shared.folder;
+                            } else if (!IPSWTaskManager.shared.busy) {
+                                strongSelf.linuxWaitingForInputDownload = NO;
+                                strongSelf.linuxPendingInputsFolder = nil;
+                                strongSelf.linuxPendingDownloadFolder = nil;
+                                strongSelf.status.text = @"无法启动 Apple 输入下载；请检查内置下载记录。";
+                            }
+                        });
+                    }
+                });
+                return;
+            }
+        }
+    }
+#else
+    BOOL linuxUserspace = NO;
+#endif
+    self.guestBackendName = linuxUserspace ? @"Kernarium Linux + ikernel" :
+        (modern ? ONFModernBackendName(manifest) : nil);
+    BOOL prepared = !modern && !linuxUserspace && PreparationOwnsDevice(folder);
     if (!prepared && atomic_load(&FirmwareEngineClaimed)) {
         [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")]; return;
     }
@@ -709,6 +1203,13 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     if (modern) {
         arguments = [ONFModernArguments(folder, manifest, &error) mutableCopy];
         if (!arguments) { [self error:error ?: Failure(@"无法生成 AArch64 QEMU 参数")]; return; }
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    } else if (linuxUserspace) {
+        // The generic Linux runtime is started by its native backend below.
+        // No QEMU arguments, Android boot fields or StikDebug/JIT are involved.
+        arguments = [NSMutableArray array];
+        machine = @"iPhone11,8";
+#endif
     } else {
         if (onios_interpreter() != 1) { [self error:Failure(@"解释执行引擎校验失败")]; return; }
         unsigned codecs = onios_codec_mask();
@@ -763,7 +1264,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     if (modern) self.modernDebuggerAttachedForLaunch = NO;
 
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", modern ? self.guestBackendName.UTF8String : "arm32-legacy",
+    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", (modern || linuxUserspace) ? self.guestBackendName.UTF8String : "arm32-legacy",
             [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
 
     self.started = YES; self.engineEnded = NO; self.shuttingDown = NO; self.poweredOff = NO; self.paused = NO;
@@ -852,6 +1353,75 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
                     @"QEMU 的原生 TCG JIT 区域未在 60 秒内完成 universal.js prepare/detach。客体尚未进入执行；请检查 StikDebug 配对后重试。")];
             });
         [self runtimeChrome];
+    } else if (linuxUserspace) {
+        ONFKernariumLinuxRuntimeConfiguration configuration = {};
+        const BOOL imageBoot = [manifest[@"_onfLinuxImageBoot"] isEqual:@YES];
+        configuration.bootShape = imageBoot
+            ? ONFKernariumLinuxBootShapeImageDisk
+            : ONFKernariumLinuxBootShapeLegacyOverlay;
+        if (imageBoot) {
+            configuration.imageURL = manifest[@"_onfLinuxRootfsURL"];
+            configuration.imageInitPath = manifest[@"_onfLinuxImageInit"];
+            configuration.dataDiskURL = manifest[@"_onfLinuxDataDiskURL"];
+            configuration.dataDiskGiB = [manifest[@"_onfLinuxDataDiskGiB"] unsignedIntValue];
+            configuration.dataLayout = [manifest[@"_onfLinuxDataLayout"] unsignedIntValue];
+            configuration.appleInputs = usingPreparedLinuxDataDisk
+                ? @[] : self.verifiedLinuxAppleInputs;
+            configuration.provisioningObserver = self;
+        } else {
+            configuration.rootfsURL = manifest[@"_onfLinuxRootfsURL"];
+            configuration.overlayURL = manifest[@"_onfLinuxOverlayURL"];
+        }
+        configuration.guestMemoryMiB = [manifest[@"_onfLinuxMemoryMiB"] unsignedIntValue];
+        configuration.guestProcessorCount = [manifest[@"_onfLinuxProcessorCount"] unsignedIntValue];
+        configuration.displayWidth = [manifest[@"_onfLinuxDisplayWidth"] unsignedIntValue];
+        configuration.displayHeight = [manifest[@"_onfLinuxDisplayHeight"] unsignedIntValue];
+        configuration.dotsPerInch = [manifest[@"_onfLinuxDPI"] unsignedIntValue];
+        id<ONFGuestRuntimeBackend> backend =
+            ONFMakeKernariumLinuxRuntime(configuration, &error);
+        if (!backend) {
+            self.started = NO; self.homeScroll.hidden = NO;
+            UIApplication.sharedApplication.idleTimerDisabled = NO;
+            [self.displayLink invalidate]; self.displayLink = nil;
+            [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
+            [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
+            [self refresh]; [self error:error ?: Failure(@"无法创建 Kernarium Linux 客体")];
+            return;
+        }
+        self.verifiedLinuxManifest = nil;
+        self.verifiedLinuxManifestFolder = nil;
+        self.verifiedLinuxAppleInputs = nil;
+        __weak typeof(self) weakSelf = self;
+        __weak id<ONFGuestRuntimeBackend> weakBackend = backend;
+        backend.stateChanged = ^(ONFGuestRuntimeState state) {
+            FirmwareController *controller = weakSelf;
+            id<ONFGuestRuntimeBackend> active = weakBackend;
+            if (!active || controller.guestBackend != active || controller.engineEnded) return;
+            fprintf(stderr, "[KERNARIUM-LINUX-HOST-STATE] state=%ld\n", (long)state);
+            if (state == ONFGuestRuntimeStateRunning) {
+                controller.status.text = @"Linux 客体正在执行；ikernel / iOS launchd 尚未确认";
+            }
+        };
+        backend.stopped = ^(NSError *stopError) {
+            id<ONFGuestRuntimeBackend> active = weakBackend;
+            if (!active || weakSelf.guestBackend != active || weakSelf.engineEnded) return;
+            [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareEngineStopped"
+                object:stopError ?: @0];
+        };
+        self.guestBackend = backend;
+        self.guest.guestBackend = backend;
+        self.skin.runtimeReady = ^BOOL { return weakBackend.isRunning; };
+        self.skin.buttonHandler = ^(NSUInteger button, BOOL down) {
+            if (!down) return;
+            if (button == QEMU_IOS_BUTTON_HOME) { [weakBackend home]; return; }
+            if (button == QEMU_IOS_BUTTON_POWER) { [weakSelf shutdown]; return; }
+        };
+        self.status.text = imageBoot
+            ? (usingPreparedLinuxDataDisk
+                ? @"数据盘已准备，跳过 Apple 输入复核；正在启动紧凑 EROFS 客体与 ikernel 面板…"
+                : @"正在启动紧凑 EROFS 客体内核；Apple 准备/面板启动状态尚未确认")
+            : @"正在启动 Linux 用户态；iOS 用户态尚未确认";
+#endif
     } else if (prepared) {
         onios_set_host_foreground(true);
         if (!PreparationLaunch(folder, manifest)) {
@@ -885,7 +1455,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         fprintf(stderr, "[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f backend=%s\n",
             class_getName(self.class), self.guest.superview == self.skin, (unsigned long)self.navigationItem.title.length,
             (unsigned long)self.navigationItem.rightBarButtonItems.count, self.skin.enclosure.size.width,
-                modern ? self.guestBackendName.UTF8String : "arm32-legacy");
+                (modern || linuxUserspace) ? self.guestBackendName.UTF8String : "arm32-legacy");
     });
 }
 - (void)frame {
@@ -999,7 +1569,10 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         @[[UTType typeWithFilenameExtension:@"ipa"] ?: UTTypeZIP] asCopy:NO];
     picker.delegate = self; [self presentViewController:picker animated:YES completion:nil];
 }
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { self.ipaPicker = NO; }
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    self.ipaPicker = NO;
+    self.linuxPicker = NO;
+}
 - (void)installIPA:(NSURL *)url {
     if (![self guestReady] || self.guestBackend || self.shuttingDown || self.installer.busy) return;
     if (self.paused) { self.paused = NO; qemu_ios_ui_resume(); [self runtimeChrome]; }
@@ -1080,6 +1653,9 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 @end
 @implementation FirmwareApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    ScheduleBundledKernariumLinuxRegistration();
+#endif
     [IPSWTaskManager shared];
     return YES;
 }

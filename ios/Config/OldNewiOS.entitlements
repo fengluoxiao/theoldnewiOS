@@ -5,5 +5,10 @@
 	<!-- Required for an authorized external debugger to attach to this host. -->
 	<key>get-task-allow</key>
 	<true/>
+	<!-- Requested for the pinned Kernarium Linux userspace runtime. -->
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
+	<true/>
 </dict>
 </plist>

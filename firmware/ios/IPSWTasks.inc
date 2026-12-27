@@ -342,7 +342,9 @@ static NSString *IPSWByteProgress(NSString *phase, uint64_t done, uint64_t total
     if (paused) [self scheduleRecovery];
     else [BGTaskScheduler.sharedScheduler cancelTaskRequestWithIdentifier:IPSWProcessingID];
     NSString *successMessage = components
-        ? @"官方组件已通过 ZIP 校验并保存到手机。当前版本暂不支持启动此系统。"
+        ? ([self.record[@"componentPlan"] isEqual:IPSWCompactLinuxComponentPlan]
+            ? @"compact Apple 三件输入已校验并保存，正在继续启动底层 Linux。"
+            : @"官方组件已通过 ZIP 校验并保存到手机。当前版本暂不支持启动此系统。")
         : @"解压完成 · 清单已校验。点击已下载固件查看设备准备状态。";
     NSString *failureMessage = components && self.canceled
         ? @"已取消组件下载，下载进度已保留。" : error.localizedDescription;

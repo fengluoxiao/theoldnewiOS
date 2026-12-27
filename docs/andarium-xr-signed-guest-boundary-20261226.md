@@ -1,5 +1,19 @@
 # Andarium is not an XR iOS boot backend
 
+> **Superseded target (2026-12-26):** The user has explicitly changed the
+> acceptance target to the iDroid-style iOS userspace route and waived guest
+> signature checking and Apple boot authorization. Do not gate this route on
+> iBoot, an Apple-personalized restore ticket, trust-cache membership, or stock
+> guest code signatures. The pinned iDroid policy parses signature metadata
+> but does not authenticate certificate chains, CMS blobs, IM4M tickets or
+> executable content. Keep ZIP CRC, pinned SHA-384 member hashes, AEA HMAC,
+> APFS structure, dependency commit/patch hashes and host IPA codesign as
+> integrity or packaging checks; none is represented as Apple signature
+> verification. The current target is one OldNewiOS IPA on iOS 27, with
+> generic Kernarium Linux hosting `ikernel` and iOS 18.7.13 userspace. Android
+> is not part of this path. The signed full XR-system route documented below is
+> historical and remains separate.
+
 The requested product combines Andarium in one OldNewiOS app with an Apple-
 trusted iPhone XR guest running iOS 18.7.13 / 22H401. Andarium only boots an
 Android/Linux guest. Its API accepts Android runtime, release and data-disk
@@ -46,9 +60,13 @@ that runtime cannot make the XR guest appear.
   Android. The receipt is at
   [andarium-1.3-r39-export-v28.json](D:/OldNewiOS/outputs/firmware-research/andarium-1.3-r39-export-v28.json).
 - The production factory also checks for a live Increased Memory Limit
-  entitlement. OldNewiOS's current app entitlement file does not contain that
-  capability. Adding a plist field alone would not grant it, so device Android
-  startup has not been established.
+  entitlement. OldNewiOS's reviewed host entitlement file now requests that
+  capability and Extended Virtual Addressing alongside `get-task-allow`, and
+  the packager verifies the exact signed set. The build receipt records
+  `provisioning_profile_authorization_verified=false` and
+  `live_device_grant_verified=false`; requesting a plist capability does not prove
+  the signing profile includes it or that the installed device process receives
+  it, so device startup has not been established.
 - The pinned Kernarium
   [`LICENSES/README.md`](https://github.com/imxieyi/Kernarium/blob/68f954512524ad797966eaffb8b9eb6517384f74/LICENSES/README.md#L3)
   says its runtime links a GPL-2.0-only Linux kernel into the same binary.
@@ -174,3 +192,75 @@ to locate a documented Apple-authorized boot provider that supports the exact
 independently supported runtime for that precise boot chain. Until then, retain
 the launch gate; don't turn Android frames, IPSW metadata or a compiled IPA into
 an XR guest-success claim.
+
+### Android-free XR userspace route
+
+For a userspace target, the intended architecture is one iOS 27 host app
+containing the Kernarium runtime, its generic Linux environment, and an
+`ikernel`-style provider for the Darwin process interface. The pinned
+[Kernarium architecture](https://github.com/imxieyi/Kernarium/blob/68f954512524ad797966eaffb8b9eb6517384f74/README.md#L27-L44)
+and [runtime interface](https://github.com/imxieyi/Kernarium/blob/68f954512524ad797966eaffb8b9eb6517384f74/Kernarium/Runtime/KernariumRuntime.h#L38-L45)
+separate the Linux guest from the Android guest. The
+[iDroid XR fork](https://github.com/pnutowo/iDroid-ios18/blob/b534aa4ff51ad004a20562465ad694f84eb6ae03/README.md#L70-L86)
+uses Linux processes and supplies Darwin services in userspace. That
+architecture does not need Android or an emulated T8020 board. It also does
+not execute XR iBoot or XNU; the user has waived those checks for this route.
+
+The existing [Andarium adapter](../firmware/ios/AndariumRuntime.mm) selects
+Android for native validation; it does not enter this product route. The new
+[Linux adapter](../firmware/ios/KernariumLinuxRuntime.mm) selects the generic
+Linux flavor and supplies only a rootfs directory and writable overlay. Format
+4 routes the product launcher to this adapter, and the optional
+`include_ios_userspace` workflow builds the pinned framework into that IPA.
+That connection has not yet been validated on an iOS 27 device.
+The [Simulator result](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51913045790)
+used an authored loader and frames, not a Linux kernel or iOS userspace.
+The XR fork does not enforce guest executable signatures. That is accepted for
+the current route, not represented as Apple signature verification. Its pinned
+[`kernel/codesign.cpp`](https://github.com/pnutowo/iDroid-ios18/blob/b534aa4ff51ad004a20562465ad694f84eb6ae03/kernel/codesign.cpp#L3-L5)
+states that signature metadata is parsed for `csops` and `Nothing is verified`;
+[`tools/fwprep/registry.go`](https://github.com/pnutowo/iDroid-ios18/blob/b534aa4ff51ad004a20562465ad694f84eb6ae03/tools/fwprep/registry.go#L229-L234)
+records that this environment does not enforce the secure-boot chain. The
+OldNewiOS receipts therefore set `guest_signature_verification=false` and
+`apple_boot_authorization_required=false`. Existing Apple-chain receipts keep
+`appleBootAuthorizationVerified=false`; the userspace receipts record the
+skipped policy rather than turning it into a verified pass.
+
+The engineering sequence is to start the actual generic Linux runtime on
+iOS 27, prove a Linux init executes, place the pinned static `ikernel` and the
+prepared XR iOS root in that Linux filesystem, then enter the original
+`/sbin/launchd` through `ikernel`. Linux-init output is only substrate
+evidence. iOS userspace startup requires evidence that `ikernel` mapped the XR
+dyld shared cache and `/sbin/launchd`, entered it, and launched a system
+service. SpringBoard and visible touch response remain the final acceptance.
+No stage after the source adapter has yet been validated on iOS 27.
+
+### Headless stock XR boot route
+
+The separately delivered [main-account test IPA](https://github.com/fengluoxiao/theoldnewiOS/actions/runs/51925705417)
+contains the firmware import and version-label fixes at `ba43756`.
+Its checked build receipt has `aarch64_backend.embedded: false` and
+`guest_boot_tested: false`. Including the optional AArch64 engine would add the
+`virt` and `vresearch101` machines, not an XR (`n841ap`, A12/T8020) machine.
+The pinned fork's [T8030 machine](https://github.com/YahiaAngelo/qemu-vphone/blob/9b73f1542ce55f7e14e933efb3cdd7079621731d/hw/arm/apple-silicon/t8030.c#L3923)
+is an iPhone 11/A13 machine. The exact XR route in `ModernFirmwareBackend.inc`
+continues to refuse launch before QEMU CPU entry.
+
+GPU bring-up is not a prerequisite for the first XR milestone. The pinned
+[research machine](https://github.com/YahiaAngelo/qemu-vphone/blob/9b73f1542ce55f7e14e933efb3cdd7079621731d/hw/vmapple/vresearch101.c#L1439)
+has a PL011 UART separately attached to its serial backend; the upstream
+[T8030 board](https://github.com/YahiaAngelo/qemu-vphone/blob/9b73f1542ce55f7e14e933efb3cdd7079621731d/hw/arm/apple-silicon/t8030.c#L3726)
+uses Apple UART with QEMU's character-device interface. The iOS wrapper
+already tolerates the absence of a display. Normal QEMU serial character
+devices can carry a supported board's console without GPU. No matching XR
+board or authorized XR boot runtime was found, so changing the graphics or
+serial flags cannot yield that guest's boot evidence today.
+
+For the historical signed headless milestone, require observed Apple boot
+authorization, execution of the matching stock XR kernel, root mount, and PID 1
+`launchd` on the requested iOS 27 host, with executable verification still
+enforced. That requirement applies only to the historical stock route and
+does not apply to the accepted format-4 Kernarium Linux userspace route above.
+iDroid's Linux process log and the authored QEMU console do not meet the
+historical signed check. Desktop and touch remain later milestones. No new
+guest boot or IPA was attempted for this headless audit.

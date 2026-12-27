@@ -1,0 +1,25 @@
+diff --git a/tools/fwprep/install.go b/tools/fwprep/install.go
+index f36d2af..dd5a8ae 100644
+--- a/tools/fwprep/install.go
++++ b/tools/fwprep/install.go
+@@ -59,6 +59,7 @@ const (
+ // The firmwares install knows, by device. Device.java lists the same IPSW members.
+ var firmwares = map[string]firmwareSet{
+ 	"iPhone11,8-22H124": {8683872901, "043-81469-025.dmg.aea", systemSize, "043-82189-026.dmg.aea", cryptexSize, "", 0, deviceTree, 37017},
++	"iPhone11,8-22H401": {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, "", 0, deviceTree, deviceTreeSize},
+ 	phoneDevice: {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize, "", 0, deviceTree, deviceTreeSize},
+ 	"Watch7,1":  {5578255034, "141-08453-168.dmg.aea", 5033164800, "", 0, "", 0, "DeviceTree.n207sap.im4p", 39613},
+ 	// MacBook Air (M1): macOS 27.2.1 (26B131).
+diff --git a/tools/fwprep/localipsw_test.go b/tools/fwprep/localipsw_test.go
+index 7ca05c0..ae7ecf2 100644
+--- a/tools/fwprep/localipsw_test.go
++++ b/tools/fwprep/localipsw_test.go
+@@ -10,7 +10,7 @@ import (
+ )
+ 
+ func TestLocalIPSW(t *testing.T) {
+-	for _, device := range []string{phoneDevice, "iPhone11,8-22H124", "Watch7,1", "iPad14,1", macDevice} {
++	for _, device := range []string{phoneDevice, "iPhone11,8-22H124", "iPhone11,8-22H401", "Watch7,1", "iPad14,1", macDevice} {
+ 		t.Run(device, func(t *testing.T) { testLocalIPSW(t, firmwares[device].members()) })
+ 	}
+ }

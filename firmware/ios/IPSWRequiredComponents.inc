@@ -16,6 +16,16 @@ static NSArray<NSString *> *IPSWRequiredComponents(NSDictionary *record) {
     return @[];
 }
 
+static const NSString * const IPSWCompactLinuxComponentPlan = @"compact-linux-exact-three";
+
+static NSArray<NSString *> *IPSWCompactLinuxRequiredComponents(void) {
+    return @[@"DeviceTree", @"Cryptex1,SystemOS", @"OS"];
+}
+
+static BOOL IPSWUsesExactComponentPlan(NSDictionary *record) {
+    return [record[@"componentPlan"] isEqual:IPSWCompactLinuxComponentPlan];
+}
+
 static NSString *IPSWRequiredComponentsSummary(NSDictionary *record) {
     NSArray *components = IPSWRequiredComponents(record);
     return components.count ? [components componentsJoinedByString:@", " ] : @"旧版设备按本机 preparer 选择恢复组件";
@@ -33,4 +43,11 @@ static NSArray<NSString *> *IPSWComponentsForIdentity(NSArray<NSString *> *requi
         @"Cryptex1,AppOS", @"Cryptex1,AppTrustCache", @"Cryptex1,AppVolume"])
         if (manifest[component]) [result addObject:component];
     return result.array;
+}
+
+static NSArray<NSString *> *IPSWComponentsForComponentPlan(NSDictionary *record,
+                                                           NSArray<NSString *> *required,
+                                                           NSDictionary *manifest) {
+    if (IPSWUsesExactComponentPlan(record)) return required;
+    return IPSWComponentsForIdentity(required, manifest);
 }

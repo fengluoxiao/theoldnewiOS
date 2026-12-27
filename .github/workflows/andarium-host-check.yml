@@ -12,6 +12,14 @@ on:
       - firmware/sources.json
       - firmware/dependencies.json
       - scripts/firmware/andarium_*.py
+      - scripts/firmware/fwprep_linux_build.py
+      - scripts/firmware/fwprep_xr_22h401.patch
+      - scripts/firmware/kernarium-ios-image-boot-only.patch
+      - scripts/firmware/kernarium_linux_rootfs.py
+      - scripts/firmware/kernarium_ios_framework_build.py
+      - scripts/firmware/ikernel-panel-vsock.patch
+      - scripts/firmware/ikernel-vsock-listener.patch
+      - scripts/firmware/ikernel_static_build.py
       - tests/firmware-andarium-*.mm
       - tests/firmware-ipsw-range-fixtures.py
       - tests/firmware-ipsw-range.m
@@ -23,6 +31,17 @@ on:
       - tests/test_xr18_stock_staging_contract.py
       - docs/andarium-single-app-ios27-progress-20261226.md
       - docs/andarium-ios27-simulator-fixture.md
+      - docs/andarium-xr-signed-guest-boundary-20261226.md
+      - tests/test_kernarium_linux_runtime_contract.py
+      - tests/test_kernarium_linux_build_contract.py
+      - tests/test_kernarium_linux_rootfs.py
+      - tests/test_kernarium_ios_framework_build.py
+      - tests/test_fwprep_linux_build.py
+      - tests/test_ikernel_static_build.py
+      - scripts/firmware/build.py
+      - scripts/firmware/verify.py
+      - tests/test_aarch64_app_backend_contract.py
+      - .github/workflows/firmware-public-package.yml
   workflow_dispatch:
 
 permissions:
@@ -52,6 +71,11 @@ jobs:
             bash scripts/xcode-version.sh
             test "$(git -C .kernarium-host-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
             python3 -B -m unittest -v tests.test_andarium_runtime_adapter_contract \
+              tests.test_aarch64_app_backend_contract.AArch64AppBackendContractTests.test_verifier_checks_kernarium_framework_members_hash_and_skip_policy \
+              tests.test_kernarium_linux_runtime_contract \
+              tests.test_kernarium_linux_build_contract \
+              tests.test_kernarium_linux_rootfs tests.test_kernarium_ios_framework_build \
+              tests.test_fwprep_linux_build tests.test_ikernel_static_build \
               tests.test_embedded_native_view_contract tests.test_andarium_embed_preflight \
               tests.test_andarium_simulator_fixture_contract tests.test_xr18_stock_staging_contract \
               tests.test_modern_guest_package_contract
@@ -73,13 +97,16 @@ jobs:
             "$clang" -target arm64-apple-ios27.0 -isysroot "$sdk" -std=gnu11 \
               -fobjc-arc -fmodules -Werror=implicit-function-declaration \
               -DMINIZ_NO_ZLIB_APIS -DMINIZ_NO_ZLIB_COMPATIBLE_NAMES \
-              -I firmware/ios -I "$headers" -c firmware/ios/main.m \
+              -DONF_ENABLE_KERNARIUM_LINUX=1 \
+              -I firmware/ios -I "$headers" -I "$loader" -c firmware/ios/main.m \
               -o "$RUNNER_TEMP/oldnew-main-host-check.o"
             printf '%s\n' 'Existing OldNewFirmware host translation unit compiles with the optional native view bridge.'
             "$clangxx" -target arm64-apple-ios27.0 -isysroot "$sdk" -std=gnu++20 \
               -fobjc-arc -fmodules -Werror=objc-method-access -Werror=implicit-function-declaration \
               -I firmware/ios -I "$loader" \
-              firmware/ios/AndariumRuntime.mm "$loader/KernariumRuntimeLoader.mm" \
+              firmware/ios/AndariumRuntime.mm firmware/ios/IKernelPanelBridge.mm \
+              firmware/ios/KernariumLinuxRuntime.mm \
+              "$loader/KernariumRuntimeLoader.mm" \
               tests/firmware-andarium-device-host.mm \
               -framework Foundation -framework UIKit -framework CoreFoundation -framework CoreGraphics \
               -framework Metal -framework MetalKit -framework QuartzCore -framework Security \
