@@ -26,6 +26,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 IDROID = LOCK["ios_userspace"]["ikernel"]
+ZLIB = LOCK["ios_userspace"]["fwprep_zlib"]
 PATCH = ROOT / "scripts/firmware/fwprep_xr_22h401.patch"
 PATCH_SHA256 = "7503f038a74a46d4d3752d7d25138068776315e7022882cf0740b9a15e8137c8"
 GO_MAJOR_MINOR = (1, 26)
@@ -176,12 +177,19 @@ def _make_zig_cc_wrapper(work: Path, zig: Path) -> Path:
     return wrapper
 
 
-def build(source: Path, work: Path, output: Path, receipt: Path) -> dict[str, Any]:
+def build(source: Path, work: Path, output: Path, receipt: Path,
+          zlib_prefix: Path) -> dict[str, Any]:
     xcode, go_version, zig = validate_host()
     commit = verify_source(source)
     work = work.resolve()
     output = output.resolve()
     receipt = receipt.resolve()
+    zlib_prefix = zlib_prefix.resolve(strict=True)
+    zlib_header = zlib_prefix / "include/zlib.h"
+    zlib_config_header = zlib_prefix / "include/zconf.h"
+    zlib_library = zlib_prefix / "lib/libz.a"
+    if not all(path.is_file() for path in (zlib_header, zlib_config_header, zlib_library)):
+        raise BuildError(f"static Linux zlib prefix is incomplete: {zlib_prefix}")
     work.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     build_root = work / "fwprep-src"
@@ -200,8 +208,8 @@ def build(source: Path, work: Path, output: Path, receipt: Path) -> dict[str, An
         "GOARCH": "arm64",
         "GOARM64": "v8.0",
         "CC": str(wrapper),
-        "CGO_LDFLAGS": "-static",
-        "CGO_CFLAGS": "-O2",
+        "CGO_LDFLAGS": f"-L{zlib_prefix / 'lib'} -static",
+        "CGO_CFLAGS": f"-I{zlib_prefix / 'include'} -O2",
         "CGO_CPPFLAGS": "-D_GNU_SOURCE",
         "CGO_CXXFLAGS": "-O2",
         "GOFLAGS": "-trimpath",
@@ -232,6 +240,11 @@ def build(source: Path, work: Path, output: Path, receipt: Path) -> dict[str, An
         "go": go_version,
         "zig_version": ZIG_VERSION,
         "target": "aarch64-linux-musl",
+        "zlib": {
+            "version": ZLIB["version"],
+            "source_commit": ZLIB["commit"],
+            "static_library_sha256": hashlib.sha256(zlib_library.read_bytes()).hexdigest(),
+        },
         "size_bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
         "elf": elf,
@@ -248,12 +261,14 @@ def build(source: Path, work: Path, output: Path, receipt: Path) -> dict[str, An
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", required=True, type=Path, help="exact pinned iDroid source checkout")
+    parser.add_argument("--zlib-prefix", required=True, type=Path,
+                        help="prefix containing static AArch64 Linux zlib headers and libz.a")
     parser.add_argument("--work", type=Path, default=Path("build/ios-userspace/fwprep"))
     parser.add_argument("--output", type=Path, default=Path("build/ios-userspace/fwprep/fwprep"))
     parser.add_argument("--receipt", type=Path, default=Path("build/ios-userspace/fwprep/fwprep-build.json"))
     args = parser.parse_args(argv)
     try:
-        report = build(args.source, args.work, args.output, args.receipt)
+        report = build(args.source, args.work, args.output, args.receipt, args.zlib_prefix)
     except (BuildError, OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"fwprep Linux build failed: {error}\n")
     print(json.dumps(report, indent=2))

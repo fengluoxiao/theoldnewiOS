@@ -150,12 +150,21 @@ jobs:
           ref: b534aa4ff51ad004a20562465ad694f84eb6ae03
           path: .idroid-linux-source
           persist-credentials: false
+      - name: Checkout pinned zlib for fwprep CGo
+        if: ${{ inputs.include_ios_userspace }}
+        uses: actions/checkout@v4
+        with:
+          repository: madler/zlib
+          ref: da607da739fa6047df13e66a2af6b8bec7c2a498
+          path: .zlib-source
+          persist-credentials: false
       - name: Install pinned Android NDK and build compact Linux inputs
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
           test "$(git -C .kernarium-linux-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
           test "$(git -C .idroid-linux-source rev-parse HEAD)" = 'b534aa4ff51ad004a20562465ad694f84eb6ae03'
+          test "$(git -C .zlib-source rev-parse HEAD)" = 'da607da739fa6047df13e66a2af6b8bec7c2a498'
           android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
           test -n "$android_home"
           ndk="$android_home/ndk/29.0.14206865"
@@ -189,9 +198,33 @@ jobs:
             --work "$GITHUB_WORKSPACE/build/ios-userspace/ikernel" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel" \
             --receipt "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-build.json"
+          zlib_work="$GITHUB_WORKSPACE/build/ios-userspace/zlib"
+          zlib_prefix="$zlib_work/prefix"
+          mkdir -p "$zlib_work"
+          zig_cc="$zlib_work/zig-linux-musl-cc"
+          printf '#!/bin/sh\nexec "%s" cc -target aarch64-linux-musl -static "$@"\n' "$(command -v zig)" > "$zig_cc"
+          chmod +x "$zig_cc"
+          cmake -S "$GITHUB_WORKSPACE/.zlib-source" \
+            -B "$zlib_work/build" -G Ninja \
+            -DCMAKE_SYSTEM_NAME=Linux \
+            -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+            -DCMAKE_C_COMPILER="$zig_cc" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$zlib_prefix" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DZLIB_BUILD_SHARED=OFF \
+            -DZLIB_BUILD_STATIC=ON \
+            -DZLIB_BUILD_TESTING=OFF \
+            -DZLIB_INSTALL=ON
+          cmake --build "$zlib_work/build" --target zlibstatic --parallel
+          cmake --install "$zlib_work/build"
+          test -s "$zlib_prefix/include/zlib.h"
+          test -s "$zlib_prefix/include/zconf.h"
+          test -s "$zlib_prefix/lib/libz.a"
           python3 -u scripts/firmware/fwprep_linux_build.py \
             --source "$GITHUB_WORKSPACE/.idroid-linux-source" \
             --work "$GITHUB_WORKSPACE/build/ios-userspace/fwprep" \
+            --zlib-prefix "$zlib_prefix" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
             --receipt "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-build.json"
           python3 -u scripts/firmware/kernarium_linux_rootfs.py --compact \

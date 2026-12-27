@@ -77,6 +77,15 @@ class FwprepLinuxBuildTests(unittest.TestCase):
         self.assertNotIn('"GOOS": "android"', source)
         self.assertIn('"guest_execution_proven": False', source)
         self.assertIn('"ios_userspace_boot_proven": False', source)
+        self.assertIn('"zlib"', source)
+
+    def test_zlib_source_is_pinned_for_static_musl_cgo(self) -> None:
+        self.assertEqual(fwprep.ZLIB["version"], "1.3.2")
+        self.assertEqual(
+            fwprep.ZLIB["commit"],
+            "da607da739fa6047df13e66a2af6b8bec7c2a498",
+        )
+        self.assertIn("static AArch64 Linux/musl", fwprep.ZLIB["target"])
 
     def test_receipt_skips_guest_and_boot_signature_verification(self) -> None:
         self.assertEqual(fwprep.signature_policy_report(), {
