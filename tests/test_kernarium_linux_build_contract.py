@@ -22,6 +22,21 @@ SPEC.loader.exec_module(BUILD)
 
 
 class KernariumLinuxBuildContractTests(unittest.TestCase):
+    def test_kernarium_objcxx_uses_cxx20_and_cxx_driver(self) -> None:
+        text = (ROOT / "scripts/firmware/build.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "run([cxx, *flags, '-std=gnu++20', *class_flags, *kernarium_include_flags, '-fobjc-arc', '-fmodules',",
+            text,
+        )
+        self.assertIn(
+            "host_linker = cxx if kernarium_link_objects else cc",
+            text,
+        )
+        self.assertIn(
+            "run([host_linker, *flags, host_object, *kernarium_link_objects, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',",
+            text,
+        )
+
     def test_disabled_route_rejects_injected_framework_paths(self) -> None:
         with mock.patch.dict(os.environ, {"OLDNEW_KERNARIUM_SOURCE": "unexpected"}, clear=False):
             with self.assertRaisesRegex(RuntimeError, "Do not inject"):

@@ -1275,7 +1275,9 @@ class KernelAndPublicationTests(unittest.TestCase):
             kernel_compiler.parent.mkdir(parents=True)
             kernel_compiler.write_bytes(b"tool")
             for tool_name in ("llvm-ar", "llvm-nm"):
-                (kernel_compiler.parent / tool_name).write_bytes(b"tool")
+                tool = kernel_compiler.parent / tool_name
+                tool.write_bytes(b"tool")
+                tool.chmod(0o755)
             custom_host_tools = root / "custom-host-tools"
             environment = {
                 "EXTERNAL": "kept",

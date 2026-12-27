@@ -464,7 +464,7 @@ def main():
             ('kernarium-linux-backend.o', ROOT / 'firmware/ios/KernariumLinuxRuntime.mm'),
         ):
             object_path = WORK / name
-            run([cxx, *flags, *class_flags, *kernarium_include_flags, '-fobjc-arc', '-fmodules',
+            run([cxx, *flags, '-std=gnu++20', *class_flags, *kernarium_include_flags, '-fobjc-arc', '-fmodules',
                  '-Werror=objc-method-access', '-Werror=implicit-function-declaration',
                  '-c', source_path, '-o', object_path], env=env)
             kernarium_link_objects.append(object_path)
@@ -998,7 +998,8 @@ def main():
         if path.name != 'PreparationCatalog.json': shutil.copy2(path, app/'GuestTools'/path.name)
     (app/'GuestInstaller-armv6.bin.zlib').write_bytes(zlib.compress(guest_installer.read_bytes(),9))
     kernarium_frameworks = ['-framework', 'Metal', '-framework', 'MetalKit', '-framework', 'Security'] if kernarium_linux_input else []
-    run([cc, *flags, host_object, *kernarium_link_objects, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',
+    host_linker = cxx if kernarium_link_objects else cc
+    run([host_linker, *flags, host_object, *kernarium_link_objects, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',
          '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
          '-framework', 'Security', '-framework', 'CFNetwork', '-liconv', '-lresolv',
          '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', *kernarium_frameworks,
