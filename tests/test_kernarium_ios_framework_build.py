@@ -63,7 +63,7 @@ def _rpath_size(path: str) -> int:
 def _rpath_command(path: str) -> bytes:
     encoded = path.encode("utf-8") + b"\0"
     size = _pad_size(12 + len(encoded))
-    body = struct.pack("<III", builder.LC_RPATH, size, 12) + encoded
+    body = struct.pack("<III", 0x8000001C, size, 12) + encoded
     return body + b"\0" * (size - len(body))
 
 
@@ -1872,6 +1872,7 @@ class KernelAndPublicationTests(unittest.TestCase):
 
 class MachOHelperTests(unittest.TestCase):
     def test_inspect_macho_reads_headers_sections_symbols_and_signature(self) -> None:
+        self.assertEqual(builder.LC_RPATH, 0x8000001C)
         binary = build_macho(
             filetype=builder.MH_DYLIB,
             sections=[("__TEXT", "__uml_elf", b"kernel"), ("__TEXT", "__cstring", b"text\0")],
