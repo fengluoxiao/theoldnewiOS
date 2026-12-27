@@ -266,11 +266,38 @@ jobs:
             "$GITHUB_WORKSPACE/.idroid-linux-source" \
             "$GITHUB_WORKSPACE/.zlib-source" \
             "$HOME/Library/Developer/Xcode/DerivedData" \
+            "$HOME/Library/Developer/Xcode/iOS DeviceSupport" \
+            "$HOME/Library/Developer/CoreSimulator/Caches" \
+            "$HOME/Library/Caches/XcodeInstall" \
             "$HOME/Library/Caches/Homebrew" \
             "$HOME/Library/Caches/com.apple.dt.Xcode"
           brew cleanup --prune=all || true
-          xcrun simctl delete all || true
+          xcrun simctl shutdown all || true
           rm -rf "$HOME/Library/Developer/CoreSimulator/Devices"
+          python3 - <<'PY'
+          import json
+          import subprocess
+
+          listed = subprocess.run(
+              ["xcrun", "simctl", "runtime", "list", "--json"],
+              capture_output=True,
+              text=True,
+              check=False,
+          )
+          if listed.returncode == 0:
+              data = json.loads(listed.stdout)
+              entries = data.get("runtimes", []) if isinstance(data, dict) else data
+              if isinstance(entries, dict):
+                  entries = entries.values()
+              for entry in entries:
+                  identifier = entry.get("identifier") if isinstance(entry, dict) else None
+                  if identifier:
+                      print(f"Removing simulator runtime: {identifier}", flush=True)
+                      subprocess.run(
+                          ["xcrun", "simctl", "runtime", "delete", identifier],
+                          check=False,
+                      )
+          PY
           current_developer="$(xcode-select -p)"
           current_xcode="${current_developer%/Contents/Developer}"
           current_xcode="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$current_xcode")"
