@@ -2075,7 +2075,10 @@ def build(
         )
         gpu_report = {"prefix": str(gpu_prefix), "reused_existing": True}
     else:
-        gpu_report = ensure_apple_gpu(source, work, jobs, environment)
+        with patched_source(source, work) as (gpu_source, verified_patch_sha):
+            if verified_patch_sha != patch_sha:
+                raise BuildError("image-boot-only patch changed during the GPU build")
+            gpu_report = ensure_apple_gpu(gpu_source, work, jobs, environment)
     report["dependencies"]["apple_gpu"] = gpu_report
     if stop_after == "gpu":
         return finish_partial(stop_after)

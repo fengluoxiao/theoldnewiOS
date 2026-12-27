@@ -2630,7 +2630,10 @@ class FullBuildTests(unittest.TestCase):
                 )
 
             self.assertTrue(report["complete"])
-            self.assertEqual(order, ["host-tools", "gpu", "network", "kernel", "patched", "stage"])
+            self.assertEqual(
+                order,
+                ["host-tools", "patched", "gpu", "network", "kernel", "patched", "stage"],
+            )
             resolve_objcopy.assert_called_once()
             enough = report["dependencies"]
             self.assertFalse(enough["host_tools"]["reused_existing"])
@@ -2639,6 +2642,10 @@ class FullBuildTests(unittest.TestCase):
             ensure_host.assert_called_once()
             ensure_gpu.assert_called_once()
             ensure_network.assert_called_once()
+            self.assertEqual(
+                ensure_gpu.call_args.args[0],
+                work.resolve() / "sources/kernarium-image-boot-only",
+            )
             self.assertEqual(
                 ensure_host.call_args.args[0],
                 source.resolve(),
