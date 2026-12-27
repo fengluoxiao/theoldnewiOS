@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import struct
+import tempfile
 import unittest
 from unittest import mock
 
@@ -83,6 +84,27 @@ class IkernelStaticBuildTests(unittest.TestCase):
         self.assertEqual(ikernel.NDK_REVISION, "29.0.14206865")
         self.assertEqual(ikernel.ANDROID_API, 33)
         self.assertIn("static ELF", ikernel.IKERNEL_LOCK["target"])
+
+    def test_resolve_ndk_uses_darwin_cmake_host_prebuilt(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            ndk = Path(temporary) / "ndk"
+            toolchain = ndk / "build/cmake/android.toolchain.cmake"
+            clang = ndk / (
+                "toolchains/llvm/prebuilt/darwin-x86_64/bin/"
+                "aarch64-linux-android33-clang++"
+            )
+            toolchain.parent.mkdir(parents=True)
+            toolchain.write_text("fixture", encoding="utf-8")
+            clang.parent.mkdir(parents=True)
+            clang.write_text("fixture", encoding="utf-8")
+            (ndk / "source.properties").write_text(
+                f"Pkg.Revision = {ikernel.NDK_REVISION}\n", encoding="utf-8",
+            )
+
+            self.assertEqual(
+                ikernel.resolve_ndk(ndk),
+                (ndk.resolve(), ikernel.NDK_REVISION),
+            )
 
     def test_panel_vsock_patch_is_limited_to_hostlink_and_cli(self) -> None:
         patch = ikernel.PANEL_PATCH.read_bytes()

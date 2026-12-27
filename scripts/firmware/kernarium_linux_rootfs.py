@@ -1599,19 +1599,24 @@ def inspect_static_aarch64_elf(data: bytes, *, label: str) -> dict[str, Any]:
     }
 
 
+def _ndk_host_prebuilt() -> str:
+    if platform.system() == "Darwin":
+        return "darwin-x86_64"
+    host_arch = platform.machine().lower()
+    if host_arch in ("arm64", "aarch64"):
+        return "darwin-arm64"
+    if host_arch in ("x86_64", "amd64"):
+        return "darwin-x86_64"
+    raise PackageError(f"unsupported NDK host architecture: {platform.machine()}")
+
+
 def _resolve_ndk(explicit: Path | None) -> tuple[Path, str]:
     candidates = [explicit] if explicit else []
     for variable in ("ANDROID_NDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK"):
         value = os.environ.get(variable, "").strip()
         if value:
             candidates.append(Path(value))
-    host_arch = platform.machine().lower()
-    if host_arch in ("arm64", "aarch64"):
-        prebuilt = "darwin-arm64"
-    elif host_arch in ("x86_64", "amd64"):
-        prebuilt = "darwin-x86_64"
-    else:
-        raise PackageError(f"unsupported NDK host architecture: {host_arch}")
+    prebuilt = _ndk_host_prebuilt()
     for candidate in candidates:
         if candidate is None:
             continue
@@ -1632,8 +1637,7 @@ def _resolve_ndk(explicit: Path | None) -> tuple[Path, str]:
 def build_init_elf(work: Path, *, ndk: Path | None = None) -> tuple[Path, dict[str, Any]]:
     """Compile the static Linux PID-1 initializer using the pinned NDK linker."""
     ndk_root, revision = _resolve_ndk(ndk)
-    host_arch = platform.machine().lower()
-    prebuilt = "darwin-arm64" if host_arch in ("arm64", "aarch64") else "darwin-x86_64"
+    prebuilt = _ndk_host_prebuilt()
     clang = ndk_root / f"toolchains/llvm/prebuilt/{prebuilt}/bin/aarch64-linux-android{ANDROID_API}-clang"
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -1681,8 +1685,7 @@ def build_compact_init_elf(work: Path, *, ndk: Path | None = None
                            ) -> tuple[Path, dict[str, Any]]:
     """Compile the compact image-boot PID 1 as a static AArch64 ELF."""
     ndk_root, revision = _resolve_ndk(ndk)
-    host_arch = platform.machine().lower()
-    prebuilt = "darwin-arm64" if host_arch in ("arm64", "aarch64") else "darwin-x86_64"
+    prebuilt = _ndk_host_prebuilt()
     clang = (
         ndk_root
         / f"toolchains/llvm/prebuilt/{prebuilt}/bin/aarch64-linux-android{ANDROID_API}-clang"

@@ -129,7 +129,7 @@ def resolve_ndk(explicit: Path | None) -> tuple[Path, str]:
         path = candidate.expanduser().resolve()
         properties = path / "source.properties"
         toolchain = path / "build/cmake/android.toolchain.cmake"
-        clang = path / "toolchains/llvm/prebuilt/darwin-arm64/bin/aarch64-linux-android33-clang++"
+        clang = path / "toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang++"
         if not all(item.is_file() for item in (properties, toolchain, clang)):
             continue
         match = re.search(r"^Pkg\.Revision\s*=\s*(\S+)\s*$", properties.read_text(encoding="utf-8"), re.MULTILINE)
@@ -217,6 +217,8 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
     repo = (source.resolve() if source else checkout_source(work))
     commit = verify_source(repo)
     ndk_root, ndk_revision = resolve_ndk(ndk)
+    ndk_clang = ndk_root / "toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang++"
+    command([ndk_clang, "--version"])
     build_dir = work / "ikernel-android-arm64-build"
     binary = build_dir / "ikernel"
     toolchain = ndk_root / "build/cmake/android.toolchain.cmake"

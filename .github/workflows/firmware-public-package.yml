@@ -159,7 +159,7 @@ jobs:
           android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
           test -n "$android_home"
           ndk="$android_home/ndk/29.0.14206865"
-          ndk_clang="$ndk/toolchains/llvm/prebuilt/darwin-arm64/bin/aarch64-linux-android33-clang++"
+          ndk_clang="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang++"
           ndk_revision=''
           if [[ -f "$ndk/source.properties" ]]; then
             ndk_revision="$(awk -F= '/^Pkg\.Revision[[:space:]]*=/ { value = $2; gsub(/[[:space:]]/, "", value); print value; exit }' "$ndk/source.properties")"
@@ -181,6 +181,7 @@ jobs:
             echo "Reusing preinstalled Android NDK 29.0.14206865 at $ndk"
           fi
           test -x "$ndk_clang"
+          "$ndk_clang" --version
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
           python3 -u scripts/firmware/ikernel_static_build.py \
             --source "$GITHUB_WORKSPACE/.idroid-linux-source" \

@@ -10,7 +10,6 @@ import io
 import json
 import os
 from pathlib import Path
-import platform
 import stat
 import struct
 import tempfile
@@ -551,11 +550,15 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertLess(source.index("SYS_mount"), source.index("SYS_execve"))
         self.assertLess(source.index("SYS_pwrite64"), source.index("SYS_execve"))
 
+    def test_ndk_host_prebuilt_matches_darwin_cmake_host_tag(self) -> None:
+        with mock.patch.object(builder.platform, "system", return_value="Darwin"), \
+             mock.patch.object(builder.platform, "machine", return_value="arm64"):
+            self.assertEqual(builder._ndk_host_prebuilt(), "darwin-x86_64")
+
     def test_build_init_uses_pinned_ndk_and_static_no_runtime_flags(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            machine = platform.machine().lower()
-            prebuilt = "darwin-arm64" if machine in ("arm64", "aarch64") else "darwin-x86_64"
+            prebuilt = builder._ndk_host_prebuilt()
             ndk = base / "ndk"
             (ndk / "build/cmake").mkdir(parents=True)
             (ndk / "build/cmake/android.toolchain.cmake").write_text("fixture", encoding="utf-8")
@@ -963,8 +966,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
     def test_compact_init_compile_uses_pinned_ndk_and_compact_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            machine = platform.machine().lower()
-            prebuilt = "darwin-arm64" if machine in ("arm64", "aarch64") else "darwin-x86_64"
+            prebuilt = builder._ndk_host_prebuilt()
             ndk = base / "ndk"
             (ndk / "build/cmake").mkdir(parents=True)
             (ndk / "build/cmake/android.toolchain.cmake").write_text(
