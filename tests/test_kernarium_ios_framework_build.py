@@ -1261,6 +1261,14 @@ class KernelAndPublicationTests(unittest.TestCase):
             def fake_command(args, **kwargs):
                 rendered = [str(arg) for arg in args]
                 observed.append((rendered, dict(kwargs)))
+                if rendered == [
+                    "diskutil",
+                    "image",
+                    "attach",
+                    "-noMount",
+                    str(work / "kernel/mainline-6.18-source.apfs.asif"),
+                ]:
+                    return "/dev/disk9\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/scripts/source-location.sh"):
                     self.assertTrue(config.is_file())
                     self.assertEqual(
@@ -1292,29 +1300,44 @@ class KernelAndPublicationTests(unittest.TestCase):
                 environment,
             )
             self.assertFalse(config.exists())
-            image = work / "kernel/mainline-6.18-source.apfs.sparseimage"
+            image = work / "kernel/mainline-6.18-source.apfs.asif"
             self.assertEqual(
                 [args for args, _ in observed],
                 [
                     [
-                        "hdiutil",
+                        "diskutil",
+                        "image",
                         "create",
-                        "-type",
-                        "SPARSE",
-                        "-fs",
-                        "APFSX",
-                        "-size",
+                        "blank",
+                        "--format",
+                        "ASIF",
+                        "--size",
                         "32g",
-                        "-volname",
-                        "OldNewKernelSource",
+                        "-fs",
+                        "None",
                         str(image),
                     ],
                     [
-                        "hdiutil",
+                        "diskutil",
+                        "image",
+                        "attach",
+                        "-noMount",
+                        str(image),
+                    ],
+                    [
+                        "/sbin/newfs_apfs",
+                        "-e",
+                        "-v",
+                        "OldNewKernelSource",
+                        "/dev/disk9",
+                    ],
+                    ["hdiutil", "detach", "/dev/disk9"],
+                    [
+                        "diskutil",
+                        "image",
                         "attach",
                         "-nobrowse",
-                        "-readwrite",
-                        "-mountpoint",
+                        "-mountPoint",
                         str(mount),
                         str(image),
                     ],
@@ -1378,6 +1401,12 @@ class KernelAndPublicationTests(unittest.TestCase):
                 scoped_env["UML_KERNEL_CACHE_DIR"],
                 str(root / "custom-kernel-cache"),
             )
+            attach_call = next(
+                kwargs
+                for args, kwargs in observed
+                if args == ["diskutil", "image", "attach", "-noMount", str(image)]
+            )
+            self.assertEqual(attach_call, {"capture": True})
 
     def test_build_kernel_artifact_reuses_existing_pinned_output_and_detaches_on_failure(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1413,6 +1442,8 @@ class KernelAndPublicationTests(unittest.TestCase):
             def failing_command(args, **kwargs):
                 rendered = [str(arg) for arg in args]
                 calls.append(rendered)
+                if rendered[:4] == ["diskutil", "image", "attach", "-noMount"]:
+                    return "/dev/disk9\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/build/build-kernel.sh"):
                     raise builder.BuildError("kernel build failed")
                 return ""
@@ -1433,10 +1464,18 @@ class KernelAndPublicationTests(unittest.TestCase):
             objcopy = root / "objcopy"
             objcopy.write_bytes(b"tool")
             calls: list[list[str]] = []
+
+            def record_command(args, **kwargs):
+                rendered = [str(arg) for arg in args]
+                calls.append(rendered)
+                if rendered[:4] == ["diskutil", "image", "attach", "-noMount"]:
+                    return "/dev/disk9\n"
+                return ""
+
             with mock.patch.object(
                 builder,
                 "command",
-                side_effect=lambda args, **kwargs: calls.append([str(arg) for arg in args]) or "",
+                side_effect=record_command,
             ), mock.patch.object(builder.os.path, "ismount", return_value=True), \
                     mock.patch.object(
                         builder,
@@ -1445,7 +1484,9 @@ class KernelAndPublicationTests(unittest.TestCase):
                     ):
                 builder.build_kernel_artifact(source, work, 4, objcopy, {})
             rendered = [" ".join(args) for args in calls]
-            self.assertFalse(any("hdiutil attach" in line for line in rendered))
+            self.assertFalse(
+                any("image attach -nobrowse -mountPoint" in line for line in rendered)
+            )
             self.assertEqual(
                 calls[-1],
                 ["hdiutil", "detach", str(work / "kernel/source-volume/mount")],

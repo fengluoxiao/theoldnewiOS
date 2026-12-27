@@ -437,6 +437,8 @@ def validate_host() -> dict[str, str]:
         "python3",
         "xcrun",
         "hdiutil",
+        "diskutil",
+        "newfs_apfs",
         "shasum",
         "ar",
         "lipo",
@@ -880,7 +882,7 @@ def build_kernel_artifact(
     shell_script = source / "kernel/mainline-6.18/scripts/source-location.sh"
     volume_root = work / "kernel/source-volume"
     volume_root.mkdir(parents=True, exist_ok=True)
-    image = work / "kernel/mainline-6.18-source.apfs.sparseimage"
+    image = work / "kernel/mainline-6.18-source.apfs.asif"
     artifact_root = work / "kernel/artifacts"
     destination = artifact_root / KERNEL_DIRECTORY_NAME
     if destination.exists() or destination.is_symlink():
@@ -892,30 +894,59 @@ def build_kernel_artifact(
     if not image.exists():
         command(
             [
-                "hdiutil",
+                "diskutil",
+                "image",
                 "create",
-                "-type",
-                "SPARSE",
-                "-fs",
-                "APFSX",
-                "-size",
+                "blank",
+                "--format",
+                "ASIF",
+                "--size",
                 f"{KERNEL_VOLUME_GIB}g",
-                "-volname",
-                "OldNewKernelSource",
+                "-fs",
+                "None",
                 image,
             ]
         )
+        attached_output = command(
+            ["diskutil", "image", "attach", "-noMount", image],
+            capture=True,
+        )
+        attached_device = next(
+            (
+                fields[0]
+                for line in attached_output.splitlines()
+                if (fields := line.split())
+                and re.fullmatch(r"/dev/disk[0-9]+", fields[0])
+            ),
+            None,
+        )
+        if attached_device is None:
+            raise BuildError(
+                "diskutil image attach did not report a whole disk for the kernel source image"
+            )
+        try:
+            command(
+                [
+                    "/sbin/newfs_apfs",
+                    "-e",
+                    "-v",
+                    "OldNewKernelSource",
+                    attached_device,
+                ]
+            )
+        finally:
+            command(["hdiutil", "detach", attached_device])
     mounted = os.path.ismount(mount)
     attached = False
     if not mounted:
         mount.mkdir(parents=True, exist_ok=True)
         command(
             [
-                "hdiutil",
+                "diskutil",
+                "image",
                 "attach",
                 "-nobrowse",
-                "-readwrite",
-                "-mountpoint",
+                "-mountPoint",
                 mount,
                 image,
             ]
