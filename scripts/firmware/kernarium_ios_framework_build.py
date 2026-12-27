@@ -975,7 +975,13 @@ def build_kernel_artifact(
     if not macos_sdk.is_absolute() or not macos_sdk.is_dir():
         raise BuildError(f"xcrun did not report a valid macOS SDK path: {macos_sdk}")
     xcode_clang = resolve_xcode_tool("clang")
+    xcode_bin = xcode_clang.parent
+    inherited_path = scoped.get("PATH", "")
+    scoped["PATH"] = str(xcode_bin) + (
+        os.pathsep + inherited_path if inherited_path else ""
+    )
     scoped["SDKROOT"] = str(macos_sdk)
+    scoped["UML_KERNEL_CC"] = str(xcode_clang)
     scoped["UML_KERNEL_HOST_CC"] = str(xcode_clang)
     scoped["HOSTCXX"] = str(resolve_xcode_tool("clang++"))
     scoped["HOSTLD"] = str(resolve_xcode_tool("ld"))
@@ -987,6 +993,7 @@ def build_kernel_artifact(
         str(work / "dependencies/kernel-host-tools"),
     )
     try:
+        validate_kernel_compiler(str(xcode_clang))
         command(
             [shell_script, "--config", config],
             env=scoped,
