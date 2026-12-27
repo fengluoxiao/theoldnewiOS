@@ -83,7 +83,8 @@ class IkernelStaticBuildTests(unittest.TestCase):
         self.assertEqual(ikernel.IKERNEL_LOCK["commit"], "b534aa4ff51ad004a20562465ad694f84eb6ae03")
         self.assertEqual(ikernel.NDK_REVISION, "29.0.14206865")
         self.assertEqual(ikernel.ANDROID_API, 33)
-        self.assertIn("static ELF", ikernel.IKERNEL_LOCK["target"])
+        self.assertIn("static AArch64 Linux ELF", ikernel.IKERNEL_LOCK["runtime_target"])
+        self.assertEqual(ikernel.IKERNEL_LOCK["toolchain_target"], "aarch64-linux-android")
 
     def test_resolve_ndk_uses_darwin_cmake_host_prebuilt(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

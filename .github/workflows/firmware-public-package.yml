@@ -88,13 +88,13 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1
-      - name: Set up Java for Android SDK tools
+      - name: Set up Java for the AArch64 toolchain package manager
         if: ${{ inputs.include_ios_userspace }}
         uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - name: Locate preinstalled Android SDK manager
+      - name: Locate preinstalled AArch64 toolchain package manager
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
@@ -158,7 +158,7 @@ jobs:
           ref: da607da739fa6047df13e66a2af6b8bec7c2a498
           path: .zlib-source
           persist-credentials: false
-      - name: Install AArch64 cross-toolchain and build Android-free Linux inputs
+      - name: Install AArch64 cross-toolchain and build Linux guest inputs
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
@@ -175,19 +175,19 @@ jobs:
           fi
           if [[ "$ndk_revision" != '29.0.14206865' || ! -x "$ndk_clang" ]]; then
             if [[ ! -f "$ndk/source.properties" ]]; then
-              echo "Preinstalled Android NDK source.properties is missing: $ndk/source.properties"
+              echo "Preinstalled AArch64 cross-compiler package source.properties is missing: $ndk/source.properties"
             else
-              echo "Preinstalled Android NDK revision is '${ndk_revision:-missing}', expected 29.0.14206865"
+              echo "Preinstalled AArch64 cross-compiler package revision is '${ndk_revision:-missing}', expected 29.0.14206865"
             fi
             if [[ ! -x "$ndk_clang" ]]; then
-              echo "Preinstalled Android NDK compiler is missing: $ndk_clang"
+              echo "Preinstalled AArch64 cross-compiler is missing: $ndk_clang"
             fi
             set +o pipefail
             yes | sdkmanager --sdk_root="$android_home" --licenses
             set -o pipefail
             sdkmanager --verbose --sdk_root="$android_home" --install 'ndk;29.0.14206865'
           else
-            echo "Reusing preinstalled Android NDK 29.0.14206865 at $ndk"
+            echo "Reusing preinstalled AArch64 cross-compiler package 29.0.14206865 at $ndk"
           fi
           test -x "$ndk_clang"
           "$ndk_clang" --version
@@ -260,7 +260,7 @@ jobs:
             done
           fi
           rm -rf \
-            "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-android-arm64-build" \
+            "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-linux-arm64-build" \
             "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-src" \
             "$GITHUB_WORKSPACE/build/ios-userspace/zlib/build" \
             "$GITHUB_WORKSPACE/.idroid-linux-source" \

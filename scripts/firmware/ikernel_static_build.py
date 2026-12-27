@@ -219,7 +219,7 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
     ndk_root, ndk_revision = resolve_ndk(ndk)
     ndk_clang = ndk_root / "toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang++"
     command([ndk_clang, "--version"])
-    build_dir = work / "ikernel-android-arm64-build"
+    build_dir = work / "ikernel-linux-arm64-build"
     binary = build_dir / "ikernel"
     toolchain = ndk_root / "build/cmake/android.toolchain.cmake"
     with patched_source(repo, work) as (patched_repo, patch_sha):

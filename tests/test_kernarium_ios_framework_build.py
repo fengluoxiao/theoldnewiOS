@@ -557,7 +557,7 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertIn("command -v bison", build_step)
         self.assertIn("bison --version | head -n 1", build_step)
         self.assertIn(
-            "- name: Install AArch64 cross-toolchain and build Android-free Linux inputs",
+            "- name: Install AArch64 cross-toolchain and build Linux guest inputs",
             text,
         )
 
@@ -1250,6 +1250,8 @@ class KernelAndPublicationTests(unittest.TestCase):
             mount = work / "kernel/source-volume/mount"
             kernel_source = mount / "linux"
             kernel_binary = work / "kernel/artifacts" / builder.KERNEL_DIRECTORY_NAME
+            macos_sdk = root / "MacOSX27.2.sdk"
+            macos_sdk.mkdir()
             custom_host_tools = root / "custom-host-tools"
             environment = {
                 "EXTERNAL": "kept",
@@ -1269,6 +1271,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                     str(work / "kernel/mainline-6.18-source.apfs.asif"),
                 ]:
                     return "/dev/disk9\n"
+                if rendered == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
+                    return f"{macos_sdk}\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/scripts/source-location.sh"):
                     self.assertTrue(config.is_file())
                     self.assertEqual(
@@ -1341,6 +1345,7 @@ class KernelAndPublicationTests(unittest.TestCase):
                         str(mount),
                         str(image),
                     ],
+                    ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                     [
                         str(source / "kernel/mainline-6.18/scripts/source-location.sh"),
                         "--config",
@@ -1392,6 +1397,7 @@ class KernelAndPublicationTests(unittest.TestCase):
                 if args[0] == str(source / "kernel/mainline-6.18/build/build-kernel.sh")
             )
             self.assertEqual(scoped_env["EXTERNAL"], "kept")
+            self.assertEqual(scoped_env["SDKROOT"], str(macos_sdk))
             self.assertEqual(scoped_env["UML_KERNEL_SOURCE_CONFIG"], str(config))
             self.assertEqual(
                 scoped_env["UML_KERNEL_HOST_TOOLS_PREFIX"],
@@ -1437,6 +1443,8 @@ class KernelAndPublicationTests(unittest.TestCase):
             objcopy.write_bytes(b"tool")
             config = work / "kernel/source-location.conf"
             mount = work / "kernel/source-volume/mount"
+            macos_sdk = root / "MacOSX27.2.sdk"
+            macos_sdk.mkdir()
             calls: list[list[str]] = []
 
             def failing_command(args, **kwargs):
@@ -1444,6 +1452,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                 calls.append(rendered)
                 if rendered[:4] == ["diskutil", "image", "attach", "-noMount"]:
                     return "/dev/disk9\n"
+                if rendered == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
+                    return f"{macos_sdk}\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/build/build-kernel.sh"):
                     raise builder.BuildError("kernel build failed")
                 return ""
@@ -1463,6 +1473,8 @@ class KernelAndPublicationTests(unittest.TestCase):
             source.mkdir()
             objcopy = root / "objcopy"
             objcopy.write_bytes(b"tool")
+            macos_sdk = root / "MacOSX27.2.sdk"
+            macos_sdk.mkdir()
             calls: list[list[str]] = []
 
             def record_command(args, **kwargs):
@@ -1470,6 +1482,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                 calls.append(rendered)
                 if rendered[:4] == ["diskutil", "image", "attach", "-noMount"]:
                     return "/dev/disk9\n"
+                if rendered == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
+                    return f"{macos_sdk}\n"
                 return ""
 
             with mock.patch.object(

@@ -13,7 +13,8 @@
       "license": "GPL-3.0-or-later",
       "ndk_revision": "29.0.14206865",
       "android_api": 33,
-      "target": "arm64-linux-android static ELF inside Kernarium Linux guest"
+      "runtime_target": "static AArch64 Linux ELF inside Kernarium Linux guest",
+      "toolchain_target": "aarch64-linux-android"
     },
     "fwprep_zlib": {
       "repository": "https://github.com/madler/zlib.git",

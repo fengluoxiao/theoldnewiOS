@@ -954,6 +954,15 @@ def build_kernel_artifact(
         attached = True
     config.write_text(f"UML_KERNEL_SOURCE_DIR={kernel_source}\n", encoding="utf-8", newline="\n")
     scoped = dict(environment)
+    macos_sdk = Path(
+        command(
+            ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+            capture=True,
+        ).strip()
+    )
+    if not macos_sdk.is_absolute() or not macos_sdk.is_dir():
+        raise BuildError(f"xcrun did not report a valid macOS SDK path: {macos_sdk}")
+    scoped["SDKROOT"] = str(macos_sdk)
     scoped["UML_KERNEL_SOURCE_CONFIG"] = str(config)
     scoped.setdefault("UML_KERNEL_CACHE_DIR", str(kernel_cache))
     scoped.setdefault(
