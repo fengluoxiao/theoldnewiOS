@@ -191,6 +191,10 @@ jobs:
           fi
           test -x "$ndk_clang"
           "$ndk_clang" --version
+          ndk_bin="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+          test -x "$ndk_bin/ld.lld"
+          "$ndk_bin/ld.lld" --version
+          echo "$ndk_bin" >> "$GITHUB_PATH"
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
           python3 -u scripts/firmware/ikernel_static_build.py \
             --source "$GITHUB_WORKSPACE/.idroid-linux-source" \
