@@ -277,26 +277,51 @@ jobs:
           python3 - <<'PY'
           import json
           import subprocess
+          import time
 
-          listed = subprocess.run(
-              ["xcrun", "simctl", "runtime", "list", "--json"],
-              capture_output=True,
-              text=True,
-              check=False,
-          )
-          if listed.returncode == 0:
+          def runtime_entries():
+              listed = subprocess.run(
+                  ["xcrun", "simctl", "runtime", "list", "-j"],
+                  capture_output=True,
+                  text=True,
+                  check=False,
+              )
+              if listed.returncode != 0:
+                  print(
+                      "Unable to list simulator runtimes: "
+                      + (listed.stderr.strip() or f"exit {listed.returncode}"),
+                      flush=True,
+                  )
+                  return []
               data = json.loads(listed.stdout)
               entries = data.get("runtimes", []) if isinstance(data, dict) else data
               if isinstance(entries, dict):
                   entries = entries.values()
+              return [entry for entry in entries if isinstance(entry, dict)]
+
+          for attempt in range(3):
+              entries = runtime_entries()
+              print(f"Simulator runtimes remaining: {len(entries)}", flush=True)
+              if not entries:
+                  break
               for entry in entries:
-                  identifier = entry.get("identifier") if isinstance(entry, dict) else None
-                  if identifier:
-                      print(f"Removing simulator runtime: {identifier}", flush=True)
-                      subprocess.run(
-                          ["xcrun", "simctl", "runtime", "delete", identifier],
-                          check=False,
+                  identifier = entry.get("identifier")
+                  if not identifier:
+                      continue
+                  print(f"Removing simulator runtime: {identifier}", flush=True)
+                  deleted = subprocess.run(
+                      ["xcrun", "simctl", "runtime", "delete", identifier],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  if deleted.returncode != 0:
+                      print(
+                          f"Runtime delete exited {deleted.returncode}: "
+                          + deleted.stderr.strip(),
+                          flush=True,
                       )
+              time.sleep(10)
           PY
           current_developer="$(xcode-select -p)"
           current_xcode="${current_developer%/Contents/Developer}"
