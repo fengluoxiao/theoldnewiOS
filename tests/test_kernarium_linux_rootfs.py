@@ -985,6 +985,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             def fake_run(arguments: list[str], **kwargs: object) -> mock.Mock:
                 source = next(Path(item) for item in arguments if str(item).endswith(".c"))
                 self.assertEqual(source.read_text(encoding="utf-8"), builder.COMPACT_INIT_SOURCE)
+                self.assertIn("void *memcpy(", source.read_text(encoding="utf-8"))
                 Path(arguments[-1]).write_bytes(static_arm64_elf())
                 return mock.Mock(returncode=0, stdout="")
 

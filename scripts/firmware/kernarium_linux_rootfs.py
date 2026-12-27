@@ -492,6 +492,14 @@ typedef unsigned int u32;
 typedef unsigned long long u64;
 typedef long long s64;
 
+void *memcpy(void *destination, const void *source, unsigned long count) {
+    u8 *target = (u8 *)destination;
+    const u8 *input = (const u8 *)source;
+    for (unsigned long index = 0; index < count; ++index)
+        target[index] = input[index];
+    return destination;
+}
+
 #define SYS_mkdirat      34
 #define SYS_unlinkat     35
 #define SYS_renameat     38
