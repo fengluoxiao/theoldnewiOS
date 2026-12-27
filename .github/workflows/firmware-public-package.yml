@@ -265,6 +265,7 @@ jobs:
             "$GITHUB_WORKSPACE/build/ios-userspace/zlib/build" \
             "$GITHUB_WORKSPACE/.idroid-linux-source" \
             "$GITHUB_WORKSPACE/.zlib-source" \
+            "$HOME/.dotnet" \
             "$HOME/Library/Developer/Xcode/DerivedData" \
             "$HOME/Library/Developer/Xcode/iOS DeviceSupport" \
             "$HOME/Library/Developer/CoreSimulator/Caches" \
@@ -328,7 +329,6 @@ jobs:
           current_java="${JAVA_HOME:-}"
           current_node="$(command -v node || true)"
           current_ruby="$(command -v ruby || true)"
-          current_dotnet="$(command -v dotnet || true)"
           tool_cache="${RUNNER_TOOL_CACHE:-$HOME/hostedtoolcache}"
           python3 - \
             "$tool_cache" \
@@ -336,8 +336,7 @@ jobs:
             "$current_go" \
             "$current_java" \
             "$current_node" \
-            "$current_ruby" \
-            "$current_dotnet" <<'PY'
+            "$current_ruby" <<'PY'
           from pathlib import Path
           import shutil
           import sys
@@ -345,9 +344,7 @@ jobs:
           cache = Path(sys.argv[1])
           currents = [Path(value) for value in sys.argv[2:] if value]
           categories = (
-              "dotnet",
               "Ruby",
-              "Python",
               "node",
               "go",
               "Java_Temurin-Hotspot_jdk",
