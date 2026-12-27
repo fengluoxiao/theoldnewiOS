@@ -872,6 +872,18 @@ def verify_kernel_artifact(
     }
 
 
+def resolve_xcode_tool(name: str) -> Path:
+    tool = Path(
+        command(
+            ["xcrun", "--sdk", "macosx", "--find", name],
+            capture=True,
+        ).strip()
+    )
+    if not tool.is_absolute() or not tool.is_file():
+        raise BuildError(f"xcrun did not report a valid Xcode {name} path: {tool}")
+    return tool
+
+
 def build_kernel_artifact(
     source: Path,
     work: Path,
@@ -962,16 +974,12 @@ def build_kernel_artifact(
     )
     if not macos_sdk.is_absolute() or not macos_sdk.is_dir():
         raise BuildError(f"xcrun did not report a valid macOS SDK path: {macos_sdk}")
-    xcode_clang = Path(
-        command(
-            ["xcrun", "--sdk", "macosx", "--find", "clang"],
-            capture=True,
-        ).strip()
-    )
-    if not xcode_clang.is_absolute() or not xcode_clang.is_file():
-        raise BuildError(f"xcrun did not report a valid Xcode clang path: {xcode_clang}")
+    xcode_clang = resolve_xcode_tool("clang")
     scoped["SDKROOT"] = str(macos_sdk)
     scoped["UML_KERNEL_HOST_CC"] = str(xcode_clang)
+    scoped["HOSTCXX"] = str(resolve_xcode_tool("clang++"))
+    scoped["HOSTLD"] = str(resolve_xcode_tool("ld"))
+    scoped["HOSTAR"] = str(resolve_xcode_tool("ar"))
     scoped["UML_KERNEL_SOURCE_CONFIG"] = str(config)
     scoped.setdefault("UML_KERNEL_CACHE_DIR", str(kernel_cache))
     scoped.setdefault(

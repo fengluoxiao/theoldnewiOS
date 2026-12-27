@@ -1255,6 +1255,11 @@ class KernelAndPublicationTests(unittest.TestCase):
             xcode_clang = root / "XcodeDefault.xctoolchain/bin/clang"
             xcode_clang.parent.mkdir(parents=True)
             xcode_clang.write_bytes(b"tool")
+            xcode_tools = {"clang++": root / "XcodeDefault.xctoolchain/bin/clang++",
+                           "ld": root / "XcodeDefault.xctoolchain/bin/ld",
+                           "ar": root / "XcodeDefault.xctoolchain/bin/ar"}
+            for tool in xcode_tools.values():
+                tool.write_bytes(b"tool")
             custom_host_tools = root / "custom-host-tools"
             environment = {
                 "EXTERNAL": "kept",
@@ -1279,6 +1284,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                     return f"{macos_sdk}\n"
                 if rendered == ["xcrun", "--sdk", "macosx", "--find", "clang"]:
                     return f"{xcode_clang}\n"
+                if rendered[:4] == ["xcrun", "--sdk", "macosx", "--find"]:
+                    return f"{xcode_tools[rendered[4]]}\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/scripts/source-location.sh"):
                     self.assertTrue(config.is_file())
                     self.assertEqual(
@@ -1353,6 +1360,9 @@ class KernelAndPublicationTests(unittest.TestCase):
                     ],
                     ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                     ["xcrun", "--sdk", "macosx", "--find", "clang"],
+                    ["xcrun", "--sdk", "macosx", "--find", "clang++"],
+                    ["xcrun", "--sdk", "macosx", "--find", "ld"],
+                    ["xcrun", "--sdk", "macosx", "--find", "ar"],
                     [
                         str(source / "kernel/mainline-6.18/scripts/source-location.sh"),
                         "--config",
@@ -1407,6 +1417,9 @@ class KernelAndPublicationTests(unittest.TestCase):
             self.assertEqual(scoped_env["SDKROOT"], str(macos_sdk))
             self.assertEqual(scoped_env["UML_KERNEL_CC"], environment["UML_KERNEL_CC"])
             self.assertEqual(scoped_env["UML_KERNEL_HOST_CC"], str(xcode_clang))
+            self.assertEqual(scoped_env["HOSTCXX"], str(xcode_tools["clang++"]))
+            self.assertEqual(scoped_env["HOSTLD"], str(xcode_tools["ld"]))
+            self.assertEqual(scoped_env["HOSTAR"], str(xcode_tools["ar"]))
             self.assertEqual(scoped_env["UML_KERNEL_SOURCE_CONFIG"], str(config))
             self.assertEqual(
                 scoped_env["UML_KERNEL_HOST_TOOLS_PREFIX"],
@@ -1457,6 +1470,11 @@ class KernelAndPublicationTests(unittest.TestCase):
             xcode_clang = root / "XcodeDefault.xctoolchain/bin/clang"
             xcode_clang.parent.mkdir(parents=True)
             xcode_clang.write_bytes(b"tool")
+            xcode_tools = {"clang++": root / "XcodeDefault.xctoolchain/bin/clang++",
+                           "ld": root / "XcodeDefault.xctoolchain/bin/ld",
+                           "ar": root / "XcodeDefault.xctoolchain/bin/ar"}
+            for tool in xcode_tools.values():
+                tool.write_bytes(b"tool")
             calls: list[list[str]] = []
 
             def failing_command(args, **kwargs):
@@ -1468,6 +1486,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                     return f"{macos_sdk}\n"
                 if rendered == ["xcrun", "--sdk", "macosx", "--find", "clang"]:
                     return f"{xcode_clang}\n"
+                if rendered[:4] == ["xcrun", "--sdk", "macosx", "--find"]:
+                    return f"{xcode_tools[rendered[4]]}\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/build/build-kernel.sh"):
                     raise builder.BuildError("kernel build failed")
                 return ""
@@ -1492,6 +1512,11 @@ class KernelAndPublicationTests(unittest.TestCase):
             xcode_clang = root / "XcodeDefault.xctoolchain/bin/clang"
             xcode_clang.parent.mkdir(parents=True)
             xcode_clang.write_bytes(b"tool")
+            xcode_tools = {"clang++": root / "XcodeDefault.xctoolchain/bin/clang++",
+                           "ld": root / "XcodeDefault.xctoolchain/bin/ld",
+                           "ar": root / "XcodeDefault.xctoolchain/bin/ar"}
+            for tool in xcode_tools.values():
+                tool.write_bytes(b"tool")
             calls: list[list[str]] = []
 
             def record_command(args, **kwargs):
@@ -1503,6 +1528,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                     return f"{macos_sdk}\n"
                 if rendered == ["xcrun", "--sdk", "macosx", "--find", "clang"]:
                     return f"{xcode_clang}\n"
+                if rendered[:4] == ["xcrun", "--sdk", "macosx", "--find"]:
+                    return f"{xcode_tools[rendered[4]]}\n"
                 return ""
 
             with mock.patch.object(
