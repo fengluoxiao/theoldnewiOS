@@ -323,6 +323,56 @@ jobs:
                       )
               time.sleep(10)
           PY
+          current_python="$(python3 -c 'import sys; print(sys.executable)')"
+          current_go="$(go env GOROOT)"
+          current_java="${JAVA_HOME:-}"
+          current_node="$(command -v node || true)"
+          current_ruby="$(command -v ruby || true)"
+          current_dotnet="$(command -v dotnet || true)"
+          tool_cache="${RUNNER_TOOL_CACHE:-$HOME/hostedtoolcache}"
+          python3 - \
+            "$tool_cache" \
+            "$current_python" \
+            "$current_go" \
+            "$current_java" \
+            "$current_node" \
+            "$current_ruby" \
+            "$current_dotnet" <<'PY'
+          from pathlib import Path
+          import shutil
+          import sys
+
+          cache = Path(sys.argv[1]).resolve()
+          currents = [Path(value).resolve() for value in sys.argv[2:] if value]
+          categories = (
+              "dotnet",
+              "Ruby",
+              "Python",
+              "node",
+              "go",
+              "Java_Temurin-Hotspot_jdk",
+          )
+          for name in categories:
+              root = cache / name
+              if not root.is_dir():
+                  continue
+              keep = set()
+              for current in currents:
+                  try:
+                      relative = current.relative_to(root.resolve())
+                  except ValueError:
+                      continue
+                  if relative.parts:
+                      keep.add(relative.parts[0])
+              for entry in root.iterdir():
+                  if entry.name in keep:
+                      continue
+                  print(f"Removing unused toolcache entry: {entry}", flush=True)
+                  if entry.is_symlink() or entry.is_file():
+                      entry.unlink()
+                  else:
+                      shutil.rmtree(entry)
+          PY
           current_developer="$(xcode-select -p)"
           current_xcode="${current_developer%/Contents/Developer}"
           current_xcode="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$current_xcode")"
