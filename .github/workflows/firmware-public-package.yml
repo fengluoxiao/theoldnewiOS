@@ -238,6 +238,26 @@ jobs:
             --mke2fs "$(brew --prefix e2fsprogs)/sbin/mke2fs" \
             --erofs "$(command -v mkfs.erofs)" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/package"
+      - name: Reclaim temporary guest build space
+        if: ${{ inputs.include_ios_userspace }}
+        run: |
+          set -euo pipefail
+          android_home="$HOME/Library/Android/sdk"
+          if [[ -d "$android_home" ]]; then
+            rm -rf "$android_home"
+          fi
+          rm -rf \
+            "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-android-arm64-build" \
+            "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-src" \
+            "$GITHUB_WORKSPACE/build/ios-userspace/zlib/build" \
+            "$GITHUB_WORKSPACE/.idroid-linux-source" \
+            "$GITHUB_WORKSPACE/.zlib-source" \
+            "$HOME/Library/Developer/Xcode/DerivedData" \
+            "$HOME/Library/Caches/Homebrew" \
+            "$HOME/Library/Caches/com.apple.dt.Xcode"
+          brew cleanup --prune=all || true
+          xcrun simctl delete unavailable || true
+          df -h "$GITHUB_WORKSPACE"
       - name: Build pinned Kernarium iOS device frameworks
         if: ${{ inputs.include_ios_userspace }}
         run: |
