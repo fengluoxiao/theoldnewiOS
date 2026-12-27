@@ -564,6 +564,12 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertIn("+kernarium_runtime_image_boot_only(void)", text)
         self.assertIn("extern \"C\" const kernarium_runtime_api* kernarium_runtime_get_api_v28(void)", text)
         self.assertIn(
+            "+MESA_TOOL_PATH=\"$(dirname -- \"$PYTHON\"):$(dirname -- \"$MESON\"):"
+            "$(dirname -- \"$NINJA\"):$(dirname -- \"$BISON\"):$(dirname -- \"$FLEX\"):"
+            "$APPLE_GPU_TOOL_PATH\"",
+            text,
+        )
+        self.assertIn(
             "+            throw std::runtime_error(\n"
             "+                \"this runtime boots only an image request\");",
             text,

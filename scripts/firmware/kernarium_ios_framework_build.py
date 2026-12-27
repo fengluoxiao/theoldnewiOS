@@ -48,8 +48,9 @@ SOURCE_REPOSITORY = str(KERNARIUM_LOCK["repository"])
 SOURCE_COMMIT = str(KERNARIUM_LOCK["commit"])
 EXPECTED_SOURCE_COMMIT = "68f954512524ad797966eaffb8b9eb6517384f74"
 PATCH = ROOT / "scripts/firmware/kernarium-ios-image-boot-only.patch"
-PATCH_SHA256 = "96328008a533a311729b913b1b622659fe579f73e21d4aa2b9526d02397d38f3"
+PATCH_SHA256 = "694cdc91b96a77317ad99a74672df158a201f68a49ce21e5a5144d51ed4c9d6a"
 PATCH_CHANGED_FILES = {
+    "dependencies/build-apple-gpu.sh",
     "Kernarium/Runtime/CMakeLists.txt",
     "Kernarium/Runtime/KernariumImageBoot.hpp",
     "Kernarium/Runtime/KernariumRuntime.mm",
@@ -290,6 +291,7 @@ def verify_patch() -> str:
         "UML_KERNARIUM_IMAGE_BOOT_ONLY",
         "KERNARIUM_RUNTIME_IMAGE_BOOT_ONLY",
         "kernarium_runtime_image_boot_only",
+        "$(dirname -- \"$BISON\"):$(dirname -- \"$FLEX\")",
     ):
         if token not in text:
             raise BuildError(f"image-boot-only patch is missing reviewed symbol: {token}")
@@ -1975,7 +1977,10 @@ def build(
                 "path": str(PATCH.relative_to(ROOT)),
                 "sha256": patch_sha,
                 "changed_files": sorted(PATCH_CHANGED_FILES),
-                "feature": "Linux image boot only; no boot-base archive or generic initramfs",
+                "feature": (
+                    "Linux image boot only; no boot-base archive or generic initramfs; "
+                    "Homebrew bison and flex retained in Mesa clean builds"
+                ),
             },
         },
         "host": host,

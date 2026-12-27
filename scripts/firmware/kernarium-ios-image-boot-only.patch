@@ -125,3 +125,16 @@ diff --git a/Kernarium/Runtime/KernariumRuntime.mm b/Kernarium/Runtime/Kernarium
  extern "C" const kernarium_runtime_api* kernarium_runtime_get_api_v28(void)
  {
      return &runtimeApi;
+diff --git a/dependencies/build-apple-gpu.sh b/dependencies/build-apple-gpu.sh
+index 0e9577c..de6e89d 100755
+--- a/dependencies/build-apple-gpu.sh
++++ b/dependencies/build-apple-gpu.sh
+@@ -444,7 +444,7 @@ mesa_setup() {
+ MESA_BUILD="$BUILDS/Mesa"
+ MESA_PKG_CONFIG="$BUILDS/empty-mesa-pkgconfig"
+ mkdir -p -- "$MESA_PKG_CONFIG"
+-MESA_TOOL_PATH="$(dirname -- "$PYTHON"):$(dirname -- "$MESON"):$(dirname -- "$NINJA"):$APPLE_GPU_TOOL_PATH"
++MESA_TOOL_PATH="$(dirname -- "$PYTHON"):$(dirname -- "$MESON"):$(dirname -- "$NINJA"):$(dirname -- "$BISON"):$(dirname -- "$FLEX"):$APPLE_GPU_TOOL_PATH"
+ # The protocol producer runs out of tree against authenticated source, so
+ # its Git banner records the real prepared topic rather than an outer repo.
+ VENUS_PROTOCOL_BUILD="$BUILDS/venus-protocol"
