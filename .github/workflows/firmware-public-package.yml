@@ -342,8 +342,8 @@ jobs:
           import shutil
           import sys
 
-          cache = Path(sys.argv[1]).resolve()
-          currents = [Path(value).resolve() for value in sys.argv[2:] if value]
+          cache = Path(sys.argv[1])
+          currents = [Path(value) for value in sys.argv[2:] if value]
           categories = (
               "dotnet",
               "Ruby",
@@ -359,7 +359,7 @@ jobs:
               keep = set()
               for current in currents:
                   try:
-                      relative = current.relative_to(root.resolve())
+                      relative = current.relative_to(root)
                   except ValueError:
                       continue
                   if relative.parts:
