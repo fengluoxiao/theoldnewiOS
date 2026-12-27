@@ -158,12 +158,19 @@ jobs:
           test "$(git -C .idroid-linux-source rev-parse HEAD)" = 'b534aa4ff51ad004a20562465ad694f84eb6ae03'
           android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
           test -n "$android_home"
-          set +o pipefail
-          yes | sdkmanager --sdk_root="$android_home" --licenses
-          set -o pipefail
-          sdkmanager --verbose --sdk_root="$android_home" --install 'ndk;29.0.14206865'
           ndk="$android_home/ndk/29.0.14206865"
-          test -x "$ndk/toolchains/llvm/prebuilt/darwin-arm64/bin/aarch64-linux-android33-clang++"
+          ndk_clang="$ndk/toolchains/llvm/prebuilt/darwin-arm64/bin/aarch64-linux-android33-clang++"
+          if [[ ! -f "$ndk/source.properties" ]] || \
+             ! grep -Fxq 'Pkg.Revision = 29.0.14206865' "$ndk/source.properties" || \
+             [[ ! -x "$ndk_clang" ]]; then
+            set +o pipefail
+            yes | sdkmanager --sdk_root="$android_home" --licenses
+            set -o pipefail
+            sdkmanager --verbose --sdk_root="$android_home" --install 'ndk;29.0.14206865'
+          else
+            echo "Reusing preinstalled Android NDK 29.0.14206865 at $ndk"
+          fi
+          test -x "$ndk_clang"
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
           python3 -u scripts/firmware/ikernel_static_build.py \
             --source "$GITHUB_WORKSPACE/.idroid-linux-source" \
