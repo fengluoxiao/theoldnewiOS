@@ -158,7 +158,10 @@ jobs:
           test "$(git -C .idroid-linux-source rev-parse HEAD)" = 'b534aa4ff51ad004a20562465ad694f84eb6ae03'
           android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
           test -n "$android_home"
-          printf 'y\n' | sdkmanager --sdk_root="$android_home" 'ndk;29.0.14206865'
+          set +o pipefail
+          yes | sdkmanager --sdk_root="$android_home" --licenses
+          set -o pipefail
+          sdkmanager --verbose --sdk_root="$android_home" --install 'ndk;29.0.14206865'
           ndk="$android_home/ndk/29.0.14206865"
           test -x "$ndk/toolchains/llvm/prebuilt/darwin-arm64/bin/aarch64-linux-android33-clang++"
           echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
