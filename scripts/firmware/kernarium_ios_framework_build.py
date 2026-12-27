@@ -87,7 +87,7 @@ KERNEL_RELEASE_ID = "20261213-k61867r2-linux-arm64"
 KERNEL_DIRECTORY_NAME = "mainline-6.18-arm64-4k-20261213-k61867r2-linux-arm64"
 KERNEL_FAMILY = "mainline-6.18"
 KERNEL_SLICE = "arm64"
-KERNEL_RELEASE_SERIES = "6.18"
+KERNEL_RELEASE_SERIES = "6.18.67"
 KERNEL_PAGE_SIZE = 4096
 KERNEL_VOLUME_GIB = 32
 EXPECTED_KERNEL_DESCRIPTOR = {
@@ -815,7 +815,6 @@ def verify_kernel_artifact(
             raise BuildError(
                 f"kernel artifact must be {KERNEL_DIRECTORY_NAME}, got: {resolved}"
             )
-    descriptor = source / KERNEL_DESCRIPTOR_REL
     command(
         [
             PYTHON,
@@ -834,8 +833,6 @@ def verify_kernel_artifact(
             KERNEL_SLICE,
             "--expected-release-series",
             KERNEL_RELEASE_SERIES,
-            "--descriptor",
-            descriptor,
         ],
         env=environment,
     )
@@ -844,12 +841,19 @@ def verify_kernel_artifact(
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise BuildError(f"cannot read verified kernel manifest {manifest_path}: {error}") from error
+    release = manifest.get("release")
+    release_matches = isinstance(release, str) and (
+        release == KERNEL_RELEASE_SERIES
+        or release.startswith(KERNEL_RELEASE_SERIES + "-")
+        or release.startswith(KERNEL_RELEASE_SERIES + ".")
+    )
     if (
         manifest.get("release_id") != KERNEL_RELEASE_ID
         or manifest.get("directory_name") != KERNEL_DIRECTORY_NAME
         or manifest.get("family") != KERNEL_FAMILY
         or manifest.get("slice") != KERNEL_SLICE
         or manifest.get("page_size") != KERNEL_PAGE_SIZE
+        or not release_matches
         or manifest.get("source", {}).get("final_tree")
         != EXPECTED_KERNEL_DESCRIPTOR["UML_KERNEL_ARTIFACT_FINAL_TREE"]
     ):
@@ -867,7 +871,7 @@ def verify_kernel_artifact(
         "family": KERNEL_FAMILY,
         "slice": KERNEL_SLICE,
         "page_size": KERNEL_PAGE_SIZE,
-        "release": manifest.get("release"),
+        "release": release,
         "abi": manifest.get("abi"),
         "source_final_tree": manifest.get("source", {}).get("final_tree"),
     }

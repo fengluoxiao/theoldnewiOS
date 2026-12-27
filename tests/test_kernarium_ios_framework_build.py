@@ -477,7 +477,7 @@ def make_kernel_artifact(root: Path, source: Path | None = None) -> Path:
                 "family": builder.KERNEL_FAMILY,
                 "slice": builder.KERNEL_SLICE,
                 "page_size": builder.KERNEL_PAGE_SIZE,
-                "release": "6.18.67-gc7cdb70f3102",
+                "release": "6.18.67-gf07bcda6a67",
                 "abi": {"version": 30, "fingerprint": "0xaa85df28ff16d6b5"},
                 "source": {
                     "final_tree": builder.EXPECTED_KERNEL_DESCRIPTOR[
@@ -1196,6 +1196,7 @@ class KernelAndPublicationTests(unittest.TestCase):
             ):
                 report = builder.verify_kernel_artifact(source, root, environment)
             self.assertEqual(report["release_id"], builder.KERNEL_RELEASE_ID)
+            self.assertEqual(report["release"], "6.18.67-gf07bcda6a67")
             self.assertEqual(report["directory"], str(artifact.resolve()))
             self.assertEqual(
                 report["vmlinux_sha256"],
@@ -1220,8 +1221,6 @@ class KernelAndPublicationTests(unittest.TestCase):
                     builder.KERNEL_SLICE,
                     "--expected-release-series",
                     builder.KERNEL_RELEASE_SERIES,
-                    "--descriptor",
-                    str(source / builder.KERNEL_DESCRIPTOR_REL),
                 ],
             )
             self.assertEqual(calls[0][1], {"env": environment})
@@ -1233,6 +1232,18 @@ class KernelAndPublicationTests(unittest.TestCase):
             manifest = artifact / "kernel-artifact.json"
             value = json.loads(manifest.read_text(encoding="utf-8"))
             value["family"] = "wrong-family"
+            manifest.write_text(json.dumps(value), encoding="utf-8")
+            with mock.patch.object(builder, "command"):
+                with self.assertRaisesRegex(builder.BuildError, "manifest does not match"):
+                    builder.verify_kernel_artifact(source, artifact, {})
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = make_source(root)
+            artifact = make_kernel_artifact(root, source)
+            manifest = artifact / "kernel-artifact.json"
+            value = json.loads(manifest.read_text(encoding="utf-8"))
+            value["release"] = "6.18.68-gf07bcda6a67"
             manifest.write_text(json.dumps(value), encoding="utf-8")
             with mock.patch.object(builder, "command"):
                 with self.assertRaisesRegex(builder.BuildError, "manifest does not match"):
