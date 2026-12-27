@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 import struct
+import tempfile
 import unittest
 from unittest import mock
 
@@ -56,6 +57,15 @@ class FwprepLinuxBuildTests(unittest.TestCase):
         patch = fwprep.PATCH.read_text(encoding="utf-8")
         self.assertIn('"iPhone11,8-22H401": {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize', patch)
         self.assertIn('"iPhone11,8-22H401"', patch)
+
+    def test_patch_checksum_is_stable_across_line_endings(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            patch_lf = Path(temporary) / "patch-lf"
+            patch_crlf = Path(temporary) / "patch-crlf"
+            content = b"diff --git a/file b/file\n+entry\n"
+            patch_lf.write_bytes(content)
+            patch_crlf.write_bytes(content.replace(b"\n", b"\r\n"))
+            self.assertEqual(fwprep.sha256_file(patch_lf), fwprep.sha256_file(patch_crlf))
 
     def test_cross_build_never_selects_android_or_runs_guest(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

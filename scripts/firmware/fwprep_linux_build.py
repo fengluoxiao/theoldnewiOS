@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 IDROID = LOCK["ios_userspace"]["ikernel"]
 PATCH = ROOT / "scripts/firmware/fwprep_xr_22h401.patch"
-PATCH_SHA256 = "9458dd05bd5d8653beef9bffb87e0357429825ab8d44cc2438712dd1f3597922"
+PATCH_SHA256 = "7503f038a74a46d4d3752d7d25138068776315e7022882cf0740b9a15e8137c8"
 GO_MAJOR_MINOR = (1, 26)
 ZIG_VERSION = "0.14.1"
 
@@ -56,11 +56,8 @@ def command(args: list[str | Path], *, cwd: Path | None = None,
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    normalized = path.read_bytes().replace(b"\r\n", b"\n")
+    return hashlib.sha256(normalized).hexdigest()
 
 
 def signature_policy_report() -> dict[str, Any]:
