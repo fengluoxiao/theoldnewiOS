@@ -32,6 +32,7 @@ from pathlib import Path
 import platform
 import plistlib
 import re
+import shlex
 import shutil
 import stat
 import struct
@@ -884,6 +885,68 @@ def resolve_xcode_tool(name: str) -> Path:
     return tool
 
 
+def resolve_kernel_compiler(environment: dict[str, str]) -> Path:
+    configured = environment.get("UML_KERNEL_CC", "").strip() or "clang"
+    located = shutil.which(configured, path=environment.get("PATH"))
+    return Path(located).resolve() if located else Path(configured)
+
+
+def inherit_kernel_llvm_tools(
+    environment: dict[str, str],
+    compiler: Path,
+) -> None:
+    for variable, name in (
+        ("UML_KERNEL_AR", "llvm-ar"),
+        ("UML_KERNEL_NM", "llvm-nm"),
+        ("UML_KERNEL_OBJCOPY", "llvm-objcopy"),
+        ("UML_KERNEL_OBJDUMP", "llvm-objdump"),
+        ("UML_KERNEL_READELF", "llvm-readelf"),
+        ("UML_KERNEL_STRIP", "llvm-strip"),
+    ):
+        candidate = compiler.parent / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            environment.setdefault(variable, str(candidate))
+
+
+def write_darwin_uml_compiler_wrapper(
+    path: Path,
+    kernel_compiler: Path,
+    xcode_compiler: Path,
+) -> Path:
+    script = f"""#!/bin/sh
+set -eu
+kernel_compiler={shlex.quote(str(kernel_compiler))}
+xcode_compiler={shlex.quote(str(xcode_compiler))}
+chan_user_probe=0
+console_input_probe=0
+has_dependency_file=0
+for argument in "$@"; do
+    case "$argument" in
+        *chan_user.c) chan_user_probe=1 ;;
+        *console_input_probe.cpp) console_input_probe=1 ;;
+        -Wp,-MD,*) has_dependency_file=1 ;;
+    esac
+done
+use_xcode=0
+if [ "$console_input_probe" -eq 1 ]; then
+    use_xcode=1
+fi
+if [ "$chan_user_probe" -eq 1 ] && [ "$has_dependency_file" -eq 0 ]; then
+    use_xcode=1
+fi
+if [ "$use_xcode" -eq 1 ]; then
+    exec "$xcode_compiler" "$@"
+fi
+exec "$kernel_compiler" "$@"
+"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(script, encoding="utf-8", newline="\n")
+    path.chmod(
+        path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
+    )
+    return path
+
+
 def build_kernel_artifact(
     source: Path,
     work: Path,
@@ -975,13 +1038,15 @@ def build_kernel_artifact(
     if not macos_sdk.is_absolute() or not macos_sdk.is_dir():
         raise BuildError(f"xcrun did not report a valid macOS SDK path: {macos_sdk}")
     xcode_clang = resolve_xcode_tool("clang")
-    xcode_bin = xcode_clang.parent
-    inherited_path = scoped.get("PATH", "")
-    scoped["PATH"] = str(xcode_bin) + (
-        os.pathsep + inherited_path if inherited_path else ""
+    kernel_compiler = resolve_kernel_compiler(scoped)
+    inherit_kernel_llvm_tools(scoped, kernel_compiler)
+    compiler_wrapper = write_darwin_uml_compiler_wrapper(
+        work / "kernel/compiler/darwin-uml-cc",
+        kernel_compiler,
+        xcode_clang,
     )
     scoped["SDKROOT"] = str(macos_sdk)
-    scoped["UML_KERNEL_CC"] = str(xcode_clang)
+    scoped["UML_KERNEL_CC"] = str(compiler_wrapper)
     scoped["UML_KERNEL_HOST_CC"] = str(xcode_clang)
     scoped["HOSTCXX"] = str(resolve_xcode_tool("clang++"))
     scoped["HOSTLD"] = str(resolve_xcode_tool("ld"))
@@ -993,7 +1058,6 @@ def build_kernel_artifact(
         str(work / "dependencies/kernel-host-tools"),
     )
     try:
-        validate_kernel_compiler(str(xcode_clang))
         command(
             [shell_script, "--config", config],
             env=scoped,

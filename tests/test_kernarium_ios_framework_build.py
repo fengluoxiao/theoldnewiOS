@@ -1260,11 +1260,16 @@ class KernelAndPublicationTests(unittest.TestCase):
                            "ar": root / "XcodeDefault.xctoolchain/bin/ar"}
             for tool in xcode_tools.values():
                 tool.write_bytes(b"tool")
+            kernel_compiler = root / "llvm/bin/clang"
+            kernel_compiler.parent.mkdir(parents=True)
+            kernel_compiler.write_bytes(b"tool")
+            for tool_name in ("llvm-ar", "llvm-nm"):
+                (kernel_compiler.parent / tool_name).write_bytes(b"tool")
             custom_host_tools = root / "custom-host-tools"
             environment = {
                 "EXTERNAL": "kept",
                 "PATH": "/opt/homebrew/bin:/usr/bin",
-                "UML_KERNEL_CC": "/opt/homebrew/opt/llvm/bin/clang",
+                "UML_KERNEL_CC": str(kernel_compiler),
                 "UML_KERNEL_HOST_TOOLS_PREFIX": str(custom_host_tools),
                 "UML_KERNEL_CACHE_DIR": str(root / "custom-kernel-cache"),
             }
@@ -1302,7 +1307,6 @@ class KernelAndPublicationTests(unittest.TestCase):
             verified = {"release_id": builder.KERNEL_RELEASE_ID, "vmlinux": "/accepted/vmlinux"}
             with mock.patch.object(builder, "command", side_effect=fake_command), \
                     mock.patch.object(builder.os.path, "ismount", return_value=False), \
-                    mock.patch.object(builder, "validate_kernel_compiler") as validate_compiler, \
                     mock.patch.object(builder, "verify_kernel_artifact", return_value=verified) as verify:
                 report = builder.build_kernel_artifact(
                     source,
@@ -1318,7 +1322,6 @@ class KernelAndPublicationTests(unittest.TestCase):
                 kernel_binary,
                 environment,
             )
-            validate_compiler.assert_called_once_with(str(xcode_clang))
             self.assertFalse(config.exists())
             image = work / "kernel/mainline-6.18-source.apfs.asif"
             self.assertEqual(
@@ -1417,16 +1420,29 @@ class KernelAndPublicationTests(unittest.TestCase):
                 if args[0] == str(source / "kernel/mainline-6.18/build/build-kernel.sh")
             )
             self.assertEqual(scoped_env["EXTERNAL"], "kept")
-            self.assertEqual(
-                scoped_env["PATH"],
-                str(xcode_clang.parent) + os.pathsep + environment["PATH"],
-            )
+            self.assertEqual(scoped_env["PATH"], environment["PATH"])
             self.assertEqual(scoped_env["SDKROOT"], str(macos_sdk))
-            self.assertEqual(scoped_env["UML_KERNEL_CC"], str(xcode_clang))
+            compiler_wrapper = work / "kernel/compiler/darwin-uml-cc"
+            self.assertEqual(scoped_env["UML_KERNEL_CC"], str(compiler_wrapper))
+            self.assertTrue(compiler_wrapper.is_file())
+            wrapper = compiler_wrapper.read_text(encoding="utf-8")
+            self.assertIn(str(kernel_compiler), wrapper)
+            self.assertIn(str(xcode_clang), wrapper)
+            self.assertIn("*chan_user.c)", wrapper)
+            self.assertIn("*console_input_probe.cpp)", wrapper)
+            self.assertIn("-Wp,-MD,*)", wrapper)
             self.assertEqual(scoped_env["UML_KERNEL_HOST_CC"], str(xcode_clang))
             self.assertEqual(scoped_env["HOSTCXX"], str(xcode_tools["clang++"]))
             self.assertEqual(scoped_env["HOSTLD"], str(xcode_tools["ld"]))
             self.assertEqual(scoped_env["HOSTAR"], str(xcode_tools["ar"]))
+            self.assertEqual(
+                scoped_env["UML_KERNEL_AR"],
+                str(kernel_compiler.parent / "llvm-ar"),
+            )
+            self.assertEqual(
+                scoped_env["UML_KERNEL_NM"],
+                str(kernel_compiler.parent / "llvm-nm"),
+            )
             self.assertEqual(scoped_env["UML_KERNEL_SOURCE_CONFIG"], str(config))
             self.assertEqual(
                 scoped_env["UML_KERNEL_HOST_TOOLS_PREFIX"],
