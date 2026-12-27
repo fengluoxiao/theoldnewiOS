@@ -20,6 +20,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/firmware/kernarium_ios_framework_build.py"
+WORKFLOW = ROOT / ".github/workflows/firmware-public-package.yml"
 SPEC = importlib.util.spec_from_file_location("kernarium_ios_framework_build", SCRIPT)
 builder = importlib.util.module_from_spec(SPEC)
 assert SPEC and SPEC.loader
@@ -544,6 +545,22 @@ def framework_result(artifact: Path, slice_path: Path) -> tuple[Path, dict[str, 
 
 
 class PatchAndPolicyTests(unittest.TestCase):
+    def test_workflow_uses_homebrew_grammar_tools_for_kernarium(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        build_step = text.split(
+            "- name: Build pinned Kernarium iOS device frameworks", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn(
+            'export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"',
+            build_step,
+        )
+        self.assertIn("command -v bison", build_step)
+        self.assertIn("bison --version | head -n 1", build_step)
+        self.assertIn(
+            "- name: Install AArch64 cross-toolchain and build Android-free Linux inputs",
+            text,
+        )
+
     def test_patch_is_exact_and_removes_regular_boot_base(self) -> None:
         patch_bytes = builder.PATCH.read_bytes()
         self.assertEqual(hashlib.sha256(patch_bytes).hexdigest(), builder.PATCH_SHA256)

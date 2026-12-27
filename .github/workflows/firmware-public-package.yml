@@ -158,7 +158,7 @@ jobs:
           ref: da607da739fa6047df13e66a2af6b8bec7c2a498
           path: .zlib-source
           persist-credentials: false
-      - name: Install pinned Android NDK and build compact Linux inputs
+      - name: Install AArch64 cross-toolchain and build Android-free Linux inputs
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
@@ -386,6 +386,11 @@ jobs:
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
+          export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
+          command -v bison
+          bison --version | head -n 1
+          command -v flex
+          flex --version
           python3 -u scripts/firmware/kernarium_ios_framework_build.py \
             --source "$GITHUB_WORKSPACE/.kernarium-linux-source" \
             --work "$GITHUB_WORKSPACE/build/kernarium-ios-framework" \
