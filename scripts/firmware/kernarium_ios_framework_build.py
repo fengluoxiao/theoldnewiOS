@@ -962,7 +962,16 @@ def build_kernel_artifact(
     )
     if not macos_sdk.is_absolute() or not macos_sdk.is_dir():
         raise BuildError(f"xcrun did not report a valid macOS SDK path: {macos_sdk}")
+    xcode_clang = Path(
+        command(
+            ["xcrun", "--sdk", "macosx", "--find", "clang"],
+            capture=True,
+        ).strip()
+    )
+    if not xcode_clang.is_absolute() or not xcode_clang.is_file():
+        raise BuildError(f"xcrun did not report a valid Xcode clang path: {xcode_clang}")
     scoped["SDKROOT"] = str(macos_sdk)
+    scoped["UML_KERNEL_HOST_CC"] = str(xcode_clang)
     scoped["UML_KERNEL_SOURCE_CONFIG"] = str(config)
     scoped.setdefault("UML_KERNEL_CACHE_DIR", str(kernel_cache))
     scoped.setdefault(

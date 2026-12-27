@@ -1252,9 +1252,13 @@ class KernelAndPublicationTests(unittest.TestCase):
             kernel_binary = work / "kernel/artifacts" / builder.KERNEL_DIRECTORY_NAME
             macos_sdk = root / "MacOSX27.2.sdk"
             macos_sdk.mkdir()
+            xcode_clang = root / "XcodeDefault.xctoolchain/bin/clang"
+            xcode_clang.parent.mkdir(parents=True)
+            xcode_clang.write_bytes(b"tool")
             custom_host_tools = root / "custom-host-tools"
             environment = {
                 "EXTERNAL": "kept",
+                "UML_KERNEL_CC": "/opt/homebrew/opt/llvm/bin/clang",
                 "UML_KERNEL_HOST_TOOLS_PREFIX": str(custom_host_tools),
                 "UML_KERNEL_CACHE_DIR": str(root / "custom-kernel-cache"),
             }
@@ -1273,6 +1277,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                     return "/dev/disk9\n"
                 if rendered == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
                     return f"{macos_sdk}\n"
+                if rendered == ["xcrun", "--sdk", "macosx", "--find", "clang"]:
+                    return f"{xcode_clang}\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/scripts/source-location.sh"):
                     self.assertTrue(config.is_file())
                     self.assertEqual(
@@ -1346,6 +1352,7 @@ class KernelAndPublicationTests(unittest.TestCase):
                         str(image),
                     ],
                     ["xcrun", "--sdk", "macosx", "--show-sdk-path"],
+                    ["xcrun", "--sdk", "macosx", "--find", "clang"],
                     [
                         str(source / "kernel/mainline-6.18/scripts/source-location.sh"),
                         "--config",
@@ -1398,6 +1405,8 @@ class KernelAndPublicationTests(unittest.TestCase):
             )
             self.assertEqual(scoped_env["EXTERNAL"], "kept")
             self.assertEqual(scoped_env["SDKROOT"], str(macos_sdk))
+            self.assertEqual(scoped_env["UML_KERNEL_CC"], environment["UML_KERNEL_CC"])
+            self.assertEqual(scoped_env["UML_KERNEL_HOST_CC"], str(xcode_clang))
             self.assertEqual(scoped_env["UML_KERNEL_SOURCE_CONFIG"], str(config))
             self.assertEqual(
                 scoped_env["UML_KERNEL_HOST_TOOLS_PREFIX"],
@@ -1445,6 +1454,9 @@ class KernelAndPublicationTests(unittest.TestCase):
             mount = work / "kernel/source-volume/mount"
             macos_sdk = root / "MacOSX27.2.sdk"
             macos_sdk.mkdir()
+            xcode_clang = root / "XcodeDefault.xctoolchain/bin/clang"
+            xcode_clang.parent.mkdir(parents=True)
+            xcode_clang.write_bytes(b"tool")
             calls: list[list[str]] = []
 
             def failing_command(args, **kwargs):
@@ -1454,6 +1466,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                     return "/dev/disk9\n"
                 if rendered == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
                     return f"{macos_sdk}\n"
+                if rendered == ["xcrun", "--sdk", "macosx", "--find", "clang"]:
+                    return f"{xcode_clang}\n"
                 if rendered[0] == str(source / "kernel/mainline-6.18/build/build-kernel.sh"):
                     raise builder.BuildError("kernel build failed")
                 return ""
@@ -1475,6 +1489,9 @@ class KernelAndPublicationTests(unittest.TestCase):
             objcopy.write_bytes(b"tool")
             macos_sdk = root / "MacOSX27.2.sdk"
             macos_sdk.mkdir()
+            xcode_clang = root / "XcodeDefault.xctoolchain/bin/clang"
+            xcode_clang.parent.mkdir(parents=True)
+            xcode_clang.write_bytes(b"tool")
             calls: list[list[str]] = []
 
             def record_command(args, **kwargs):
@@ -1484,6 +1501,8 @@ class KernelAndPublicationTests(unittest.TestCase):
                     return "/dev/disk9\n"
                 if rendered == ["xcrun", "--sdk", "macosx", "--show-sdk-path"]:
                     return f"{macos_sdk}\n"
+                if rendered == ["xcrun", "--sdk", "macosx", "--find", "clang"]:
+                    return f"{xcode_clang}\n"
                 return ""
 
             with mock.patch.object(
