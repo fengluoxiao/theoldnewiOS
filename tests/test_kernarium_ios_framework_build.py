@@ -2015,6 +2015,24 @@ class FrameworkValidationTests(unittest.TestCase):
             )
         self.assertFalse(report["code_signature"])
 
+    def test_runtime_validation_accepts_arm64_gadget_engine(self) -> None:
+        arm64_gadget_engine = (
+            "__ZN3uml3cpu5arm646detail18make_gadget_engine"
+            "ENS0_19EngineConfigurationE"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            fixture = create_runtime_fixture(
+                Path(temporary),
+                exports=(*builder.REQUIRED_RUNTIME_EXPORTS, arm64_gadget_engine),
+            )
+            report = builder.validate_runtime_framework(
+                fixture["framework"],
+                fixture["dsym"],
+                fixture["kernel"],
+                fixture["source"],
+            )
+        self.assertEqual(report["path"], str(fixture["framework"]))
+
     def test_runtime_host_markers_do_not_scan_embedded_kernel_carrier(self) -> None:
         kernel_bytes = KERNEL_BYTES + b"FEXMemJIT"
         with tempfile.TemporaryDirectory() as temporary:
@@ -2043,6 +2061,16 @@ class FrameworkValidationTests(unittest.TestCase):
             (
                 "forbidden-export",
                 {"exports": (*builder.REQUIRED_RUNTIME_EXPORTS, "_FEXMemJIT")},
+                "exports disallowed runtime code",
+            ),
+            (
+                "forbidden-x86-gadget-export",
+                {
+                    "exports": (
+                        *builder.REQUIRED_RUNTIME_EXPORTS,
+                        "__ZN3uml3cpu6x86_6418make_gadget_engineEv",
+                    )
+                },
                 "exports disallowed runtime code",
             ),
             (

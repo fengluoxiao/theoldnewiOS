@@ -157,7 +157,7 @@ FORBIDDEN_EXPORT_PATTERNS = (
                r"|^_(?:uml_x86_64_|_ZN3uml3cpu6x86_64|ZN7FEXCore|softfloat_|extF80_|f128_)"),
     re.compile(r"^_(?:FexEngine|FEXMemJIT|FEXMem_CPUBackend)"),
     re.compile(r"(?i)(?:UmlArm64Aot|KRuntime_Android_|KRuntime_X86_64_|kernarium_runtime_android"
-               r"|android_runtime|gadget_engine)"),
+               r"|android_runtime)"),
 )
 FORBIDDEN_DEPENDENCY_MARKERS = (
     "Lavapipe",
