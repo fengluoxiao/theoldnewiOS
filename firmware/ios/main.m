@@ -719,8 +719,10 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         name:UIApplicationDidReceiveMemoryWarningNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sourcesChanged:)
         name:@"FirmwareSourcesChanged" object:nil];
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(inputsDownloadChanged:)
         name:IPSWChanged object:nil];
+#endif
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(background)
         name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(foreground)
@@ -759,6 +761,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 }
 #endif
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
 - (void)inputsDownloadChanged:(NSNotification *)notification {
     if (!self.linuxWaitingForInputDownload) return;
     IPSWTaskManager *manager = IPSWTaskManager.shared;
@@ -802,6 +805,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         });
     }
 }
+#endif
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 - (void)kernariumLinuxProvisioningPhase:(ONFKernariumLinuxProvisioningPhase)phase
                                  message:(NSString *)message

@@ -952,7 +952,7 @@ static BOOL KernariumLinuxRequiresReopen;
                    self->_provisioningStop.load();
         };
         [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseTransferring
-                              message:@"正在通过 vsock 传输入三个 Apple 原始组件…"
+                              message:@"正在通过 vsock 传输三个 Apple 原始组件…"
                                  done:0 total:total];
         uint64_t sent = 0;
         const auto started = std::chrono::steady_clock::now();
