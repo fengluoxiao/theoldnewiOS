@@ -126,6 +126,10 @@ class IkernelStaticBuildTests(unittest.TestCase):
             self.assertIn(f"exec {quoted} cc", cc.read_text(encoding="utf-8"))
             self.assertIn(f"exec {quoted} cc", asm.read_text(encoding="utf-8"))
 
+    def test_cmake_disables_linker_dependency_files_for_zig_driver(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        self.assertIn('"-DCMAKE_LINK_DEPENDS_USE_LINKER=OFF"', source)
+
     def test_linux_musl_patch_is_reviewed_and_scoped(self) -> None:
         patch = ikernel.COMPAT_PATCH.read_bytes()
         text = patch.decode("utf-8")

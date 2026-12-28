@@ -569,6 +569,7 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertNotIn("ANDROID_NDK_ROOT", text)
         self.assertNotIn("aarch64-linux-android", text)
         self.assertIn("lld", text)
+        self.assertIn("-DCMAKE_LINK_DEPENDS_USE_LINKER=OFF", text)
 
     def test_patch_is_exact_and_removes_regular_boot_base(self) -> None:
         patch_bytes = builder.PATCH.read_bytes()

@@ -272,6 +272,7 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
             f"-DCMAKE_C_COMPILER={cc}",
             f"-DCMAKE_CXX_COMPILER={cxx}",
             f"-DCMAKE_ASM_COMPILER={asm}",
+            "-DCMAKE_LINK_DEPENDS_USE_LINKER=OFF",
             "-DCMAKE_EXE_LINKER_FLAGS=-s",
         ])
         command(["cmake", "--build", build_dir, "--target", "ikernel", "--parallel"])
