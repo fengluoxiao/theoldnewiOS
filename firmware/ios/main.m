@@ -430,6 +430,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 @property(nonatomic, strong) id<ONFGuestRuntimeBackend> guestBackend;
 @property(nonatomic, copy) BOOL (^nativeInputAllowed)(void);
 - (BOOL)refreshNativeDisplay;
+- (BOOL)activateNativeDisplay;
 - (void)releaseTouches;
 @end
 
@@ -553,6 +554,28 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     if ([backend respondsToSelector:@selector(nativeDisplayViewDidLayout:)]) {
         [backend nativeDisplayViewDidLayout:view];
     }
+}
+- (BOOL)activateNativeDisplay {
+    UIView *view = _nativeDisplay;
+    id<ONFGuestRuntimeBackend> backend = self.guestBackend;
+    const BOOL eligible = view && view.superview == self && self.window &&
+        view.window == self.window && !CGRectIsEmpty(self.guestRect) &&
+        !CGRectIsEmpty(view.bounds) && isfinite(view.contentScaleFactor) &&
+        view.contentScaleFactor > 0 && backend &&
+        [backend respondsToSelector:@selector(nativeDisplayViewDidLayout:)];
+    fprintf(stderr, "[HOST-NATIVE-DISPLAY] activate=%d attached=%d guest-window=%d "
+                    "native-window=%d guest=%.0fx%.0f native=%.0fx%.0f scale=%.2f\n",
+            eligible, view.superview == self, self.window != nil, view.window != nil,
+            self.guestRect.size.width, self.guestRect.size.height,
+            view.bounds.size.width, view.bounds.size.height,
+            view.contentScaleFactor);
+    fflush(stderr);
+    if (!eligible) return NO;
+    _lastNativeBounds = view.bounds;
+    _lastNativeScale = view.contentScaleFactor;
+    _nativeLayoutReported = YES;
+    [backend nativeDisplayViewDidLayout:view];
+    return YES;
 }
 - (instancetype)init {
     if ((self = [super initWithFrame:CGRectZero])) {
@@ -1514,6 +1537,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     dispatch_async(dispatch_get_main_queue(), ^{ [self.view layoutIfNeeded];
         [self.guest refreshNativeDisplay];
         [self.guest layoutIfNeeded];
+        [self.guest activateNativeDisplay];
         fprintf(stderr, "[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f backend=%s\n",
             class_getName(self.class), self.guest.superview == self.skin, (unsigned long)self.navigationItem.title.length,
             (unsigned long)self.navigationItem.rightBarButtonItems.count, self.skin.enclosure.size.width,

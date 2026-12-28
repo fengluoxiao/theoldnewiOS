@@ -129,6 +129,26 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("Firmware-linux-console-previous.log", RUNTIME_LOG)
         self.assertIn("regularExpressionWithPattern", RUNTIME_LOG)
 
+    def test_runtime_start_and_failures_are_persisted_before_guest_output(self) -> None:
+        for token in (
+            'static void LinuxRuntimeLog(const char *format, ...)',
+            'fputs("[KERNARIUM-LINUX] ", stderr);',
+            'LinuxRuntimeLog("display accepted shape=%u',
+            'LinuxRuntimeLog("worker entry shape=%u',
+            'LinuxRuntimeLog("loader select=%d", selected);',
+            'LinuxRuntimeLog("memory entitlements increased-limit=%u',
+            'LinuxRuntimeLog("memory plan requested=%u',
+            'LinuxRuntimeLog("gpu budget launch=%u/%u/%u MiB',
+            'LinuxRuntimeLog("boot request shape=image-disk',
+            'LinuxRuntimeLog("loader run enter display=%.0fx%.0f dpi=%u"',
+            'LinuxRuntimeLog("loader run returned status=%d", status);',
+            'LinuxRuntimeLog("finish previous-state=%ld error-code=%ld message=%s"',
+        ):
+            self.assertIn(token, ADAPTER)
+        self.assertNotIn('NSLog(@"Kernarium Linux memory entitlements', ADAPTER)
+        self.assertNotIn('NSLog(@"Kernarium Linux memory plan', ADAPTER)
+        self.assertNotIn('NSLog(@"Kernarium Linux GPU budget', ADAPTER)
+
     def test_product_factory_does_not_claim_launchd_or_desktop_boot(self) -> None:
         self.assertNotIn("ForValidation", HEADER)
         self.assertNotIn("ForValidation", ADAPTER)

@@ -62,6 +62,18 @@ class EmbeddedNativeViewContractTests(unittest.TestCase):
                         block.index("[self.guest refreshNativeDisplay]"))
         self.assertLess(block.index("[self.guest refreshNativeDisplay]"),
                         block.index("[self.guest layoutIfNeeded]"))
+        self.assertLess(block.index("[self.guest layoutIfNeeded]"),
+                        block.index("[self.guest activateNativeDisplay]"))
+        activation = method(HOST, "- (BOOL)activateNativeDisplay {", "- (instancetype)init {")
+        for token in (
+            "[HOST-NATIVE-DISPLAY] activate=",
+            "view.superview == self",
+            "view.window == self.window",
+            "CGRectIsEmpty(self.guestRect)",
+            "CGRectIsEmpty(view.bounds)",
+            "[backend nativeDisplayViewDidLayout:view]",
+        ):
+            self.assertIn(token, activation)
 
     def test_geometry_callback_runs_once_until_measured_bounds_or_scale_changes(self):
         layout = method(HOST, "- (void)layoutSubviews {", "- (instancetype)init {")

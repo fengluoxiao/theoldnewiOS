@@ -12,6 +12,7 @@
 #import <unistd.h>
 #include <atomic>
 #include <array>
+#include <cstdarg>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -21,6 +22,16 @@
 
 namespace {
 std::atomic<int> LinuxConsoleLogDescriptor{-1};
+
+static void LinuxRuntimeLog(const char *format, ...) {
+    fputs("[KERNARIUM-LINUX] ", stderr);
+    va_list arguments;
+    va_start(arguments, format);
+    vfprintf(stderr, format, arguments);
+    va_end(arguments);
+    fputc('\n', stderr);
+    fflush(stderr);
+}
 
 static void WriteLinuxConsoleLog(int descriptor, const void *bytes, size_t length) {
     const uint8_t *cursor = static_cast<const uint8_t *>(bytes);
@@ -614,6 +625,7 @@ static BOOL KernariumLinuxRequiresReopen;
 - (void)publish:(ONFGuestRuntimeState)state {
     if (_state == state) return;
     _state = state;
+    LinuxRuntimeLog("state=%ld", (long)state);
     if (self.stateChanged) self.stateChanged(state);
 }
 
@@ -629,6 +641,9 @@ static BOOL KernariumLinuxRequiresReopen;
 }
 
 - (void)finish:(NSError *)error {
+    LinuxRuntimeLog("finish previous-state=%ld error-code=%ld message=%s",
+                    (long)_state, (long)error.code,
+                    error.localizedDescription.UTF8String ?: "none");
     _ready = NO;
     _panelConnectorStop.store(true);
     _provisioningStop.store(true);
@@ -663,6 +678,11 @@ static BOOL KernariumLinuxRequiresReopen;
         return;
     }
     _reportedDeferredLayout = NO;
+    LinuxRuntimeLog("display accepted shape=%u own-view=%d in-window=%d bounds=%.0fx%.0f "
+                    "memory=%u processors=%u",
+                    (unsigned)_bootShape, view == _display, view.window != nil,
+                    view.bounds.size.width, view.bounds.size.height,
+                    _memoryMiB, _processors);
     if (KernariumLinuxRequiresReopen) {
         [self finish:LinuxRuntimeError(3, @"上次 Kernarium Linux 退出未确认；请重开宿主后再运行。")];
         return;
@@ -699,10 +719,14 @@ static BOOL KernariumLinuxRequiresReopen;
 
 - (NSError *)runOnWorker {
     if (_skipRun.load()) return nil;
+    LinuxRuntimeLog("worker entry shape=%u memory=%u processors=%u",
+                    (unsigned)_bootShape, _memoryMiB, _processors);
     // The generic Linux framework is selected independently of Andarium's
     // Android-only framework and receives either the legacy Linux overlay
     // request or the API 65 EROFS image + managed data-disk request.
-    if (kernarium_runtime_loader_select(KERNARIUM_RUNTIME_GUEST_LINUX) != 0) {
+    const int selected = kernarium_runtime_loader_select(KERNARIUM_RUNTIME_GUEST_LINUX);
+    LinuxRuntimeLog("loader select=%d", selected);
+    if (selected != 0) {
         _workerRequiresReopen = YES;
         return LinuxRuntimeError(5, @"无法加载内置的 Kernarium Linux runtime；请检查 framework 与 API 版本。");
     }
@@ -711,20 +735,25 @@ static BOOL KernariumLinuxRequiresReopen;
     const kernarium_guest_memory_range range =
         kernarium_runtime_loader_guest_memory_range();
     const uint32_t ceiling = kernarium_runtime_loader_guest_memory_ceiling_mib();
-    NSLog(@"Kernarium Linux memory entitlements: increased-limit=%u key=%u extended-addressing=%u key=%u "
-           @"known=%u physical=%llu limit=%llu max-address=%llu largest-free=%llu",
-          entitlements.increased_memory_limit, entitlements.increased_memory_limit_key,
-          entitlements.extended_virtual_addressing,
-          entitlements.extended_virtual_addressing_key,
-          entitlements.largest_free_address_known,
-          (unsigned long long)entitlements.physical_memory_bytes,
-          (unsigned long long)entitlements.memory_limit_bytes,
-          (unsigned long long)entitlements.max_address_bytes,
-          (unsigned long long)entitlements.largest_free_address_bytes);
-    NSLog(@"Kernarium Linux memory plan: requested=%u MiB range=%u/%u/%u MiB ceiling=%u MiB admitted=%u",
-          _memoryMiB, range.minimum_mib, range.step_mib, range.largest_mib, ceiling,
-          kernarium_runtime_loader_guest_memory_admitted(_memoryMiB));
-    if (!kernarium_runtime_loader_guest_memory_admitted(_memoryMiB))
+    const unsigned admitted =
+        kernarium_runtime_loader_guest_memory_admitted(_memoryMiB);
+    LinuxRuntimeLog("memory entitlements increased-limit=%u key=%u "
+                    "extended-addressing=%u key=%u known=%u physical=%llu "
+                    "limit=%llu max-address=%llu largest-free=%llu",
+                    entitlements.increased_memory_limit,
+                    entitlements.increased_memory_limit_key,
+                    entitlements.extended_virtual_addressing,
+                    entitlements.extended_virtual_addressing_key,
+                    entitlements.largest_free_address_known,
+                    (unsigned long long)entitlements.physical_memory_bytes,
+                    (unsigned long long)entitlements.memory_limit_bytes,
+                    (unsigned long long)entitlements.max_address_bytes,
+                    (unsigned long long)entitlements.largest_free_address_bytes);
+    LinuxRuntimeLog("memory plan requested=%u MiB range=%u/%u/%u MiB "
+                    "ceiling=%u MiB admitted=%u",
+                    _memoryMiB, range.minimum_mib, range.step_mib,
+                    range.largest_mib, ceiling, admitted);
+    if (!admitted)
         return LinuxRuntimeError(6, @"宿主当前可用地址空间不足以启动 Kernarium Linux。");
     const kernarium_launch_memory_set memory =
         kernarium_runtime_loader_launch_memory_set();
@@ -735,10 +764,13 @@ static BOOL KernariumLinuxRequiresReopen;
         plan.short_of_floor) {
         return LinuxRuntimeError(7, @"宿主可用内存不足以同时容纳 Kernarium Linux 与 GPU。");
     }
-    NSLog(@"Kernarium Linux GPU budget: launch=%u/%u/%u MiB budget=%llu MiB limit=%llu MiB short=%u",
-          memory.application_mib, memory.engine_mib, memory.headroom_mib,
-          (unsigned long long)(plan.budget_bytes >> 20),
-          (unsigned long long)(plan.process_limit_bytes >> 20), plan.short_of_floor);
+    LinuxRuntimeLog("gpu budget launch=%u/%u/%u MiB budget=%llu MiB "
+                    "limit=%llu MiB short=%u",
+                    memory.application_mib, memory.engine_mib,
+                    memory.headroom_mib,
+                    (unsigned long long)(plan.budget_bytes >> 20),
+                    (unsigned long long)(plan.process_limit_bytes >> 20),
+                    plan.short_of_floor);
     if (_skipRun.load()) return nil;
 
     _panelConnectorStop.store(false);
@@ -768,6 +800,10 @@ static BOOL KernariumLinuxRequiresReopen;
         request.data_disk_path = dataDiskPath;
         request.data_gib = _dataGiB;
         request.data_layout = _dataLayout;
+        LinuxRuntimeLog("boot request shape=image-disk image=%s init=%s "
+                        "data=%s data-gib=%u layout=%u",
+                        imagePath, request.image_init ?: "(none)", dataDiskPath,
+                        _dataGiB, _dataLayout);
     } else {
         const char *rootfsPath = _rootfs.fileSystemRepresentation;
         const char *overlayPath = _overlay.fileSystemRepresentation;
@@ -775,13 +811,18 @@ static BOOL KernariumLinuxRequiresReopen;
             return LinuxRuntimeError(7, @"Kernarium Linux rootfs 或 overlay 路径不可读。");
         request.rootfs_path = rootfsPath;
         request.overlay_path = overlayPath;
+        LinuxRuntimeLog("boot request shape=legacy-overlay rootfs=%s overlay=%s",
+                        rootfsPath, overlayPath);
     }
     request.gpu_budget_application_mib = memory.application_mib;
     request.gpu_budget_engine_mib = memory.engine_mib;
     request.gpu_budget_headroom_mib = memory.headroom_mib;
     // Keep execution in the generic guest interpreter; do not request JIT.
     request.use_jit = KERNARIUM_RUNTIME_ENGINE_GADGETS;
+    LinuxRuntimeLog("loader run enter display=%.0fx%.0f dpi=%u",
+                    _displaySize.width, _displaySize.height, _dpi);
     const int status = kernarium_runtime_loader_run(_display, &request);
+    LinuxRuntimeLog("loader run returned status=%d", status);
     _workerRequiresReopen = status != 0;
     return status == 0 ? nil : LinuxRuntimeError(status,
         [NSString stringWithFormat:@"Kernarium Linux runtime exited (%d); guest shutdown was not confirmed.", status]);
@@ -857,7 +898,8 @@ static BOOL KernariumLinuxRequiresReopen;
                         [strongSelf cancelAllTouches];
                     }
                     if (panelError)
-                        NSLog(@"ikernel panel vsock ended: %@", panelError.localizedDescription);
+                        LinuxRuntimeLog("panel vsock ended error=%s",
+                                        panelError.localizedDescription.UTF8String ?: "unknown");
                     if (strongSelf->_panelView == endedPanel.displayView) {
                         [strongSelf->_panelView removeFromSuperview];
                         strongSelf->_panelView = nil;
@@ -885,8 +927,8 @@ static BOOL KernariumLinuxRequiresReopen;
         });
         if (!accepted) {
             if (error)
-                NSLog(@"ikernel panel vsock setup failed: %@",
-                      error.localizedDescription ?: @"unknown error");
+                LinuxRuntimeLog("panel vsock setup failed error=%s",
+                                error.localizedDescription.UTF8String ?: "unknown");
             std::this_thread::sleep_for(std::chrono::milliseconds(500));
         }
     }
@@ -904,7 +946,7 @@ static BOOL KernariumLinuxRequiresReopen;
                    !_provisioningStop.load()) {
                 if (_panelConnected.load()) {
                     if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
-                        NSLog(@"Could not persist the prepared data-disk receipt");
+                        LinuxRuntimeLog("prepared receipt persist failed");
                     [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
                         message:@"数据盘已处于 prepared 状态，继续启动 ikernel 面板。"
                         done:total total:total];
@@ -977,7 +1019,7 @@ static BOOL KernariumLinuxRequiresReopen;
                !_provisioningStop.load()) {
             if (_panelConnected.load()) {
                 if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
-                    NSLog(@"Could not persist the prepared data-disk receipt");
+                    LinuxRuntimeLog("prepared receipt persist failed");
                 [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
                     message:@"数据盘已处于 prepared 状态，继续启动 ikernel 面板。"
                     done:total total:total];
@@ -1153,7 +1195,7 @@ static BOOL KernariumLinuxRequiresReopen;
             message:@"Apple 输入已校验并安装，prepared 标记已持久化；ikernel 面板正在启动。"
             done:total total:total];
         if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
-            NSLog(@"Could not persist the prepared data-disk receipt");
+            LinuxRuntimeLog("prepared receipt persist failed");
     }
 }
 
