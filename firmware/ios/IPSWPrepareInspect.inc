@@ -39,11 +39,13 @@ static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **erro
         if (value) { result[@"build"] = value; lastError = nil; break; }
         lastError = readError;
     }
-    if (!result[@"build"]) {
-        NSError *readError = nil;
-        id value = IPSWReadPreparationPlist([extracted URLByAppendingPathComponent:@"Restore.plist"], &readError);
-        if (value) result[@"restore"] = value;
-        else if (readError) lastError = readError;
+    NSError *restoreError = nil;
+    id restoreValue = IPSWReadPreparationPlist([extracted URLByAppendingPathComponent:@"Restore.plist"], &restoreError);
+    if (restoreValue) {
+        result[@"restore"] = restoreValue;
+        lastError = nil;
+    } else if (!result[@"build"] && restoreError) {
+        lastError = restoreError;
     }
     NSDictionary *build = result[@"build"], *restore = result[@"restore"];
     if (!build && !restore) {
