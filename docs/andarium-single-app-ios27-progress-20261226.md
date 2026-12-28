@@ -177,9 +177,14 @@ or independently verify the full system disk. The Android assets do not
 provide XR firmware, so they were not bulk downloaded or staged.
 
 Kernarium's device runtime also requires the app process to have an actually
-granted Increased Memory Limit capability, and the 4096 MiB guest declaration
-requires Extended Virtual Addressing on a device that otherwise limits the
-guest address range. The runtime reads the signed process's live capability.
+granted Increased Memory Limit capability. Linux/iDroid packages now request
+6144 MiB by default, matching iDroid's documented 6 GiB minimum; this is a
+guest-RAM request, not a claim that 6 GiB of physical RAM is available.
+Extended Virtual Addressing widens addressability, not physical memory. The
+runtime reads the signed process's live capabilities and separately budgets
+GPU memory from the same host process limit, guest RAM, engine use, and
+headroom. The runtime refuses the launch if the GPU budget falls below its
+required floor.
 The reviewed OldNewiOS entitlements now request both capabilities alongside
 `get-task-allow`, and the build validates that the exact three-key set is
 present on the signed host executable. That requests the capabilities; it does

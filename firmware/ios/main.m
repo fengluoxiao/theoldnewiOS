@@ -648,6 +648,168 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 }
 @end
 
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+@interface ONFKernariumSettingsController : UITableViewController
+@property(nonatomic) uint32_t guestMemoryMiB;
+@property(nonatomic, copy) NSString *jitStatus;
+@property(nonatomic, copy) dispatch_block_t importAction;
+@property(nonatomic) BOOL importEnabled;
+@property(nonatomic, strong) NSTimer *refreshTimer;
+@property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *rows;
+- (instancetype)initWithGuestMemoryMiB:(uint32_t)guestMemoryMiB
+                             jitStatus:(NSString *)jitStatus
+                         importEnabled:(BOOL)importEnabled
+                          importAction:(dispatch_block_t)importAction;
+@end
+
+@implementation ONFKernariumSettingsController
+- (instancetype)initWithGuestMemoryMiB:(uint32_t)guestMemoryMiB
+                             jitStatus:(NSString *)jitStatus
+                         importEnabled:(BOOL)importEnabled
+                          importAction:(dispatch_block_t)importAction {
+    if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
+    _guestMemoryMiB = guestMemoryMiB;
+    _jitStatus = [jitStatus copy];
+    _importEnabled = importEnabled;
+    _importAction = [importAction copy];
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"设置";
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 66;
+    [self refreshStatus];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
+        selector:@selector(refreshStatus:) userInfo:nil repeats:YES];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.refreshTimer invalidate];
+    self.refreshTimer = nil;
+}
+- (NSString *)memoryStringForBytes:(uint64_t)bytes {
+    return [NSString stringWithFormat:@"%.0f MiB", (double)bytes / (1024.0 * 1024.0)];
+}
+- (void)refreshStatus {
+    ONFKernariumLinuxMemorySnapshot snapshot = {};
+    const BOOL hasSnapshot = ONFKernariumLinuxReadMemorySnapshot(&snapshot);
+    const uint32_t requested = hasSnapshot && snapshot.runtime_running
+        ? snapshot.requested_guest_mib : self.guestMemoryMiB;
+    NSMutableArray<NSDictionary *> *statusRows = [NSMutableArray array];
+    NSString *admission = @"尚未由运行时测量准入。";
+    if (hasSnapshot) {
+        admission = [NSString stringWithFormat:
+            @"最近一次运行时检查：%@；可请求上限 %u MiB。",
+            snapshot.guest_memory_admitted ? @"准入" : @"未准入",
+            snapshot.guest_memory_ceiling_mib];
+    }
+    [statusRows addObject:@{
+        @"title": @"Linux / iDroid 客体 RAM 请求",
+        @"detail": [NSString stringWithFormat:
+            @"%u MiB；%@ 这是客体请求值，不代表宿主已为其保留同等物理内存。",
+            requested, admission],
+    }];
+    NSString *guestHeld = @"客体未运行；实际占用在启动后读取。";
+    if (hasSnapshot && snapshot.live_statistics_available) {
+        guestHeld = [NSString stringWithFormat:@"客体 RAM %@，当前由宿主持有 %@。",
+            [self memoryStringForBytes:snapshot.guest_memory_bytes],
+            [self memoryStringForBytes:snapshot.guest_memory_held_bytes]];
+    }
+    [statusRows addObject:@{@"title": @"客体 RAM 实际持有", @"detail": guestHeld}];
+
+    NSString *authorization = @"启动时读取实际 entitlement；工程只声明请求，不代表签名已获授权。";
+    if (hasSnapshot) {
+        authorization = [NSString stringWithFormat:
+            @"increased-memory-limit：%@；EVA：%@；物理 RAM：%@；运行时客体上限：%u MiB。EVA 扩大可映射地址空间，不增加物理 RAM。",
+            snapshot.increased_memory_limit ? @"已授予" : @"未授予",
+            snapshot.extended_virtual_addressing ? @"已授予" : @"未授予",
+            [self memoryStringForBytes:snapshot.physical_memory_bytes],
+            snapshot.guest_memory_ceiling_mib];
+    }
+    [statusRows addObject:@{@"title": @"内存 entitlement / EVA", @"detail": authorization}];
+
+    NSString *gpu = @"GPU 使用共享设备内存，不是单独的固定 VRAM；预算在客体启动时计算。";
+    if (hasSnapshot && snapshot.live_statistics_available) {
+        gpu = [NSString stringWithFormat:
+            @"实时 GPU 预算 %@，已用 %@，客体收到的显存分配拒绝次数 %llu。预算计入共享设备内存与驱动保留。",
+            [self memoryStringForBytes:snapshot.gpu_memory_budget_bytes],
+            [self memoryStringForBytes:snapshot.gpu_memory_used_bytes],
+            (unsigned long long)snapshot.gpu_memory_refusals];
+    } else if (hasSnapshot && snapshot.gpu_plan_bytes) {
+        gpu = [NSString stringWithFormat:
+            @"%@预算 %@；进程限制 %@。%@这是共享设备内存的运行时预算，不是额外预留的 VRAM。",
+            snapshot.runtime_running ? @"本次启动" : @"最近一次启动计划",
+            [self memoryStringForBytes:snapshot.gpu_plan_bytes],
+            snapshot.process_limit_bytes
+                ? [self memoryStringForBytes:snapshot.process_limit_bytes] : @"系统未报告",
+            snapshot.gpu_plan_short_of_floor ? @"预算低于安全底线，启动被拒绝。" : @""];
+    }
+    [statusRows addObject:@{@"title": @"GPU 共享内存", @"detail": gpu}];
+    [statusRows addObject:@{@"title": @"JIT", @"detail": self.jitStatus ?: @"当前未运行。"}];
+
+    self.rows = @[
+        statusRows,
+        @[@{
+            @"title": @"导入底层 Linux（可选）",
+            @"detail": !self.importEnabled
+                ? @"客体运行时暂不可导入。"
+                : @"选择已准备好的 Linux package 文件夹。",
+            @"action": @"import",
+            @"enabled": @(self.importEnabled),
+        }],
+    ];
+    [self.tableView reloadData];
+}
+- (void)refreshStatus:(NSTimer *)timer {
+    (void)timer;
+    [self refreshStatus];
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    (void)tableView;
+    return self.rows.count;
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    (void)tableView;
+    return self.rows[(NSUInteger)section].count;
+}
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    (void)tableView;
+    return section == 0 ? @"运行时" : @"底层 Linux";
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView
+         cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *row = self.rows[(NSUInteger)indexPath.section][(NSUInteger)indexPath.row];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                                   reuseIdentifier:nil];
+    cell.textLabel.text = row[@"title"];
+    cell.detailTextLabel.text = row[@"detail"];
+    cell.detailTextLabel.numberOfLines = 0;
+    if ([row[@"action"] isEqual:@"import"]) {
+        const BOOL enabled = [row[@"enabled"] boolValue];
+        cell.accessoryType = enabled ? UITableViewCellAccessoryDisclosureIndicator
+                                     : UITableViewCellAccessoryNone;
+        cell.selectionStyle = enabled ? UITableViewCellSelectionStyleDefault
+                                      : UITableViewCellSelectionStyleNone;
+        cell.textLabel.textColor = enabled ? self.view.tintColor : UIColor.tertiaryLabelColor;
+    } else {
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    }
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.section != 1 || indexPath.row != 0 ||
+        ![self.rows[1][0][@"enabled"] boolValue]) return;
+    if (self.importAction) self.importAction();
+}
+@end
+#endif
+
 @interface FirmwareController : UIViewController <UIDocumentPickerDelegate
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
     , ONFKernariumLinuxProvisioningObserver
@@ -690,7 +852,10 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 @property(nonatomic, strong) UIBarButtonItem *importButton;
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 @property(nonatomic, strong) UIBarButtonItem *settingsButton;
+@property(nonatomic) uint32_t linuxGuestMemoryMiB;
 #endif
+@property(nonatomic) BOOL modernJITReady;
+@property(nonatomic) BOOL modernJITRequestPending;
 @property(nonatomic) uint64_t frameCount;
 @property(nonatomic) uint64_t frameBusy;
 @property(nonatomic) double frameReportAt;
@@ -711,7 +876,15 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     self.pauseButton.accessibilityLabel = self.paused ? @"继续" : @"暂停";
     self.logButton.image = [UIImage systemImageNamed:@"doc.text.magnifyingglass"]; self.logButton.accessibilityLabel = @"运行日志";
     self.shutdownButton.image = [UIImage systemImageNamed:@"power"]; self.shutdownButton.accessibilityLabel = @"关机";
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    if ([self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
+        self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton,self.settingsButton];
+    } else {
+        self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton];
+    }
+#else
     self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton];
+#endif
     UIBarButtonItem *home = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"]
         style:UIBarButtonItemStylePlain target:self action:@selector(home)]; home.accessibilityLabel = @"Home";
     if (self.guestBackend) {
@@ -741,6 +914,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     self.settingsButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
         style:UIBarButtonItemStylePlain target:self action:@selector(showSettings:)];
     self.settingsButton.accessibilityLabel = @"设置";
+    self.linuxGuestMemoryMiB = 6144;
     self.navigationItem.rightBarButtonItems = @[self.importButton, self.logButton, self.settingsButton];
 #else
     self.navigationItem.rightBarButtonItems = @[self.importButton, self.logButton];
@@ -798,20 +972,35 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 }
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 - (void)showSettings:(UIBarButtonItem *)sender {
-    UIAlertController *settings = [UIAlertController
-        alertControllerWithTitle:@"设置"
-        message:@"底层 Linux 紧凑包已内置并自动注册。正常启动无需导入 rootfs；仅在未内置或诊断时使用手动导入。"
-        preferredStyle:UIAlertControllerStyleActionSheet];
+    (void)sender;
+    NSString *jitStatus = @"Linux / iDroid 使用 Kernarium Gadgets 引擎；不使用宿主 QEMU TCG JIT，StikDebug 不适用。现代 QEMU 仅在启动时执行 StikDebug prepare/detach 流程。";
+    if (self.started && [self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
+        jitStatus = @"正在使用 Kernarium Gadgets 引擎；宿主 QEMU TCG JIT 未启用，StikDebug 不参与此 Linux / iDroid 路径。";
+    } else if (self.started && self.guestBackend) {
+#if TARGET_OS_SIMULATOR
+        jitStatus = self.modernJITReady
+            ? @"模拟器宿主已准备 QEMU TCG JIT；此路径不使用 StikDebug。"
+            : @"现代 QEMU 正在准备模拟器宿主 TCG JIT。";
+#else
+        jitStatus = self.modernJITReady
+            ? @"现代 QEMU 原生 TCG JIT 已通过 StikDebug prepare/detach 就绪门。"
+            : @"现代 QEMU 正在等待原生 TCG JIT prepare/detach 就绪门；仅附加 debugger 不算 JIT 就绪。";
+#endif
+    } else if (self.modernJITRequestPending) {
+        jitStatus = @"现代 QEMU 正在 StikDebug handoff 后等待原生 TCG JIT prepare/detach；JIT 尚未就绪，客体还没有执行。";
+    } else if (self.started) {
+        jitStatus = @"当前 ARM32 客体使用解释执行；没有请求宿主 JIT。";
+    }
     __weak typeof(self) weakSelf = self;
-    [settings addAction:[UIAlertAction actionWithTitle:@"导入底层 Linux（可选）"
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            (void)action;
+    ONFKernariumSettingsController *settings = [[ONFKernariumSettingsController alloc]
+        initWithGuestMemoryMiB:self.linuxGuestMemoryMiB
+        jitStatus:jitStatus
+        importEnabled:!self.started
+        importAction:^{
+            [weakSelf.navigationController popViewControllerAnimated:YES];
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf importLinuxFolder]; });
-        }]];
-    [settings addAction:[UIAlertAction actionWithTitle:@"取消"
-        style:UIAlertActionStyleCancel handler:nil]];
-    settings.popoverPresentationController.barButtonItem = sender;
-    [self presentViewController:settings animated:YES completion:nil];
+        }];
+    [self.navigationController pushViewController:settings animated:YES];
 }
 #endif
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
@@ -1319,17 +1508,20 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     debuggerAttached = modern;
 #else
     if (modern && !self.modernDebuggerAttachedForLaunch) {
+        self.modernJITRequestPending = YES;
         if (!self.stikDebugHandshake) self.stikDebugHandshake = [ONFStikDebugHandshake new];
         self.status.text = ONFStikDebugSupportsURL()
             ? @"正在请求 StikDebug 附加…"
             : @"iOS 16–17.3：等待 AltJIT/外部调试器附加…";
         [self.stikDebugHandshake requestJITWithCompletion:^(BOOL attached, NSError *jitError) {
             if (!attached) {
+                self.modernJITRequestPending = NO;
                 self.status.text = jitError.localizedDescription ?: @"StikDebug 请求失败";
                 [self error:jitError ?: Failure(@"StikDebug 未附加到宿主进程")];
                 return;
             }
             self.modernDebuggerAttachedForLaunch = YES;
+            self.modernJITRequestPending = YES;
             self.status.text = @"StikDebug 已附加，正在准备 QEMU 原生 TCG 区域…";
             [self start:folder];
         }];
@@ -1340,6 +1532,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 #endif
     if (modern && !debuggerAttached) {
         self.modernDebuggerAttachedForLaunch = NO;
+        self.modernJITRequestPending = NO;
         [self error:Failure(@"StikDebug 调试器已脱离，QEMU 尚未启动")];
         return;
     }
@@ -1350,6 +1543,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
             [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
 
     self.started = YES; self.engineEnded = NO; self.shuttingDown = NO; self.poweredOff = NO; self.paused = NO;
+    self.modernJITReady = NO;
     self.activeFolder = folder; self.serial = 0;
     self.guestVersion = [manifest[@"osVersion"] isKindOfClass:NSString.class] ? manifest[@"osVersion"] : nil;
     UIApplication.sharedApplication.idleTimerDisabled = YES; self.homeScroll.hidden = YES;
@@ -1390,6 +1584,8 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
             ONFModernBackend *active = weakBackend;
             if (!active || controller.guestBackend != active || controller.engineEnded) return;
             fprintf(stderr, "[AARCH64-HOST-STATE] state=%ld\n", (long)state);
+            controller.modernJITReady = active.isExecutionPrepared;
+            controller.modernJITRequestPending = !controller.modernJITReady;
             if (state == ONFGuestRuntimeStateRunning) {
                 controller.status.text = @"AArch64 虚拟机已开始执行，正在启动原始系统…";
             }
@@ -1397,6 +1593,8 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         backend.stopped = ^(NSError *stopError) {
             ONFModernBackend *active = weakBackend;
             if (!active || weakSelf.guestBackend != active || weakSelf.engineEnded) return;
+            weakSelf.modernJITReady = NO;
+            weakSelf.modernJITRequestPending = NO;
             [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareEngineStopped"
                 object:stopError ?: @0];
         };
@@ -1412,6 +1610,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         };
         if (![backend startWithArguments:arguments error:&error]) {
             self.started = NO; self.guestBackend = nil; self.guest.guestBackend = nil;
+            self.modernJITRequestPending = NO;
             [self.displayLink invalidate]; self.displayLink = nil;
             [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
             self.homeScroll.hidden = NO; UIApplication.sharedApplication.idleTimerDisabled = NO;
@@ -1430,6 +1629,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
                     strongSelf.guestBackend != startedBackend ||
                     strongSelf.engineEnded || startedBackend.isExecutionPrepared) return;
                 if (![startedBackend cancelPendingStart]) return;
+                strongSelf.modernJITRequestPending = NO;
                 strongSelf.status.text = @"QEMU 原生 TCG prepare/detach 超时；客体没有开始执行。";
                 [strongSelf error:Failure(
                     @"QEMU 的原生 TCG JIT 区域未在 60 秒内完成 universal.js prepare/detach。客体尚未进入执行；请检查 StikDebug 配对后重试。")];
@@ -1456,6 +1656,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
             configuration.overlayURL = manifest[@"_onfLinuxOverlayURL"];
         }
         configuration.guestMemoryMiB = [manifest[@"_onfLinuxMemoryMiB"] unsignedIntValue];
+        self.linuxGuestMemoryMiB = configuration.guestMemoryMiB;
         configuration.guestProcessorCount = [manifest[@"_onfLinuxProcessorCount"] unsignedIntValue];
         configuration.displayWidth = [manifest[@"_onfLinuxDisplayWidth"] unsignedIntValue];
         configuration.displayHeight = [manifest[@"_onfLinuxDisplayHeight"] unsignedIntValue];

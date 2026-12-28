@@ -521,6 +521,15 @@ NSString *ProvisioningStatusDescription(uint32_t status) {
 // flavour per process. Keep one Linux guest claim until the runtime returns.
 static ONFKernariumLinuxRuntime *ActiveKernariumLinuxRuntime;
 static BOOL KernariumLinuxRequiresReopen;
+static std::mutex LinuxMemorySnapshotMutex;
+static ONFKernariumLinuxMemorySnapshot LinuxMemorySnapshot = {};
+
+BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapshot) {
+    if (!snapshot) return NO;
+    std::lock_guard<std::mutex> hold(LinuxMemorySnapshotMutex);
+    *snapshot = LinuxMemorySnapshot;
+    return snapshot->available != 0;
+}
 
 @implementation ONFKernariumLinuxRuntime {
     MTKView *_display;
@@ -737,6 +746,14 @@ static BOOL KernariumLinuxRequiresReopen;
     const uint32_t ceiling = kernarium_runtime_loader_guest_memory_ceiling_mib();
     const unsigned admitted =
         kernarium_runtime_loader_guest_memory_admitted(_memoryMiB);
+    ONFKernariumLinuxMemorySnapshot snapshot = {};
+    snapshot.available = 1;
+    snapshot.requested_guest_mib = _memoryMiB;
+    snapshot.guest_memory_admitted = admitted;
+    snapshot.guest_memory_ceiling_mib = ceiling;
+    snapshot.increased_memory_limit = entitlements.increased_memory_limit;
+    snapshot.extended_virtual_addressing = entitlements.extended_virtual_addressing;
+    snapshot.physical_memory_bytes = entitlements.physical_memory_bytes;
     LinuxRuntimeLog("memory entitlements increased-limit=%u key=%u "
                     "extended-addressing=%u key=%u known=%u physical=%llu "
                     "limit=%llu max-address=%llu largest-free=%llu",
@@ -753,15 +770,26 @@ static BOOL KernariumLinuxRequiresReopen;
                     "ceiling=%u MiB admitted=%u",
                     _memoryMiB, range.minimum_mib, range.step_mib,
                     range.largest_mib, ceiling, admitted);
-    if (!admitted)
+    if (!admitted) {
+        std::lock_guard<std::mutex> hold(LinuxMemorySnapshotMutex);
+        LinuxMemorySnapshot = snapshot;
         return LinuxRuntimeError(6, @"宿主当前可用地址空间不足以启动 Kernarium Linux。");
+    }
     const kernarium_launch_memory_set memory =
         kernarium_runtime_loader_launch_memory_set();
     kernarium_runtime_gpu_budget plan = {};
     plan.struct_size = sizeof(plan);
-    if (kernarium_runtime_loader_plan_gpu_budget(_memoryMiB, _processors,
-            memory.application_mib, memory.engine_mib, memory.headroom_mib, &plan) != 0 ||
-        plan.short_of_floor) {
+    const int gpuPlanStatus = kernarium_runtime_loader_plan_gpu_budget(
+        _memoryMiB, _processors, memory.application_mib, memory.engine_mib,
+        memory.headroom_mib, &plan);
+    snapshot.gpu_plan_short_of_floor = gpuPlanStatus == 0 && plan.short_of_floor;
+    snapshot.process_limit_bytes = plan.process_limit_bytes;
+    snapshot.gpu_plan_bytes = plan.budget_bytes;
+    {
+        std::lock_guard<std::mutex> hold(LinuxMemorySnapshotMutex);
+        LinuxMemorySnapshot = snapshot;
+    }
+    if (gpuPlanStatus != 0 || plan.short_of_floor) {
         return LinuxRuntimeError(7, @"宿主可用内存不足以同时容纳 Kernarium Linux 与 GPU。");
     }
     LinuxRuntimeLog("gpu budget launch=%u/%u/%u MiB budget=%llu MiB "
@@ -823,6 +851,16 @@ static BOOL KernariumLinuxRequiresReopen;
                     _displaySize.width, _displaySize.height, _dpi);
     const int status = kernarium_runtime_loader_run(_display, &request);
     LinuxRuntimeLog("loader run returned status=%d", status);
+    {
+        std::lock_guard<std::mutex> hold(LinuxMemorySnapshotMutex);
+        LinuxMemorySnapshot.runtime_running = 0;
+        LinuxMemorySnapshot.live_statistics_available = 0;
+        LinuxMemorySnapshot.guest_memory_bytes = 0;
+        LinuxMemorySnapshot.guest_memory_held_bytes = 0;
+        LinuxMemorySnapshot.gpu_memory_budget_bytes = 0;
+        LinuxMemorySnapshot.gpu_memory_used_bytes = 0;
+        LinuxMemorySnapshot.gpu_memory_refusals = 0;
+    }
     _workerRequiresReopen = status != 0;
     return status == 0 ? nil : LinuxRuntimeError(status,
         [NSString stringWithFormat:@"Kernarium Linux runtime exited (%d); guest shutdown was not confirmed.", status]);
@@ -1208,8 +1246,26 @@ static BOOL KernariumLinuxRequiresReopen;
             if (self->_runReturned.load()) return;
             kernarium_runtime_statistics stats = {};
             stats.struct_size = sizeof(stats);
-            const BOOL executing = kernarium_runtime_loader_read_statistics(&stats) == 0 &&
-                                   stats.processor_count != 0;
+            const BOOL statisticsAvailable =
+                kernarium_runtime_loader_read_statistics(&stats) == 0;
+            const BOOL executing = statisticsAvailable && stats.processor_count != 0;
+            {
+                std::lock_guard<std::mutex> hold(LinuxMemorySnapshotMutex);
+                if (LinuxMemorySnapshot.available) {
+                    LinuxMemorySnapshot.runtime_running = executing;
+                    LinuxMemorySnapshot.live_statistics_available = statisticsAvailable;
+                    LinuxMemorySnapshot.guest_memory_bytes = statisticsAvailable
+                        ? stats.memory_bytes : 0;
+                    LinuxMemorySnapshot.guest_memory_held_bytes = statisticsAvailable
+                        ? stats.memory_held_bytes : 0;
+                    LinuxMemorySnapshot.gpu_memory_budget_bytes = statisticsAvailable
+                        ? stats.gpu_memory_budget_bytes : 0;
+                    LinuxMemorySnapshot.gpu_memory_used_bytes = statisticsAvailable
+                        ? stats.gpu_memory_used_bytes : 0;
+                    LinuxMemorySnapshot.gpu_memory_refusals = statisticsAvailable
+                        ? stats.gpu_memory_refusals : 0;
+                }
+            }
             if (stopping) {
                 if (executing && !self->_attemptedStopSync) {
                     kernarium_runtime_settle settle = {};

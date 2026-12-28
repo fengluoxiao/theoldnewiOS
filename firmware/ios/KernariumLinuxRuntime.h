@@ -69,6 +69,26 @@ typedef struct ONFKernariumLinuxRuntimeConfiguration {
     uint32_t dotsPerInch;
 } ONFKernariumLinuxRuntimeConfiguration;
 
+typedef struct ONFKernariumLinuxMemorySnapshot {
+    uint32_t available;
+    uint32_t requested_guest_mib;
+    uint32_t guest_memory_admitted;
+    uint32_t guest_memory_ceiling_mib;
+    uint32_t increased_memory_limit;
+    uint32_t extended_virtual_addressing;
+    uint32_t runtime_running;
+    uint32_t live_statistics_available;
+    uint32_t gpu_plan_short_of_floor;
+    uint64_t physical_memory_bytes;
+    uint64_t process_limit_bytes;
+    uint64_t gpu_plan_bytes;
+    uint64_t guest_memory_bytes;
+    uint64_t guest_memory_held_bytes;
+    uint64_t gpu_memory_budget_bytes;
+    uint64_t gpu_memory_used_bytes;
+    uint64_t gpu_memory_refusals;
+} ONFKernariumLinuxMemorySnapshot;
+
 // Persistent data-disk boot receipt helpers. They live in the app's Library
 // directory and bind to the GPT disk GUID plus the expected sparse size; they
 // are not package files and never replace the guest's own prepared marker.
@@ -86,6 +106,9 @@ FOUNDATION_EXPORT id<ONFGuestRuntimeBackend> _Nullable
 ONFMakeKernariumLinuxRuntime(
     ONFKernariumLinuxRuntimeConfiguration configuration,
     NSError * _Nullable * _Nullable error);
+
+FOUNDATION_EXPORT BOOL
+ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapshot);
 
 #ifdef __cplusplus
 }

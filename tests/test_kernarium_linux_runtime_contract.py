@@ -19,6 +19,7 @@ RANGE = (ROOT / "firmware/ios/IPSWRangeDownload.inc").read_text(encoding="utf-8"
 TASKS = (ROOT / "firmware/ios/IPSWTasks.inc").read_text(encoding="utf-8")
 DIAGNOSTICS = (ROOT / "firmware/ios/Diagnostics.inc").read_text(encoding="utf-8")
 RUNTIME_LOG = (ROOT / "firmware/ios/RuntimeLog.inc").read_text(encoding="utf-8")
+ROOTFS_BUILDER = (ROOT / "scripts/firmware/kernarium_linux_rootfs.py").read_text(encoding="utf-8")
 LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 
 
@@ -42,6 +43,13 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
     def test_jit_is_not_requested(self) -> None:
         self.assertIn("KERNARIUM_RUNTIME_ENGINE_GADGETS", ADAPTER)
         self.assertNotIn("KERNARIUM_RUNTIME_ENGINE_JIT", ADAPTER)
+        self.assertIn("宿主 QEMU TCG JIT 未启用，StikDebug 不参与此 Linux / iDroid 路径。", MAIN)
+
+    def test_linux_idroid_defaults_to_six_gib_guest_ram(self) -> None:
+        self.assertIn("long long memory = 6144, processors = 2", PACKAGE)
+        self.assertIn('manifest[@"memoryMiB"] ?: @6144', PACKAGE)
+        self.assertEqual(ROOTFS_BUILDER.count('"memoryMiB": 6144'), 2)
+        self.assertIn("self.linuxGuestMemoryMiB = 6144;", MAIN)
 
     def test_format_four_uses_kernarium_instead_of_qemu(self) -> None:
         self.assertIn("ONFMakeKernariumLinuxRuntime(configuration, &error)", MAIN)
@@ -139,6 +147,10 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             'LinuxRuntimeLog("memory entitlements increased-limit=%u',
             'LinuxRuntimeLog("memory plan requested=%u',
             'LinuxRuntimeLog("gpu budget launch=%u/%u/%u MiB',
+            "const int gpuPlanStatus = kernarium_runtime_loader_plan_gpu_budget(",
+            "LinuxMemorySnapshot = snapshot;",
+            "stats.gpu_memory_budget_bytes",
+            "stats.gpu_memory_used_bytes",
             'LinuxRuntimeLog("boot request shape=image-disk',
             'LinuxRuntimeLog("loader run enter display=%.0fx%.0f dpi=%u"',
             'LinuxRuntimeLog("loader run returned status=%d", status);',
@@ -416,23 +428,39 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             factory,
         )
 
-    def test_settings_action_sheet_exposes_optional_linux_import(self) -> None:
+    def test_settings_page_exposes_memory_gpu_jit_and_optional_linux_import(self) -> None:
         settings = MAIN.split("- (void)showSettings:(UIBarButtonItem *)sender {", 1)[1].split(
             "- (void)sourcesChanged:", 1
         )[0]
         for token in (
-            'alertControllerWithTitle:@"设置"',
-            "底层 Linux 紧凑包已内置并自动注册。正常启动无需导入 rootfs；仅在未内置或诊断时使用手动导入。",
-            'actionWithTitle:@"导入底层 Linux（可选）"',
+            "ONFKernariumSettingsController",
+            "initWithGuestMemoryMiB:self.linuxGuestMemoryMiB",
+            "importEnabled:!self.started",
             "dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf importLinuxFolder]; });",
-            "settings.popoverPresentationController.barButtonItem = sender;",
-            "preferredStyle:UIAlertControllerStyleActionSheet",
-            'actionWithTitle:@"取消"',
+            "pushViewController:settings animated:YES",
         ):
             self.assertIn(token, settings)
+        for token in (
+            'self.title = @"设置"',
+            "titleForHeaderInSection",
+            'title": @"Linux / iDroid 客体 RAM 请求"',
+            'title": @"内存 entitlement / EVA"',
+            'title": @"GPU 共享内存"',
+            'title": @"JIT"',
+            'title": @"导入底层 Linux（可选）"',
+            "ONFKernariumLinuxReadMemorySnapshot(&snapshot)",
+            "snapshot.gpu_memory_used_bytes",
+            "snapshot.gpu_memory_budget_bytes",
+            "snapshot.extended_virtual_addressing",
+            "EVA 扩大可映射地址空间，不增加物理 RAM。",
+            "不是单独的固定 VRAM",
+            "self.modernJITRequestPending",
+        ):
+            self.assertIn(token, MAIN)
         self.assertIn('initWithImage:[UIImage systemImageNamed:@"gearshape"]', MAIN)
         self.assertIn("target:self action:@selector(showSettings:)]", MAIN)
         self.assertIn('self.settingsButton.accessibilityLabel = @"设置";', MAIN)
+        self.assertIn("self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton,self.settingsButton];", MAIN)
 
     def test_bundled_compact_package_auto_registers_off_main_and_preserves_data(self) -> None:
         registration = MAIN.split(
