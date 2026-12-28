@@ -1,0 +1,143 @@
+diff --git a/kernel/bsd_fd.cpp b/kernel/bsd_fd.cpp
+index 8fdbb4d4..3f1cd01f 100644
+--- a/kernel/bsd_fd.cpp
++++ b/kernel/bsd_fd.cpp
+@@ -59,7 +59,7 @@ int64_t getdirentries64(int fd, uint8_t* out, size_t cap, int64_t* base, int* er
+     long i = 0;
+     bool full = false;
+     while (i < n) {
+-      auto* e = reinterpret_cast<struct dirent64*>(buf + i);
++      auto* e = reinterpret_cast<struct dirent*>(buf + i);
+       size_t namlen = strlen(e->d_name);
+       // Darwin's record: d_ino, d_seekoff, d_reclen, d_namlen, d_type, d_name, 8-aligned.
+       size_t rec = (8 + 8 + 2 + 2 + 1 + namlen + 1 + 7) & ~size_t{7};
+diff --git a/kernel/bsd_fs.cpp b/kernel/bsd_fs.cpp
+index 4b2a74e5..72055f8c 100644
+--- a/kernel/bsd_fs.cpp
++++ b/kernel/bsd_fs.cpp
+@@ -2999,7 +2999,7 @@ bool fs_call(Ctx& c, int n, const uint64_t* a, Sys* out) {
+         if (nb <= 0) break;
+         bool full = false;
+         for (long i = 0; i < nb;) {
+-          auto* de = reinterpret_cast<struct dirent64*>(dbuf + i);
++          auto* de = reinterpret_cast<struct dirent*>(dbuf + i);
+           i += de->d_reclen;
+           if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) { pos = de->d_off; continue; }
+           const size_t bytes = strlen(de->d_name) + 1;
+diff --git a/kernel/bsd_lock.cpp b/kernel/bsd_lock.cpp
+index 9dc4c339..9488ec57 100644
+--- a/kernel/bsd_lock.cpp
++++ b/kernel/bsd_lock.cpp
+@@ -33,7 +33,7 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
+   struct DFlock { int64_t start, len; int32_t pid; int16_t type, whence; } df;
+   if (!vm::range_in_guest(arg, sizeof df)) return Sys::fail(d::EFAULT_);
+   memcpy(&df, gp<uint8_t>(arg), sizeof df);
+-  struct flock64 lf {};
++  struct flock lf {};
+   // An unknown type must never become an unlock. XNU also accepts
+   // F_UNLCK in a query, where only a conflicting writer is reported.
+   switch (df.type) {
+@@ -48,7 +48,7 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
+   lf.l_start = df.start;
+   lf.l_len = df.len;
+   lf.l_pid = 0;
+-  int lcmd = cmd == 7 ? F_GETLK64 : cmd == 8 ? F_SETLK64 : cmd == 9 ? F_SETLKW64
++  int lcmd = cmd == 7 ? F_GETLK : cmd == 8 ? F_SETLK : cmd == 9 ? F_SETLKW
+            : cmd == 90 ? F_OFD_SETLK : cmd == 91 ? F_OFD_SETLKW : F_OFD_GETLK;
+   if (cmd == 10 || cmd == 93) {
+     // struct flocktimeout: the flock, then a timespec. Linux has no timed lock wait:
+@@ -59,7 +59,7 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
+     // Widen before scaling the guest's 64-bit seconds; keep sub-ms timeouts intact.
+     const auto timeout_ns = static_cast<__int128>(to.sec) * 1000000000 + to.nsec;
+     int64_t start_ns = -1;
+-    lcmd = cmd == 10 ? F_SETLK64 : F_OFD_SETLK;
++    lcmd = cmd == 10 ? F_SETLK : F_OFD_SETLK;
+     for (;;) {
+       if (fcntl(fd, lcmd, &lf) == 0) return Sys::ok();
+       if (errno != EAGAIN && errno != EACCES) return Sys::fail(d::err(errno));
+@@ -80,7 +80,7 @@ Sys do_fcntl_lock(int fd, int cmd, uint64_t arg) {
+     }
+   }
+   {
+-    threads::BlockingGuard bg(lcmd == F_SETLKW64 || lcmd == F_OFD_SETLKW);
++    threads::BlockingGuard bg(lcmd == F_SETLKW || lcmd == F_OFD_SETLKW);
+     if (fcntl(fd, lcmd, &lf) != 0) return Sys::fail(d::err(errno));
+   }
+   if (cmd == 7 || cmd == 92) {
+diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
+index bdb2353d..70393ac9 100644
+--- a/kernel/bsd_net.cpp
++++ b/kernel/bsd_net.cpp
+@@ -6,6 +6,7 @@
+ #include <dirent.h>
+ #include <fcntl.h>
+ #include <ifaddrs.h>
++#include <time.h>
+ #include <linux/errqueue.h>
+ #include <linux/tcp.h>
+ #include <net/if.h>
+diff --git a/kernel/darwin.cpp b/kernel/darwin.cpp
+index 9f2e99f3..57ee5591 100644
+--- a/kernel/darwin.cpp
++++ b/kernel/darwin.cpp
+@@ -8,6 +8,7 @@
+ #include <sys/stat.h>
+ #include <sys/xattr.h>
+ #include <cerrno>
++#include <cstddef>
+ #include <cstdio>
+ #include <cstring>
+ #include <unistd.h>
+@@ -105,8 +106,10 @@ int32_t dev_from_linux(uint64_t dev) {
+ void rusage_from_linux(const struct ::rusage& in, void* out) {
+   struct ::rusage r = in;
+   r.ru_maxrss *= 1024;
+-  static_assert(sizeof r == 144, "Darwin's struct rusage is 144 bytes");
+-  memcpy(out, &r, sizeof r);
++  static_assert(sizeof(struct ::rusage) >= 144, "Linux rusage is at least 144 bytes");
++  static_assert(offsetof(struct ::rusage, ru_maxrss) == 32, "Linux rusage maxrss offset");
++  static_assert(offsetof(struct ::rusage, ru_nivcsw) == 136, "Linux rusage nivcsw offset");
++  memcpy(out, &r, 144);
+ }
+ 
+ void stat_from_linux(const struct ::stat& s, stat64_* o) {
+diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
+index b1ba3546..baf44d1c 100644
+--- a/kernel/isa_compat.cpp
++++ b/kernel/isa_compat.cpp
+@@ -2,7 +2,9 @@
+ 
+ #include "isa_compat.h"
+ 
++#if defined(__ANDROID__) || defined(__GLIBC__)
+ #include <asm/sigcontext.h>
++#endif
+ #include <sys/auxv.h>
+ #include <sys/random.h>
+ #include <sys/uio.h>
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 24799c46..e5f23aef 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -2,7 +2,9 @@
+ 
+ #include "signals.h"
+ 
++#if defined(__ANDROID__) || defined(__GLIBC__)
+ #include <asm/sigcontext.h>
++#endif
+ #include <climits>
+ #include <cstdio>
+ #include <cstdint>
+diff --git a/kernel/trap.h b/kernel/trap.h
+index 9921d5d5..c90181e0 100644
+--- a/kernel/trap.h
++++ b/kernel/trap.h
+@@ -10,6 +10,7 @@
+ #pragma once
+ #include <cstddef>
+ #include <cstdint>
++#include <sys/types.h>
+ #include <ucontext.h>
+ 
+ namespace idroid {

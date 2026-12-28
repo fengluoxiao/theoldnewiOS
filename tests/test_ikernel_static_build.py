@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import shlex
 import struct
 import tempfile
 import unittest
@@ -81,31 +82,71 @@ class IkernelStaticBuildTests(unittest.TestCase):
 
     def test_source_and_toolchain_are_exactly_pinned(self) -> None:
         self.assertEqual(ikernel.IKERNEL_LOCK["commit"], "b534aa4ff51ad004a20562465ad694f84eb6ae03")
-        self.assertEqual(ikernel.NDK_REVISION, "29.0.14206865")
-        self.assertEqual(ikernel.ANDROID_API, 33)
-        self.assertIn("static AArch64 Linux ELF", ikernel.IKERNEL_LOCK["runtime_target"])
-        self.assertEqual(ikernel.IKERNEL_LOCK["toolchain_target"], "aarch64-linux-android")
+        self.assertEqual(ikernel.ZIG_VERSION, "0.14.1")
+        self.assertEqual(ikernel.IKERNEL_LOCK["zig_version"], "0.14.1")
+        self.assertIn("static AArch64 Linux/musl ELF", ikernel.IKERNEL_LOCK["runtime_target"])
+        self.assertEqual(ikernel.IKERNEL_LOCK["toolchain_target"], "aarch64-linux-musl")
+        self.assertEqual(
+            ikernel.IKERNEL_LOCK["linux_compat_patch"],
+            "scripts/firmware/ikernel-linux-musl.patch",
+        )
+        self.assertNotIn("ndk_revision", ikernel.IKERNEL_LOCK)
+        self.assertNotIn("android_api", ikernel.IKERNEL_LOCK)
 
-    def test_resolve_ndk_uses_darwin_cmake_host_prebuilt(self) -> None:
+    def test_resolve_zig_requires_the_pinned_version(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            ndk = Path(temporary) / "ndk"
-            toolchain = ndk / "build/cmake/android.toolchain.cmake"
-            clang = ndk / (
-                "toolchains/llvm/prebuilt/darwin-x86_64/bin/"
-                "aarch64-linux-android33-clang++"
-            )
-            toolchain.parent.mkdir(parents=True)
-            toolchain.write_text("fixture", encoding="utf-8")
-            clang.parent.mkdir(parents=True)
-            clang.write_text("fixture", encoding="utf-8")
-            (ndk / "source.properties").write_text(
-                f"Pkg.Revision = {ikernel.NDK_REVISION}\n", encoding="utf-8",
-            )
+            zig = Path(temporary) / "zig"
+            zig.write_text("fixture", encoding="utf-8")
+            with mock.patch.object(ikernel, "command", return_value="0.14.1\n") as command:
+                self.assertEqual(
+                    ikernel.resolve_zig(zig),
+                    (zig.resolve(), "0.14.1"),
+                )
+                command.assert_called_once_with([zig.resolve(), "version"], capture=True)
+            with mock.patch.object(ikernel, "command", return_value="0.13.0\n"):
+                with self.assertRaisesRegex(ikernel.BuildError, "Zig version mismatch"):
+                    ikernel.resolve_zig(zig)
 
-            self.assertEqual(
-                ikernel.resolve_ndk(ndk),
-                (ndk.resolve(), ikernel.NDK_REVISION),
-            )
+    def test_zig_wrappers_use_static_musl_with_reserved_x18(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            zig = Path("/opt/homebrew/bin/zig")
+            cxx, cc, asm = ikernel.make_zig_wrappers(Path(temporary), zig)
+            for wrapper in (cxx, cc, asm):
+                text = wrapper.read_text(encoding="utf-8")
+                for token in (
+                    "-target aarch64-linux-musl",
+                    "-O2",
+                    "-ffixed-x18",
+                    "-mno-outline-atomics",
+                    "-pthread",
+                ):
+                    self.assertIn(token, text)
+            quoted = shlex.quote(str(zig))
+            self.assertIn(f"exec {quoted} c++", cxx.read_text(encoding="utf-8"))
+            self.assertIn(f"exec {quoted} cc", cc.read_text(encoding="utf-8"))
+            self.assertIn(f"exec {quoted} cc", asm.read_text(encoding="utf-8"))
+
+    def test_linux_musl_patch_is_reviewed_and_scoped(self) -> None:
+        patch = ikernel.COMPAT_PATCH.read_bytes()
+        text = patch.decode("utf-8")
+        paths = [
+            line.split(" b/", 1)[1]
+            for line in text.splitlines()
+            if line.startswith("diff --git a/")
+        ]
+        self.assertEqual(set(paths), ikernel.COMPAT_CHANGED_FILES)
+        self.assertTrue(patch.startswith(b"diff --git a/kernel/bsd_fd.cpp"))
+        self.assertTrue(ikernel.PANEL_CHANGED_FILES.isdisjoint(ikernel.COMPAT_CHANGED_FILES))
+        for token in (
+            "memcpy(out, &r, 144)",
+            "offsetof(struct ::rusage, ru_maxrss) == 32",
+            "#include <time.h>",
+            "struct dirent",
+            "struct flock",
+            "#include <sys/types.h>",
+            "#if defined(__ANDROID__) || defined(__GLIBC__)",
+        ):
+            self.assertIn(token, text)
 
     def test_panel_vsock_patch_is_limited_to_hostlink_and_cli(self) -> None:
         patch = ikernel.PANEL_PATCH.read_bytes()

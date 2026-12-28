@@ -17,6 +17,7 @@ on:
       - scripts/firmware/kernarium-ios-image-boot-only.patch
       - scripts/firmware/kernarium_linux_rootfs.py
       - scripts/firmware/kernarium_ios_framework_build.py
+      - scripts/firmware/ikernel-linux-musl.patch
       - scripts/firmware/ikernel-panel-vsock.patch
       - scripts/firmware/ikernel-vsock-listener.patch
       - scripts/firmware/ikernel_static_build.py

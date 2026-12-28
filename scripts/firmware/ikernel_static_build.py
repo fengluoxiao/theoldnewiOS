@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build iDroid's static arm64 ikernel ELF for the generic Kernarium Linux guest.
 
-This uses Android NDK only as a cross-compiler/toolchain. It does not build or
-boot an Android operating system. The output is a Linux ELF intended to execute
+Zig cross-compiles the output for Linux/musl. It does not build or boot an
+Android operating system. The output is a static Linux ELF intended to execute
 as `/usr/local/bin/ikernel` inside a Kernarium Linux root filesystem.
 """
 
@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,8 +27,19 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 IKERNEL_LOCK = LOCK["ios_userspace"]["ikernel"]
 PANEL_PATCH = ROOT / "scripts/firmware/ikernel-panel-vsock.patch"
-NDK_REVISION = str(IKERNEL_LOCK.get("ndk_revision", "29.0.14206865"))
-ANDROID_API = int(IKERNEL_LOCK.get("android_api", 33))
+COMPAT_PATCH = ROOT / "scripts/firmware/ikernel-linux-musl.patch"
+ZIG_VERSION = str(IKERNEL_LOCK.get("zig_version", "0.14.1"))
+PANEL_CHANGED_FILES = frozenset({"kernel/hostlink.cpp", "kernel/hostlink.h", "kernel/main.cpp"})
+COMPAT_CHANGED_FILES = frozenset({
+    "kernel/bsd_fd.cpp",
+    "kernel/bsd_fs.cpp",
+    "kernel/bsd_lock.cpp",
+    "kernel/bsd_net.cpp",
+    "kernel/darwin.cpp",
+    "kernel/isa_compat.cpp",
+    "kernel/signals.cpp",
+    "kernel/trap.h",
+})
 
 
 class BuildError(RuntimeError):
@@ -88,13 +100,20 @@ def checkout_source(work: Path) -> Path:
 
 @contextmanager
 def patched_source(source: Path, work: Path):
-    """Create an isolated pinned-source worktree with only the hostlink vsock patch."""
-    if not PANEL_PATCH.is_file():
-        raise BuildError(f"missing reviewed iDroid panel-vsock patch: {PANEL_PATCH}")
+    """Create an isolated pinned-source worktree with the reviewed Linux patches."""
+    for patch, prefix, label in (
+        (PANEL_PATCH, b"diff --git a/kernel/hostlink.cpp", "panel-vsock"),
+        (COMPAT_PATCH, b"diff --git a/kernel/bsd_fd.cpp", "Linux/musl compatibility"),
+    ):
+        if not patch.is_file():
+            raise BuildError(f"missing reviewed iDroid {label} patch: {patch}")
+        if not patch.read_bytes().startswith(prefix):
+            raise BuildError(f"iDroid {label} patch does not begin at the expected pinned file")
+    if IKERNEL_LOCK.get("linux_compat_patch") != COMPAT_PATCH.relative_to(ROOT).as_posix():
+        raise BuildError("iDroid Linux/musl compatibility patch pin mismatch")
     patch_bytes = PANEL_PATCH.read_bytes()
-    if not patch_bytes.startswith(b"diff --git a/kernel/hostlink.cpp"):
-        raise BuildError("iDroid panel-vsock patch does not begin at the expected pinned file")
     patch_sha = hashlib.sha256(patch_bytes).hexdigest()
+    compat_sha = hashlib.sha256(COMPAT_PATCH.read_bytes()).hexdigest()
     destination = work / "ikernel-panel-vsock-source"
     if destination.exists():
         # A prior interrupted build may leave a linked worktree. Remove it
@@ -105,11 +124,12 @@ def patched_source(source: Path, work: Path):
     try:
         command(["git", "-C", destination, "apply", "--check", PANEL_PATCH])
         command(["git", "-C", destination, "apply", PANEL_PATCH])
+        command(["git", "-C", destination, "apply", "--check", COMPAT_PATCH])
+        command(["git", "-C", destination, "apply", COMPAT_PATCH])
         changed = command(["git", "-C", destination, "diff", "--name-only"], capture=True)
-        expected = {"kernel/hostlink.cpp", "kernel/hostlink.h", "kernel/main.cpp"}
-        if set(changed.splitlines()) != expected:
-            raise BuildError("panel-vsock patch changed files outside the reviewed hostlink surface")
-        yield destination, patch_sha
+        if set(changed.splitlines()) != PANEL_CHANGED_FILES | COMPAT_CHANGED_FILES:
+            raise BuildError("reviewed iDroid patches changed files outside their pinned surfaces")
+        yield destination, patch_sha, compat_sha
     except BaseException:
         raise
     finally:
@@ -117,29 +137,51 @@ def patched_source(source: Path, work: Path):
             command(["git", "-C", source, "worktree", "remove", "--force", destination])
 
 
-def resolve_ndk(explicit: Path | None) -> tuple[Path, str]:
+def resolve_zig(explicit: Path | None) -> tuple[Path, str]:
     candidates = [explicit] if explicit else []
-    for variable in ("ANDROID_NDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK"):
+    for variable in ("ZIG",):
         value = os.environ.get(variable, "").strip()
         if value:
             candidates.append(Path(value))
+    located = shutil.which("zig")
+    if located:
+        candidates.append(Path(located))
     for candidate in candidates:
         if candidate is None:
             continue
-        path = candidate.expanduser().resolve()
-        properties = path / "source.properties"
-        toolchain = path / "build/cmake/android.toolchain.cmake"
-        clang = path / "toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang++"
-        if not all(item.is_file() for item in (properties, toolchain, clang)):
+        path = candidate.expanduser()
+        if path.is_dir():
+            path = path / "zig"
+        if not path.is_file():
             continue
-        match = re.search(r"^Pkg\.Revision\s*=\s*(\S+)\s*$", properties.read_text(encoding="utf-8"), re.MULTILINE)
-        revision = match.group(1) if match else ""
-        if revision != NDK_REVISION:
-            raise BuildError(f"Android NDK revision mismatch: expected {NDK_REVISION}, got {revision or 'unknown'}")
-        return path, revision
-    raise BuildError(
-        f"Install Android NDK {NDK_REVISION} on the macOS xcode-27 runner and set ANDROID_NDK_ROOT"
+        path = path.resolve()
+        version = command([path, "version"], capture=True).strip()
+        if version != ZIG_VERSION:
+            raise BuildError(f"Zig version mismatch: expected {ZIG_VERSION}, got {version or 'unknown'}")
+        return path, version
+    raise BuildError(f"Zig {ZIG_VERSION} was not found; set ZIG or pass --zig")
+
+
+def make_zig_wrappers(work: Path, zig: Path) -> tuple[Path, Path, Path]:
+    """Write CMake compiler wrappers for the static Linux/musl AArch64 target."""
+    directory = work / "toolchain"
+    directory.mkdir(parents=True, exist_ok=True)
+    quoted = shlex.quote(str(zig))
+    common = (
+        f"-target aarch64-linux-musl -O2 -ffixed-x18 -mno-outline-atomics -pthread"
     )
+    wrappers = {
+        "cxx": f"#!/bin/sh\nexec {quoted} c++ {common} \"$@\"\n",
+        "cc": f"#!/bin/sh\nexec {quoted} cc {common} \"$@\"\n",
+        "asm": f"#!/bin/sh\nexec {quoted} cc {common} \"$@\"\n",
+    }
+    paths: dict[str, Path] = {}
+    for name, content in wrappers.items():
+        path = directory / f"aarch64-linux-musl-{name}"
+        path.write_text(content, encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+        paths[name] = path
+    return paths["cxx"], paths["cc"], paths["asm"]
 
 
 def inspect_static_aarch64_elf(data: bytes) -> dict[str, Any]:
@@ -210,25 +252,27 @@ def signature_policy_report() -> dict[str, Any]:
 
 
 def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None,
-          ndk: Path | None = None) -> dict[str, Any]:
+          zig: Path | None = None) -> dict[str, Any]:
     xcode = validate_host()
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     repo = (source.resolve() if source else checkout_source(work))
     commit = verify_source(repo)
-    ndk_root, ndk_revision = resolve_ndk(ndk)
-    ndk_clang = ndk_root / "toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang++"
-    command([ndk_clang, "--version"])
+    zig_path, zig_version = resolve_zig(zig)
+    command([zig_path, "version"])
     build_dir = work / "ikernel-linux-arm64-build"
     binary = build_dir / "ikernel"
-    toolchain = ndk_root / "build/cmake/android.toolchain.cmake"
-    with patched_source(repo, work) as (patched_repo, patch_sha):
+    cxx, cc, asm = make_zig_wrappers(work, zig_path)
+    with patched_source(repo, work) as (patched_repo, patch_sha, compat_sha):
         command([
             "cmake", "-S", patched_repo, "-B", build_dir, "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
-            f"-DCMAKE_TOOLCHAIN_FILE={toolchain}",
-            "-DANDROID_ABI=arm64-v8a",
-            f"-DANDROID_PLATFORM=android-{ANDROID_API}",
+            "-DCMAKE_SYSTEM_NAME=Linux",
+            "-DCMAKE_SYSTEM_PROCESSOR=aarch64",
+            f"-DCMAKE_C_COMPILER={cc}",
+            f"-DCMAKE_CXX_COMPILER={cxx}",
+            f"-DCMAKE_ASM_COMPILER={asm}",
+            "-DCMAKE_EXE_LINKER_FLAGS=-s",
         ])
         command(["cmake", "--build", build_dir, "--target", "ikernel", "--parallel"])
         if not binary.is_file():
@@ -241,18 +285,23 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
         digest = hashlib.sha256(data).hexdigest()
         report: dict[str, Any] = {
             "schema": 1,
-            "scope": "static ARM64 ikernel Linux ELF for Kernarium's generic Linux guest; toolchain only, no Android OS built or run",
+            "scope": "static ARM64 ikernel Linux/musl ELF for Kernarium's generic Linux guest; Zig cross-compiler only, no Android OS built or run",
             "source_repository": IKERNEL_LOCK["repository"],
             "source_commit": commit,
-            "ndk_revision": ndk_revision,
-            "android_api": ANDROID_API,
+            "zig_version": zig_version,
             "panel_transport_patch": {
-                "path": str(PANEL_PATCH.relative_to(ROOT)),
+                "path": PANEL_PATCH.relative_to(ROOT).as_posix(),
                 "sha256": patch_sha,
                 "feature": "ikernel --panel-vsock-port for Kernarium Linux connect_vsock",
-                "changed_files": ["kernel/hostlink.cpp", "kernel/hostlink.h", "kernel/main.cpp"],
+                "changed_files": sorted(PANEL_CHANGED_FILES),
             },
-            "target": "aarch64-linux-android",
+            "linux_musl_compat_patch": {
+                "path": COMPAT_PATCH.relative_to(ROOT).as_posix(),
+                "sha256": compat_sha,
+                "purpose": "musl rusage, sigcontext, dirent/flock and header compatibility",
+                "changed_files": sorted(COMPAT_CHANGED_FILES),
+            },
+            "target": "aarch64-linux-musl",
             "host": xcode,
             "artifact": str(output),
             "size_bytes": len(data),
@@ -273,12 +322,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, default=Path("build/ikernel-static"))
     parser.add_argument("--source", type=Path, help="optional exact pinned iDroid checkout")
-    parser.add_argument("--ndk", type=Path, help="Android NDK root; defaults to ANDROID_NDK_ROOT")
+    parser.add_argument("--zig", type=Path, help="Zig 0.14.1 executable; defaults to ZIG or PATH")
     parser.add_argument("--output", type=Path, default=Path("build/ikernel-static/ikernel"))
     parser.add_argument("--receipt", type=Path, default=Path("build/ikernel-static/ikernel-build.json"))
     args = parser.parse_args(argv)
     try:
-        report = build(args.work, args.output, args.receipt, source=args.source, ndk=args.ndk)
+        report = build(args.work, args.output, args.receipt, source=args.source, zig=args.zig)
     except (BuildError, OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"ikernel static build failed: {error}\n")
     print(json.dumps(report, indent=2))

@@ -559,9 +559,16 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertIn("command -v bison", build_step)
         self.assertIn("bison --version | head -n 1", build_step)
         self.assertIn(
-            "- name: Install AArch64 cross-toolchain and build Linux guest inputs",
+            "- name: Build static AArch64 Linux guest inputs",
             text,
         )
+        self.assertNotIn("sdkmanager", text)
+        self.assertNotIn("setup-java", text)
+        self.assertNotIn("ANDROID_HOME", text)
+        self.assertNotIn("ANDROID_SDK_ROOT", text)
+        self.assertNotIn("ANDROID_NDK_ROOT", text)
+        self.assertNotIn("aarch64-linux-android", text)
+        self.assertIn("lld", text)
 
     def test_patch_is_exact_and_removes_regular_boot_base(self) -> None:
         patch_bytes = builder.PATCH.read_bytes()

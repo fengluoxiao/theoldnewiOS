@@ -11,10 +11,10 @@
       "repository": "https://github.com/pnutowo/iDroid-ios18.git",
       "commit": "b534aa4ff51ad004a20562465ad694f84eb6ae03",
       "license": "GPL-3.0-or-later",
-      "ndk_revision": "29.0.14206865",
-      "android_api": 33,
-      "runtime_target": "static AArch64 Linux ELF inside Kernarium Linux guest",
-      "toolchain_target": "aarch64-linux-android"
+      "zig_version": "0.14.1",
+      "runtime_target": "static AArch64 Linux/musl ELF inside Kernarium Linux guest",
+      "toolchain_target": "aarch64-linux-musl",
+      "linux_compat_patch": "scripts/firmware/ikernel-linux-musl.patch"
     },
     "fwprep_zlib": {
       "repository": "https://github.com/madler/zlib.git",

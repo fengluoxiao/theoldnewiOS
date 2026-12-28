@@ -22,7 +22,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import platform
 import re
 import shutil
 import stat
@@ -40,8 +39,7 @@ IKERNEL = LOCK["ios_userspace"]["ikernel"]
 DEVICE = LOCK["ios_userspace"]["guest"]
 DEVICE_ID = "iPhone11,8"
 BOARD = "n841ap"
-NDK_REVISION = str(IKERNEL.get("ndk_revision", "29.0.14206865"))
-ANDROID_API = int(IKERNEL.get("android_api", 33))
+ZIG_VERSION = str(IKERNEL.get("zig_version", "0.14.1"))
 SIGNATURE_POLICY = "skipped-idroid-parity"
 
 MIB = 1024 * 1024
@@ -1607,46 +1605,40 @@ def inspect_static_aarch64_elf(data: bytes, *, label: str) -> dict[str, Any]:
     }
 
 
-def _ndk_host_prebuilt() -> str:
-    if platform.system() == "Darwin":
-        return "darwin-x86_64"
-    host_arch = platform.machine().lower()
-    if host_arch in ("arm64", "aarch64"):
-        return "darwin-arm64"
-    if host_arch in ("x86_64", "amd64"):
-        return "darwin-x86_64"
-    raise PackageError(f"unsupported NDK host architecture: {platform.machine()}")
-
-
-def _resolve_ndk(explicit: Path | None) -> tuple[Path, str]:
+def _resolve_zig(explicit: Path | None) -> tuple[Path, str]:
     candidates = [explicit] if explicit else []
-    for variable in ("ANDROID_NDK_ROOT", "ANDROID_NDK_HOME", "ANDROID_NDK"):
+    for variable in ("ZIG",):
         value = os.environ.get(variable, "").strip()
         if value:
             candidates.append(Path(value))
-    prebuilt = _ndk_host_prebuilt()
+    located = shutil.which("zig")
+    if located:
+        candidates.append(Path(located))
     for candidate in candidates:
         if candidate is None:
             continue
-        path = candidate.expanduser().resolve()
-        properties = path / "source.properties"
-        toolchain = path / "build/cmake/android.toolchain.cmake"
-        clang = path / f"toolchains/llvm/prebuilt/{prebuilt}/bin/aarch64-linux-android{ANDROID_API}-clang"
-        if not all(item.is_file() for item in (properties, toolchain, clang)):
+        path = candidate.expanduser()
+        if path.is_dir():
+            path = path / "zig"
+        if not path.is_file():
             continue
-        match = re.search(r"^Pkg\.Revision\s*=\s*(\S+)\s*$", properties.read_text(encoding="utf-8"), re.MULTILINE)
-        revision = match.group(1) if match else ""
-        if revision != NDK_REVISION:
-            raise PackageError(f"Android NDK revision mismatch: expected {NDK_REVISION}, got {revision or 'unknown'}")
-        return path, revision
-    raise PackageError(f"Android NDK {NDK_REVISION} was not found; set ANDROID_NDK_ROOT")
+        path = path.resolve()
+        result = subprocess.run(
+            [str(path), "version"], check=False, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        )
+        version = (result.stdout or "").strip()
+        if result.returncode != 0:
+            raise PackageError(f"Zig version check failed: {version or result.returncode}")
+        if version != ZIG_VERSION:
+            raise PackageError(f"Zig version mismatch: expected {ZIG_VERSION}, got {version or 'unknown'}")
+        return path, version
+    raise PackageError(f"Zig {ZIG_VERSION} was not found; set ZIG or pass --zig")
 
 
-def build_init_elf(work: Path, *, ndk: Path | None = None) -> tuple[Path, dict[str, Any]]:
-    """Compile the static Linux PID-1 initializer using the pinned NDK linker."""
-    ndk_root, revision = _resolve_ndk(ndk)
-    prebuilt = _ndk_host_prebuilt()
-    clang = ndk_root / f"toolchains/llvm/prebuilt/{prebuilt}/bin/aarch64-linux-android{ANDROID_API}-clang"
+def build_init_elf(work: Path, *, zig: Path | None = None) -> tuple[Path, dict[str, Any]]:
+    """Compile the static Linux/musl PID-1 initializer with pinned Zig."""
+    zig_path, zig_version = _resolve_zig(zig)
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     assembly = work / "kernarium-init.S"
@@ -1655,7 +1647,8 @@ def build_init_elf(work: Path, *, ndk: Path | None = None) -> tuple[Path, dict[s
     assembly.write_text(INIT_ASSEMBLY, encoding="utf-8", newline="\n")
     source.write_text(INIT_SOURCE, encoding="utf-8", newline="\n")
     command = [
-        str(clang), "-std=gnu11", "-fuse-ld=lld", "-nostdlib", "-static",
+        str(zig_path), "cc", "-target", "aarch64-linux-musl", "-O2",
+        "-std=gnu11", "-nostdlib", "-static",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
         "-Wl,-e,_start", "-Wl,-z,noexecstack",
@@ -1665,7 +1658,7 @@ def build_init_elf(work: Path, *, ndk: Path | None = None) -> tuple[Path, dict[s
     if result.returncode:
         raise PackageError(f"could not compile the static Linux init: {result.stdout[-5000:]}")
     if not binary.is_file():
-        raise PackageError("NDK linker did not produce the Linux init")
+        raise PackageError("Zig linker did not produce the Linux init")
     data = binary.read_bytes()
     elf = inspect_static_aarch64_elf(data, label="Linux init")
     source_digest = hashlib.sha256(
@@ -1676,9 +1669,8 @@ def build_init_elf(work: Path, *, ndk: Path | None = None) -> tuple[Path, dict[s
         "size_bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
         "elf": elf,
-        "ndk_revision": revision,
-        "android_api": ANDROID_API,
-        "target": "aarch64-linux-android",
+        "zig_version": zig_version,
+        "target": "aarch64-linux-musl",
         "disk_materialization": {
             "delivery_path": DISK_GUEST_PATH,
             "seed_path": SEED_GUEST_PATH,
@@ -1689,15 +1681,10 @@ def build_init_elf(work: Path, *, ndk: Path | None = None) -> tuple[Path, dict[s
     }
 
 
-def build_compact_init_elf(work: Path, *, ndk: Path | None = None
+def build_compact_init_elf(work: Path, *, zig: Path | None = None
                            ) -> tuple[Path, dict[str, Any]]:
-    """Compile the compact image-boot PID 1 as a static AArch64 ELF."""
-    ndk_root, revision = _resolve_ndk(ndk)
-    prebuilt = _ndk_host_prebuilt()
-    clang = (
-        ndk_root
-        / f"toolchains/llvm/prebuilt/{prebuilt}/bin/aarch64-linux-android{ANDROID_API}-clang"
-    )
+    """Compile the compact image-boot PID 1 as a static AArch64 Linux/musl ELF."""
+    zig_path, zig_version = _resolve_zig(zig)
     work = work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     assembly = work / "kernarium-compact-init.S"
@@ -1706,7 +1693,8 @@ def build_compact_init_elf(work: Path, *, ndk: Path | None = None
     assembly.write_text(INIT_ASSEMBLY, encoding="utf-8", newline="\n")
     source.write_text(COMPACT_INIT_SOURCE, encoding="utf-8", newline="\n")
     command = [
-        str(clang), "-std=gnu11", "-fuse-ld=lld", "-nostdlib", "-static",
+        str(zig_path), "cc", "-target", "aarch64-linux-musl", "-O2",
+        "-std=gnu11", "-nostdlib", "-static",
         "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
         "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
         "-Wl,-e,_start", "-Wl,-z,noexecstack",
@@ -1722,7 +1710,7 @@ def build_compact_init_elf(work: Path, *, ndk: Path | None = None
             f"{(result.stdout or '')[-5000:]}"
         )
     if not binary.is_file():
-        raise PackageError("NDK linker did not produce the compact Linux init")
+        raise PackageError("Zig linker did not produce the compact Linux init")
     data = binary.read_bytes()
     elf = inspect_static_aarch64_elf(data, label="compact Linux init")
     source_digest = hashlib.sha256(
@@ -1733,9 +1721,8 @@ def build_compact_init_elf(work: Path, *, ndk: Path | None = None
         "size_bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
         "elf": elf,
-        "ndk_revision": revision,
-        "android_api": ANDROID_API,
-        "target": "aarch64-linux-android",
+        "zig_version": zig_version,
+        "target": "aarch64-linux-musl",
         "image_boot_api_version": COMPACT_IMAGE_BOOT_API_VERSION,
         "data_materialization": {
             "filesystem": "ext4",
@@ -3100,7 +3087,7 @@ def _verify_package(output: Path, receipt: dict[str, Any],
 
 
 def build_package(ios_root: Path, ikernel_path: Path, output: Path, *,
-                  init_binary: Path | None = None, ndk: Path | None = None,
+                  init_binary: Path | None = None, zig: Path | None = None,
                   mke2fs: Path | None = None, disk0s1: Path | None = None,
                   overlay_bytes: int = DEFAULT_OVERLAY_BYTES,
                   rootfs_bytes: int | None = None,
@@ -3135,7 +3122,7 @@ def build_package(ios_root: Path, ikernel_path: Path, output: Path, *,
     stage.mkdir()
     try:
         if init_binary is None:
-            init_binary, init_report = build_init_elf(temporary / "init-build", ndk=ndk)
+            init_binary, init_report = build_init_elf(temporary / "init-build", zig=zig)
         else:
             init_data = init_binary.read_bytes()
             init_elf = inspect_static_aarch64_elf(init_data, label="Linux init")
@@ -3563,7 +3550,7 @@ def verify_compact_package_directory(output: Path) -> dict[str, Any]:
 
 def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *,
                           init_binary: Path | None = None,
-                          ndk: Path | None = None,
+                          zig: Path | None = None,
                           mke2fs: Path | None = None,
                           mkfs_erofs: Path | None = None,
                           data_gib: int = COMPACT_DATA_GIB) -> dict[str, Any]:
@@ -3610,7 +3597,7 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
     try:
         if init_binary is None:
             init_binary, init_report = build_compact_init_elf(
-                temporary / "init-build", ndk=ndk,
+                temporary / "init-build", zig=zig,
             )
         else:
             init_data = init_binary.read_bytes()
@@ -3909,7 +3896,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="compact mode: static AArch64 Linux fwprep ELF")
     parser.add_argument("--output", required=True, type=Path, help="new format-4 package directory")
     parser.add_argument("--init-elf", type=Path, help="optional prebuilt static AArch64 Linux PID-1 initializer")
-    parser.add_argument("--ndk", type=Path, help="pinned Android NDK root used only to compile the Linux init")
+    parser.add_argument("--zig", type=Path, help="Zig 0.14.1 executable used to cross-compile the Linux init")
     parser.add_argument("--mke2fs", type=Path, help="e2fsprogs mke2fs executable")
     parser.add_argument("--erofs", "--mkfs-erofs", dest="mkfs_erofs", type=Path,
                         help="compact mode: erofs-utils mkfs.erofs executable")
@@ -3931,7 +3918,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.fwprep,
                 args.output,
                 init_binary=args.init_elf,
-                ndk=args.ndk,
+                zig=args.zig,
                 mke2fs=args.mke2fs,
                 mkfs_erofs=args.mkfs_erofs,
                 data_gib=args.data_gib,
@@ -3944,7 +3931,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.ikernel,
                 args.output,
                 init_binary=args.init_elf,
-                ndk=args.ndk,
+                zig=args.zig,
                 mke2fs=args.mke2fs,
                 disk0s1=args.disk0s1,
                 overlay_bytes=args.overlay_gib * GIB,

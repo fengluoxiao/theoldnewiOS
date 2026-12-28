@@ -563,42 +563,56 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertLess(source.index("SYS_mount"), source.index("SYS_execve"))
         self.assertLess(source.index("SYS_pwrite64"), source.index("SYS_execve"))
 
-    def test_ndk_host_prebuilt_matches_darwin_cmake_host_tag(self) -> None:
-        with mock.patch.object(builder.platform, "system", return_value="Darwin"), \
-             mock.patch.object(builder.platform, "machine", return_value="arm64"):
-            self.assertEqual(builder._ndk_host_prebuilt(), "darwin-x86_64")
+    def test_resolve_zig_requires_the_pinned_version(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            zig = Path(temporary) / "zig"
+            zig.write_text("fixture", encoding="utf-8")
+            with mock.patch.object(
+                    builder.subprocess, "run",
+                    return_value=mock.Mock(returncode=0, stdout="0.14.1\n")) as run:
+                self.assertEqual(
+                    builder._resolve_zig(zig),
+                    (zig.resolve(), "0.14.1"),
+                )
+            self.assertEqual(run.call_args.args[0], [str(zig.resolve()), "version"])
+            with mock.patch.object(
+                    builder.subprocess, "run",
+                    return_value=mock.Mock(returncode=0, stdout="0.13.0\n")):
+                with self.assertRaisesRegex(builder.PackageError, "Zig version mismatch"):
+                    builder._resolve_zig(zig)
 
-    def test_build_init_uses_pinned_ndk_and_static_no_runtime_flags(self) -> None:
+    def test_build_init_uses_pinned_zig_musl_and_static_no_runtime_flags(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            prebuilt = builder._ndk_host_prebuilt()
-            ndk = base / "ndk"
-            (ndk / "build/cmake").mkdir(parents=True)
-            (ndk / "build/cmake/android.toolchain.cmake").write_text("fixture", encoding="utf-8")
-            clang = ndk / (
-                f"toolchains/llvm/prebuilt/{prebuilt}/bin/"
-                f"aarch64-linux-android{builder.ANDROID_API}-clang"
-            )
-            clang.parent.mkdir(parents=True)
-            clang.write_text("fixture", encoding="utf-8")
-            (ndk / "source.properties").write_text(
-                f"Pkg.Revision = {builder.NDK_REVISION}\n", encoding="utf-8",
-            )
+            zig = base / "zig"
+            zig.write_text("fixture", encoding="utf-8")
 
             def fake_run(arguments: list[str], **kwargs: object) -> mock.Mock:
                 Path(arguments[-1]).write_bytes(static_arm64_elf())
                 return mock.Mock(returncode=0, stdout="")
 
-            with mock.patch.object(builder.subprocess, "run", side_effect=fake_run) as run:
-                binary, report = builder.build_init_elf(base / "work", ndk=ndk)
+            with mock.patch.object(
+                    builder, "_resolve_zig",
+                    return_value=(zig.resolve(), builder.ZIG_VERSION)), \
+                 mock.patch.object(builder.subprocess, "run", side_effect=fake_run) as run:
+                binary, report = builder.build_init_elf(base / "work", zig=zig)
             self.assertTrue(binary.is_file())
             command = run.call_args.args[0]
+            self.assertEqual(command[:2], [str(zig.resolve()), "cc"])
+            self.assertIn("-target", command)
+            self.assertIn("aarch64-linux-musl", command)
+            self.assertIn("-O2", command)
             for flag in ("-nostdlib", "-static", "-ffreestanding",
                          "-fno-builtin", "-fno-stack-protector", "-Wl,-e,_start"):
                 self.assertIn(flag, command)
+            self.assertNotIn("-fuse-ld=lld", command)
             self.assertTrue(any(Path(item).suffix == ".c" for item in command))
             self.assertTrue(any(Path(item).suffix == ".S" for item in command))
             self.assertEqual(report["elf"]["machine"], "EM_AARCH64")
+            self.assertEqual(report["target"], "aarch64-linux-musl")
+            self.assertEqual(report["zig_version"], builder.ZIG_VERSION)
+            self.assertNotIn("ndk_revision", report)
+            self.assertNotIn("android_api", report)
             self.assertEqual(report["disk_materialization"]["delivery_path"], "/disks/disk0s1")
             self.assertTrue(report["disk_materialization"]["avoids_overlay_copy_up"])
 
@@ -976,24 +990,11 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertIn("fwprep install failed", source)
         self.assertIn("cannot report the final preparation status", source)
 
-    def test_compact_init_compile_uses_pinned_ndk_and_compact_source(self) -> None:
+    def test_compact_init_compile_uses_pinned_zig_and_compact_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            prebuilt = builder._ndk_host_prebuilt()
-            ndk = base / "ndk"
-            (ndk / "build/cmake").mkdir(parents=True)
-            (ndk / "build/cmake/android.toolchain.cmake").write_text(
-                "fixture", encoding="utf-8",
-            )
-            clang = ndk / (
-                f"toolchains/llvm/prebuilt/{prebuilt}/bin/"
-                f"aarch64-linux-android{builder.ANDROID_API}-clang"
-            )
-            clang.parent.mkdir(parents=True)
-            clang.write_text("fixture", encoding="utf-8")
-            (ndk / "source.properties").write_text(
-                f"Pkg.Revision = {builder.NDK_REVISION}\n", encoding="utf-8",
-            )
+            zig = base / "zig"
+            zig.write_text("fixture", encoding="utf-8")
 
             def fake_run(arguments: list[str], **kwargs: object) -> mock.Mock:
                 source = next(Path(item) for item in arguments if str(item).endswith(".c"))
@@ -1002,19 +1003,28 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 Path(arguments[-1]).write_bytes(static_arm64_elf())
                 return mock.Mock(returncode=0, stdout="")
 
-            with mock.patch.object(builder.subprocess, "run", side_effect=fake_run) as run:
-                binary, report = builder.build_compact_init_elf(base / "work", ndk=ndk)
+            with mock.patch.object(
+                    builder, "_resolve_zig",
+                    return_value=(zig.resolve(), builder.ZIG_VERSION)), \
+                 mock.patch.object(builder.subprocess, "run", side_effect=fake_run) as run:
+                binary, report = builder.build_compact_init_elf(base / "work", zig=zig)
             self.assertTrue(binary.is_file())
             command = run.call_args.args[0]
+            self.assertEqual(command[:2], [str(zig.resolve()), "cc"])
+            self.assertIn("aarch64-linux-musl", command)
+            self.assertIn("-O2", command)
             for flag in (
                 "-nostdlib", "-static", "-ffreestanding", "-fno-builtin",
                 "-fno-stack-protector", "-Wl,-e,_start",
             ):
                 self.assertIn(flag, command)
+            self.assertNotIn("-fuse-ld=lld", command)
             self.assertIn("kernarium-compact-init.S", " ".join(map(str, command)))
             self.assertIn("kernarium-compact-init.c", " ".join(map(str, command)))
             self.assertEqual(report["image_boot_api_version"], 65)
             self.assertEqual(report["elf"]["machine"], "EM_AARCH64")
+            self.assertEqual(report["target"], "aarch64-linux-musl")
+            self.assertEqual(report["zig_version"], builder.ZIG_VERSION)
             self.assertEqual(
                 report["data_materialization"]["upload_directory"],
                 "/disks/kernarium-fwprep-upload",
@@ -1374,7 +1384,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 fwprep,
                 output,
                 init_binary=None,
-                ndk=None,
+                zig=None,
                 mke2fs=None,
                 mkfs_erofs=None,
                 data_gib=48,
@@ -1401,6 +1411,11 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertEqual(builder.BOARD, "n841ap")
         self.assertEqual(builder.DEVICE["os_version"], "18.7.13")
         self.assertEqual(builder.DEVICE["build"], "22H401")
+        self.assertEqual(builder.ZIG_VERSION, "0.14.1")
+        self.assertEqual(builder.IKERNEL["zig_version"], "0.14.1")
+        self.assertEqual(builder.IKERNEL["toolchain_target"], "aarch64-linux-musl")
+        self.assertNotIn("ndk_revision", builder.IKERNEL)
+        self.assertNotIn("android_api", builder.IKERNEL)
         self.assertFalse(builder.DEVICE["android_intermediate"])
 
 

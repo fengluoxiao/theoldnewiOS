@@ -65,12 +65,15 @@ jobs:
       - name: Install source build tools
         run: |
           set -euo pipefail
-          for package in cmake ninja meson pkg-config autoconf automake bison flex make rsync llvm libtool gettext gperf groff e2fsprogs erofs-utils; do
+          for package in cmake ninja meson pkg-config autoconf automake bison flex make rsync llvm lld libtool gettext gperf groff e2fsprogs erofs-utils; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
-          for package in llvm bison flex make rsync libtool gettext gperf groff; do
+          for package in llvm lld bison flex make rsync libtool gettext gperf groff; do
             echo "$(brew --prefix "$package")/bin" >> "$GITHUB_PATH"
           done
+          lld="$(brew --prefix lld)/bin/ld.lld"
+          test -x "$lld"
+          "$lld" --version
       - name: Install pinned Kernarium Python modules
         if: ${{ inputs.include_ios_userspace }}
         run: |
@@ -88,33 +91,6 @@ jobs:
         uses: mlugg/setup-zig@v2
         with:
           version: 0.14.1
-      - name: Set up Java for the AArch64 toolchain package manager
-        if: ${{ inputs.include_ios_userspace }}
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Locate preinstalled AArch64 toolchain package manager
-        if: ${{ inputs.include_ios_userspace }}
-        run: |
-          set -euo pipefail
-          android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-          sdkmanager_path=''
-          for candidate in "$android_home"/cmdline-tools/*/bin/sdkmanager; do
-            if [[ -x "$candidate" ]]; then
-              sdkmanager_path="$candidate"
-              break
-            fi
-          done
-          test -n "$sdkmanager_path"
-          test -x "$sdkmanager_path"
-          sdkmanager_bin="$(dirname "$sdkmanager_path")"
-          echo "ANDROID_HOME=$android_home" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$android_home" >> "$GITHUB_ENV"
-          echo "$sdkmanager_bin" >> "$GITHUB_PATH"
-          echo "$android_home/platform-tools" >> "$GITHUB_PATH"
-          export PATH="$sdkmanager_bin:$PATH"
-          sdkmanager --version
       - name: Restore firmware source cache
         uses: actions/cache@v4
         with:
@@ -158,47 +134,21 @@ jobs:
           ref: da607da739fa6047df13e66a2af6b8bec7c2a498
           path: .zlib-source
           persist-credentials: false
-      - name: Install AArch64 cross-toolchain and build Linux guest inputs
+      - name: Build static AArch64 Linux guest inputs
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
           test "$(git -C .kernarium-linux-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
           test "$(git -C .idroid-linux-source rev-parse HEAD)" = 'b534aa4ff51ad004a20562465ad694f84eb6ae03'
           test "$(git -C .zlib-source rev-parse HEAD)" = 'da607da739fa6047df13e66a2af6b8bec7c2a498'
-          android_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
-          test -n "$android_home"
-          ndk="$android_home/ndk/29.0.14206865"
-          ndk_clang="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android33-clang++"
-          ndk_revision=''
-          if [[ -f "$ndk/source.properties" ]]; then
-            ndk_revision="$(awk -F= '/^Pkg\.Revision[[:space:]]*=/ { value = $2; gsub(/[[:space:]]/, "", value); print value; exit }' "$ndk/source.properties")"
-          fi
-          if [[ "$ndk_revision" != '29.0.14206865' || ! -x "$ndk_clang" ]]; then
-            if [[ ! -f "$ndk/source.properties" ]]; then
-              echo "Preinstalled AArch64 cross-compiler package source.properties is missing: $ndk/source.properties"
-            else
-              echo "Preinstalled AArch64 cross-compiler package revision is '${ndk_revision:-missing}', expected 29.0.14206865"
-            fi
-            if [[ ! -x "$ndk_clang" ]]; then
-              echo "Preinstalled AArch64 cross-compiler is missing: $ndk_clang"
-            fi
-            set +o pipefail
-            yes | sdkmanager --sdk_root="$android_home" --licenses
-            set -o pipefail
-            sdkmanager --verbose --sdk_root="$android_home" --install 'ndk;29.0.14206865'
-          else
-            echo "Reusing preinstalled AArch64 cross-compiler package 29.0.14206865 at $ndk"
-          fi
-          test -x "$ndk_clang"
-          "$ndk_clang" --version
-          ndk_bin="$ndk/toolchains/llvm/prebuilt/darwin-x86_64/bin"
-          test -x "$ndk_bin/ld.lld"
-          "$ndk_bin/ld.lld" --version
-          echo "$ndk_bin" >> "$GITHUB_PATH"
-          echo "ANDROID_NDK_ROOT=$ndk" >> "$GITHUB_ENV"
+          zig="$(command -v zig)"
+          test "$("$zig" version)" = '0.14.1'
+          lld="$(brew --prefix lld)/bin/ld.lld"
+          test -x "$lld"
+          "$lld" --version
           python3 -u scripts/firmware/ikernel_static_build.py \
             --source "$GITHUB_WORKSPACE/.idroid-linux-source" \
-            --ndk "$ndk" \
+            --zig "$zig" \
             --work "$GITHUB_WORKSPACE/build/ios-userspace/ikernel" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel" \
             --receipt "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-build.json"
@@ -206,7 +156,7 @@ jobs:
           zlib_prefix="$zlib_work/prefix"
           mkdir -p "$zlib_work"
           zig_cc="$zlib_work/zig-linux-musl-cc"
-          printf '#!/bin/sh\nexec "%s" cc -target aarch64-linux-musl -static "$@"\n' "$(command -v zig)" > "$zig_cc"
+          printf '#!/bin/sh\nexec "%s" cc -target aarch64-linux-musl -static "$@"\n' "$zig" > "$zig_cc"
           chmod +x "$zig_cc"
           cmake -S "$GITHUB_WORKSPACE/.zlib-source" \
             -B "$zlib_work/build" -G Ninja \
@@ -234,7 +184,7 @@ jobs:
           python3 -u scripts/firmware/kernarium_linux_rootfs.py --compact \
             --ikernel "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel" \
             --fwprep "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
-            --ndk "$ndk" \
+            --zig "$zig" \
             --mke2fs "$(brew --prefix e2fsprogs)/sbin/mke2fs" \
             --erofs "$(command -v mkfs.erofs)" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/package"
@@ -242,23 +192,9 @@ jobs:
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
-          android_home="$HOME/Library/Android/sdk"
-          ndk_bin="$android_home/ndk/29.0.14206865/toolchains/llvm/prebuilt/darwin-x86_64/bin"
-          test -x "$ndk_bin/ld.lld"
-          "$ndk_bin/ld.lld" --version
-          echo "$ndk_bin" >> "$GITHUB_PATH"
-          if [[ -d "$android_home"/ndk ]]; then
-            for candidate in "$android_home"/ndk/*; do
-              [[ -e "$candidate" ]] || continue
-              [[ "$candidate" == "$android_home/ndk/29.0.14206865" ]] || rm -rf "$candidate"
-            done
-          fi
-          if [[ -d "$android_home" ]]; then
-            for candidate in "$android_home"/*; do
-              [[ -e "$candidate" ]] || continue
-              [[ "$candidate" == "$android_home/ndk" ]] || rm -rf "$candidate"
-            done
-          fi
+          lld="$(brew --prefix lld)/bin/ld.lld"
+          test -x "$lld"
+          "$lld" --version
           rm -rf \
             "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-linux-arm64-build" \
             "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-src" \
@@ -326,7 +262,6 @@ jobs:
           PY
           current_python="$(python3 -c 'import sys; print(sys.executable)')"
           current_go="$(go env GOROOT)"
-          current_java="${JAVA_HOME:-}"
           current_node="$(command -v node || true)"
           current_ruby="$(command -v ruby || true)"
           tool_cache="${RUNNER_TOOL_CACHE:-$HOME/hostedtoolcache}"
@@ -334,7 +269,6 @@ jobs:
             "$tool_cache" \
             "$current_python" \
             "$current_go" \
-            "$current_java" \
             "$current_node" \
             "$current_ruby" <<'PY'
           from pathlib import Path
@@ -347,7 +281,6 @@ jobs:
               "Ruby",
               "node",
               "go",
-              "Java_Temurin-Hotspot_jdk",
           )
           for name in categories:
               root = cache / name

@@ -34,6 +34,19 @@ class KernariumLinuxBuildContractTests(unittest.TestCase):
             FRAMEWORK_BUILDER.PATCH_SHA256,
         )
 
+    def test_qemu_meson_uses_the_configure_owned_virtualenv(self) -> None:
+        text = (ROOT / "scripts/firmware/build.py").read_text(encoding="utf-8")
+        self.assertIn("qemu_meson = build / 'pyvenv/bin/meson'", text)
+        self.assertIn(
+            "meson_args = [qemu_meson, 'configure', build, '-Doptimization=3']",
+            text,
+        )
+        self.assertIn(
+            "run([qemu_meson, 'introspect', '--buildoptions', build]",
+            text,
+        )
+        self.assertNotIn("meson_args = ['meson'", text)
+
     def test_kernarium_objcxx_uses_cxx20_and_cxx_driver(self) -> None:
         text = (ROOT / "scripts/firmware/build.py").read_text(encoding="utf-8")
         self.assertIn(
