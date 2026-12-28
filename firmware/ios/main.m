@@ -447,6 +447,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     _nativeSize = CGSizeZero;
     [self removeNativeDisplay];
     [self updateGuestRect];
+    (void)[self refreshNativeDisplay];
 }
 - (BOOL)refreshNativeDisplay {
     id<ONFGuestRuntimeBackend> backend = self.guestBackend;
@@ -1457,6 +1458,8 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
         }
     }
     dispatch_async(dispatch_get_main_queue(), ^{ [self.view layoutIfNeeded];
+        [self.guest refreshNativeDisplay];
+        [self.guest layoutIfNeeded];
         fprintf(stderr, "[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d title-length=%lu right-buttons=%lu skin-width=%.1f backend=%s\n",
             class_getName(self.class), self.guest.superview == self.skin, (unsigned long)self.navigationItem.title.length,
             (unsigned long)self.navigationItem.rightBarButtonItems.count, self.skin.enclosure.size.width,

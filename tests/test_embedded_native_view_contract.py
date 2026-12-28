@@ -41,8 +41,11 @@ class EmbeddedNativeViewContractTests(unittest.TestCase):
     def test_surface_is_mounted_before_geometry_callback_and_never_intercepts_input(self):
         mount = method(HOST, "- (BOOL)refreshNativeDisplay {", "- (void)didMoveToWindow {")
         layout = method(HOST, "- (void)layoutSubviews {", "- (instancetype)init {")
+        attach = method(HOST, "- (void)setGuestBackend:", "- (BOOL)refreshNativeDisplay {")
         self.assertIn("[self addSubview:view]", mount)
         self.assertIn("view.userInteractionEnabled = NO", mount)
+        self.assertLess(attach.index("_guestBackend = backend;"),
+                        attach.index("(void)[self refreshNativeDisplay];"))
         self.assertIn("view.frame = self.guestRect", layout)
         self.assertIn("[view layoutIfNeeded]", layout)
         self.assertIn("view.window != self.window", layout)
@@ -50,6 +53,15 @@ class EmbeddedNativeViewContractTests(unittest.TestCase):
         self.assertIn("CGRectIsEmpty(bounds)", layout)
         self.assertIn("isfinite(scale) || scale <= 0", layout)
         self.assertIn("_nativeLayoutReported = NO", layout)
+
+    def test_start_forces_native_mount_and_layout_before_reporting_runtime_ui(self):
+        start = HOST[HOST.index("- (void)start:(NSURL *)folder"):]
+        block = start[start.index("dispatch_async(dispatch_get_main_queue(), ^{ [self.view layoutIfNeeded];"):
+                      start.index("fprintf(stderr, \"[HOST-RUNTIME-UI] controller=%s screen-in-skin=%d")]
+        self.assertLess(block.index("[self.view layoutIfNeeded]"),
+                        block.index("[self.guest refreshNativeDisplay]"))
+        self.assertLess(block.index("[self.guest refreshNativeDisplay]"),
+                        block.index("[self.guest layoutIfNeeded]"))
 
     def test_geometry_callback_runs_once_until_measured_bounds_or_scale_changes(self):
         layout = method(HOST, "- (void)layoutSubviews {", "- (instancetype)init {")

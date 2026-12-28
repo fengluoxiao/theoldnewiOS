@@ -500,6 +500,7 @@ static BOOL KernariumLinuxRequiresReopen;
     BOOL _ready;
     BOOL _workerRequiresReopen;
     BOOL _attemptedStopSync;
+    BOOL _reportedDeferredLayout;
     std::atomic_bool _skipRun;
     std::atomic_bool _runReturned;
     std::atomic_bool _panelConnectorStop;
@@ -610,7 +611,17 @@ static BOOL KernariumLinuxRequiresReopen;
 
 - (void)nativeDisplayViewDidLayout:(UIView *)view {
     if (_state != ONFGuestRuntimeStateCreated || view != _display || !view.window ||
-        CGRectIsEmpty(view.bounds)) return;
+        CGRectIsEmpty(view.bounds)) {
+        if (_state == ONFGuestRuntimeStateCreated && !_reportedDeferredLayout) {
+            _reportedDeferredLayout = YES;
+            fprintf(stderr, "[KERNARIUM-LINUX-DISPLAY] deferred own-view=%d in-window=%d bounds=%.0fx%.0f\n",
+                    view == _display, view.window != nil, view.bounds.size.width,
+                    view.bounds.size.height);
+            fflush(stderr);
+        }
+        return;
+    }
+    _reportedDeferredLayout = NO;
     if (KernariumLinuxRequiresReopen) {
         [self finish:LinuxRuntimeError(3, @"上次 Kernarium Linux 退出未确认；请重开宿主后再运行。")];
         return;
