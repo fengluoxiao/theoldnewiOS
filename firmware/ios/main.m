@@ -1353,6 +1353,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
                     @"QEMU 的原生 TCG JIT 区域未在 60 秒内完成 universal.js prepare/detach。客体尚未进入执行；请检查 StikDebug 配对后重试。")];
             });
         [self runtimeChrome];
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
     } else if (linuxUserspace) {
         ONFKernariumLinuxRuntimeConfiguration configuration = {};
         const BOOL imageBoot = [manifest[@"_onfLinuxImageBoot"] isEqual:@YES];

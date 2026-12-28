@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+import re
 import unittest
 
 
@@ -45,6 +46,26 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("arguments = [NSMutableArray array];", MAIN)
         self.assertIn("// No QEMU arguments", MAIN)
         self.assertNotIn("qemu", ADAPTER.lower())
+
+    def test_linux_backend_branch_is_guarded_and_preprocessor_balanced(self) -> None:
+        self.assertIn(
+            "        [self runtimeChrome];\n"
+            "#if defined(ONF_ENABLE_KERNARIUM_LINUX)\n"
+            "    } else if (linuxUserspace) {",
+            MAIN,
+        )
+        conditional_stack = []
+        for line_number, line in enumerate(MAIN.splitlines(), start=1):
+            directive = line.strip()
+            if re.match(r"#\s*(?:if|ifdef|ifndef)\b", directive):
+                conditional_stack.append(line_number)
+            elif re.match(r"#\s*endif\b", directive):
+                self.assertTrue(
+                    conditional_stack,
+                    f"orphan #endif at firmware/ios/main.m:{line_number}",
+                )
+                conditional_stack.pop()
+        self.assertEqual(conditional_stack, [])
 
     def test_paths_must_be_regular_rootfs_and_writable_overlay_without_full_compare(self) -> None:
         self.assertIn("NSURLIsRegularFileKey", ADAPTER)
