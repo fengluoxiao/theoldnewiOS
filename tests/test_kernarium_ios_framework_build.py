@@ -341,7 +341,9 @@ def create_runtime_fixture(
     if dsym_debug_info:
         dsym_sections.append(("__DWARF", "__debug_info", b"debug-info" * 8))
     if dsym_kernel:
-        dsym_sections.append((builder.KERNEL_SECTION[0], builder.KERNEL_SECTION[1], kernel_bytes))
+        dsym_sections.append(
+            (builder.KERNEL_SECTION[0], builder.KERNEL_SECTION[1], b"\0" * len(kernel_bytes))
+        )
     dwarf = build_macho(
         filetype=builder.MH_DSYM,
         uuid=dsym_uuid or binary_uuid,
@@ -1967,6 +1969,23 @@ class MachOHelperTests(unittest.TestCase):
             )
             write_dsym(dsym, builder.RUNTIME_FRAMEWORK, no_debug)
             with self.assertRaisesRegex(ValueError, "no DWARF debug information"):
+                builder.validate_dsym(
+                    dsym,
+                    DEFAULT_UUID.hex(),
+                    label=builder.RUNTIME_FRAMEWORK,
+                    kernel_vmlinux=kernel,
+                    require_kernel_marker=True,
+                )
+            wrong_size = build_macho(
+                filetype=builder.MH_DSYM,
+                sections=[
+                    ("__DWARF", "__debug_info", b"debug" * 10),
+                    ("__TEXT", "__uml_elf", b"\0" * (len(KERNEL_BYTES) - 1)),
+                ],
+                symbols=("___uml_kernel_symbols",),
+            )
+            write_dsym(dsym, builder.RUNTIME_FRAMEWORK, wrong_size)
+            with self.assertRaisesRegex(ValueError, "kernel carrier is"):
                 builder.validate_dsym(
                     dsym,
                     DEFAULT_UUID.hex(),

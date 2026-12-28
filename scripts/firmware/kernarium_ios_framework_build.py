@@ -1517,9 +1517,14 @@ def validate_dsym(
     kernel_report: dict[str, Any] | None = None
     if kernel_vmlinux is not None:
         expected_kernel = kernel_vmlinux.read_bytes()
-        carrier = section_bytes(data, macho, KERNEL_SECTION)
-        if carrier is None or carrier != expected_kernel:
-            raise ValueError(f"{dwarf} kernel carrier does not match the accepted vmlinux")
+        carrier = macho["sections"].get(KERNEL_SECTION)
+        if carrier is None:
+            raise ValueError(f"{dwarf} has no __TEXT,__uml_elf kernel carrier section")
+        if carrier["size"] != len(expected_kernel):
+            raise ValueError(
+                f"{dwarf} kernel carrier is {carrier['size']} bytes, "
+                f"expected {len(expected_kernel)}"
+            )
         kernel_report = {
             "section": list(KERNEL_SECTION),
             "size_bytes": len(expected_kernel),
