@@ -80,8 +80,7 @@ COMPACT_EXT4_SEED_MAGIC = b"KET4SEED"
 COMPACT_EXT4_SEED_VERSION = 1
 COMPACT_DATA_DISK_GIB = 128
 COMPACT_IOS_ROOT_PATH = "/disks/ios-root"
-COMPACT_DATA_DISK_PATH = "/disks/disk0s1"
-COMPACT_BIND_DISK_PATH = "/disks/disks/disk0s1"
+COMPACT_FWPREP_DATA_DISK_PATH = "/disks/disks/disk0s1"
 COMPACT_FWPREP_SCRATCH_PATH = "/disks/fwprep-scratch"
 COMPACT_PARTITION_MARKER = b"KERNARIUM NEW USER DATA v1\n"
 COMPACT_PARTITION_FIRST_LBA = 2048
@@ -502,7 +501,6 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SYS_unlinkat     35
 #define SYS_renameat     38
 #define SYS_mount        40
-#define SYS_ftruncate    46
 #define SYS_openat       56
 #define SYS_close        57
 #define SYS_pipe2        59
@@ -543,7 +541,6 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SHUT_RDWR        2
 #define MS_NOSUID        2
 #define MS_NODEV         4
-#define MS_BIND          4096
 #define SEEK_END         2
 #define EINTR            4
 #define EAGAIN           11
@@ -569,10 +566,8 @@ static const char SysDir[] = "/sys";
 static const char DisksDir[] = "/disks";
 static const char DataDevice[] = "/dev/ubdb1";
 static const char IosRoot[] = "/disks/ios-root";
-static const char DiskPath[] = "/disks/disk0s1";
-static const char DiskTempPath[] = "/disks/.disk0s1.tmp";
-static const char BindDir[] = "/disks/disks";
-static const char BindPath[] = "/disks/disks/disk0s1";
+static const char DataDiskDir[] = "/disks/disks";
+static const char DataDiskPath[] = "/disks/disks/disk0s1";
 static const char ScratchPath[] = "/disks/fwprep-scratch";
 static const char UploadDir[] = "/disks/kernarium-fwprep-upload";
 static const char UploadPath0[] =
@@ -585,6 +580,10 @@ static const char PreparedDir[] = "/disks/prepared";
 static const char PreparedTemp[] = "/disks/prepared/.22H401.ready.tmp";
 static const char PreparedMarker[] = "/disks/prepared/22H401.ready";
 static const char LaunchdPath[] = "/disks/ios-root/sbin/launchd";
+static const char SystemVolumeMarker[] =
+    "/disks/ios-root/.system-volume";
+static const char DataVolumeMarker[] =
+    "/disks/ios-root/private/var/.data-volume";
 static const char FwprepPath[] = "/usr/local/bin/fwprep";
 static const char IkernelPath[] = "/usr/local/bin/ikernel";
 static const char DeviceKey[] = DEVICE_KEY;
@@ -1081,52 +1080,41 @@ static int restore_data_seed(void) {
 
 static int prepare_data_volume(void) {
     static const char *const directories[] = {
-        IosRoot, BindDir, ScratchPath, UploadDir, PreparedDir, TmpDir
+        IosRoot, DataDiskDir, ScratchPath, UploadDir, PreparedDir, TmpDir
     };
     for (unsigned index = 0;
          index < sizeof(directories) / sizeof(directories[0]); ++index) {
         if (ensure_directory(directories[index]) != 0) return -1;
     }
-    long existing = sys_call4(SYS_openat, AT_FDCWD, (long)DiskPath,
-                              O_RDWR | O_CLOEXEC, 0);
-    if (existing >= 0) {
-        long end = sys_call3(SYS_lseek, existing, 0, SEEK_END);
-        (void)sys_call(SYS_close, existing);
-        if ((u64)end != COMPACT_DISK_BYTES) return -1;
-    } else {
-        (void)sys_call3(SYS_unlinkat, AT_FDCWD, (long)DiskTempPath, 0);
-        long temporary = sys_call4(SYS_openat, AT_FDCWD,
-                                   (long)DiskTempPath,
-                                   O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC,
-                                   0640);
-        if (temporary < 0) return -1;
-        if (sys_call2(SYS_ftruncate, temporary,
-                       (long)COMPACT_DISK_BYTES) < 0 ||
-            sys_call(SYS_fdatasync, temporary) < 0 ||
-            sys_call(SYS_close, temporary) < 0 ||
-            sys_call4(SYS_renameat, AT_FDCWD, (long)DiskTempPath,
-                      AT_FDCWD, (long)DiskPath) < 0) {
-            (void)sys_call(SYS_close, temporary);
-            (void)sys_call3(SYS_unlinkat, AT_FDCWD,
-                            (long)DiskTempPath, 0);
-            return -1;
-        }
-        long directory = sys_call4(SYS_openat, AT_FDCWD, (long)DisksDir,
-                                   O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-        if (directory >= 0) {
-            (void)sys_call(SYS_fsync, directory);
-            (void)sys_call(SYS_close, directory);
-        }
-    }
-    long bind_file = sys_call4(SYS_openat, AT_FDCWD, (long)BindPath,
-                               O_RDWR | O_CREAT | O_CLOEXEC, 0640);
-    if (bind_file < 0) return -1;
-    (void)sys_call(SYS_close, bind_file);
-    return mount_filesystem(DiskPath, BindPath, 0, MS_BIND, 0);
+    return 0;
+}
+
+static int path_exists(const char *path) {
+    long file = sys_call4(SYS_openat, AT_FDCWD, (long)path,
+                          O_RDONLY | O_CLOEXEC, 0);
+    if (file < 0) return 0;
+    (void)sys_call(SYS_close, file);
+    return 1;
+}
+
+static int empty_file_exists(const char *path) {
+    long file = sys_call4(SYS_openat, AT_FDCWD, (long)path,
+                          O_RDONLY | O_CLOEXEC, 0);
+    if (file < 0) return 0;
+    u8 extra;
+    long trailing = sys_call3(SYS_read, file, (long)&extra, 1);
+    (void)sys_call(SYS_close, file);
+    return trailing == 0;
+}
+
+static int prepared_root_complete(void) {
+    return path_exists(LaunchdPath) &&
+           empty_file_exists(SystemVolumeMarker) &&
+           empty_file_exists(DataVolumeMarker);
 }
 
 static int data_disk_is_apfs(void) {
-    long disk = sys_call4(SYS_openat, AT_FDCWD, (long)BindPath,
+    long disk = sys_call4(SYS_openat, AT_FDCWD, (long)DataDiskPath,
                           O_RDONLY | O_CLOEXEC, 0);
     if (disk < 0) return 0;
     long end = sys_call3(SYS_lseek, disk, 0, SEEK_END);
@@ -1472,11 +1460,23 @@ int kernarium_init_main(void) {
         return report_prepared_invalid();
     }
     if (!fresh) {
-        if (!prepared_marker_valid()) return report_prepared_invalid();
+        int recover_marker = 0;
+        if (!prepared_marker_valid()) {
+            if (!prepared_root_complete()) return report_prepared_invalid();
+            recover_marker = 1;
+        }
         int status = run_fwprep(0);
         if (status) {
-            (void)fail("prepared fwprep data failed");
+            (void)fail(recover_marker
+                       ? "legacy prepared root data recovery failed"
+                       : "prepared fwprep data failed");
             return status;
+        }
+        if (recover_marker) {
+            if (!data_disk_is_apfs() || !path_exists(LaunchdPath) ||
+                write_prepared_marker() != 0) {
+                return report_prepared_invalid();
+            }
         }
         return exec_ikernel();
     }
@@ -3786,8 +3786,7 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                 "ext4_mount_options": COMPACT_EXT4_MOUNT_OPTIONS,
                 "ios_root_path": COMPACT_IOS_ROOT_PATH,
                 "persistent_sparse_disk_gib": COMPACT_DATA_DISK_GIB,
-                "persistent_sparse_disk_path": COMPACT_DATA_DISK_PATH,
-                "apfs_bind_path": COMPACT_BIND_DISK_PATH,
+                "fwprep_data_disk_path": COMPACT_FWPREP_DATA_DISK_PATH,
                 "fwprep_scratch_path": COMPACT_FWPREP_SCRATCH_PATH,
                 "prepared_marker_path": PREPARED_MARKER_PATH,
                 "prepared_marker_content": PREPARED_MARKER_CONTENT,

@@ -919,11 +919,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             '"/dev/ubdb1"',
             '"/disks"',
             '"/disks/ios-root"',
-            '"/disks/disk0s1"',
             '"/disks/disks/disk0s1"',
             '"/disks/fwprep-scratch"',
             '"/disks/kernarium-fwprep-upload"',
             '"/disks/prepared/22H401.ready"',
+            '"/disks/ios-root/.system-volume"',
+            '"/disks/ios-root/private/var/.data-volume"',
             'Ext4Type[] = "ext4"',
             'NoAtime[] = "noatime"',
             'DeviceKey[] = DEVICE_KEY',
@@ -951,7 +952,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 self.assertIn(token, source)
         for macro, number in (
             ("SYS_mkdirat", 34), ("SYS_unlinkat", 35), ("SYS_renameat", 38),
-            ("SYS_mount", 40), ("SYS_ftruncate", 46), ("SYS_pipe2", 59),
+            ("SYS_mount", 40), ("SYS_pipe2", 59),
             ("SYS_pwrite64", 68), ("SYS_fsync", 82), ("SYS_fdatasync", 83),
             ("SYS_nanosleep", 101), ("SYS_socket", 198), ("SYS_bind", 200),
             ("SYS_listen", 201), ("SYS_accept", 202), ("SYS_shutdown", 210),
@@ -962,7 +963,15 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertRegex(source, r"#define DEVICE_KEY\s+\"iPhone11,8-22H401\"")
         self.assertIn("put_u32(address + 4, 27043);", source)
         self.assertIn('VsockPort[] = "27042"', source)
-        self.assertIn("MS_BIND", source)
+        self.assertNotIn("MS_BIND", source)
+        self.assertNotIn('"/disks/disk0s1"', source)
+        self.assertNotIn('"/disks/.disk0s1.tmp"', source)
+        self.assertIn(
+            'static const char DataDiskPath[] = "/disks/disks/disk0s1";',
+            source,
+        )
+        self.assertIn("DataDiskPath", source[source.index("data_disk_is_apfs"):])
+        self.assertNotIn("newfs_apfs", source)
         self.assertIn(
             "mount_filesystem(DataDevice, DisksDir, Ext4Type,",
             source,
@@ -987,6 +996,26 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertLess(restore_call, formatted_check)
         self.assertIn("if (!fresh)", source)
         self.assertIn("if (!prepared_marker_valid())", source)
+        self.assertIn("if (!prepared_root_complete())", source)
+        self.assertIn("empty_file_exists(SystemVolumeMarker)", source)
+        self.assertIn("empty_file_exists(DataVolumeMarker)", source)
+        self.assertIn("recover_marker = 1;", source)
+        self.assertIn('"legacy prepared root data recovery failed"', source)
+        recovery = source.index("recover_marker = 1;")
+        recovery_data = source.index("int status = run_fwprep(0);", recovery)
+        recovery_disk = source.index("if (!data_disk_is_apfs()", recovery_data)
+        recovery_marker = source.index(
+            "write_prepared_marker() != 0", recovery_disk
+        )
+        upload = source.index("long connection = listen_for_upload();")
+        self.assertLess(recovery_marker, upload)
+        prepare = source.index("static int prepare_data_volume(void)")
+        prepare_end = source.index("static int path_exists", prepare)
+        prepare_body = source[prepare:prepare_end]
+        for forbidden in (
+            "SYS_openat", "SYS_ftruncate", "mount_filesystem", "DataDiskPath"
+        ):
+            self.assertNotIn(forbidden, prepare_body)
         self.assertIn("fwprep install failed", source)
         self.assertIn("cannot report the final preparation status", source)
 
