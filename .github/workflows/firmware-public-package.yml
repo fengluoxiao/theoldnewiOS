@@ -202,6 +202,10 @@ jobs:
             "$GITHUB_WORKSPACE/build/ios-userspace/zlib/build" \
             "$GITHUB_WORKSPACE/.idroid-linux-source" \
             "$GITHUB_WORKSPACE/.zlib-source" \
+            "$GITHUB_WORKSPACE/.zig-cache" \
+            "$HOME/Library/Android" \
+            "$HOME/.android" \
+            "$HOME/.gradle" \
             "$HOME/.dotnet" \
             "$HOME/Library/Developer/Xcode/DerivedData" \
             "$HOME/Library/Developer/Xcode/iOS DeviceSupport" \
@@ -282,6 +286,7 @@ jobs:
               "Ruby",
               "node",
               "go",
+              "Java_Temurin-Hotspot_jdk",
           )
           for name in categories:
               root = cache / name

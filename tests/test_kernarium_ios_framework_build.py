@@ -570,6 +570,9 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertNotIn("aarch64-linux-android", text)
         self.assertIn("lld", text)
         self.assertIn("-DCMAKE_LINK_DEPENDS_USE_LINKER=OFF", text)
+        self.assertIn('"$HOME/Library/Android"', text)
+        self.assertIn('"$GITHUB_WORKSPACE/.zig-cache"', text)
+        self.assertIn('"Java_Temurin-Hotspot_jdk"', text)
 
     def test_patch_is_exact_and_removes_regular_boot_base(self) -> None:
         patch_bytes = builder.PATCH.read_bytes()
