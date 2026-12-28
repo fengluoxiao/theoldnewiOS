@@ -19,9 +19,21 @@ SPEC = importlib.util.spec_from_file_location(
 )
 BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BUILD)
+FRAMEWORK_SPEC = importlib.util.spec_from_file_location(
+    "oldnew_kernarium_ios_framework_builder_contract",
+    ROOT / "scripts/firmware/kernarium_ios_framework_build.py",
+)
+FRAMEWORK_BUILDER = importlib.util.module_from_spec(FRAMEWORK_SPEC)
+FRAMEWORK_SPEC.loader.exec_module(FRAMEWORK_BUILDER)
 
 
 class KernariumLinuxBuildContractTests(unittest.TestCase):
+    def test_kernarium_patch_digest_stays_in_sync_with_framework_builder(self) -> None:
+        self.assertEqual(
+            BUILD.KERNARIUM_IMAGE_BOOT_PATCH_SHA256,
+            FRAMEWORK_BUILDER.PATCH_SHA256,
+        )
+
     def test_kernarium_objcxx_uses_cxx20_and_cxx_driver(self) -> None:
         text = (ROOT / "scripts/firmware/build.py").read_text(encoding="utf-8")
         self.assertIn(
