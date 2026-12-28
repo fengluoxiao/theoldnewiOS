@@ -564,7 +564,10 @@ static BOOL KernariumLinuxRequiresReopen;
 - (CGSize)nativeGuestDisplaySize { return _displaySize; }
 - (BOOL)isExecutionPrepared { return _state == ONFGuestRuntimeStateRunning && [self live]; }
 - (BOOL)isReady {
-    return _ready && _panelFrameReceived.load() && !_pauseRequested &&
+    const BOOL displayReady = _bootShape == ONFKernariumLinuxBootShapeImageDisk
+        ? _panelConnected.load() && _panelFrameReceived.load()
+        : _ready && _panelFrameReceived.load();
+    return displayReady && !_pauseRequested &&
            _pendingResumes == 0 && !_stopRequested && [self live];
 }
 - (BOOL)isRunning { return _state == ONFGuestRuntimeStateRunning && [self live]; }
@@ -787,7 +790,11 @@ static BOOL KernariumLinuxRequiresReopen;
             panel.frameReceived = ^(uint32_t width, uint32_t height, uint32_t sequence) {
                 (void)width; (void)height; (void)sequence;
                 ONFKernariumLinuxRuntime *strongSelf = weakSelf;
-                if (strongSelf) strongSelf->_panelFrameReceived.store(true);
+                if (strongSelf) {
+                    strongSelf->_panelFrameReceived.store(true);
+                    if (strongSelf->_bootShape == ONFKernariumLinuxBootShapeImageDisk)
+                        strongSelf->_ready = YES;
+                }
             };
             panel.connectionChanged = ^(BOOL connected, NSError *panelError) {
                 ONFKernariumLinuxRuntime *strongSelf = weakSelf;
@@ -805,6 +812,10 @@ static BOOL KernariumLinuxRequiresReopen;
                     if (!wasCurrent) return;
                     strongSelf->_panelConnected.store(false);
                     strongSelf->_panelFrameReceived.store(false);
+                    if (strongSelf->_bootShape == ONFKernariumLinuxBootShapeImageDisk) {
+                        strongSelf->_ready = NO;
+                        [strongSelf cancelAllTouches];
+                    }
                     if (panelError)
                         NSLog(@"ikernel panel vsock ended: %@", panelError.localizedDescription);
                     if (strongSelf->_panelView == endedPanel.displayView) {
@@ -1130,6 +1141,20 @@ static BOOL KernariumLinuxRequiresReopen;
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (![self live]) return;
+                if (self->_bootShape == ONFKernariumLinuxBootShapeImageDisk) {
+                    const BOOL panelReady =
+                        self->_panelConnected.load() && self->_panelFrameReceived.load() &&
+                        !self->_stopRequested;
+                    if (!panelReady && self->_ready) {
+                        self->_ready = NO;
+                        [self cancelAllTouches];
+                    } else if (panelReady) {
+                        self->_ready = YES;
+                        [self publish:ONFGuestRuntimeStateRunning];
+                    }
+                    [self scheduleControlTick];
+                    return;
+                }
                 if (executing && !self->_stopRequested) {
                     const BOOL restarted = stats.boot_index != self->_bootIndex;
                     if (restarted || stats.display_active != 1) {

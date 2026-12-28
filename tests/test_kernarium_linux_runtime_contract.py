@@ -85,6 +85,36 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("kernarium_runtime_loader_request_stop()", ADAPTER)
         self.assertIn("kernarium_runtime_loader_quiesce_resident", ADAPTER)
 
+    def test_image_disk_readiness_uses_hostlink_frames_not_gpu_statistics(self) -> None:
+        ready = ADAPTER.split("- (BOOL)isReady {", 1)[1].split(
+            "- (BOOL)isRunning", 1
+        )[0]
+        self.assertIn("_bootShape == ONFKernariumLinuxBootShapeImageDisk", ready)
+        self.assertIn(
+            "_panelConnected.load() && _panelFrameReceived.load()",
+            ready,
+        )
+        panel = ADAPTER.split("panel.frameReceived =", 1)[1].split(
+            "panel.connectionChanged =", 1
+        )[0]
+        self.assertIn("strongSelf->_panelFrameReceived.store(true);", panel)
+        self.assertIn("strongSelf->_ready = YES;", panel)
+        disconnected = ADAPTER.split("if (!connected)", 1)[1].split(
+            "if (panelError)", 1
+        )[0]
+        self.assertIn("strongSelf->_ready = NO;", disconnected)
+        self.assertIn("[strongSelf cancelAllTouches];", disconnected)
+        tick = ADAPTER.split("- (void)scheduleControlTick", 1)[1]
+        image_branch = tick.index(
+            "if (self->_bootShape == ONFKernariumLinuxBootShapeImageDisk)"
+        )
+        gpu_branch = tick.index("if (executing && !self->_stopRequested)")
+        self.assertLess(image_branch, gpu_branch)
+        image_tick = tick[image_branch:gpu_branch]
+        self.assertIn("self->_panelConnected.load()", image_tick)
+        self.assertIn("self->_panelFrameReceived.load()", image_tick)
+        self.assertNotIn("presented_frames", image_tick)
+
     def test_product_factory_does_not_claim_launchd_or_desktop_boot(self) -> None:
         self.assertNotIn("ForValidation", HEADER)
         self.assertNotIn("ForValidation", ADAPTER)
