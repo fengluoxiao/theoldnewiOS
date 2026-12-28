@@ -183,6 +183,36 @@ static BOOL ONFIsBundledKernariumLinuxFolder(NSURL *folder) {
     return actual && expected && [actual.path isEqual:expected.path];
 }
 
+static BOOL ONFIsSupersededCompactLinuxPackage(NSURL *folder,
+                                                NSDictionary *manifest,
+                                                NSDictionary *bundledManifest) {
+    if (!bundledManifest || ONFIsBundledKernariumLinuxFolder(folder)) return NO;
+    if (![manifest[@"format"] isEqual:@4] ||
+        ![manifest[@"packageMode"] isEqual:@"compact-image-boot"] ||
+        ![bundledManifest[@"packageMode"] isEqual:@"compact-image-boot"]) return NO;
+    NSString *device = manifest[@"device"];
+    NSString *build = manifest[@"build"];
+    if (device.length && build.length)
+        return [bundledManifest[@"device"] isEqual:device] &&
+               [bundledManifest[@"build"] isEqual:build];
+    NSString *name = manifest[@"name"];
+    return name.length && [bundledManifest[@"name"] isEqual:name];
+}
+
+static NSString *ONFKernariumLinuxPackageFingerprint(NSDictionary *manifest) {
+    NSString *rootfs = manifest[@"rootfsSHA256"];
+    NSDictionary *artifacts = manifest[@"artifacts"];
+    NSString *init = [artifacts isKindOfClass:NSDictionary.class]
+        ? artifacts[@"initSha256"] : nil;
+    if (![rootfs isKindOfClass:NSString.class] || rootfs.length < 7) return @"";
+    NSString *result = [NSString stringWithFormat:@" · rootfs %@",
+                        [rootfs substringToIndex:7]];
+    if ([init isKindOfClass:NSString.class] && init.length >= 7)
+        result = [result stringByAppendingFormat:@" · init %@",
+                  [init substringToIndex:7]];
+    return result;
+}
+
 static void RegisterBundledKernariumLinuxPackageImpl(void) {
     @autoreleasepool {
         NSBundle *bundle = NSBundle.mainBundle;
@@ -853,11 +883,27 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     [self.list addArrangedSubview:FirmwareHeading(@"我的设备")];
     NSArray<NSURL *> *items = [[NSFileManager defaultManager] contentsOfDirectoryAtURL:Library()
         includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+    NSDictionary *bundledLinuxManifest = nil;
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    for (NSURL *folder in items) {
+        if (!ONFIsBundledKernariumLinuxFolder(folder)) continue;
+        bundledLinuxManifest = Validate(folder, nil);
+        break;
+    }
+#endif
     NSUInteger devices = 0;
+    NSUInteger supersededLinuxPackages = 0;
     for (NSURL *folder in items) {
         NSError *error = nil;
         NSDictionary *manifest = Validate(folder, &error);
         if (!manifest) continue;
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+        if (ONFIsSupersededCompactLinuxPackage(folder, manifest,
+                                               bundledLinuxManifest)) {
+            supersededLinuxPackages++;
+            continue;
+        }
+#endif
         devices++;
         NSString *subtitle = @"已准备 · 轻点启动";
         UIColor *accent = UIColor.systemBlueColor;
@@ -869,6 +915,8 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
             subtitle = [manifest[@"packageMode"] isEqual:@"compact-image-boot"]
                 ? @"内置 EROFS 引导层 · Apple 三件 8.25 GB · 已跳过固件验签 · 启动待验证"
                 : @"可选外置诊断包 · 已跳过固件验签 · 启动待验证";
+            subtitle = [subtitle stringByAppendingString:
+                ONFKernariumLinuxPackageFingerprint(manifest)];
             accent = UIColor.systemOrangeColor;
         } else if ([manifest[@"format"] isEqual:@2]) {
             subtitle = @"客体镜像已导入 · 系统启动尚未验证";
@@ -894,6 +942,12 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     }
     [self.list addArrangedSubview:FirmwareHeading(@"资源与工具")];
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    if (supersededLinuxPackages) {
+        [self.list addArrangedSubview:FirmwareCard(@"旧外置 Linux 紧凑包已停用",
+            [NSString stringWithFormat:@"%lu 个与内置包同设备、同构建的旧导入包不会出现在启动列表。",
+             (unsigned long)supersededLinuxPackages],
+            @"archivebox", UIColor.systemGrayColor, nil)];
+    }
     [self.list addArrangedSubview:FirmwareCard(@"底层 Linux 空间占用",
         @"内置 EROFS 32–128 MiB · Apple 三件 8.25 GB · 首次准备占用数十 GiB（实际首次准备峰值待真机测量） · 48 GiB 数据盘按需稀疏增长",
         @"internaldrive", UIColor.systemTealColor, nil)];

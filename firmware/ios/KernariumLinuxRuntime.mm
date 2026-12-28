@@ -20,6 +20,44 @@
 #include <thread>
 
 namespace {
+std::atomic<int> LinuxConsoleLogDescriptor{-1};
+
+static void WriteLinuxConsoleLog(int descriptor, const void *bytes, size_t length) {
+    const uint8_t *cursor = static_cast<const uint8_t *>(bytes);
+    while (descriptor >= 0 && length) {
+        const ssize_t written = write(descriptor, cursor, length);
+        if (written > 0) {
+            cursor += written;
+            length -= static_cast<size_t>(written);
+            continue;
+        }
+        if (written < 0 && errno == EINTR) continue;
+        break;
+    }
+}
+
+static void OpenLinuxConsoleLog(void) {
+    if (LinuxConsoleLogDescriptor.load() >= 0) return;
+    NSArray<NSString *> *directories =
+        NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *directory = directories.firstObject;
+    if (!directory.length) return;
+    NSString *path = [directory stringByAppendingPathComponent:@"Firmware-linux-console.log"];
+    const int descriptor = open(path.fileSystemRepresentation,
+                                O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
+    if (descriptor < 0) return;
+    static const char attached[] =
+        "[LINUX-CONSOLE] capture=attached; kernel and guest output follows\n";
+    WriteLinuxConsoleLog(descriptor, attached, sizeof(attached) - 1);
+    LinuxConsoleLogDescriptor.store(descriptor);
+}
+
+static void AppendLinuxConsoleLog(const void *bytes, size_t length) {
+    const int descriptor = LinuxConsoleLogDescriptor.load();
+    if (descriptor >= 0 && bytes && length)
+        WriteLinuxConsoleLog(descriptor, bytes, length);
+}
+
 NSError *LinuxRuntimeError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"OldNewFirmware.KernariumLinux" code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
@@ -633,10 +671,12 @@ static BOOL KernariumLinuxRequiresReopen;
         [self finish:LinuxRuntimeError(4, @"当前宿主进程已有 Kernarium Linux 会话。")];
         return;
     }
+    OpenLinuxConsoleLog();
     kernarium_runtime_loader_set_bounded_console_output_handler(
         ^(const void *bytes, size_t length, uint64_t epoch) {
             (void)epoch;
             if (bytes && length) {
+                AppendLinuxConsoleLog(bytes, length);
                 fwrite(bytes, 1, length, stderr);
                 fflush(stderr);
             }
@@ -936,6 +976,8 @@ static BOOL KernariumLinuxRequiresReopen;
         while (!_panelConnectorStop.load() && !_runReturned.load() &&
                !_provisioningStop.load()) {
             if (_panelConnected.load()) {
+                if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
+                    NSLog(@"Could not persist the prepared data-disk receipt");
                 [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
                     message:@"数据盘已处于 prepared 状态，继续启动 ikernel 面板。"
                     done:total total:total];

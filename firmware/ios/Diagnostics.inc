@@ -22,6 +22,12 @@ static void DiagnosticsStart(void) {
         [fm removeItemAtURL:previous error:nil];
         [fm moveItemAtURL:current toURL:previous error:nil];
     }
+    NSURL *linuxCurrent = [root URLByAppendingPathComponent:@"Firmware-linux-console.log"];
+    NSURL *linuxPrevious = [root URLByAppendingPathComponent:@"Firmware-linux-console-previous.log"];
+    if ([fm fileExistsAtPath:linuxCurrent.path]) {
+        [fm removeItemAtURL:linuxPrevious error:nil];
+        [fm moveItemAtURL:linuxCurrent toURL:linuxPrevious error:nil];
+    }
     freopen(current.path.fileSystemRepresentation, "a", stdout);
     freopen(current.path.fileSystemRepresentation, "a", stderr);
     setvbuf(stdout, NULL, _IOLBF, 0); setvbuf(stderr, NULL, _IOLBF, 0);

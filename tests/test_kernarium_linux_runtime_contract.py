@@ -17,6 +17,8 @@ MODERN = (ROOT / "firmware/ios/ModernFirmwareBackend.inc").read_text(encoding="u
 REQUIRED = (ROOT / "firmware/ios/IPSWRequiredComponents.inc").read_text(encoding="utf-8")
 RANGE = (ROOT / "firmware/ios/IPSWRangeDownload.inc").read_text(encoding="utf-8")
 TASKS = (ROOT / "firmware/ios/IPSWTasks.inc").read_text(encoding="utf-8")
+DIAGNOSTICS = (ROOT / "firmware/ios/Diagnostics.inc").read_text(encoding="utf-8")
+RUNTIME_LOG = (ROOT / "firmware/ios/RuntimeLog.inc").read_text(encoding="utf-8")
 LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 
 
@@ -114,6 +116,18 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("self->_panelConnected.load()", image_tick)
         self.assertIn("self->_panelFrameReceived.load()", image_tick)
         self.assertNotIn("presented_frames", image_tick)
+
+    def test_guest_console_has_a_dedicated_visible_runtime_log(self) -> None:
+        for source in (ADAPTER, DIAGNOSTICS, RUNTIME_LOG):
+            self.assertIn("Firmware-linux-console.log", source)
+        self.assertIn("OpenLinuxConsoleLog();", ADAPTER)
+        self.assertIn("AppendLinuxConsoleLog(bytes, length);", ADAPTER)
+        self.assertIn("capture=attached; kernel and guest output follows", ADAPTER)
+        self.assertIn("===== Linux 客体控制台 =====", RUNTIME_LOG)
+        self.assertIn("尚未收到 Linux 客体输出", RUNTIME_LOG)
+        self.assertIn("Firmware-linux-console-previous.log", DIAGNOSTICS)
+        self.assertIn("Firmware-linux-console-previous.log", RUNTIME_LOG)
+        self.assertIn("regularExpressionWithPattern", RUNTIME_LOG)
 
     def test_product_factory_does_not_claim_launchd_or_desktop_boot(self) -> None:
         self.assertNotIn("ForValidation", HEADER)
@@ -506,6 +520,25 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             loop.index("sent += received;"),
             loop.index("ReadExactWithCancellation(descriptor, completion"),
         )
+        already_prepared = loop.split("if (_panelConnected.load())")[-1]
+        already_prepared = already_prepared.split(
+            "ONFKernariumLinuxProvisioningPhaseAlreadyPrepared", 1
+        )[0]
+        self.assertIn(
+            "ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB)",
+            already_prepared,
+        )
+
+    def test_bundled_package_supersedes_old_manual_compact_packages(self) -> None:
+        for token in (
+            "ONFIsSupersededCompactLinuxPackage",
+            "bundledLinuxManifest = Validate(folder, nil);",
+            "supersededLinuxPackages++",
+            "ONFKernariumLinuxPackageFingerprint",
+            "旧外置 Linux 紧凑包已停用",
+            "同设备、同构建的旧导入包不会出现在启动列表",
+        ):
+            self.assertIn(token, MAIN)
 
     def test_apple_input_cache_only_reuses_exact_three_plan(self) -> None:
         for token in (

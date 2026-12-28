@@ -1459,12 +1459,19 @@ int kernarium_init_main(void) {
         if (fresh) return 13;
         return report_prepared_invalid();
     }
+    int recover_marker = 0;
+    int resume_prepared = 0;
     if (!fresh) {
-        int recover_marker = 0;
-        if (!prepared_marker_valid()) {
-            if (!prepared_root_complete()) return report_prepared_invalid();
+        if (prepared_marker_valid()) {
+            resume_prepared = 1;
+        } else if (prepared_root_complete()) {
             recover_marker = 1;
+            resume_prepared = 1;
+        } else {
+            (void)fail("incomplete prepared root; accepting a replacement upload");
         }
+    }
+    if (resume_prepared) {
         int status = run_fwprep(0);
         if (status) {
             (void)fail(recover_marker

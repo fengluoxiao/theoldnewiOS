@@ -995,8 +995,17 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         formatted_check = source.index("ext4_layout_matches((int)device)", restore_call)
         self.assertLess(restore_call, formatted_check)
         self.assertIn("if (!fresh)", source)
-        self.assertIn("if (!prepared_marker_valid())", source)
-        self.assertIn("if (!prepared_root_complete())", source)
+        self.assertIn("int resume_prepared = 0;", source)
+        self.assertIn("if (prepared_marker_valid())", source)
+        self.assertIn("else if (prepared_root_complete())", source)
+        self.assertIn(
+            "incomplete prepared root; accepting a replacement upload",
+            source,
+        )
+        self.assertNotIn(
+            "if (!prepared_root_complete()) return report_prepared_invalid();",
+            source,
+        )
         self.assertIn("empty_file_exists(SystemVolumeMarker)", source)
         self.assertIn("empty_file_exists(DataVolumeMarker)", source)
         self.assertIn("recover_marker = 1;", source)
@@ -1009,6 +1018,10 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         )
         upload = source.index("long connection = listen_for_upload();")
         self.assertLess(recovery_marker, upload)
+        incomplete = source.index(
+            "incomplete prepared root; accepting a replacement upload"
+        )
+        self.assertLess(incomplete, upload)
         prepare = source.index("static int prepare_data_volume(void)")
         prepare_end = source.index("static int path_exists", prepare)
         prepare_body = source[prepare:prepare_end]
