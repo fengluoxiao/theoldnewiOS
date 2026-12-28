@@ -49,6 +49,13 @@ static Class IPSWRangeTestingURLProtocolClass(void) { return IPSWRangeTestURLPro
 
 static NSData *ReadJSON(NSURL *url) { return [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil]; }
 static NSString *SHA256(NSData *data) { return IPSWRangeSHA256(data.bytes, data.length); }
+static NSString *SHA384(NSData *data) {
+    uint8_t digest[CC_SHA384_DIGEST_LENGTH];
+    CC_SHA384(data.bytes, (CC_LONG)data.length, digest);
+    NSMutableString *text = [NSMutableString stringWithCapacity:CC_SHA384_DIGEST_LENGTH * 2];
+    for (unsigned i = 0; i < sizeof(digest); i++) [text appendFormat:@"%02x", digest[i]];
+    return text;
+}
 static NSDictionary *ReadReceipt(NSURL *folder) {
     NSData *data = ReadJSON([folder URLByAppendingPathComponent:@"modern-components.json"]);
     id receipt = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -165,6 +172,21 @@ int main(int argc, char **argv) {
             assert(actual && [SHA256(actual) isEqual:metadata[@"components"][component][@"sha256"]]);
             if ([component isEqual:@"OS"] || [component isEqual:@"Cryptex1,SystemOS"]) {
                 assert([entry[@"container"] isEqual:@"AEA1"] && [entry[@"needsAEAKey"] isEqual:@YES]);
+                // Apple's BuildManifest Digest for an AEA1 member is not the
+                // raw encrypted container hash. The fixture keeps both values
+                // distinct and the receipt must still validate via ZIP CRC.
+                assert(![SHA384(actual) isEqual:metadata[@"components"][component][@"manifestSha384"]]);
+                assert([SHA384(actual) isEqual:metadata[@"components"][component][@"rawSha384"]]);
+                NSDictionary *aeaMember = @{ @"name":entry[@"member"], @"size":entry[@"bytes"],
+                    @"crc":entry[@"zipCRC32"] };
+                NSError *aeaError = nil;
+                assert(IPSWRangeVerifyZIPMember(file, aeaMember,
+                    IPSWRangeDigestData(entry[@"manifestDigest"]), ^BOOL { return NO; }, &aeaError));
+                NSMutableDictionary *badAEA = [aeaMember mutableCopy];
+                badAEA[@"crc"] = @([entry[@"zipCRC32"] unsignedIntValue] ^ 1u);
+                assert(!IPSWRangeVerifyZIPMember(file, badAEA,
+                    IPSWRangeDigestData(entry[@"manifestDigest"]), ^BOOL { return NO; }, &aeaError));
+                assert(aeaError.code == 30);
                 NSDictionary *aea = entry[@"aeaMetadata"];
                 assert([aea[@"com.apple.wkms.fcs-key-url"] containsString:@"wkms-public.apple.com"]);
                 assert([aea[@"com.apple.wkms.fcs-response"] containsString:@"wrapped-key"]);
@@ -199,6 +221,77 @@ int main(int argc, char **argv) {
         assert(repaired && !error);
         NSData *repairedTree = ReadJSON(treeURL);
         assert([SHA256(repairedTree) isEqual:metadata[@"components"][@"DeviceTree"][@"sha256"]]);
+        NSDictionary *treeMember = @{ @"name":deviceTree[@"member"], @"size":deviceTree[@"bytes"],
+            @"crc":deviceTree[@"zipCRC32"] };
+        NSData *treeDigest = IPSWRangeDigestData(deviceTree[@"manifestDigest"]);
+        NSError *verifyError = nil;
+        assert(IPSWRangeVerifyZIPMember(treeURL, treeMember, treeDigest, ^BOOL { return NO; }, &verifyError));
+        assert(!verifyError);
+        assert(!IPSWRangeVerifyZIPMember(treeURL, treeMember, treeDigest, ^BOOL { return YES; }, &verifyError));
+        assert(verifyError.code == 25);
+        verifyError = nil;
+        assert(!IPSWRangeVerifyZIPMember([stagedComponents URLByAppendingPathComponent:@"missing.bin"],
+            treeMember, treeDigest, ^BOOL { return NO; }, &verifyError));
+        assert(verifyError.code == 26);
+        NSURL *corruptTreeURL = [stagedComponents URLByAppendingPathComponent:@"wrong-digest.im4p"];
+        assert([sameSizeCorruptTree writeToURL:corruptTreeURL atomically:YES]);
+        uint32_t corruptCRC = crc32(0L, sameSizeCorruptTree.bytes, (uInt)sameSizeCorruptTree.length);
+        NSDictionary *badDigestMember = @{ @"name":deviceTree[@"member"], @"size":deviceTree[@"bytes"],
+            @"crc":@(corruptCRC) };
+        verifyError = nil;
+        assert(!IPSWRangeVerifyZIPMember(corruptTreeURL, badDigestMember, treeDigest,
+            ^BOOL { return NO; }, &verifyError));
+        assert(verifyError.code == 35);
+        assert([NSFileManager.defaultManager removeItemAtURL:corruptTreeURL error:nil]);
+
+        // A stopped transfer must retain the exact resume chunks. A second
+        // call without cancellation reuses them, verifies and publishes once.
+        NSURL *fixtureArchiveURL = [fixtures URLByAppendingPathComponent:@"modern-range-fixture.ipsw"];
+        IPSWZIPRead fixtureRead = ^NSData *(uint64_t offset, uint64_t length, NSError **readError) {
+            return IPSWLocalRead(fixtureArchiveURL, offset, length, readError);
+        };
+        NSDictionary *fixtureZIP = IPSWZIPOpenArchive(IPSWRangeFixtureArchive.length, fixtureRead, &error);
+        assert(fixtureZIP && !error);
+        NSDictionary *fixtureTree = IPSWZIPFindMember(fixtureZIP, fixtureRead, deviceTree[@"member"], &error);
+        assert(fixtureTree && !error);
+        NSURL *interrupted = [output URLByAppendingPathComponent:@"resume-interrupted" isDirectory:YES];
+        NSURL *interruptedCache = [interrupted URLByAppendingPathComponent:@".range-cache" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:interruptedCache
+            withIntermediateDirectories:YES attributes:nil error:nil]);
+        NSString *cacheKey = SHA256([fixtureTree[@"name"] dataUsingEncoding:NSUTF8StringEncoding]);
+        NSURL *partURL = [interruptedCache URLByAppendingPathComponent:[cacheKey stringByAppendingString:@".zip-part"]];
+        NSURL *marksURL = [interruptedCache URLByAppendingPathComponent:[cacheKey stringByAppendingString:@".resume.json"]];
+        uint64_t compressedOffset = [fixtureTree[@"data"] unsignedLongLongValue];
+        uint64_t compressedBytes = [fixtureTree[@"compressed"] unsignedLongLongValue];
+        NSData *compressed = [IPSWRangeFixtureArchive subdataWithRange:NSMakeRange((NSUInteger)compressedOffset,
+            (NSUInteger)compressedBytes)];
+        assert([compressed writeToURL:partURL atomically:YES]);
+        NSMutableDictionary *chunks = [NSMutableDictionary dictionary];
+        for (uint64_t at = 0; at < compressedBytes; at += IPSW_RANGE_MEMBER_CHUNK_SIZE) {
+            NSUInteger length = (NSUInteger)MIN(IPSW_RANGE_MEMBER_CHUNK_SIZE, compressedBytes - at);
+            NSData *chunk = [compressed subdataWithRange:NSMakeRange((NSUInteger)at, length)];
+            chunks[[NSString stringWithFormat:@"%llu", (unsigned long long)(at / IPSW_RANGE_MEMBER_CHUNK_SIZE)]] = SHA256(chunk);
+        }
+        NSDictionary *fixtureArchiveInfo = @{ @"total":@(IPSWRangeFixtureArchive.length),
+            @"etag":IPSWRangeFixtureETag };
+        NSDictionary *resume = @{ @"member":fixtureTree[@"name"], @"etag":IPSWRangeFixtureETag,
+            @"archiveSize":@(IPSWRangeFixtureArchive.length), @"dataOffset":fixtureTree[@"data"],
+            @"compressedSize":fixtureTree[@"compressed"], @"crc":fixtureTree[@"crc"], @"chunks":chunks.copy };
+        assert([[NSJSONSerialization dataWithJSONObject:resume options:0 error:nil] writeToURL:marksURL atomically:YES]);
+        error = nil;
+        NSURL *stopped = IPSWRangeFetchMember(record[@"url"], fixtureArchiveInfo, interrupted, fixtureTree,
+            treeDigest, ^BOOL { return YES; }, nil, &error);
+        assert(!stopped && error.code == 25);
+        assert([NSFileManager.defaultManager fileExistsAtPath:partURL.path]);
+        assert([NSFileManager.defaultManager fileExistsAtPath:marksURL.path]);
+        error = nil;
+        NSURL *resumed = IPSWRangeFetchMember(record[@"url"], fixtureArchiveInfo, interrupted, fixtureTree,
+            treeDigest, ^BOOL { return NO; }, nil, &error);
+        assert(resumed && !error && [resumed.lastPathComponent isEqual:deviceTree[@"file"]]);
+        assert([SHA256(ReadJSON(resumed)) isEqual:metadata[@"components"][@"DeviceTree"][@"sha256"]]);
+        assert(![NSFileManager.defaultManager fileExistsAtPath:partURL.path]);
+        assert(![NSFileManager.defaultManager fileExistsAtPath:marksURL.path]);
+        [NSFileManager.defaultManager removeItemAtURL:interrupted error:nil];
 
         // A completed stage is reusable only when the full selected identity's
         // manifest component set, names and metadata match the receipt.
@@ -243,6 +336,23 @@ int main(int argc, char **argv) {
         NSMutableDictionary *wrongBuild = [record mutableCopy]; wrongBuild[@"build"] = @"WRONG"; error = nil;
         assert(!IPSWRangeDownloadComponents(wrongBuild, output, ^BOOL { return NO; }, nil, &error));
         assert(error && [error.localizedDescription containsString:@"build/version"]);
+
+        // Once the manifest identity is accepted, the preparation page can
+        // read it even if a later component fails. The failure must also name
+        // the component instead of collapsing into a generic CRC error.
+        NSMutableDictionary *missingComponent = [record mutableCopy];
+        missingComponent[@"components"] = @[@"MissingComponent"];
+        missingComponent[@"componentPlan"] = IPSWCompactLinuxComponentPlan;
+        NSURL *missingOutput = [output URLByAppendingPathComponent:@"missing-component" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:missingOutput
+            withIntermediateDirectories:YES attributes:nil error:nil]);
+        error = nil;
+        assert(!IPSWRangeDownloadComponents(missingComponent, missingOutput, ^BOOL { return NO; }, nil, &error));
+        assert(error && [error.localizedDescription containsString:@"MissingComponent"]);
+        assert([NSFileManager.defaultManager fileExistsAtPath:
+            [missingOutput URLByAppendingPathComponent:@"extracted/BuildManifest.plist"].path]);
+        assert(![NSFileManager.defaultManager fileExistsAtPath:
+            [missingOutput URLByAppendingPathComponent:@"modern-components.json"].path]);
 
         // A complete local IPSW uses the same bounded member reader and CRC
         // path as HTTP Range acquisition. It must never issue a network

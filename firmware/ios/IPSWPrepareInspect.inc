@@ -3,28 +3,52 @@
 #import "FirmwareKeyCoverage.inc"
 #import "IPSWRequiredComponents.inc"
 
+static id IPSWReadPreparationPlist(NSURL *url, NSError **error) {
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil];
+    if (!attributes || ![attributes[NSFileType] isEqual:NSFileTypeRegular] ||
+        [attributes[NSFileSize] unsignedLongLongValue] == 0 ||
+        [attributes[NSFileSize] unsignedLongLongValue] > 16 * 1024 * 1024) {
+        if (error) *error = [NSError errorWithDomain:@"IPSWPreparation" code:1 userInfo:
+            @{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"%@ 不是可读取的属性列表", url.lastPathComponent]}];
+        return nil;
+    }
+    NSError *readError = nil;
+    NSData *data = [NSData dataWithContentsOfURL:url options:0 error:&readError];
+    id value = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable
+        format:nil error:&readError] : nil;
+    if (![value isKindOfClass:NSDictionary.class]) {
+        if (error) *error = readError ?: [NSError errorWithDomain:@"IPSWPreparation" code:1 userInfo:
+            @{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"%@ 不是有效的属性列表", url.lastPathComponent]}];
+        return nil;
+    }
+    return value;
+}
+
 static NSDictionary *IPSWPreparationSummary(NSDictionary *record, NSError **error) {
     NSURL *extracted = [record[@"folder"] URLByAppendingPathComponent:@"extracted" isDirectory:YES];
+    NSURL *components = [record[@"folder"] URLByAppendingPathComponent:@"components" isDirectory:YES];
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     NSError *lastError = nil;
-    for (NSString *name in @[@"BuildManifest.plist", @"Restore.plist"]) {
-        NSURL *url = [extracted URLByAppendingPathComponent:name];
-        NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil];
-        if (!attributes || [attributes[NSFileSize] unsignedLongLongValue] > 16 * 1024 * 1024) continue;
+    NSMutableArray<NSURL *> *buildCandidates = [NSMutableArray array];
+    if (extracted) [buildCandidates addObject:extracted];
+    if (components) [buildCandidates addObject:components];
+    for (NSURL *directory in buildCandidates) {
+        NSURL *url = [directory URLByAppendingPathComponent:@"BuildManifest.plist"];
         NSError *readError = nil;
-        NSData *data = [NSData dataWithContentsOfURL:url options:0 error:&readError];
-        id value = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:nil error:&readError] : nil;
-        if (![value isKindOfClass:NSDictionary.class]) {
-            lastError = readError ?: [NSError errorWithDomain:@"IPSWPreparation" code:1 userInfo:
-                @{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"%@ 不是有效的属性列表", name]}];
-            continue;
-        }
-        result[[name isEqual:@"BuildManifest.plist"] ? @"build" : @"restore"] = value;
+        id value = IPSWReadPreparationPlist(url, &readError);
+        if (value) { result[@"build"] = value; lastError = nil; break; }
+        lastError = readError;
+    }
+    if (!result[@"build"]) {
+        NSError *readError = nil;
+        id value = IPSWReadPreparationPlist([extracted URLByAppendingPathComponent:@"Restore.plist"], &readError);
+        if (value) result[@"restore"] = value;
+        else if (readError) lastError = readError;
     }
     NSDictionary *build = result[@"build"], *restore = result[@"restore"];
     if (!build && !restore) {
         if (error) *error = lastError ?: [NSError errorWithDomain:@"IPSWPreparation" code:2 userInfo:
-            @{NSLocalizedDescriptionKey:@"解压目录中找不到可读取的 BuildManifest.plist 或 Restore.plist"}];
+            @{NSLocalizedDescriptionKey:@"找不到可读取的 BuildManifest.plist（extracted 或 components）或 Restore.plist"}];
         return nil;
     }
     NSMutableSet *boards = [NSMutableSet set], *boardConfigs = [NSMutableSet set];

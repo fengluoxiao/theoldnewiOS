@@ -25,6 +25,11 @@ def aea_fixture(payload: bytes) -> bytes:
     auth = b"".join(entries)
     return b"AEA1" + struct.pack("<I", 1) + struct.pack("<I", len(auth)) + auth + payload
 
+aea_payloads = {
+    "OS": os.urandom(9_117),
+    "Cryptex1,SystemOS": os.urandom(8_931),
+    "Cryptex1,AppOS": os.urandom(7_941),
+}
 components = {
     # Stored input spans multiple 1 MiB reads. The other member requires
     # multiple inflater output buffers even though its compressed data is small.
@@ -32,8 +37,8 @@ components = {
     "DeviceTree": b"device-tree-fixture" * 115_000,
     "StaticTrustCache": b"static-trust-cache-fixture" * 177,
     "Cryptex1,SystemTrustCache": b"system-trust-cache-fixture" * 197,
-    "OS": aea_fixture(os.urandom(9_117)),
-    "Cryptex1,SystemOS": aea_fixture(os.urandom(8_931)),
+    "OS": aea_fixture(aea_payloads["OS"]),
+    "Cryptex1,SystemOS": aea_fixture(aea_payloads["Cryptex1,SystemOS"]),
     "iBoot": b"iBoot-personalizable-fixture" * 131,
     "LLB": b"LLB-personalizable-fixture" * 97,
     "iBSS": b"iBSS-personalizable-fixture" * 89,
@@ -44,11 +49,15 @@ components = {
     "Ap,SystemVolumeCanonicalMetadata": b"Apple system volume mtree fixture" * 67,
     "SystemVolume": b"Apple system volume root hash fixture" * 61,
     "Cryptex1,SystemVolume": b"Apple cryptex system volume root hash fixture" * 59,
-    "Cryptex1,AppOS": aea_fixture(os.urandom(7_941)),
+    "Cryptex1,AppOS": aea_fixture(aea_payloads["Cryptex1,AppOS"]),
     "Cryptex1,AppTrustCache": b"Apple app cryptex trust cache fixture" * 53,
     "Cryptex1,AppVolume": b"Apple app cryptex root hash fixture" * 47,
 }
-paths = {key: f"Firmware/{key.replace(',', '-')}.im4p" for key in components}
+paths = {
+    key: f"Firmware/{key.replace(',', '-')}.dmg.aea" if key in aea_payloads
+    else f"Firmware/{key.replace(',', '-')}.im4p"
+    for key in components
+}
 def manifest_item(key: str) -> dict:
     info = {"Path": paths[key]}
     if key == "KernelCache":
@@ -57,6 +66,11 @@ def manifest_item(key: str) -> dict:
         digest = hashlib.sha384(components[key]).digest()
     elif key == "StaticTrustCache":
         digest = hashlib.sha512(components[key]).digest()
+    elif key in aea_payloads:
+        # Apple's BuildManifest Digest for an AEA1 member is not the SHA-384
+        # of the raw encrypted container. Model the decrypted payload digest
+        # so the fixture proves staging does not compare the wrong byte stream.
+        digest = hashlib.sha384(aea_payloads[key]).digest()
     else:
         digest = hashlib.sha256(components[key]).digest()
     item = {"Info": info, "Digest": digest}
@@ -159,6 +173,8 @@ with zipfile.ZipFile(archive) as check:
         entry = check.getinfo(paths[key])
         local_name_bytes, local_extra_bytes = struct.unpack_from("<HH", original, entry.header_offset + 26)
         members[key] = {"path": paths[key], "sha256": hashlib.sha256(value).hexdigest(),
+                        "rawSha384": hashlib.sha384(value).hexdigest(),
+                        "manifestSha384": manifest["BuildIdentities"][0]["Manifest"][key]["Digest"].hex(),
                         "zipDataOffset": entry.header_offset + 30 + local_name_bytes + local_extra_bytes,
                         "compressedBytes": entry.compress_size}
 report = {

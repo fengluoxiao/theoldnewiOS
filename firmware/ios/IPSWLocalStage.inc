@@ -41,11 +41,16 @@ static NSURL *IPSWLocalFetchMember(NSURL *archiveURL, NSURL *directory,
     if (!fileName) { if (error) *error = IPSWRangeError(31, @"Unsafe IPSW member filename"); return nil; }
     NSURL *finalURL = [directory URLByAppendingPathComponent:fileName];
     if ([NSFileManager.defaultManager fileExistsAtPath:finalURL.path]) {
-        if (IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
+        NSError *verificationError = nil;
+        if (IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled, &verificationError)) {
             if (progress) progress([member[@"compressed"] unsignedLongLongValue], [member[@"compressed"] unsignedLongLongValue]);
             return finalURL;
         }
         if (canceled && canceled()) { if (error) *error = IPSWRangeError(25, @"本地 IPSW 处理已取消"); return nil; }
+        if (!IPSWRangeShouldDiscardResume(verificationError)) {
+            if (error) *error = verificationError ?: IPSWRangeError(36, @"本地 IPSW 缓存组件校验失败");
+            return nil;
+        }
         if (![NSFileManager.defaultManager removeItemAtURL:finalURL error:error]) return nil;
     }
     if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:error]) return nil;
@@ -169,6 +174,7 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
     NSDictionary *identity = IPSWRangeSelectIdentity(build, resolved, error); if (!identity) return nil;
     NSDictionary *manifest = identity[@"Manifest"];
     NSArray *componentNames = IPSWComponentsForComponentPlan(resolved, required, manifest);
+    if (!IPSWRangeInstallManifestCopy(manifestURL, folder, manifestData, error)) return nil;
     NSMutableDictionary *componentFiles = [NSMutableDictionary dictionary]; NSMutableArray *personalization = [NSMutableArray array];
     NSMutableDictionary *claimedNames = [@{@"buildmanifest.plist":@"BuildManifest.plist",
         @".range-cache":@"reserved cache directory"} mutableCopy];
@@ -191,9 +197,18 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
         }
         NSURL *memberURL = IPSWLocalFetchMember(archiveURL, components, zipMember, expectedDigest, canceled,
             ^(uint64_t done, uint64_t count) { if (progress) progress(component, done, count); }, error);
-        if (!memberURL) return nil;
+        if (!memberURL) {
+            if (error) *error = IPSWRangeComponentError(component, memberName, *error);
+            return nil;
+        }
         NSFileHandle *head = [NSFileHandle fileHandleForReadingAtPath:memberURL.path]; NSData *magic = [head readDataOfLength:4]; [head closeFile];
         BOOL isAEA = magic.length == 4 && memcmp(magic.bytes, "AEA1", 4) == 0;
+        if (IPSWRangeMemberPathUsesAEA(memberName) && !isAEA) {
+            [NSFileManager.defaultManager removeItemAtURL:memberURL error:nil];
+            if (error) *error = IPSWRangeError(44, [NSString stringWithFormat:
+                @"Apple 组件 %@（%@）声明为 AEA1，但暂存正文不是 AEA1 容器", component, memberName]);
+            return nil;
+        }
         BOOL personalize = [info[@"Personalize"] respondsToSelector:@selector(boolValue)] && [info[@"Personalize"] boolValue];
         if (personalize) [personalization addObject:component];
         BOOL requiresImage4 = NO; for (id value in [info[@"RestoreRequestRules"] isKindOfClass:NSArray.class] ? info[@"RestoreRequestRules"] : @[]) {
@@ -224,8 +239,6 @@ static NSDictionary *IPSWStageLocalArchive(NSURL *archiveURL, NSDictionary *reco
         }
         componentFiles[component] = infoOut.copy;
     }
-    NSURL *stagedManifest = [components URLByAppendingPathComponent:@"BuildManifest.plist"];
-    if (!IPSWRangeInstallManifestCopy(stagedManifest, folder, manifestData, error)) return nil;
     BOOL needsAEA = NO; for (NSDictionary *item in componentFiles.allValues) needsAEA |= [item[@"needsAEAKey"] boolValue];
     NSDictionary *receipt = @{ @"schema":@1, @"stagingRevision":@(IPSWRangeStagingRevision), @"source":@"local-ipsw",
         @"profile":resolved[@"profile"] ?: @"", @"product":resolved[@"device"], @"board":resolved[@"board"],

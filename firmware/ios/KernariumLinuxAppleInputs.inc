@@ -160,11 +160,13 @@ static NSDictionary *ONFKernariumLinuxVerifyStagedTargets(NSDictionary *record,
             return nil;
         }
         NSURL *url = [directory URLByAppendingPathComponent:fileName];
+        NSError *verifyError = nil;
         if (!IPSWRangeVerifyReceiptComponent(url, entry, manifestDigest, canceled,
             ^(uint64_t done, uint64_t total) {
                 if (progress) progress(component, done, total);
-            })) {
-            if (error) *error = Failure([NSString stringWithFormat:@"Apple 输入 %@ 的正文、CRC 或 BuildManifest SHA-384 校验失败", fileName]);
+            }, &verifyError)) {
+            if (error) *error = Failure([NSString stringWithFormat:@"Apple 输入 %@（%@）校验失败：%@",
+                component, fileName, verifyError.localizedDescription ?: @"正文、CRC 或摘要不符"]);
             return nil;
         }
         [verified addObject:@{

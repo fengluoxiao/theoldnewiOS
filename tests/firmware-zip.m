@@ -106,6 +106,19 @@ int main(int argc, char **argv) {
         assert(legacySummary && !legacyError);
         assert([legacySummary[@"target"] isEqual:@"iPod touch 2G · iPod-Touch (n72)"]);
         assert([legacySummary[@"publicKeys"] containsString:@"仅 n42ap"]);
+        NSURL *componentOnly = [output URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        NSURL *componentDirectory = [componentOnly URLByAppendingPathComponent:@"components" isDirectory:YES];
+        assert([NSFileManager.defaultManager createDirectoryAtURL:componentDirectory
+            withIntermediateDirectories:YES attributes:nil error:nil]);
+        assert([legacyData writeToURL:[componentDirectory URLByAppendingPathComponent:@"BuildManifest.plist"]
+            atomically:YES]);
+        NSError *componentError = nil;
+        NSDictionary *componentSummary = IPSWPreparationSummary(@{@"folder": componentOnly}, &componentError);
+        assert(componentSummary && !componentError);
+        assert([componentSummary[@"target"] isEqual:@"iPod touch 2G · iPod-Touch (n72)"]);
+        assert(![NSFileManager.defaultManager fileExistsAtPath:
+            [componentOnly URLByAppendingPathComponent:@"extracted/BuildManifest.plist"].path]);
+        [NSFileManager.defaultManager removeItemAtURL:componentOnly error:nil];
         [NSFileManager.defaultManager removeItemAtURL:legacyFolder error:nil];
         printf("Offline IPSW ZIP contracts passed: %u archives plus cancellation. Progress boundaries, expiration and atomic import checks pass. No guest executed.\n", checked);
     }

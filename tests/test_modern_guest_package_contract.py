@@ -126,6 +126,15 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertIn('hashlib.sha384(components[key]).digest()', hash_fixtures)
         self.assertIn('hashlib.sha512(components[key]).digest()', hash_fixtures)
         self.assertIn('IPSWRangeInstallManifestCopy', self.range_download)
+        self.assertIn('IPSWRangeMemberPathUsesAEA', self.range_download)
+        self.assertIn('IPSWRangeShouldDiscardResume', self.range_download)
+        self.assertIn('verifiedDigest = IPSWRangeMemberPathUsesAEA(member[@"name"]) ? nil : expectedDigest',
+                      self.range_download)
+        self.assertIn('verifiedDigest = IPSWRangeEntryUsesAEA(entry) ? nil : expected', self.range_download)
+        prepare_inspect = (ROOT / 'firmware/ios/IPSWPrepareInspect.inc').read_text(encoding='utf-8')
+        self.assertIn('URLByAppendingPathComponent:@"components" isDirectory:YES', prepare_inspect)
+        self.assertIn('URLByAppendingPathComponent:@"BuildManifest.plist"', prepare_inspect)
+        self.assertIn('extracted 或 components', prepare_inspect)
         self.assertIn('@"AOP"', (ROOT / 'firmware/ios/IPSWRequiredComponents.inc').read_text(encoding='utf-8'))
         self.assertIn('@"AVE"', (ROOT / 'firmware/ios/IPSWRequiredComponents.inc').read_text(encoding='utf-8'))
         self.assertIn('"AOP"', hash_fixtures)
@@ -152,6 +161,15 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         local_fetch = self.local_stage.index('IPSWLocalFetchMember(archiveURL, components, zipMember, expectedDigest')
         self.assertLess(digest_parse, local_fetch)
         self.assertIn('IPSWRangeStageMember(archiveURL, offset, finalURL, member, expectedDigest', self.local_stage)
+        self.assertIn('IPSWRangeInstallManifestCopy(manifestURL, folder, manifestData, error)', self.local_stage)
+        self.assertLess(
+            self.local_stage.index('IPSWRangeInstallManifestCopy(manifestURL, folder, manifestData, error)'),
+            self.local_stage.index('for (NSString *component in componentNames)'),
+        )
+        self.assertLess(
+            self.range_download.index('IPSWRangeInstallManifestCopy(manifestURL, folder, data, error)'),
+            self.range_download.index('for (NSString *component in components)'),
+        )
 
     def test_complete_local_modern_ipsw_uses_component_staging_without_boot_authorization(self):
         self.assertIn('#import "IPSWLocalStage.inc"', self.tasks)
@@ -162,13 +180,16 @@ class ModernGuestPackageContractTests(unittest.TestCase):
         self.assertIn('@"appleBootAuthorizationVerified":@NO', self.local_stage)
         self.assertIn('@"bootable":@NO', self.local_stage)
         self.assertIn('ROOT/\'firmware/ios/IPSWLocalStage.inc\'', self.build)
-        self.assertIn('IPSWRangeInstallManifestCopy(stagedManifest, folder, manifestData, error)', self.local_stage)
+        self.assertIn('IPSWRangeInstallManifestCopy(manifestURL, folder, manifestData, error)', self.local_stage)
 
-    def test_apple_range_member_digest_is_checked_on_cache_reuse_and_before_stage(self):
+    def test_apple_range_plain_digest_is_checked_while_aea_uses_zip_crc(self):
         digest_parse = self.range_download.index('NSData *componentDigest = IPSWRangeDigestData(digestValue);')
         member_fetch = self.range_download.index(
             'IPSWRangeFetchMember(url, archive, componentDirectory, zipMember, componentDigest')
         self.assertLess(digest_parse, member_fetch)
+        self.assertIn('AEA1\'s manifest Digest is not the SHA-384 of its raw', self.range_download)
+        self.assertIn('IPSWRangeMemberPathUsesAEA(member[@"name"]) ? nil : expectedDigest', self.range_download)
+        self.assertIn('IPSWRangeEntryUsesAEA(entry) ? nil : expected', self.range_download)
         self.assertIn('IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest', self.range_download)
         self.assertIn('IPSWRangeVerifyZIPMember(partURL, member, expectedDigest', self.range_download)
         self.assertIn('IPSWRangeStageMember(partURL, 0, finalURL, member, expectedDigest', self.range_download)

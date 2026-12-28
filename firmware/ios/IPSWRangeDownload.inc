@@ -92,6 +92,38 @@ static NSError *IPSWRangeError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:IPSWRangeErrorDomain code:code userInfo:@{NSLocalizedDescriptionKey:message ?: @"IPSW range request failed"}];
 }
 
+static NSError *IPSWRangeComponentError(NSString *component, NSString *member, NSError *underlying) {
+    if (!underlying) underlying = IPSWRangeError(36, @"IPSW component processing failed");
+    NSString *name = member.length ? member : @"未知文件";
+    NSString *message = [NSString stringWithFormat:@"Apple 组件 %@（%@）失败：%@",
+        component.length ? component : @"未知组件", name,
+        underlying.localizedDescription ?: @"IPSW component processing failed"];
+    return [NSError errorWithDomain:underlying.domain code:underlying.code userInfo:@{
+        NSLocalizedDescriptionKey: message, NSUnderlyingErrorKey: underlying }];
+}
+
+static BOOL IPSWRangeMemberPathUsesAEA(NSString *name) {
+    return [[name pathExtension].lowercaseString isEqual:@"aea"];
+}
+
+static BOOL IPSWRangeEntryUsesAEA(NSDictionary *entry) {
+    id member = entry[@"member"];
+    BOOL pathUsesAEA = ([member isKindOfClass:NSString.class] && IPSWRangeMemberPathUsesAEA(member));
+    if (!pathUsesAEA) {
+        id file = entry[@"file"];
+        pathUsesAEA = [file isKindOfClass:NSString.class] && IPSWRangeMemberPathUsesAEA(file);
+    }
+    if (!pathUsesAEA) return NO;
+    id container = entry[@"container"];
+    return [container isEqual:@"AEA1"];
+}
+
+static BOOL IPSWRangeShouldDiscardResume(NSError *error) {
+    if (![[error domain] isEqual:IPSWRangeErrorDomain]) return NO;
+    NSInteger code = error.code;
+    return code == 29 || code == 30 || code == 35;
+}
+
 static NSData *IPSWRangeFetch(NSURL *url, uint64_t start, uint64_t length, uint64_t expectedTotal,
     NSString *etag, BOOL (^canceled)(void), uint64_t *actualTotal, NSString **actualETag, NSError **error) {
     if (!IPSWRangeAppleURL(url) || !length || length > (64ull << 20) || start > UINT64_MAX - length) {
@@ -290,6 +322,17 @@ typedef struct {
     union { CC_SHA1_CTX sha1; CC_SHA256_CTX sha256; CC_SHA512_CTX sha512; } context;
 } IPSWMemberDigest;
 
+static BOOL IPSWMemberDigestValid(NSData *expected) {
+    if (!expected) return YES;
+    switch (expected.length) {
+        case CC_SHA1_DIGEST_LENGTH:
+        case CC_SHA256_DIGEST_LENGTH:
+        case CC_SHA384_DIGEST_LENGTH:
+        case CC_SHA512_DIGEST_LENGTH: return YES;
+        default: return NO;
+    }
+}
+
 static BOOL IPSWMemberDigestBegin(IPSWMemberDigest *state, NSData *expected) {
     state->length = expected.length;
     if (!expected) return YES;
@@ -334,16 +377,21 @@ static BOOL IPSWRangeWriteAt(int descriptor, const uint8_t *bytes, size_t length
 
 // For a local IPSW, read the exact ZIP member range directly. For a downloaded
 // deflate member the resume file contains only that member (offset is zero).
-// Never publish the output until every output byte has passed CRC, the optional
-// BuildManifest Digest, and the staging file is durable.
+// Never publish the output until every output byte has passed CRC, the
+// applicable BuildManifest Digest, and the staging file is durable.
 static BOOL IPSWRangeStageMember(NSURL *source, uint64_t offset, NSURL *outputURL, NSDictionary *member,
     NSData *expectedDigest, BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t), NSError **error) {
     uint64_t compressed = [member[@"compressed"] unsignedLongLongValue];
     uint64_t expectedSize = [member[@"size"] unsignedLongLongValue];
     int method = [member[@"method"] intValue];
     BOOL stored = method == 0;
+    if (!IPSWMemberDigestValid(expectedDigest)) {
+        if (error) *error = IPSWRangeError(44, @"Apple BuildManifest component Digest is malformed");
+        return NO;
+    }
+    NSData *verifiedDigest = IPSWRangeMemberPathUsesAEA(member[@"name"]) ? nil : expectedDigest;
     IPSWMemberDigest digest;
-    if (!IPSWMemberDigestBegin(&digest, expectedDigest)) {
+    if (!IPSWMemberDigestBegin(&digest, verifiedDigest)) {
         if (error) *error = IPSWRangeError(44, @"Apple BuildManifest component Digest is malformed");
         return NO;
     }
@@ -420,7 +468,7 @@ static BOOL IPSWRangeStageMember(NSURL *source, uint64_t offset, NSURL *outputUR
     close(input);
     if (!failure && (written != expectedSize || crc != [member[@"crc"] unsignedIntValue]))
         failure = IPSWRangeError(30, @"IPSW component size or CRC32 mismatch");
-    if (!failure && !IPSWMemberDigestMatches(&digest, expectedDigest))
+    if (!failure && !IPSWMemberDigestMatches(&digest, verifiedDigest))
         failure = IPSWRangeError(35, @"IPSW component failed Apple BuildManifest Digest validation");
     if (!failure && fsync(output) != 0) failure = IPSWRangeError(33, @"Flushing IPSW staging file failed");
     if (close(output) != 0 && !failure) failure = IPSWRangeError(33, @"Closing IPSW staging file failed");
@@ -432,25 +480,68 @@ static BOOL IPSWRangeStageMember(NSURL *source, uint64_t offset, NSURL *outputUR
 }
 
 static BOOL IPSWRangeVerifyPlainFile(NSURL *fileURL, NSDictionary *member, BOOL (^canceled)(void),
-    void (^progress)(uint64_t, uint64_t)) {
+    void (^progress)(uint64_t, uint64_t), NSError **error) {
+    if (error) *error = nil;
     uint64_t size = [member[@"size"] unsignedLongLongValue];
-    if (!size || size > IPSWMemberMaximumSize || (canceled && canceled())) return NO;
+    if (!size || size > IPSWMemberMaximumSize) {
+        if (error) *error = IPSWRangeError(39, @"IPSW component exceeds its verification bounds");
+        return NO;
+    }
+    if (canceled && canceled()) {
+        if (error) *error = IPSWRangeError(25, @"IPSW component verification cancelled");
+        return NO;
+    }
     int fd = open(fileURL.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) return NO;
+    if (fd < 0) {
+        if (error) *error = IPSWRangeError(26, @"IPSW component is missing or cannot be opened");
+        return NO;
+    }
     struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size != size) { close(fd); return NO; }
-    uint8_t *buffer = malloc(1 << 20); if (!buffer) { close(fd); return NO; }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        close(fd);
+        if (error) *error = IPSWRangeError(26, @"IPSW component cannot be inspected");
+        return NO;
+    }
+    if ((uint64_t)st.st_size != size) {
+        close(fd);
+        if (error) *error = IPSWRangeError(30, @"IPSW component size does not match the ZIP directory");
+        return NO;
+    }
+    uint8_t *buffer = malloc(1 << 20);
+    if (!buffer) {
+        close(fd);
+        if (error) *error = IPSWRangeError(24, @"Not enough memory to verify an IPSW component");
+        return NO;
+    }
     uint32_t crc = crc32(0L, Z_NULL, 0); uint64_t done = 0;
     while (done < size && !(canceled && canceled())) {
         ssize_t count = read(fd, buffer, (size_t)MIN(size - done, (1ull << 20)));
         if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) break;
+        if (count <= 0) {
+            free(buffer); close(fd);
+            if (error) *error = IPSWRangeError(26, @"IPSW component ended early or could not be read");
+            return NO;
+        }
         crc = crc32(crc, buffer, (uInt)count); done += (uint64_t)count;
         if (progress) progress(done, size);
     }
-    BOOL unchanged = fstat(fd, &st) == 0 && (uint64_t)st.st_size == size;
-    free(buffer); close(fd);
-    return unchanged && done == size && crc == [member[@"crc"] unsignedIntValue];
+    struct stat after;
+    BOOL unchanged = fstat(fd, &after) == 0 && IPSWRangeSameFileState(&st, &after);
+    free(buffer);
+    close(fd);
+    if (canceled && canceled()) {
+        if (error) *error = IPSWRangeError(25, @"IPSW component verification cancelled");
+        return NO;
+    }
+    if (!unchanged) {
+        if (error) *error = IPSWRangeError(26, @"IPSW component changed during verification");
+        return NO;
+    }
+    if (done != size || crc != [member[@"crc"] unsignedIntValue]) {
+        if (error) *error = IPSWRangeError(30, @"IPSW component size or ZIP CRC32 does not match the ZIP directory");
+        return NO;
+    }
+    return YES;
 }
 
 static BOOL IPSWRangeReceiptEntryHasCRC(id entry) {
@@ -498,45 +589,102 @@ static NSData *IPSWRangeDigestData(id value) {
 static NSDictionary *IPSWRangeSelectIdentity(NSDictionary *build, NSDictionary *record, NSError **error);
 static NSDictionary *IPSWRangeAEAMetadata(NSURL *fileURL, NSError **error);
 
-// Run on a worker. Compare ZIP CRC and the manifest digest in one pass. These
-// detect damaged staging bytes; neither one is Apple signing authorization.
+// Run on a worker. Compare ZIP CRC and, for non-AEA members, the manifest
+// digest in one pass. AEA1's manifest Digest is not the SHA-384 of its raw
+// encrypted container; iDroid likewise leaves AEA integrity to its decoder's
+// segment HMAC and SHA-256 checks. Neither check is signing authorization.
 static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSData *expected,
-    BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t)) {
-    if (!IPSWRangeReceiptEntryHasCRC(entry)) return NO;
+    BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t), NSError **error) {
+    if (error) *error = nil;
+    if (!IPSWRangeReceiptEntryHasCRC(entry)) {
+        if (error) *error = IPSWRangeError(39, @"IPSW component receipt has invalid size or ZIP CRC metadata");
+        return NO;
+    }
+    if (!IPSWMemberDigestValid(expected)) {
+        if (error) *error = IPSWRangeError(44, @"Apple BuildManifest component Digest is malformed");
+        return NO;
+    }
+    NSData *verifiedDigest = IPSWRangeEntryUsesAEA(entry) ? nil : expected;
     IPSWMemberDigest digest;
-    if (!IPSWMemberDigestBegin(&digest, expected)) return NO;
+    if (!IPSWMemberDigestBegin(&digest, verifiedDigest)) {
+        if (error) *error = IPSWRangeError(44, @"Apple BuildManifest component Digest is malformed");
+        return NO;
+    }
     uint64_t size = [entry[@"bytes"] unsignedLongLongValue];
-    int fd = open(url.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); if (fd < 0) return NO;
-    struct stat before; BOOL ok = fstat(fd, &before) == 0 && S_ISREG(before.st_mode) && before.st_size > 0 &&
-        (uint64_t)before.st_size == size && size <= IPSWMemberMaximumSize;
+    int fd = open(url.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        if (error) *error = IPSWRangeError(26, @"IPSW component is missing or cannot be opened");
+        return NO;
+    }
+    struct stat before;
+    if (fstat(fd, &before) != 0 || !S_ISREG(before.st_mode) || before.st_size <= 0) {
+        close(fd);
+        if (error) *error = IPSWRangeError(26, @"IPSW component cannot be inspected");
+        return NO;
+    }
+    if ((uint64_t)before.st_size != size) {
+        close(fd);
+        if (error) *error = IPSWRangeError(30, @"IPSW component size does not match the ZIP directory");
+        return NO;
+    }
     const size_t chunkSize = 1u << 20;
-    uint8_t *buffer = malloc(chunkSize); if (!buffer) { close(fd); return NO; }
+    uint8_t *buffer = malloc(chunkSize);
+    if (!buffer) {
+        close(fd);
+        if (error) *error = IPSWRangeError(24, @"Not enough memory to verify an IPSW component");
+        return NO;
+    }
     uint64_t total = 0;
     uint32_t crc = crc32(0L, Z_NULL, 0);
-    while (ok && total < size) {
-        if (canceled && canceled()) { ok = NO; break; }
+    while (total < size) {
+        if (canceled && canceled()) {
+            free(buffer); close(fd);
+            if (error) *error = IPSWRangeError(25, @"IPSW component verification cancelled");
+            return NO;
+        }
         size_t requested = (size_t)MIN(size - total, chunkSize);
         ssize_t count = read(fd, buffer, requested);
         if (count < 0 && errno == EINTR) continue;
-        if (count <= 0) { ok = NO; break; }
+        if (count <= 0) {
+            free(buffer); close(fd);
+            if (error) *error = IPSWRangeError(26, @"IPSW component ended early or could not be read");
+            return NO;
+        }
         crc = crc32(crc, buffer, (uInt)count);
         IPSWMemberDigestUpdate(&digest, buffer, (size_t)count);
         total += (uint64_t)count;
         if (progress) progress(total, size);
     }
     struct stat after;
-    ok = ok && !(canceled && canceled()) && total == size && fstat(fd, &after) == 0 &&
-        IPSWRangeSameFileState(&before, &after) && crc == [entry[@"zipCRC32"] unsignedIntValue] &&
-        IPSWMemberDigestMatches(&digest, expected);
-    free(buffer); close(fd); return ok;
+    BOOL unchanged = fstat(fd, &after) == 0 && IPSWRangeSameFileState(&before, &after);
+    free(buffer);
+    close(fd);
+    if (canceled && canceled()) {
+        if (error) *error = IPSWRangeError(25, @"IPSW component verification cancelled");
+        return NO;
+    }
+    if (!unchanged) {
+        if (error) *error = IPSWRangeError(26, @"IPSW component changed during verification");
+        return NO;
+    }
+    if (total != size || crc != [entry[@"zipCRC32"] unsignedIntValue]) {
+        if (error) *error = IPSWRangeError(30, @"IPSW component size or ZIP CRC32 does not match the ZIP directory");
+        return NO;
+    }
+    if (!IPSWMemberDigestMatches(&digest, verifiedDigest)) {
+        if (error) *error = IPSWRangeError(35, @"IPSW component failed Apple BuildManifest Digest validation");
+        return NO;
+    }
+    return YES;
 }
 
 static BOOL IPSWRangeVerifyZIPMember(NSURL *fileURL, NSDictionary *member, NSData *expectedDigest,
-    BOOL (^canceled)(void)) {
-    if (!expectedDigest) return IPSWRangeVerifyPlainFile(fileURL, member, canceled, nil);
+    BOOL (^canceled)(void), NSError **error) {
+    if (!expectedDigest || IPSWRangeMemberPathUsesAEA(member[@"name"]))
+        return IPSWRangeVerifyPlainFile(fileURL, member, canceled, nil, error);
     NSDictionary *entry = @{ @"file":IPSWRangeSafeFileName(member[@"name"]) ?: @"",
         @"bytes":member[@"size"] ?: @0, @"zipCRC32":member[@"crc"] ?: @0 };
-    return IPSWRangeVerifyReceiptComponent(fileURL, entry, expectedDigest, canceled, nil);
+    return IPSWRangeVerifyReceiptComponent(fileURL, entry, expectedDigest, canceled, nil, error);
 }
 
 static BOOL IPSWRangeVerifyReceiptPayload(NSURL *folder, NSDictionary *record, NSDictionary *receipt,
@@ -605,7 +753,7 @@ static BOOL IPSWRangeVerifyReceiptPayload(NSURL *folder, NSDictionary *record, N
         if (![entry[@"manifestDigest"] isEqual:manifestDigest]) return NO;
         NSURL *componentURL = [directory URLByAppendingPathComponent:fileName];
         if (!IPSWRangeVerifyReceiptComponent(componentURL, entry, digest, canceled,
-            ^(uint64_t done, uint64_t total) { if (progress) progress(component, done, total); })) return NO;
+            ^(uint64_t done, uint64_t total) { if (progress) progress(component, done, total); }, NULL)) return NO;
         if ([info[@"Personalize"] respondsToSelector:@selector(boolValue)] && [info[@"Personalize"] boolValue])
             [expectedPersonalization addObject:component];
         BOOL expectsAEA = [entry[@"container"] isEqual:@"AEA1"];
@@ -739,13 +887,18 @@ static NSURL *IPSWRangeFetchMember(NSURL *url, NSDictionary *archive, NSURL *dir
     if ([NSFileManager.defaultManager fileExistsAtPath:finalURL.path]) {
         // CRC and SHA share a single read; most of a restore is large stored
         // members. A bad cache is acquired again once, never marked complete.
-        if (IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled)) {
+        NSError *verificationError = nil;
+        if (IPSWRangeVerifyZIPMember(finalURL, member, expectedDigest, canceled, &verificationError)) {
             uint64_t size = [member[@"compressed"] unsignedLongLongValue];
             if (progress) progress(size, size);
             return finalURL;
         }
         if (canceled && canceled()) {
             if (error) *error = IPSWRangeError(25, @"IPSW component acquisition cancelled");
+            return nil;
+        }
+        if (!IPSWRangeShouldDiscardResume(verificationError)) {
+            if (error) *error = verificationError ?: IPSWRangeError(36, @"IPSW cached component verification failed");
             return nil;
         }
         if (![NSFileManager.defaultManager removeItemAtURL:finalURL error:error]) return nil;
@@ -814,19 +967,20 @@ static NSURL *IPSWRangeFetchMember(NSURL *url, NSDictionary *archive, NSURL *dir
     if (progress) progress(downloaded, compressed);
     BOOL ok = NO;
     if ([member[@"method"] intValue] == 0) {
-        ok = IPSWRangeVerifyZIPMember(partURL, member, expectedDigest, canceled);
+        NSError *verificationError = nil;
+        ok = IPSWRangeVerifyZIPMember(partURL, member, expectedDigest, canceled, &verificationError);
         if (ok) ok = [NSFileManager.defaultManager moveItemAtURL:partURL toURL:finalURL error:error];
-        else if (error) *error = IPSWRangeError(35, @"Stored IPSW component failed CRC or BuildManifest digest validation");
+        else if (error) *error = verificationError ?: IPSWRangeError(36, @"Stored IPSW component verification failed");
     } else {
         ok = IPSWRangeStageMember(partURL, 0, finalURL, member, expectedDigest, canceled, progress, error);
     }
     if (!ok) {
-        BOOL wasCanceled = canceled && canceled();
-        if (!wasCanceled && error && *error && [[*error domain] isEqual:@"IPSWRange"] && ([*error code] == 35 || [*error code] == 30 || [*error code] == 29)) {
+        if (error && IPSWRangeShouldDiscardResume(*error)) {
             [NSFileManager.defaultManager removeItemAtURL:partURL error:nil];
             [NSFileManager.defaultManager removeItemAtURL:marksURL error:nil];
         }
-        if (error && !*error) *error = IPSWRangeError(36, @"IPSW component validation failed"); return nil;
+        if (error && !*error) *error = IPSWRangeError(36, @"IPSW component validation failed");
+        return nil;
     }
     [NSFileManager.defaultManager removeItemAtURL:partURL error:nil]; [NSFileManager.defaultManager removeItemAtURL:marksURL error:nil]; return finalURL;
 }
@@ -888,6 +1042,7 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
     NSDictionary *identity = IPSWRangeSelectIdentity(build, record, error); if (!identity) return nil;
     NSDictionary *manifest = identity[@"Manifest"];
     NSArray *components = IPSWComponentsForComponentPlan(record, required, manifest);
+    if (!IPSWRangeInstallManifestCopy(manifestURL, folder, data, error)) return nil;
     NSMutableDictionary *componentFiles = [NSMutableDictionary dictionary];
     NSMutableArray<NSString *> *personalizationRequired = [NSMutableArray array];
     NSMutableDictionary *claimedOutputNames = [@{@"buildmanifest.plist":@"BuildManifest.plist",
@@ -904,7 +1059,10 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
         }
         claimedOutputNames[outputKey] = memberName;
         NSDictionary *zipMember = IPSWRangeFindMember(url, archive, memberName, canceled, error);
-        if (!zipMember) return nil;
+        if (!zipMember) {
+            if (error) *error = IPSWRangeComponentError(component, memberName, *error);
+            return nil;
+        }
         id digestValue = [item isKindOfClass:NSDictionary.class] ? item[@"Digest"] : nil;
         NSData *componentDigest = IPSWRangeDigestData(digestValue);
         if (digestValue && !componentDigest) {
@@ -913,9 +1071,18 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
         }
         NSURL *memberURL = IPSWRangeFetchMember(url, archive, componentDirectory, zipMember, componentDigest, canceled,
             ^(uint64_t d, uint64_t t) { if (progress) progress(component, d, t); }, error);
-        if (!memberURL) return nil;
+        if (!memberURL) {
+            if (error) *error = IPSWRangeComponentError(component, memberName, *error);
+            return nil;
+        }
         NSFileHandle *head = [NSFileHandle fileHandleForReadingAtPath:memberURL.path]; NSData *magic = [head readDataOfLength:4]; [head closeFile];
         BOOL isAEA = magic.length == 4 && memcmp(magic.bytes, "AEA1", 4) == 0;
+        if (IPSWRangeMemberPathUsesAEA(memberName) && !isAEA) {
+            [NSFileManager.defaultManager removeItemAtURL:memberURL error:nil];
+            if (error) *error = IPSWRangeError(44, [NSString stringWithFormat:
+                @"Apple 组件 %@（%@）声明为 AEA1，但暂存正文不是 AEA1 容器", component, memberName]);
+            return nil;
+        }
         BOOL personalize = [info[@"Personalize"] respondsToSelector:@selector(boolValue)] && [info[@"Personalize"] boolValue];
         if (personalize) [personalizationRequired addObject:component];
         BOOL requiresImage4 = NO;
@@ -953,7 +1120,6 @@ static NSDictionary *IPSWRangeDownloadComponents(NSDictionary *record, NSURL *fo
         }
         componentFiles[component] = componentInfo.copy;
     }
-    if (!IPSWRangeInstallManifestCopy(manifestURL, folder, data, error)) return nil;
     BOOL needsAEA = NO; for (NSDictionary *component in componentFiles.allValues) needsAEA |= [component[@"needsAEAKey"] boolValue];
     NSString *manifestSHA256 = IPSWRangeSHA256(data.bytes, data.length);
     NSDictionary *receipt = @{ @"schema":@1, @"stagingRevision":@(IPSWRangeStagingRevision),

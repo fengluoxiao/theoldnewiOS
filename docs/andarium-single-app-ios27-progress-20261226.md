@@ -87,14 +87,36 @@ claim that all 8.34 GB of planned component bodies were read in this review.
 The native staging paths now check the pinned manifest digest and each
 component's full member digest, in addition to the ZIP CRC.
 
+That statement needed one important AEA1 correction. A direct read of Apple's
+22H401 `094-32062-048.dmg.aea` (`1,677,721,600` bytes) produced ZIP CRC32
+`0x4b422c68` (matching the ZIP directory) but raw-container SHA-384
+`dc61c08f26d974deb33b044caa3e0f206b3c28abfcf44796d78d4936491e3102717548cb77938224aa0ce99ce48c40e0`,
+which does not equal the `f88a1e6d...71cbb` BuildManifest `Digest`. The
+BuildManifest value is therefore not the SHA-384 of the encrypted AEA1 file.
+iDroid's `FirmwareDownload.java` likewise verifies the IPSW member with ZIP
+CRC/size only, then its AEA decoder verifies segment HMAC/SHA-256 and root
+header HMAC. The staging code now does the same: AEA1 members are checked for
+exact ZIP size and CRC32 while plain members retain their BuildManifest
+SHA-1/SHA-256/SHA-384/SHA-512 checks. The manifest Digest remains in the
+receipt as metadata for the later authenticated AEA/payload stage.
+
+The preparation page also falls back to `components/BuildManifest.plist` when
+an earlier component attempt failed before creating `extracted/`, and the
+validated manifest is copied into `extracted/` immediately after identity
+validation. Verification failures now preserve cancellation and I/O errors
+instead of relabeling them as CRC/Digest corruption, so `.zip-part` and
+`.resume.json` survive a pause or read failure; only confirmed corrupt data is
+discarded. Error messages name the Apple component and member.
+
 The component recheck had a concrete iOS-arm64 performance defect: it allocated
 a 1 MiB buffer but `read()` used `sizeof(buffer)`, which is the 8-byte pointer
 size on the target. Verifying the planned 8.34 GB could therefore issue about
 1.04 billion read calls. It now requests up to 1 MiB, rejects short/truncated
 files and in-place mutation, and checks cancellation during and after each
 component. Cached member reuse and both Apple-CDN/local-archive repair paths
-also require the BuildManifest Digest; a corrupt member gets one bounded
-re-fetch and then a concrete integrity error rather than a retry loop.
+apply the same rule: plain members also require the BuildManifest Digest,
+while AEA1 members require exact ZIP size/CRC. A corrupt member gets one
+bounded re-fetch and then a concrete integrity error rather than a retry loop.
 
 Manual rechecks are owned by a cancelable page-scoped token. Leaving or
 reloading the preparation page cancels the read loop and invalidates queued
