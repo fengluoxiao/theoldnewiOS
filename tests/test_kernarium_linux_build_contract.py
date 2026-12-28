@@ -48,6 +48,10 @@ class KernariumLinuxBuildContractTests(unittest.TestCase):
             "run([host_linker, *flags, host_object, *kernarium_link_objects, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',",
             text,
         )
+        self.assertIn(
+            "'-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'CoreGraphics', '-framework', 'QuartzCore',",
+            text,
+        )
 
     def test_disabled_route_rejects_injected_framework_paths(self) -> None:
         with mock.patch.dict(os.environ, {"OLDNEW_KERNARIUM_SOURCE": "unexpected"}, clear=False):

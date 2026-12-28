@@ -1000,7 +1000,7 @@ def main():
     kernarium_frameworks = ['-framework', 'Metal', '-framework', 'MetalKit', '-framework', 'Security'] if kernarium_linux_input else []
     host_linker = cxx if kernarium_link_objects else cc
     run([host_linker, *flags, host_object, *kernarium_link_objects, *zip_objects, preparer_lib, '-L', build, '-lOldFirmware',
-         '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'QuartzCore',
+         '-framework', 'UIKit', '-framework', 'Foundation', '-framework', 'CoreGraphics', '-framework', 'QuartzCore',
          '-framework', 'Security', '-framework', 'CFNetwork', '-liconv', '-lresolv',
          '-framework', 'UniformTypeIdentifiers', '-framework', 'BackgroundTasks', *kernarium_frameworks,
          '-lz', '-Wl,-rpath,@executable_path/Frameworks',
