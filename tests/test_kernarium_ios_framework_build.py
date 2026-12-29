@@ -559,13 +559,22 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertIn("command -v bison", build_step)
         self.assertIn("bison --version | head -n 1", build_step)
         self.assertIn(
-            'url."https://github.com/GitMirroring/gawk.git".insteadOf',
+            "git -C \"$temporary_cache\" remote add origin",
             build_step,
         )
         self.assertIn(
             "https://git.savannah.gnu.org/git/gawk.git",
             build_step,
         )
+        self.assertIn(
+            "https://github.com/GitMirroring/gawk.git",
+            build_step,
+        )
+        self.assertIn(
+            "fbf218a5c15705b108d38a78804f2fe52175e6c7",
+            build_step,
+        )
+        self.assertNotIn(".insteadOf", build_step)
         self.assertIn(
             "- name: Build static AArch64 Linux guest inputs",
             text,

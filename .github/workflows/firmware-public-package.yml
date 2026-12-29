@@ -325,12 +325,29 @@ jobs:
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
-          # Savannah intermittently returns HTTP 500 to hosted runners. Rewrite
-          # only the pinned gawk fetch URL; prepare.sh still records the official
-          # origin and verifies the exact commit and prepared source tree.
-          git config --global \
-            url."https://github.com/GitMirroring/gawk.git".insteadOf \
+          # Savannah intermittently returns HTTP 500 to hosted runners. Seed
+          # only the pinned gawk cache from the mirror while retaining the
+          # official origin expected by prepare.sh's cache integrity check.
+          cache_parent="$GITHUB_WORKSPACE/build/kernarium-ios-framework/dependencies/cache/git"
+          gawk_cache="$cache_parent/gawk"
+          mkdir -p "$cache_parent"
+          if [[ ! -e "$gawk_cache" ]]; then
+            temporary_cache="$(mktemp -d "$cache_parent/.gawk.XXXXXX")"
+            git -C "$temporary_cache" init --quiet
+            git -C "$temporary_cache" remote add origin \
+              https://git.savannah.gnu.org/git/gawk.git
+            git -C "$temporary_cache" fetch --no-tags --depth 1 \
+              https://github.com/GitMirroring/gawk.git \
+              fbf218a5c15705b108d38a78804f2fe52175e6c7
+            git -C "$temporary_cache" update-ref refs/heads/uml-pin \
+              fbf218a5c15705b108d38a78804f2fe52175e6c7
+            mv "$temporary_cache" "$gawk_cache"
+          fi
+          test "$(git -C "$gawk_cache" remote get-url origin)" = \
             https://git.savannah.gnu.org/git/gawk.git
+          test "$(git -C "$gawk_cache" rev-parse \
+            'fbf218a5c15705b108d38a78804f2fe52175e6c7^{commit}')" = \
+            fbf218a5c15705b108d38a78804f2fe52175e6c7
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
           command -v bison
           bison --version | head -n 1
