@@ -313,7 +313,8 @@ struct PinnedAppleInput {
     const char *component;
     const char *file;
     uint64_t bytes;
-    const char *sha384;
+    const char *manifestSHA384;
+    bool aea;
 };
 
 constexpr PinnedAppleInput PinnedAppleInputs[] = {
@@ -322,18 +323,21 @@ constexpr PinnedAppleInput PinnedAppleInputs[] = {
         "DeviceTree.n841ap.im4p",
         37026ULL,
         "2822c463c4e98fb2f9a74b25faf699cfc9ad7299e50977e3f60301c16903e13a62f802e722ba54a3d5867ff975dd65e4",
+        false,
     },
     {
         "Cryptex1,SystemOS",
         "094-32062-048.dmg.aea",
         1677721600ULL,
         "f88a1e6d804e9436c8a1bb428b530bd89005db7795f3b2103fb8c80eb71f68ab6d6c27ba94985fa1e95c0ce3b1a71cbb",
+        true,
     },
     {
         "OS",
         "094-31934-048.dmg.aea",
         6576668672ULL,
         "29a745ad915645f616561d617d16b48116a8ba4fab38012a70633a577eac6a8522e4babe7b5bd4f1d1a31798eae9eb39",
+        true,
     },
 };
 static_assert(sizeof(PinnedAppleInputs) / sizeof(PinnedAppleInputs[0]) == 3);
@@ -475,7 +479,7 @@ NSString *ProvisioningStatusDescription(uint32_t status) {
     case 2: return @"Apple 输入顺序不匹配";
     case 3: return @"Apple 输入文件名不匹配";
     case 4: return @"Apple 输入大小不匹配";
-    case 5: return @"请求中的摘要与固定钉值不符";
+    case 5: return @"请求中的传输摘要与组件摘要策略不符";
     case 6: return @"客体 SHA-384 校验失败";
     case 7: return @"客体写入临时文件失败";
     case 8: return @"vsock 传输错误";
@@ -1028,24 +1032,35 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
             const PinnedAppleInput &pinned = PinnedAppleInputs[index];
             NSString *pinnedComponent = [NSString stringWithUTF8String:pinned.component];
             NSString *pinnedFile = [NSString stringWithUTF8String:pinned.file];
-            NSString *pinnedDigest = [NSString stringWithUTF8String:pinned.sha384];
+            NSString *pinnedManifestDigest =
+                [NSString stringWithUTF8String:pinned.manifestSHA384];
             NSDictionary *provided = index < _appleInputs.count ? _appleInputs[index] : nil;
             NSURL *url = [provided[@"url"] isKindOfClass:NSURL.class] ? provided[@"url"] : nil;
             NSString *component = provided[@"component"];
             NSString *file = provided[@"file"];
-            NSString *digestHex = [provided[@"sha384"] isKindOfClass:NSString.class]
-                ? [provided[@"sha384"] lowercaseString] : nil;
+            NSString *manifestDigestHex =
+                [provided[@"manifestSHA384"] isKindOfClass:NSString.class]
+                ? [provided[@"manifestSHA384"] lowercaseString] : nil;
+            NSString *transferDigestHex =
+                [provided[@"transferSHA384"] isKindOfClass:NSString.class]
+                ? [provided[@"transferSHA384"] lowercaseString] : nil;
             NSNumber *bytes = [provided[@"bytes"] isKindOfClass:NSNumber.class]
                 ? provided[@"bytes"] : nil;
-            uint8_t digest[ProvisioningDigestSize] = {};
+            uint8_t manifestDigest[ProvisioningDigestSize] = {};
+            uint8_t transferDigest[ProvisioningDigestSize] = {};
             struct stat attributes = {};
             if (!url.isFileURL || !url.path.isAbsolutePath ||
-                !pinnedComponent || !pinnedFile || !pinnedDigest ||
+                !pinnedComponent || !pinnedFile || !pinnedManifestDigest ||
                 ![component isEqual:pinnedComponent] ||
                 ![file isEqual:pinnedFile] ||
                 !bytes || bytes.unsignedLongLongValue != pinned.bytes ||
-                ![digestHex isEqual:pinnedDigest] ||
-                !DecodeHexDigest(digestHex, digest) ||
+                ![manifestDigestHex isEqual:pinnedManifestDigest] ||
+                !DecodeHexDigest(manifestDigestHex, manifestDigest) ||
+                !transferDigestHex ||
+                !DecodeHexDigest(transferDigestHex, transferDigest) ||
+                (pinned.aea
+                    ? [transferDigestHex isEqual:manifestDigestHex]
+                    : ![transferDigestHex isEqual:manifestDigestHex]) ||
                 lstat(url.fileSystemRepresentation, &attributes) != 0 ||
                 !S_ISREG(attributes.st_mode) ||
                 attributes.st_size != (off_t)pinned.bytes ||
@@ -1060,8 +1075,10 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
                 @"url": url,
                 @"file": pinnedFile,
                 @"bytes": @(pinned.bytes),
-                @"sha384": digestHex,
-                @"digest": [NSData dataWithBytes:digest length:sizeof(digest)],
+                @"manifestSHA384": manifestDigestHex,
+                @"transferSHA384": transferDigestHex,
+                @"transferDigest":
+                    [NSData dataWithBytes:transferDigest length:sizeof(transferDigest)],
             }];
         }
 
@@ -1122,7 +1139,7 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
             NSDictionary *entry = files[index];
             NSURL *url = entry[@"url"];
             NSString *file = entry[@"file"];
-            NSData *digest = entry[@"digest"];
+            NSData *transferDigest = entry[@"transferDigest"];
             const uint64_t expected = [entry[@"bytes"] unsignedLongLongValue];
             const uint32_t nameLength = (uint32_t)strlen(file.UTF8String);
             uint8_t header[ProvisioningHeaderSize] = {};
@@ -1134,8 +1151,8 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
             PutLE32(header + 24, nameLength);
             PutLE32(header + 28, 0);
             PutLE64(header + 32, expected);
-            memcpy(header + 40, digest.bytes, MIN((NSUInteger)ProvisioningDigestSize,
-                                                 digest.length));
+            memcpy(header + 40, transferDigest.bytes,
+                   MIN((NSUInteger)ProvisioningDigestSize, transferDigest.length));
             PutLE64(header + 88, 0);
             if (!WriteAllWithCancellation(descriptor, header, sizeof(header),
                                           transportCanceled, &transportError) ||

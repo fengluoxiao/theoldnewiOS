@@ -127,7 +127,8 @@ COMPACT_MEMBERS: tuple[dict[str, Any], ...] = (
         "name": "DeviceTree.n841ap.im4p",
         "ipsw_path": "Firmware/all_flash/DeviceTree.n841ap.im4p",
         "payload_size": 37026,
-        "sha384": "2822c463c4e98fb2f9a74b25faf699cfc9ad7299e50977e3f60301c16903e13a62f802e722ba54a3d5867ff975dd65e4",
+        "manifest_sha384": "2822c463c4e98fb2f9a74b25faf699cfc9ad7299e50977e3f60301c16903e13a62f802e722ba54a3d5867ff975dd65e4",
+        "transfer_digest_policy": "pinned-manifest-sha384",
         "ipsw_storage": {
             "zip_method": 8,
             "compressed_bytes": 37041,
@@ -141,7 +142,8 @@ COMPACT_MEMBERS: tuple[dict[str, Any], ...] = (
         "name": "094-32062-048.dmg.aea",
         "ipsw_path": "094-32062-048.dmg.aea",
         "payload_size": 1677721600,
-        "sha384": "f88a1e6d804e9436c8a1bb428b530bd89005db7795f3b2103fb8c80eb71f68ab6d6c27ba94985fa1e95c0ce3b1a71cbb",
+        "manifest_sha384": "f88a1e6d804e9436c8a1bb428b530bd89005db7795f3b2103fb8c80eb71f68ab6d6c27ba94985fa1e95c0ce3b1a71cbb",
+        "transfer_digest_policy": "aea1-container-sha384",
         "ipsw_storage": {
             "zip_method": 0,
             "compressed_bytes": 1677721600,
@@ -155,7 +157,8 @@ COMPACT_MEMBERS: tuple[dict[str, Any], ...] = (
         "name": "094-31934-048.dmg.aea",
         "ipsw_path": "094-31934-048.dmg.aea",
         "payload_size": 6576668672,
-        "sha384": "29a745ad915645f616561d617d16b48116a8ba4fab38012a70633a577eac6a8522e4babe7b5bd4f1d1a31798eae9eb39",
+        "manifest_sha384": "29a745ad915645f616561d617d16b48116a8ba4fab38012a70633a577eac6a8522e4babe7b5bd4f1d1a31798eae9eb39",
+        "transfer_digest_policy": "aea1-container-sha384",
         "ipsw_storage": {
             "zip_method": 0,
             "compressed_bytes": 6576668672,
@@ -632,7 +635,12 @@ static const u32 UploadNameLengths[3] = {22, 21, 21};
 static const u64 UploadPayloadSizes[3] = {
     37026ULL, 1677721600ULL, 6576668672ULL
 };
-static const u8 UploadDigests[3][48] = {
+/* Apple BuildManifest Digests are metadata. They equal raw file SHA-384 only
+ * for the plain DeviceTree input. AEA1 manifests digest a different payload,
+ * so their raw-container SHA-384 comes from the host's verified one-pass read
+ * and is checked here only for transport integrity; the AEA decoder performs
+ * the actual container integrity and authentication checks. */
+static const u8 UploadManifestDigests[3][48] = {
     {0x28, 0x22, 0xc4, 0x63, 0xc4, 0xe9, 0x8f, 0xb2,
      0xf9, 0xa7, 0x4b, 0x25, 0xfa, 0xf6, 0x99, 0xcf,
      0xc9, 0xad, 0x72, 0x99, 0xe5, 0x09, 0x77, 0xe3,
@@ -651,6 +659,23 @@ static const u8 UploadDigests[3][48] = {
      0x70, 0x63, 0x3a, 0x57, 0x7e, 0xac, 0x6a, 0x85,
      0x22, 0xe4, 0xba, 0xbe, 0x7b, 0x5b, 0xd4, 0xf1,
      0xd1, 0xa3, 0x17, 0x98, 0xea, 0xe9, 0xeb, 0x39}
+};
+static const u8 UploadTransferUsesManifest[3] = {1, 0, 0};
+static const char *const UploadFailureReasons[] = {
+    "firmware upload verified",
+    "upload header fields are invalid",
+    "upload member order mismatch",
+    "upload member name mismatch",
+    "upload member payload size mismatch",
+    "upload transfer digest policy mismatch",
+    "upload payload SHA-384 mismatch",
+    "upload staging I/O failed",
+    "upload vsock stream failed",
+    "fwprep launch failed",
+    "fwprep install failed",
+    "upload staging cleanup failed",
+    "prepared marker failed",
+    "prepared state invalid"
 };
 
 static const u64 Sha384Iv[8] = {
@@ -1257,7 +1282,7 @@ static int report_prepared_invalid(void) {
 
 static int validate_upload_header(int connection, unsigned index,
                                   u64 *payload_size,
-                                  const u8 **pinned_digest) {
+                                  u8 transfer_digest[48]) {
     u8 header[PROTOCOL_HEADER];
     if (read_exact(connection, header, PROTOCOL_HEADER) != 0) return 8;
     if (!bytes_equal(header, (const u8 *)UploadMagic, 8) ||
@@ -1274,21 +1299,35 @@ static int validate_upload_header(int connection, unsigned index,
     if (!bytes_equal(name, (const u8 *)UploadNames[index], name_length))
         return 3;
     if (load_u64(header + 32) != UploadPayloadSizes[index]) return 4;
-    if (!bytes_equal(header + 40, UploadDigests[index], 48)) return 5;
+    u8 supplied_digest[48];
+    memcpy(supplied_digest, header + 40, 48);
+    if (UploadTransferUsesManifest[index]) {
+        if (!bytes_equal(supplied_digest, UploadManifestDigests[index], 48))
+            return 5;
+    } else if (bytes_zero(supplied_digest, 48) ||
+               bytes_equal(supplied_digest, UploadManifestDigests[index], 48)) {
+        return 5;
+    }
+    memcpy(transfer_digest, supplied_digest, 48);
     *payload_size = load_u64(header + 32);
-    *pinned_digest = UploadDigests[index];
     return 0;
 }
 
 static int receive_member(int connection, unsigned index) {
     u64 payload_size = 0;
-    const u8 *pinned_digest = 0;
+    u8 transfer_digest[48];
     int status = validate_upload_header(connection, index,
-                                        &payload_size, &pinned_digest);
-    if (status) return status;
+                                        &payload_size, transfer_digest);
+    if (status) {
+        (void)fail("upload header validation failed");
+        return status;
+    }
     long output = sys_call4(SYS_openat, AT_FDCWD, (long)UploadPaths[index],
                             O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-    if (output < 0) return 7;
+    if (output < 0) {
+        (void)fail("cannot open upload staging file");
+        return 7;
+    }
     struct Sha384State state;
     sha384_init(&state);
     u64 remaining = payload_size;
@@ -1299,6 +1338,7 @@ static int receive_member(int connection, unsigned index) {
                                   (long)Buffer, wanted);
         if (received == -EINTR) continue;
         if (received <= 0) {
+            (void)fail("upload vsock stream ended early");
             (void)sys_call(SYS_close, output);
             (void)sys_call3(SYS_unlinkat, AT_FDCWD,
                             (long)UploadPaths[index], 0);
@@ -1306,6 +1346,7 @@ static int receive_member(int connection, unsigned index) {
         }
         sha384_update(&state, Buffer, (u64)received);
         if (write_all((int)output, Buffer, (u64)received) != 0) {
+            (void)fail("cannot write upload staging file");
             (void)sys_call(SYS_close, output);
             (void)sys_call3(SYS_unlinkat, AT_FDCWD,
                             (long)UploadPaths[index], 0);
@@ -1315,13 +1356,15 @@ static int receive_member(int connection, unsigned index) {
     }
     if (sys_call(SYS_fdatasync, output) < 0 ||
         sys_call(SYS_close, output) < 0) {
+        (void)fail("cannot sync upload staging file");
         (void)sys_call3(SYS_unlinkat, AT_FDCWD,
                         (long)UploadPaths[index], 0);
         return 7;
     }
     u8 actual[48];
     sha384_final(&state, actual);
-    if (!bytes_equal(actual, pinned_digest, 48)) {
+    if (!bytes_equal(actual, transfer_digest, 48)) {
+        (void)fail("upload payload SHA-384 mismatch");
         (void)sys_call3(SYS_unlinkat, AT_FDCWD,
                         (long)UploadPaths[index], 0);
         return 6;
@@ -1506,6 +1549,9 @@ int kernarium_init_main(void) {
     for (unsigned index = 0; index < 3; ++index) {
         int status = receive_member((int)connection, index);
         if (status) {
+            (void)fail(UploadNames[index]);
+            (void)fail(status <= 13 ? UploadFailureReasons[status]
+                                    : "unknown firmware upload failure");
             (void)cleanup_upload();
             return complete_failure((int)connection, status,
                                     "firmware upload verification failed");
@@ -2621,6 +2667,24 @@ def _status_name(status: int) -> str:
     return "unknown"
 
 
+def _validate_transfer_digest(member: dict[str, Any], supplied: bytes) -> bytes:
+    manifest = bytes.fromhex(member["manifest_sha384"])
+    policy = member["transfer_digest_policy"]
+    if policy == "pinned-manifest-sha384":
+        if supplied != manifest:
+            raise CompactProtocolError(
+                "upload member pinned transfer digest mismatch", 5,
+            )
+        return manifest
+    if policy == "aea1-container-sha384":
+        if not any(supplied) or supplied == manifest:
+            raise CompactProtocolError(
+                "upload member AEA1 transfer digest policy mismatch", 5,
+            )
+        return supplied
+    raise PackageError(f"unsupported upload transfer digest policy: {policy}")
+
+
 def encode_upload_header(member: dict[str, Any], *, magic: bytes = PROTOCOL_UPLOAD_MAGIC,
                          version: int = PROTOCOL_VERSION,
                          header_size: int = PROTOCOL_HEADER_SIZE,
@@ -2636,10 +2700,20 @@ def encode_upload_header(member: dict[str, Any], *, magic: bytes = PROTOCOL_UPLO
     name_bytes = chosen_name.encode("ascii")
     chosen_index = int(member["index"] if index is None else index)
     chosen_size = int(member["payload_size"] if payload_size is None else payload_size)
-    digest = member["sha384"] if sha384 is None else sha384
+    if sha384 is None:
+        if member["transfer_digest_policy"] == "pinned-manifest-sha384":
+            digest = member["manifest_sha384"]
+        else:
+            digest = member.get("transfer_sha384")
+            if digest is None:
+                raise ValueError(
+                    "AEA1 upload requires a host-verified transfer SHA-384",
+                )
+    else:
+        digest = sha384
     digest_bytes = digest if isinstance(digest, bytes) else bytes.fromhex(digest)
     if len(digest_bytes) != 48:
-        raise ValueError("upload pinned digest must be 48 bytes")
+        raise ValueError("upload transfer digest must be 48 bytes")
     chosen_name_length = len(name_bytes) if name_length is None else int(name_length)
     encoded = PROTOCOL_HEADER.pack(
         magic, int(version), int(header_size), chosen_index, int(flags),
@@ -2684,9 +2758,7 @@ def _decode_upload_header_fields(data: bytes, *,
             raise CompactProtocolError("upload member name mismatch", 3)
         if payload_size != expected_member["payload_size"]:
             raise CompactProtocolError("upload member payload size mismatch", 4)
-        expected_digest = bytes.fromhex(expected_member["sha384"])
-        if digest != expected_digest:
-            raise CompactProtocolError("upload member pinned digest mismatch", 5)
+        _validate_transfer_digest(expected_member, digest)
     return {
         "magic": magic,
         "version": version,
@@ -2696,8 +2768,8 @@ def _decode_upload_header_fields(data: bytes, *,
         "name_length": name_length,
         "reserved0": reserved0,
         "payload_size": payload_size,
-        "sha384": digest,
-        "sha384_hex": digest.hex(),
+        "transfer_sha384": digest,
+        "transfer_sha384_hex": digest.hex(),
         "reserved1": reserved1,
         "name": name,
         "name_bytes": data[PROTOCOL_HEADER_SIZE:],
@@ -2771,9 +2843,7 @@ def verify_compact_upload(stream: Any, members: tuple[dict[str, Any], ...] = COM
                 raise CompactProtocolError("upload member name mismatch", 3)
             if payload_size != member["payload_size"]:
                 raise CompactProtocolError("upload member payload size mismatch", 4)
-            expected_digest = bytes.fromhex(member["sha384"])
-            if digest != expected_digest:
-                raise CompactProtocolError("upload member pinned digest mismatch", 5)
+            expected_digest = _validate_transfer_digest(member, digest)
             partial: Path | None = None
             destination: Path | None = None
             output: Any = None

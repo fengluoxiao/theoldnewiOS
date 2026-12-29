@@ -111,16 +111,27 @@ def sparse_allocation_check():
 
 def compact_members() -> tuple[dict[str, object], ...]:
     rows = (
-        (0, "alpha.bin", b"alpha"),
-        (1, "beta.bin", b"bravo-bytes"),
-        (2, "gamma.bin", b"charlie"),
+        (0, "alpha.bin", b"alpha", True),
+        (1, "beta.bin", b"bravo-bytes", False),
+        (2, "gamma.bin", b"charlie", False),
     )
-    return tuple({
-        "index": index,
-        "name": name,
-        "payload_size": len(payload),
-        "sha384": hashlib.sha384(payload).hexdigest(),
-    } for index, name, payload in rows)
+    members: list[dict[str, object]] = []
+    for index, name, payload, manifest_is_transfer in rows:
+        transfer_digest = hashlib.sha384(payload).digest()
+        manifest_digest = transfer_digest if manifest_is_transfer else \
+            hashlib.sha384(b"manifest:" + payload).digest()
+        members.append({
+            "index": index,
+            "name": name,
+            "payload_size": len(payload),
+            "manifest_sha384": manifest_digest.hex(),
+            "transfer_sha384": transfer_digest.hex(),
+            "transfer_digest_policy": (
+                "pinned-manifest-sha384" if manifest_is_transfer
+                else "aea1-container-sha384"
+            ),
+        })
+    return tuple(members)
 
 
 def compact_upload_bytes(members: tuple[dict[str, object], ...]) -> bytes:
@@ -927,6 +938,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             '"/disks/ios-root/.system-volume"',
             '"/disks/ios-root/private/var/.data-volume"',
             'Ext4Type[] = "ext4"',
+            "UploadManifestDigests[3][48]",
+            "UploadTransferUsesManifest[3] = {1, 0, 0}",
+            "memcpy(supplied_digest, header + 40, 48);",
+            "bytes_equal(supplied_digest, UploadManifestDigests[index], 48)",
+            "memcpy(transfer_digest, supplied_digest, 48);",
+            "upload payload SHA-384 mismatch",
             'DeviceKey[] = DEVICE_KEY',
             '"/usr/local/bin/fwprep"',
             '"/usr/local/bin/ikernel"',
@@ -984,6 +1001,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         )
         self.assertNotIn("NoAtime", source)
         self.assertNotIn('"noatime"', source)
+        self.assertNotIn("UploadDigests", source)
         devmount = source[
             source.index("static int mount_devtmpfs(void)"):
             source.index("static int empty_file_exists", source.index("static int mount_devtmpfs(void)"))
@@ -1102,8 +1120,16 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertEqual(builder.PROTOCOL_UPLOAD_VSOCK_PORT, 27043)
         for index, expected in enumerate(builder.COMPACT_MEMBERS):
             self.assertEqual(expected["index"], index)
-            self.assertEqual(len(expected["sha384"]), 96)
+            self.assertEqual(len(expected["manifest_sha384"]), 96)
             self.assertEqual(expected["payload_size"] % 1, 0)
+        self.assertEqual(
+            [member["transfer_digest_policy"] for member in builder.COMPACT_MEMBERS],
+            [
+                "pinned-manifest-sha384",
+                "aea1-container-sha384",
+                "aea1-container-sha384",
+            ],
+        )
         for member in members:
             encoded = builder.encode_upload_header(member)
             self.assertEqual(encoded[:8], b"KFPROV01")
@@ -1112,7 +1138,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertEqual(decoded["index"], member["index"])
             self.assertEqual(decoded["name"], member["name"])
             self.assertEqual(decoded["payload_size"], member["payload_size"])
-            self.assertEqual(decoded["sha384_hex"], member["sha384"])
+            self.assertEqual(
+                decoded["transfer_sha384_hex"], member["transfer_sha384"],
+            )
+        self.assertNotEqual(
+            members[1]["manifest_sha384"], members[1]["transfer_sha384"],
+        )
 
         with tempfile.TemporaryDirectory() as temporary:
             staging = Path(temporary) / "upload"
@@ -1151,7 +1182,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             ("name_length", {"name_length": 8}, 3, "name mismatch"),
             ("name", {"name": "alpha.bix"}, 3, "name mismatch"),
             ("payload_size", {"payload_size": 6}, 4, "size mismatch"),
-            ("pinned_digest", {"sha384": "0" * 96}, 5, "pinned digest"),
+            ("pinned_digest", {"sha384": "0" * 96}, 5, "pinned transfer digest"),
         )
         for label, changes, expected_status, message in header_cases:
             with self.subTest(label=label):
@@ -1161,6 +1192,19 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 )
                 self.assertEqual(result["status"], expected_status)
                 self.assertIn(message, result["error"])
+
+        aea_manifest_header = builder.encode_upload_header(
+            members[1], sha384=members[1]["manifest_sha384"],
+        )
+        manifest_result = builder.verify_compact_upload(
+            io.BytesIO(
+                builder.encode_upload_header(members[0]) + b"alpha" +
+                aea_manifest_header + b"bravo-bytes"
+            ),
+            members=members,
+        )
+        self.assertEqual(manifest_result["status"], 5)
+        self.assertIn("AEA1 transfer digest policy", manifest_result["error"])
 
         stream = bytearray(compact_upload_bytes(members))
         stream[96 + len(first["name"])] ^= 0x01

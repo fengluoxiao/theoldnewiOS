@@ -177,6 +177,22 @@ int main(int argc, char **argv) {
                 // distinct and the receipt must still validate via ZIP CRC.
                 assert(![SHA384(actual) isEqual:metadata[@"components"][component][@"manifestSha384"]]);
                 assert([SHA384(actual) isEqual:metadata[@"components"][component][@"rawSha384"]]);
+                NSData *actualSHA384 = nil;
+                NSError *componentError = nil;
+                assert(IPSWRangeVerifyReceiptComponent(file, entry,
+                    IPSWRangeDigestData(entry[@"manifestDigest"]), ^BOOL { return NO; }, nil,
+                    &actualSHA384, &componentError));
+                assert(!componentError && actualSHA384.length == CC_SHA384_DIGEST_LENGTH);
+                assert([SHA384(actual) isEqual:metadata[@"components"][component][@"rawSha384"]]);
+                assert(![actualSHA384 isEqualToData:IPSWRangeDigestData(entry[@"manifestDigest"])]);
+                NSMutableDictionary *badComponent = [entry mutableCopy];
+                badComponent[@"zipCRC32"] = @([entry[@"zipCRC32"] unsignedIntValue] ^ 1u);
+                NSData *failedSHA384 = nil;
+                componentError = nil;
+                assert(!IPSWRangeVerifyReceiptComponent(file, badComponent,
+                    IPSWRangeDigestData(entry[@"manifestDigest"]), ^BOOL { return NO; }, nil,
+                    &failedSHA384, &componentError));
+                assert(!failedSHA384 && componentError.code == 30);
                 NSDictionary *aeaMember = @{ @"name":entry[@"member"], @"size":entry[@"bytes"],
                     @"crc":entry[@"zipCRC32"] };
                 NSError *aeaError = nil;
@@ -225,6 +241,10 @@ int main(int argc, char **argv) {
             @"crc":deviceTree[@"zipCRC32"] };
         NSData *treeDigest = IPSWRangeDigestData(deviceTree[@"manifestDigest"]);
         NSError *verifyError = nil;
+        NSData *treeTransferDigest = nil;
+        assert(IPSWRangeVerifyReceiptComponent(treeURL, deviceTree, treeDigest,
+            ^BOOL { return NO; }, nil, &treeTransferDigest, &verifyError));
+        assert(!verifyError && [treeTransferDigest isEqualToData:treeDigest]);
         assert(IPSWRangeVerifyZIPMember(treeURL, treeMember, treeDigest, ^BOOL { return NO; }, &verifyError));
         assert(!verifyError);
         assert(!IPSWRangeVerifyZIPMember(treeURL, treeMember, treeDigest, ^BOOL { return YES; }, &verifyError));

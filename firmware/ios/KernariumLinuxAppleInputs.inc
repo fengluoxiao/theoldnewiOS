@@ -15,15 +15,15 @@ static NSArray<NSDictionary *> *ONFKernariumLinuxAppleInputPlan(void) {
         @{ @"component": @"DeviceTree",
            @"file": @"DeviceTree.n841ap.im4p",
            @"bytes": @(37026ULL),
-           @"sha384": @"2822c463c4e98fb2f9a74b25faf699cfc9ad7299e50977e3f60301c16903e13a62f802e722ba54a3d5867ff975dd65e4" },
+           @"manifestSHA384": @"2822c463c4e98fb2f9a74b25faf699cfc9ad7299e50977e3f60301c16903e13a62f802e722ba54a3d5867ff975dd65e4" },
         @{ @"component": @"Cryptex1,SystemOS",
            @"file": @"094-32062-048.dmg.aea",
            @"bytes": @(1677721600ULL),
-           @"sha384": @"f88a1e6d804e9436c8a1bb428b530bd89005db7795f3b2103fb8c80eb71f68ab6d6c27ba94985fa1e95c0ce3b1a71cbb" },
+           @"manifestSHA384": @"f88a1e6d804e9436c8a1bb428b530bd89005db7795f3b2103fb8c80eb71f68ab6d6c27ba94985fa1e95c0ce3b1a71cbb" },
         @{ @"component": @"OS",
            @"file": @"094-31934-048.dmg.aea",
            @"bytes": @(6576668672ULL),
-           @"sha384": @"29a745ad915645f616561d617d16b48116a8ba4fab38012a70633a577eac6a8522e4babe7b5bd4f1d1a31798eae9eb39" },
+           @"manifestSHA384": @"29a745ad915645f616561d617d16b48116a8ba4fab38012a70633a577eac6a8522e4babe7b5bd4f1d1a31798eae9eb39" },
     ];
 }
 
@@ -128,7 +128,7 @@ static NSDictionary *ONFKernariumLinuxVerifyStagedTargets(NSDictionary *record,
         NSString *component = target[@"component"];
         NSString *fileName = target[@"file"];
         NSNumber *expectedBytes = target[@"bytes"];
-        NSString *expectedDigest = target[@"sha384"];
+        NSString *expectedManifestDigest = target[@"manifestSHA384"];
         NSDictionary *manifestItem = [manifest[component] isKindOfClass:NSDictionary.class]
             ? manifest[component] : nil;
         NSDictionary *manifestInfo = [manifestItem[@"Info"] isKindOfClass:NSDictionary.class]
@@ -140,7 +140,8 @@ static NSDictionary *ONFKernariumLinuxVerifyStagedTargets(NSDictionary *record,
             ? components[component] : nil;
         if (!manifestItem || !member.length ||
             ![IPSWRangeSafeFileName(member) isEqual:fileName] ||
-            !manifestDigest || ![ONFKernariumLinuxHexData(manifestDigest) isEqual:expectedDigest] ||
+            !manifestDigest ||
+            ![ONFKernariumLinuxHexData(manifestDigest) isEqual:expectedManifestDigest] ||
             ![entry isKindOfClass:NSDictionary.class] ||
             ![entry[@"member"] isEqual:member] ||
             ![entry[@"file"] isEqual:fileName] ||
@@ -155,23 +156,36 @@ static NSDictionary *ONFKernariumLinuxVerifyStagedTargets(NSDictionary *record,
             NSData *decoded = IPSWRangeDigestData(recordedDigest);
             recordedHex = decoded ? ONFKernariumLinuxHexData(decoded) : nil;
         }
-        if (![recordedHex.lowercaseString isEqual:expectedDigest]) {
+        if (![recordedHex.lowercaseString isEqual:expectedManifestDigest]) {
             if (error) *error = Failure([NSString stringWithFormat:@"Apple 输入 %@ 的暂存摘要与清单不符", fileName]);
             return nil;
         }
         NSURL *url = [directory URLByAppendingPathComponent:fileName];
         NSError *verifyError = nil;
+        NSData *transferDigest = nil;
         if (!IPSWRangeVerifyReceiptComponent(url, entry, manifestDigest, canceled,
             ^(uint64_t done, uint64_t total) {
                 if (progress) progress(component, done, total);
-            }, &verifyError)) {
+            }, &transferDigest, &verifyError) ||
+            transferDigest.length != CC_SHA384_DIGEST_LENGTH) {
             if (error) *error = Failure([NSString stringWithFormat:@"Apple 输入 %@（%@）校验失败：%@",
                 component, fileName, verifyError.localizedDescription ?: @"正文、CRC 或摘要不符"]);
             return nil;
         }
+        NSString *transferDigestHex = ONFKernariumLinuxHexData(transferDigest);
+        BOOL usesAEA = IPSWRangeEntryUsesAEA(entry);
+        if (!transferDigestHex.length ||
+            (usesAEA ? [transferDigestHex isEqual:expectedManifestDigest]
+                     : ![transferDigestHex isEqual:expectedManifestDigest])) {
+            if (error) *error = Failure([NSString stringWithFormat:
+                @"Apple 输入 %@ 的原始文件 SHA-384 与传输摘要策略不符", fileName]);
+            return nil;
+        }
         [verified addObject:@{
             @"component": component, @"file": fileName, @"url": url,
-            @"bytes": expectedBytes, @"sha384": expectedDigest,
+            @"bytes": expectedBytes,
+            @"manifestSHA384": expectedManifestDigest,
+            @"transferSHA384": transferDigestHex,
             @"record": record,
         }];
     }

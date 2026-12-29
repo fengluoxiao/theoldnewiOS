@@ -558,7 +558,7 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             "PutLE32(header + 24, nameLength);",
             "PutLE32(header + 28, 0);",
             "PutLE64(header + 32, expected);",
-            "memcpy(header + 40, digest.bytes",
+            "memcpy(header + 40, transferDigest.bytes",
             "PutLE64(header + 88, 0);",
             "ReadExactWithCancellation(descriptor, completion, sizeof(completion)",
             'memcmp(completion, "KFPACK01", 8)',
@@ -572,10 +572,24 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             self.assertIn(token, ADAPTER)
         self.assertNotIn("@(pinned.component)", ADAPTER)
         self.assertNotIn("@(pinned.file)", ADAPTER)
-        self.assertNotIn("@(pinned.sha384)", ADAPTER)
+        self.assertNotIn("@(pinned.manifestSHA384)", ADAPTER)
         self.assertIn("NSString *pinnedComponent = [NSString stringWithUTF8String:pinned.component];", ADAPTER)
         self.assertIn("NSString *pinnedFile = [NSString stringWithUTF8String:pinned.file];", ADAPTER)
-        self.assertIn("NSString *pinnedDigest = [NSString stringWithUTF8String:pinned.sha384];", ADAPTER)
+        self.assertIn(
+            "NSString *pinnedManifestDigest =\n"
+            "                [NSString stringWithUTF8String:pinned.manifestSHA384];",
+            ADAPTER,
+        )
+        for token in (
+            '@"manifestSHA384": manifestDigestHex,',
+            '@"transferSHA384": transferDigestHex,',
+            '@"transferDigest":',
+            "(pinned.aea",
+            "[transferDigestHex isEqual:manifestDigestHex]",
+            "![transferDigestHex isEqual:manifestDigestHex]",
+        ):
+            self.assertIn(token, ADAPTER)
+        self.assertNotIn("memcpy(header + 40, manifestDigest.bytes", ADAPTER)
         positions = [
             ADAPTER.index('"DeviceTree.n841ap.im4p"'),
             ADAPTER.index('"094-32062-048.dmg.aea"'),
@@ -616,6 +630,15 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             "!IPSWUsesExactComponentPlan(record) ||",
             "不会复用完整 19 项缓存",
             "record[@\"componentPlan\"] = ONFKernariumLinuxCompactComponentPlan;",
+            '@"manifestSHA384": @"2822c463',
+            '@"manifestSHA384": @"f88a1e6d',
+            '@"manifestSHA384": @"29a745ad',
+            "NSData *transferDigest = nil;",
+            "&transferDigest, &verifyError",
+            '@"manifestSHA384": expectedManifestDigest,',
+            '@"transferSHA384": transferDigestHex,',
+            "(usesAEA ? [transferDigestHex isEqual:expectedManifestDigest]",
+            "![transferDigestHex isEqual:expectedManifestDigest]",
         ):
             self.assertIn(token, APPLE_INPUTS)
         self.assertNotIn('record[@"componentPlan"] = IPSWCompactLinuxComponentPlan', APPLE_INPUTS)

@@ -354,17 +354,29 @@ static void IPSWMemberDigestUpdate(IPSWMemberDigest *state, const uint8_t *bytes
     }
 }
 
-static BOOL IPSWMemberDigestMatches(IPSWMemberDigest *state, NSData *expected) {
+static BOOL IPSWMemberSHA384Begin(IPSWMemberDigest *state) {
+    state->length = CC_SHA384_DIGEST_LENGTH;
+    return CC_SHA384_Init(&state->context.sha512) == 1;
+}
+
+static NSData *IPSWMemberDigestFinalize(IPSWMemberDigest *state) {
     uint8_t actual[CC_SHA512_DIGEST_LENGTH];
     int ok = 0;
     switch (state->length) {
-        case 0: return !expected;
+        case 0: return [NSData data];
         case CC_SHA1_DIGEST_LENGTH: ok = CC_SHA1_Final(actual, &state->context.sha1); break;
         case CC_SHA256_DIGEST_LENGTH: ok = CC_SHA256_Final(actual, &state->context.sha256); break;
         case CC_SHA384_DIGEST_LENGTH: ok = CC_SHA384_Final(actual, &state->context.sha512); break;
         case CC_SHA512_DIGEST_LENGTH: ok = CC_SHA512_Final(actual, &state->context.sha512); break;
     }
-    return ok == 1 && state->length == expected.length && memcmp(actual, expected.bytes, state->length) == 0;
+    return ok == 1 ? [NSData dataWithBytes:actual length:state->length] : nil;
+}
+
+static BOOL IPSWMemberDigestMatches(IPSWMemberDigest *state, NSData *expected) {
+    if (!expected) return state->length == 0;
+    NSData *actual = IPSWMemberDigestFinalize(state);
+    return actual.length == expected.length &&
+        memcmp(actual.bytes, expected.bytes, state->length) == 0;
 }
 
 static BOOL IPSWRangeSameFileState(const struct stat *before, const struct stat *after) {
@@ -593,9 +605,13 @@ static NSDictionary *IPSWRangeAEAMetadata(NSURL *fileURL, NSError **error);
 // digest in one pass. AEA1's manifest Digest is not the SHA-384 of its raw
 // encrypted container; iDroid likewise leaves AEA integrity to its decoder's
 // segment HMAC and SHA-256 checks. Neither check is signing authorization.
+// When actualSHA384 is requested, also hash the exact bytes transferred over
+// vsock in that same pass; this is transport integrity, not Apple signing.
 static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSData *expected,
-    BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t), NSError **error) {
+    BOOL (^canceled)(void), void (^progress)(uint64_t, uint64_t),
+    NSData **actualSHA384, NSError **error) {
     if (error) *error = nil;
+    if (actualSHA384) *actualSHA384 = nil;
     if (!IPSWRangeReceiptEntryHasCRC(entry)) {
         if (error) *error = IPSWRangeError(39, @"IPSW component receipt has invalid size or ZIP CRC metadata");
         return NO;
@@ -608,6 +624,12 @@ static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSD
     IPSWMemberDigest digest;
     if (!IPSWMemberDigestBegin(&digest, verifiedDigest)) {
         if (error) *error = IPSWRangeError(44, @"Apple BuildManifest component Digest is malformed");
+        return NO;
+    }
+    IPSWMemberDigest transferDigest = {0};
+    const BOOL captureTransferDigest = actualSHA384 != nil;
+    if (captureTransferDigest && !IPSWMemberSHA384Begin(&transferDigest)) {
+        if (error) *error = IPSWRangeError(44, @"Apple raw transfer SHA-384 could not be initialized");
         return NO;
     }
     uint64_t size = [entry[@"bytes"] unsignedLongLongValue];
@@ -652,6 +674,8 @@ static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSD
         }
         crc = crc32(crc, buffer, (uInt)count);
         IPSWMemberDigestUpdate(&digest, buffer, (size_t)count);
+        if (captureTransferDigest)
+            IPSWMemberDigestUpdate(&transferDigest, buffer, (size_t)count);
         total += (uint64_t)count;
         if (progress) progress(total, size);
     }
@@ -675,6 +699,14 @@ static BOOL IPSWRangeVerifyReceiptComponent(NSURL *url, NSDictionary *entry, NSD
         if (error) *error = IPSWRangeError(35, @"IPSW component failed Apple BuildManifest Digest validation");
         return NO;
     }
+    if (captureTransferDigest) {
+        NSData *result = IPSWMemberDigestFinalize(&transferDigest);
+        if (result.length != CC_SHA384_DIGEST_LENGTH) {
+            if (error) *error = IPSWRangeError(44, @"Apple raw transfer SHA-384 could not be finalized");
+            return NO;
+        }
+        *actualSHA384 = result;
+    }
     return YES;
 }
 
@@ -684,7 +716,7 @@ static BOOL IPSWRangeVerifyZIPMember(NSURL *fileURL, NSDictionary *member, NSDat
         return IPSWRangeVerifyPlainFile(fileURL, member, canceled, nil, error);
     NSDictionary *entry = @{ @"file":IPSWRangeSafeFileName(member[@"name"]) ?: @"",
         @"bytes":member[@"size"] ?: @0, @"zipCRC32":member[@"crc"] ?: @0 };
-    return IPSWRangeVerifyReceiptComponent(fileURL, entry, expectedDigest, canceled, nil, error);
+    return IPSWRangeVerifyReceiptComponent(fileURL, entry, expectedDigest, canceled, nil, NULL, error);
 }
 
 static BOOL IPSWRangeVerifyReceiptPayload(NSURL *folder, NSDictionary *record, NSDictionary *receipt,
@@ -753,7 +785,7 @@ static BOOL IPSWRangeVerifyReceiptPayload(NSURL *folder, NSDictionary *record, N
         if (![entry[@"manifestDigest"] isEqual:manifestDigest]) return NO;
         NSURL *componentURL = [directory URLByAppendingPathComponent:fileName];
         if (!IPSWRangeVerifyReceiptComponent(componentURL, entry, digest, canceled,
-            ^(uint64_t done, uint64_t total) { if (progress) progress(component, done, total); }, NULL)) return NO;
+            ^(uint64_t done, uint64_t total) { if (progress) progress(component, done, total); }, NULL, NULL)) return NO;
         if ([info[@"Personalize"] respondsToSelector:@selector(boolValue)] && [info[@"Personalize"] boolValue])
             [expectedPersonalization addObject:component];
         BOOL expectsAEA = [entry[@"container"] isEqual:@"AEA1"];

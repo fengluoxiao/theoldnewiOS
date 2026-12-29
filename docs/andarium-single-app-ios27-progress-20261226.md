@@ -329,4 +329,22 @@ firmware, physical-device test or IPA.
 Windows source contracts and parser checks are local logic evidence only.
 There is no verified device framework or installed Android release in the
 worktree, no Xcode or attached iOS device on this Windows host, and no signed
-native launch result. No IPA has been built or delivered for this goal.
+native launch result from Windows. Later Xcode 27 builds and delivered IPAs
+are recorded separately and do not replace a live-device launch transcript.
+
+The later iPhone XR transcript and Linux console logs on build `616c210`
+reached the compact init after EROFS, devtmpfs, and the framework-provided
+ext4 data mount had all succeeded. Upload then failed with guest status `6`:
+the host had put each component's Apple BuildManifest `Digest` into KFPROV01.
+That value is the raw file SHA-384 for the plain DeviceTree input, but it is
+not the raw container SHA-384 for either `.aea`; iDroid likewise leaves AEA
+container integrity to the AEA decoder's segment HMAC and SHA-256 checks.
+The compact protocol now keeps the three pinned BuildManifest digests for
+metadata validation, sends a separate one-pass raw-file SHA-384 for each
+transfer, and rejects both a reused AEA manifest digest and a payload that
+does not match the transfer digest. DeviceTree still requires the pinned
+digest, and AEA authentication remains delegated to the decoder. Firmware
+signature verification remains skipped at iDroid parity. This source change
+still needs an Xcode 27 build and a fresh device transcript; the existing
+`OldNewFirmware-616c210.ipa` is evidence for the preceding failure, not this
+fix.
