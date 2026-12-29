@@ -917,6 +917,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             'CompletionMagic[] = "KFPACK01"',
             '"/usr/local/share/kernarium/data-ext4.seed"',
             '"/dev/ubdb1"',
+            '"/dev/null"',
             '"/disks"',
             '"/disks/ios-root"',
             '"/disks/disks/disk0s1"',
@@ -958,6 +959,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             ("SYS_listen", 201), ("SYS_accept", 202), ("SYS_shutdown", 210),
             ("SYS_clone", 220), ("SYS_execve", 221), ("SYS_accept4", 242),
             ("SYS_wait4", 260),
+            ("EBUSY", 16),
         ):
             self.assertRegex(source, rf"#define {macro}\s+{number}\b")
         self.assertRegex(source, r"#define DEVICE_KEY\s+\"iPhone11,8-22H401\"")
@@ -974,6 +976,17 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertNotIn("newfs_apfs", source)
         self.assertIn(
             "mount_filesystem(DataDevice, DisksDir, Ext4Type,",
+            source,
+        )
+        devmount = source[
+            source.index("static int mount_devtmpfs(void)"):
+            source.index("static int empty_file_exists", source.index("static int mount_devtmpfs(void)"))
+        ]
+        self.assertIn("if (path_exists(DevNull)) return 0;", devmount)
+        self.assertIn("result == -EBUSY && path_exists(DevNull)", devmount)
+        self.assertIn("if (mount_devtmpfs() != 0)", source)
+        self.assertNotIn(
+            "mount_filesystem(DevTmpfsSource, DevDir, DevTmpfsType,",
             source,
         )
         self.assertNotIn(

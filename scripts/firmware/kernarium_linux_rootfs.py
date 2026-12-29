@@ -544,6 +544,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SEEK_END         2
 #define EINTR            4
 #define EAGAIN           11
+#define EBUSY            16
 #define EEXIST           17
 #define ENOENT           2
 #define SIGCHLD          17
@@ -561,6 +562,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 static const char SeedPath[] =
     "/usr/local/share/kernarium/data-ext4.seed";
 static const char DevDir[] = "/dev";
+static const char DevNull[] = "/dev/null";
 static const char ProcDir[] = "/proc";
 static const char SysDir[] = "/sys";
 static const char DisksDir[] = "/disks";
@@ -1097,6 +1099,15 @@ static int path_exists(const char *path) {
     return 1;
 }
 
+static int mount_devtmpfs(void) {
+    if (path_exists(DevNull)) return 0;
+    long result = sys_call5(SYS_mount, (long)DevTmpfsSource, (long)DevDir,
+                            (long)DevTmpfsType, MS_NOSUID, (long)DevTmpfsData);
+    if (result == 0) return 0;
+    if (result == -EBUSY && path_exists(DevNull)) return 0;
+    return -1;
+}
+
 static int empty_file_exists(const char *path) {
     long file = sys_call4(SYS_openat, AT_FDCWD, (long)path,
                           O_RDONLY | O_CLOEXEC, 0);
@@ -1426,8 +1437,7 @@ static int classify_partition(int *fresh) {
 
 int kernarium_init_main(void) {
     (void)ensure_directory(DevDir);
-    if (mount_filesystem(DevTmpfsSource, DevDir, DevTmpfsType,
-                         MS_NOSUID, DevTmpfsData) != 0) {
+    if (mount_devtmpfs() != 0) {
         (void)fail("cannot mount devtmpfs");
         return 8;
     }

@@ -237,6 +237,16 @@ native surface using the mounted window and non-empty bounds instead. This
 explains the empty Linux console and the settings page's "guest not running"
 state; it was not a 6144 MiB admission failure.
 
+The next device transcript on `1ee47c4` confirmed that display activation was
+fixed: `activate=1`, `raw-scale=inf`, `effective-scale=3.00`, and the
+Kernarium worker entered with 6144 MiB admitted. Linux 6.18 booted through
+block devices, DRM, networking, and the EROFS root mount. PID 1 then exited
+with `kernarium compact init: cannot mount devtmpfs`, causing the kernel panic
+reported in the crash IPS. The kernel had already auto-mounted devtmpfs at
+`/dev`, so the second mount returned `EBUSY`. The compact init now accepts an
+existing devtmpfs mount after confirming `/dev/null` exists and still fails
+for every other mount error.
+
 The first acquired compile caught actual host source errors: QEMU's legacy and
 AArch64 headers declared conflicting pause/resume names; the modern backend
 referenced an AArch64 guest milestone callback that its pinned bridge header
