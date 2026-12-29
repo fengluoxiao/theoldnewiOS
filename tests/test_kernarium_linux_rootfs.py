@@ -927,7 +927,6 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             '"/disks/ios-root/.system-volume"',
             '"/disks/ios-root/private/var/.data-volume"',
             'Ext4Type[] = "ext4"',
-            'NoAtime[] = "noatime"',
             'DeviceKey[] = DEVICE_KEY',
             '"/usr/local/bin/fwprep"',
             '"/usr/local/bin/ikernel"',
@@ -960,6 +959,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             ("SYS_clone", 220), ("SYS_execve", 221), ("SYS_accept4", 242),
             ("SYS_wait4", 260),
             ("EBUSY", 16),
+            ("MS_NOATIME", 1024),
         ):
             self.assertRegex(source, rf"#define {macro}\s+{number}\b")
         self.assertRegex(source, r"#define DEVICE_KEY\s+\"iPhone11,8-22H401\"")
@@ -978,6 +978,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             "mount_filesystem(DataDevice, DisksDir, Ext4Type,",
             source,
         )
+        self.assertIn(
+            "MS_NOSUID | MS_NODEV | MS_NOATIME, 0) != 0)",
+            source,
+        )
+        self.assertNotIn("NoAtime", source)
+        self.assertNotIn('"noatime"', source)
         devmount = source[
             source.index("static int mount_devtmpfs(void)"):
             source.index("static int empty_file_exists", source.index("static int mount_devtmpfs(void)"))
@@ -1322,6 +1328,10 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(receipt["data_partition"]["partition_bytes"], 51538542080)
+            self.assertEqual(
+                receipt["data_partition"]["ext4_mount_options"],
+                "MS_NOATIME",
+            )
             self.assertEqual(receipt["data_partition"]["seed_size_bytes"], len(captured["seed"]))
             self.assertTrue(receipt["data_partition"]["restores_only_when_marker_matches"])
             self.assertFalse(receipt["data_partition"]["guest_mkfs_executed"])

@@ -247,6 +247,16 @@ reported in the crash IPS. The kernel had already auto-mounted devtmpfs at
 existing devtmpfs mount after confirming `/dev/null` exists and still fails
 for every other mount error.
 
+The device transcript on `960cad9` reached compact PID 1 with the EROFS root
+and kernel-mounted devtmpfs already working. The next failure was
+`ext4: Unknown parameter 'noatime'`: the init passed `"noatime"` as ext4 mount
+data, but `noatime` is the VFS `MS_NOATIME` flag (`1024`), not an ext4 option.
+The init now passes `MS_NOSUID | MS_NODEV | MS_NOATIME` in the flags argument
+with no mount-data string. This is a Kernarium-guest adaptation, not an iDroid
+parity claim: iDroid runs on Android and passes an already mounted root
+directory to `ikernel`, while the Linux guest must mount its framework-provided
+ext4 data image itself.
+
 The first acquired compile caught actual host source errors: QEMU's legacy and
 AArch64 headers declared conflicting pause/resume names; the modern backend
 referenced an AArch64 guest milestone callback that its pinned bridge header

@@ -86,7 +86,7 @@ COMPACT_PARTITION_MARKER = b"KERNARIUM NEW USER DATA v1\n"
 COMPACT_PARTITION_FIRST_LBA = 2048
 COMPACT_PARTITION_TABLE_SECTORS = 32
 COMPACT_SECTOR_BYTES = 512
-COMPACT_EXT4_MOUNT_OPTIONS = "noatime"
+COMPACT_EXT4_MOUNT_OPTIONS = "MS_NOATIME"
 
 BUILD_MANIFEST_SHA256 = "04781857cb64b59ea685e3cacb7bc24e70591185f5fedf3ff92615e4883294fc"
 IPSW_SIZE_BYTES = 8683862315
@@ -541,6 +541,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SHUT_RDWR        2
 #define MS_NOSUID        2
 #define MS_NODEV         4
+#define MS_NOATIME       1024
 #define SEEK_END         2
 #define EINTR            4
 #define EAGAIN           11
@@ -601,7 +602,6 @@ static const char DevTmpfsSource[] = "devtmpfs";
 static const char ProcSource[] = "proc";
 static const char SysfsSource[] = "sysfs";
 static const char DevTmpfsData[] = "mode=0755";
-static const char NoAtime[] = "noatime";
 static const char ArgInstall[] = "install";
 static const char ArgData[] = "data";
 static const char ArgFirmware[] = "-firmware";
@@ -1460,7 +1460,7 @@ int kernarium_init_main(void) {
         return 13;
     }
     if (mount_filesystem(DataDevice, DisksDir, Ext4Type,
-                         MS_NOSUID | MS_NODEV, NoAtime) != 0) {
+                         MS_NOSUID | MS_NODEV | MS_NOATIME, 0) != 0) {
         (void)fail("cannot mount the ext4 data partition");
         return 13;
     }
