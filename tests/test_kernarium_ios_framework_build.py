@@ -559,6 +559,14 @@ class PatchAndPolicyTests(unittest.TestCase):
         self.assertIn("command -v bison", build_step)
         self.assertIn("bison --version | head -n 1", build_step)
         self.assertIn(
+            'url."https://github.com/GitMirroring/gawk.git".insteadOf',
+            build_step,
+        )
+        self.assertIn(
+            "https://git.savannah.gnu.org/git/gawk.git",
+            build_step,
+        )
+        self.assertIn(
             "- name: Build static AArch64 Linux guest inputs",
             text,
         )

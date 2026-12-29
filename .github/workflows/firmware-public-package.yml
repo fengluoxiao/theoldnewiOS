@@ -325,6 +325,12 @@ jobs:
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
+          # Savannah intermittently returns HTTP 500 to hosted runners. Rewrite
+          # only the pinned gawk fetch URL; prepare.sh still records the official
+          # origin and verifies the exact commit and prepared source tree.
+          git config --global \
+            url."https://github.com/GitMirroring/gawk.git".insteadOf \
+            https://git.savannah.gnu.org/git/gawk.git
           export PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH"
           command -v bison
           bison --version | head -n 1
