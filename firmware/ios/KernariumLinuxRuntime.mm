@@ -785,20 +785,36 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
     snapshot.gpu_plan_short_of_floor = gpuPlanStatus == 0 && plan.short_of_floor;
     snapshot.process_limit_bytes = plan.process_limit_bytes;
     snapshot.gpu_plan_bytes = plan.budget_bytes;
+    snapshot.gpu_plan_available_bytes = plan.available_bytes;
+    snapshot.gpu_plan_guest_bytes = plan.guest_memory_bytes;
+    snapshot.gpu_plan_engine_bytes = plan.engine_bytes;
+    snapshot.gpu_plan_application_bytes = plan.application_bytes;
+    snapshot.gpu_plan_headroom_bytes = plan.headroom_bytes;
     {
         std::lock_guard<std::mutex> hold(LinuxMemorySnapshotMutex);
         LinuxMemorySnapshot = snapshot;
     }
-    if (gpuPlanStatus != 0 || plan.short_of_floor) {
-        return LinuxRuntimeError(7, @"宿主可用内存不足以同时容纳 Kernarium Linux 与 GPU。");
-    }
-    LinuxRuntimeLog("gpu budget launch=%u/%u/%u MiB budget=%llu MiB "
-                    "limit=%llu MiB short=%u",
-                    memory.application_mib, memory.engine_mib,
+    LinuxRuntimeLog("gpu budget plan status=%d launch=%u/%u/%u MiB "
+                    "budget=%llu MiB limit=%llu MiB available=%llu MiB "
+                    "guest=%llu MiB engine=%llu MiB app=%llu MiB headroom=%llu MiB "
+                    "short=%u",
+                    gpuPlanStatus, memory.application_mib, memory.engine_mib,
                     memory.headroom_mib,
                     (unsigned long long)(plan.budget_bytes >> 20),
                     (unsigned long long)(plan.process_limit_bytes >> 20),
+                    (unsigned long long)(plan.available_bytes >> 20),
+                    (unsigned long long)(plan.guest_memory_bytes >> 20),
+                    (unsigned long long)(plan.engine_bytes >> 20),
+                    (unsigned long long)(plan.application_bytes >> 20),
+                    (unsigned long long)(plan.headroom_bytes >> 20),
                     plan.short_of_floor);
+    if (gpuPlanStatus != 0) {
+        return LinuxRuntimeError(7, @"宿主可用内存不足以同时容纳 Kernarium Linux 与 GPU。");
+    }
+    if (plan.short_of_floor) {
+        LinuxRuntimeLog("gpu budget below the 352 MiB safety floor; "
+                        "continuing because Kernarium/iDroid upstream does");
+    }
     if (_skipRun.load()) return nil;
 
     _panelConnectorStop.store(false);

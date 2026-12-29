@@ -82,6 +82,11 @@ typedef struct ONFKernariumLinuxMemorySnapshot {
     uint64_t physical_memory_bytes;
     uint64_t process_limit_bytes;
     uint64_t gpu_plan_bytes;
+    uint64_t gpu_plan_available_bytes;
+    uint64_t gpu_plan_guest_bytes;
+    uint64_t gpu_plan_engine_bytes;
+    uint64_t gpu_plan_application_bytes;
+    uint64_t gpu_plan_headroom_bytes;
     uint64_t guest_memory_bytes;
     uint64_t guest_memory_held_bytes;
     uint64_t gpu_memory_budget_bytes;

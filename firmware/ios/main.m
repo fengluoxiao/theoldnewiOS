@@ -434,11 +434,30 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
 - (void)releaseTouches;
 @end
 
+static CGFloat EffectiveNativeDisplayScale(UIView *view) {
+    CGFloat scale = view.contentScaleFactor;
+    if (isfinite(scale) && scale > 0) return scale;
+    scale = view.window.screen.scale;
+    if (isfinite(scale) && scale > 0) return scale;
+    scale = view.layer.contentsScale;
+    if (isfinite(scale) && scale > 0) return scale;
+    return 1.0;
+}
+
+static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
+    const CGFloat contentScale = view.contentScaleFactor;
+    if (!isfinite(contentScale) || contentScale <= 0) view.contentScaleFactor = scale;
+    const CGFloat layerScale = view.layer.contentsScale;
+    if (!isfinite(layerScale) || layerScale <= 0) view.layer.contentsScale = scale;
+}
+
 @implementation GuestView {
     UIView *_nativeDisplay;
     CGSize _nativeGuestSize;
     CGRect _lastNativeBounds;
     CGFloat _lastNativeScale;
+    CGFloat _nativeRawScale;
+    BOOL _nativeRawScaleKnown;
     BOOL _nativeLayoutReported;
 }
 @synthesize guestBackend = _guestBackend;
@@ -465,6 +484,7 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     UIView *view = _nativeDisplay;
     _nativeDisplay = nil;
     _nativeGuestSize = CGSizeZero;
+    _nativeRawScaleKnown = NO;
     _nativeLayoutReported = NO;
     [view removeFromSuperview];
 }
@@ -539,13 +559,19 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     [view layoutIfNeeded];
     if (view != _nativeDisplay || view.superview != self) return;
     CGRect bounds = view.bounds;
-    CGFloat scale = view.contentScaleFactor;
     if (!self.window || view.window != self.window || CGRectIsEmpty(self.guestRect) ||
-        CGRectIsEmpty(bounds) || !isfinite(scale) || scale <= 0) {
+        CGRectIsEmpty(bounds)) {
         _nativeLayoutReported = NO;
         [self releaseTouches];
         return;
     }
+    const CGFloat rawScale = view.contentScaleFactor;
+    if (!_nativeRawScaleKnown) {
+        _nativeRawScale = rawScale;
+        _nativeRawScaleKnown = YES;
+    }
+    CGFloat scale = EffectiveNativeDisplayScale(view);
+    NormalizeNativeDisplayScale(view, scale);
     if (_nativeLayoutReported && CGRectEqualToRect(_lastNativeBounds, bounds) && _lastNativeScale == scale) return;
     _lastNativeBounds = bounds;
     _lastNativeScale = scale;
@@ -560,19 +586,23 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     id<ONFGuestRuntimeBackend> backend = self.guestBackend;
     const BOOL eligible = view && view.superview == self && self.window &&
         view.window == self.window && !CGRectIsEmpty(self.guestRect) &&
-        !CGRectIsEmpty(view.bounds) && isfinite(view.contentScaleFactor) &&
-        view.contentScaleFactor > 0 && backend &&
+        !CGRectIsEmpty(view.bounds) && backend &&
         [backend respondsToSelector:@selector(nativeDisplayViewDidLayout:)];
+    const CGFloat rawScale = _nativeRawScaleKnown
+        ? _nativeRawScale : view.contentScaleFactor;
+    const CGFloat scale = EffectiveNativeDisplayScale(view);
     fprintf(stderr, "[HOST-NATIVE-DISPLAY] activate=%d attached=%d guest-window=%d "
-                    "native-window=%d guest=%.0fx%.0f native=%.0fx%.0f scale=%.2f\n",
+                    "native-window=%d guest=%.0fx%.0f native=%.0fx%.0f "
+                    "raw-scale=%.2f effective-scale=%.2f\n",
             eligible, view.superview == self, self.window != nil, view.window != nil,
             self.guestRect.size.width, self.guestRect.size.height,
             view.bounds.size.width, view.bounds.size.height,
-            view.contentScaleFactor);
+            rawScale, scale);
     fflush(stderr);
     if (!eligible) return NO;
+    NormalizeNativeDisplayScale(view, scale);
     _lastNativeBounds = view.bounds;
-    _lastNativeScale = view.contentScaleFactor;
+    _lastNativeScale = scale;
     _nativeLayoutReported = YES;
     [backend nativeDisplayViewDidLayout:view];
     return YES;
@@ -734,20 +764,29 @@ static int FirmwareLegacyTouchAction(ONFGuestTouchAction action) {
     [statusRows addObject:@{@"title": @"内存 entitlement / EVA", @"detail": authorization}];
 
     NSString *gpu = @"GPU 使用共享设备内存，不是单独的固定 VRAM；预算在客体启动时计算。";
+    NSString *gpuShortfall = snapshot.gpu_plan_short_of_floor
+        ? @"启动计划低于 352 MiB 安全底线；按 Kernarium/iDroid 上游策略仍继续尝试启动，宿主可能因内存压力终止。"
+        : @"";
     if (hasSnapshot && snapshot.live_statistics_available) {
         gpu = [NSString stringWithFormat:
-            @"实时 GPU 预算 %@，已用 %@，客体收到的显存分配拒绝次数 %llu。预算计入共享设备内存与驱动保留。",
+            @"实时 GPU 预算 %@，已用 %@，客体收到的显存分配拒绝次数 %llu。预算计入共享设备内存与驱动保留。%@",
             [self memoryStringForBytes:snapshot.gpu_memory_budget_bytes],
             [self memoryStringForBytes:snapshot.gpu_memory_used_bytes],
-            (unsigned long long)snapshot.gpu_memory_refusals];
+            (unsigned long long)snapshot.gpu_memory_refusals,
+            gpuShortfall];
     } else if (hasSnapshot && snapshot.gpu_plan_bytes) {
         gpu = [NSString stringWithFormat:
-            @"%@预算 %@；进程限制 %@。%@这是共享设备内存的运行时预算，不是额外预留的 VRAM。",
+            @"%@预算 %@；进程限制 %@；可用空间 %@；客体 %@；引擎 %@；应用 %@；余量 %@。%@这是共享设备内存的运行时预算，不是额外预留的 VRAM。",
             snapshot.runtime_running ? @"本次启动" : @"最近一次启动计划",
             [self memoryStringForBytes:snapshot.gpu_plan_bytes],
             snapshot.process_limit_bytes
                 ? [self memoryStringForBytes:snapshot.process_limit_bytes] : @"系统未报告",
-            snapshot.gpu_plan_short_of_floor ? @"预算低于安全底线，启动被拒绝。" : @""];
+            [self memoryStringForBytes:snapshot.gpu_plan_available_bytes],
+            [self memoryStringForBytes:snapshot.gpu_plan_guest_bytes],
+            [self memoryStringForBytes:snapshot.gpu_plan_engine_bytes],
+            [self memoryStringForBytes:snapshot.gpu_plan_application_bytes],
+            [self memoryStringForBytes:snapshot.gpu_plan_headroom_bytes],
+            gpuShortfall];
     }
     [statusRows addObject:@{@"title": @"GPU 共享内存", @"detail": gpu}];
     [statusRows addObject:@{@"title": @"JIT", @"detail": self.jitStatus ?: @"当前未运行。"}];

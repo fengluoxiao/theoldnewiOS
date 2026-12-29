@@ -146,9 +146,14 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             'LinuxRuntimeLog("loader select=%d", selected);',
             'LinuxRuntimeLog("memory entitlements increased-limit=%u',
             'LinuxRuntimeLog("memory plan requested=%u',
-            'LinuxRuntimeLog("gpu budget launch=%u/%u/%u MiB',
+            'LinuxRuntimeLog("gpu budget plan status=%d launch=%u/%u/%u MiB',
             "const int gpuPlanStatus = kernarium_runtime_loader_plan_gpu_budget(",
             "LinuxMemorySnapshot = snapshot;",
+            "snapshot.gpu_plan_available_bytes = plan.available_bytes;",
+            "snapshot.gpu_plan_guest_bytes = plan.guest_memory_bytes;",
+            "snapshot.gpu_plan_engine_bytes = plan.engine_bytes;",
+            "snapshot.gpu_plan_application_bytes = plan.application_bytes;",
+            "snapshot.gpu_plan_headroom_bytes = plan.headroom_bytes;",
             "stats.gpu_memory_budget_bytes",
             "stats.gpu_memory_used_bytes",
             'LinuxRuntimeLog("boot request shape=image-disk',
@@ -160,6 +165,22 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertNotIn('NSLog(@"Kernarium Linux memory entitlements', ADAPTER)
         self.assertNotIn('NSLog(@"Kernarium Linux memory plan', ADAPTER)
         self.assertNotIn('NSLog(@"Kernarium Linux GPU budget', ADAPTER)
+
+    def test_gpu_budget_shortfall_warns_but_keeps_upstream_launch_behavior(self) -> None:
+        start = ADAPTER.index("snapshot.gpu_plan_short_of_floor")
+        section = ADAPTER[start:ADAPTER.index("if (_skipRun.load()) return nil;", start)]
+        log = section.index('LinuxRuntimeLog("gpu budget plan status=%d')
+        fatal = section.index("if (gpuPlanStatus != 0)")
+        warning = section.index("if (plan.short_of_floor)")
+        self.assertLess(log, fatal)
+        self.assertLess(fatal, warning)
+        self.assertNotIn("gpuPlanStatus != 0 || plan.short_of_floor", section)
+        self.assertIn("continuing because Kernarium/iDroid upstream does", section)
+        self.assertIn("启动计划低于 352 MiB 安全底线", MAIN)
+        live = MAIN.split("if (hasSnapshot && snapshot.live_statistics_available)", 1)[1].split(
+            "} else if (hasSnapshot && snapshot.gpu_plan_bytes)", 1
+        )[0]
+        self.assertIn("gpuShortfall", live)
 
     def test_product_factory_does_not_claim_launchd_or_desktop_boot(self) -> None:
         self.assertNotIn("ForValidation", HEADER)

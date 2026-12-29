@@ -51,7 +51,12 @@ class EmbeddedNativeViewContractTests(unittest.TestCase):
         self.assertIn("view.window != self.window", layout)
         self.assertIn("CGRectIsEmpty(self.guestRect)", layout)
         self.assertIn("CGRectIsEmpty(bounds)", layout)
-        self.assertIn("isfinite(scale) || scale <= 0", layout)
+        self.assertIn("const CGFloat rawScale = view.contentScaleFactor;", layout)
+        self.assertIn("_nativeRawScale = rawScale;", layout)
+        self.assertIn("_nativeRawScaleKnown = YES;", layout)
+        self.assertIn("CGFloat scale = EffectiveNativeDisplayScale(view);", layout)
+        self.assertIn("NormalizeNativeDisplayScale(view, scale);", layout)
+        self.assertNotIn("!isfinite(scale)", layout)
         self.assertIn("_nativeLayoutReported = NO", layout)
 
     def test_start_forces_native_mount_and_layout_before_reporting_runtime_ui(self):
@@ -71,9 +76,34 @@ class EmbeddedNativeViewContractTests(unittest.TestCase):
             "view.window == self.window",
             "CGRectIsEmpty(self.guestRect)",
             "CGRectIsEmpty(view.bounds)",
+            "const CGFloat rawScale = _nativeRawScaleKnown",
+            "? _nativeRawScale : view.contentScaleFactor;",
+            "const CGFloat scale = EffectiveNativeDisplayScale(view);",
+            "NormalizeNativeDisplayScale(view, scale);",
+            "raw-scale=%.2f effective-scale=%.2f",
             "[backend nativeDisplayViewDidLayout:view]",
         ):
             self.assertIn(token, activation)
+        self.assertNotIn("isfinite(view.contentScaleFactor)", activation)
+
+    def test_invalid_content_scale_falls_back_without_blocking_native_surface(self):
+        helper = HOST[HOST.index("static CGFloat EffectiveNativeDisplayScale(UIView *view)"):
+                      HOST.index("@implementation GuestView")]
+        for token in (
+            "CGFloat scale = view.contentScaleFactor;",
+            "scale = view.window.screen.scale;",
+            "scale = view.layer.contentsScale;",
+            "if (isfinite(scale) && scale > 0) return scale;",
+            "return 1.0;",
+        ):
+            self.assertIn(token, helper)
+        normalize = HOST[HOST.index("static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale)"):
+                         HOST.index("@implementation GuestView")]
+        for token in (
+            "if (!isfinite(contentScale) || contentScale <= 0) view.contentScaleFactor = scale;",
+            "if (!isfinite(layerScale) || layerScale <= 0) view.layer.contentsScale = scale;",
+        ):
+            self.assertIn(token, normalize)
 
     def test_geometry_callback_runs_once_until_measured_bounds_or_scale_changes(self):
         layout = method(HOST, "- (void)layoutSubviews {", "- (instancetype)init {")

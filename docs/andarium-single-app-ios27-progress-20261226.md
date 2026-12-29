@@ -183,8 +183,9 @@ guest-RAM request, not a claim that 6 GiB of physical RAM is available.
 Extended Virtual Addressing widens addressability, not physical memory. The
 runtime reads the signed process's live capabilities and separately budgets
 GPU memory from the same host process limit, guest RAM, engine use, and
-headroom. The runtime refuses the launch if the GPU budget falls below its
-required floor.
+headroom. Kernarium's pinned upstream behavior warns when the GPU budget falls
+below its 352 MiB safety floor and still attempts the launch; the Linux/iDroid
+adapter follows that iDroid-parity behavior rather than adding a second refusal.
 The reviewed OldNewiOS entitlements now request both capabilities alongside
 `get-task-allow`, and the build validates that the exact three-key set is
 present on the signed host executable. That requests the capabilities; it does
@@ -225,6 +226,16 @@ public [Xcode 27.1 host check](https://github.com/fengluoxiao/theoldnewiOS/actio
 passed the 27 source contracts, compiled the product `main.m` translation unit
 and linked the native Andarium validation harness. This is compile/link
 evidence only. The private-account copy of that run did not receive a runner.
+
+The device transcript from public IPA `675b1a7` showed the native `MTKView`
+attached to the window with a measured `246x533` guest rectangle, but reported
+`contentScaleFactor=inf`. The host treated a finite positive scale as a startup
+prerequisite, so `nativeDisplayViewDidLayout:` was never called and the
+Kernarium worker never started. The fix normalizes invalid content/layer scale
+values from the window screen or a safe `1.0` fallback, and activates the
+native surface using the mounted window and non-empty bounds instead. This
+explains the empty Linux console and the settings page's "guest not running"
+state; it was not a 6144 MiB admission failure.
 
 The first acquired compile caught actual host source errors: QEMU's legacy and
 AArch64 headers declared conflicting pause/resume names; the modern backend
