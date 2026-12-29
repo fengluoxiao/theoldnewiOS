@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import struct
 import tempfile
@@ -66,6 +67,30 @@ class FwprepLinuxBuildTests(unittest.TestCase):
             patch_lf.write_bytes(content)
             patch_crlf.write_bytes(content.replace(b"\n", b"\r\n"))
             self.assertEqual(fwprep.sha256_file(patch_lf), fwprep.sha256_file(patch_crlf))
+
+    def test_patch_application_ignores_enclosing_repository(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build_root = Path(temporary) / "repo/build/fwprep-src"
+            install = build_root / "tools/fwprep/install.go"
+            install.parent.mkdir(parents=True)
+            install.write_text('"iPhone11,8-22H401"', encoding="utf-8")
+            with mock.patch.object(fwprep, "command") as run:
+                fwprep.apply_source_patch(build_root)
+            self.assertEqual(run.call_count, 2)
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["cwd"], build_root)
+                ceilings = call.kwargs["env"]["GIT_CEILING_DIRECTORIES"].split(os.pathsep)
+                self.assertIn(str(build_root.parent), ceilings)
+
+    def test_patch_application_rejects_silently_ignored_patch(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build_root = Path(temporary) / "fwprep-src"
+            install = build_root / "tools/fwprep/install.go"
+            install.parent.mkdir(parents=True)
+            install.write_text('"iPhone11,8"', encoding="utf-8")
+            with mock.patch.object(fwprep, "command"):
+                with self.assertRaisesRegex(fwprep.BuildError, "did not apply"):
+                    fwprep.apply_source_patch(build_root)
 
     def test_cross_build_never_selects_android_or_runs_guest(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")

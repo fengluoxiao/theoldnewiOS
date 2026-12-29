@@ -944,7 +944,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             "bytes_equal(supplied_digest, UploadManifestDigests[index], 48)",
             "memcpy(transfer_digest, supplied_digest, 48);",
             "upload payload SHA-384 mismatch",
-            'DeviceKey[] = DEVICE_KEY',
+            'FwprepDeviceKey[] = FWPREP_DEVICE_KEY',
             '"/usr/local/bin/fwprep"',
             '"/usr/local/bin/ikernel"',
             'ArgInstall[] = "install"',
@@ -980,6 +980,11 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         ):
             self.assertRegex(source, rf"#define {macro}\s+{number}\b")
         self.assertRegex(source, r"#define DEVICE_KEY\s+\"iPhone11,8-22H401\"")
+        self.assertRegex(source, r"#define FWPREP_DEVICE_KEY\s+\"iPhone11,8\"")
+        self.assertEqual(builder.DEVICE_KEY, "iPhone11,8-22H401")
+        self.assertEqual(builder.FWPREP_DEVICE_KEY, "iPhone11,8")
+        self.assertEqual(builder.PREPARED_MARKER_CONTENT, "iPhone11,8-22H401\n")
+        self.assertIn("arguments[9] = (char *)FwprepDeviceKey;", source)
         self.assertIn("put_u32(address + 4, 27043);", source)
         self.assertIn('VsockPort[] = "27042"', source)
         self.assertNotIn("MS_BIND", source)
@@ -1389,8 +1394,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertEqual(receipt["linux_init"]["fwprep_install_arguments"], [
                 "install", "-firmware", "/disks/kernarium-fwprep-upload",
                 "-root", "/disks/ios-root", "-ikernel",
-                "/usr/local/bin/ikernel", "-device", "iPhone11,8-22H401",
+                "/usr/local/bin/ikernel", "-device", "iPhone11,8",
             ])
+            self.assertEqual(
+                receipt["data_partition"]["prepared_marker_content"],
+                "iPhone11,8-22H401\n",
+            )
             self.assertTrue(receipt["linux_init"]["externally_built"])
             measured = builder.inspect_package_budget(output)
             self.assertEqual(receipt["package_budget"]["transfer_bytes"], measured["total_bytes"])

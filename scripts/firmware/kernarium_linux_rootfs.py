@@ -91,6 +91,7 @@ COMPACT_EXT4_MOUNT_OPTIONS = "MS_NOATIME"
 BUILD_MANIFEST_SHA256 = "04781857cb64b59ea685e3cacb7bc24e70591185f5fedf3ff92615e4883294fc"
 IPSW_SIZE_BYTES = 8683862315
 DEVICE_KEY = "iPhone11,8-22H401"
+FWPREP_DEVICE_KEY = "iPhone11,8"
 
 PROTOCOL_UPLOAD_MAGIC = b"KFPROV01"
 PROTOCOL_COMPLETION_MAGIC = b"KFPACK01"
@@ -562,6 +563,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define COMPACT_DISK_BYTES 137438953472ULL
 #define DEVICE_KEY       "iPhone11,8-22H401"
 #define DEVICE_KEY_BYTES 18
+#define FWPREP_DEVICE_KEY "iPhone11,8"
 
 static const char SeedPath[] =
     "/usr/local/share/kernarium/data-ext4.seed";
@@ -592,7 +594,7 @@ static const char DataVolumeMarker[] =
     "/disks/ios-root/private/var/.data-volume";
 static const char FwprepPath[] = "/usr/local/bin/fwprep";
 static const char IkernelPath[] = "/usr/local/bin/ikernel";
-static const char DeviceKey[] = DEVICE_KEY;
+static const char FwprepDeviceKey[] = FWPREP_DEVICE_KEY;
 static const char PartitionMarker[] = "KERNARIUM NEW USER DATA v1\n";
 static const char SeedMagic[] = "KET4SEED";
 static const char UploadMagic[] = "KFPROV01";
@@ -1397,7 +1399,7 @@ static int run_fwprep(int fresh) {
             arguments[6] = (char *)ArgIkernel;
             arguments[7] = (char *)IkernelPath;
             arguments[8] = (char *)ArgDevice;
-            arguments[9] = (char *)DeviceKey;
+            arguments[9] = (char *)FwprepDeviceKey;
             arguments[10] = 0;
         } else {
             arguments[0] = (char *)FwprepPath;
@@ -3913,7 +3915,7 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                     "install", "-firmware", PROTOCOL_TEMP_DIRECTORY,
                     "-root", COMPACT_IOS_ROOT_PATH,
                     "-ikernel", "/usr/local/bin/ikernel",
-                    "-device", DEVICE_KEY,
+                    "-device", FWPREP_DEVICE_KEY,
                 ],
                 "fwprep_data_arguments": [
                     "data", "-root", COMPACT_IOS_ROOT_PATH,

@@ -165,6 +165,20 @@ def verify_source(source: Path) -> str:
     return commit
 
 
+def apply_source_patch(build_root: Path) -> None:
+    environment = dict(os.environ)
+    ceilings = [str(build_root.parent)]
+    inherited = environment.get("GIT_CEILING_DIRECTORIES")
+    if inherited:
+        ceilings.append(inherited)
+    environment["GIT_CEILING_DIRECTORIES"] = os.pathsep.join(ceilings)
+    command(["git", "apply", "--check", PATCH], cwd=build_root, env=environment)
+    command(["git", "apply", PATCH], cwd=build_root, env=environment)
+    install_source = build_root / "tools/fwprep/install.go"
+    if '"iPhone11,8-22H401"' not in install_source.read_text(encoding="utf-8"):
+        raise BuildError("fwprep source patch did not apply to the nested build copy")
+
+
 def _make_zig_cc_wrapper(work: Path, zig: Path) -> Path:
     wrapper = work / "aarch64-linux-musl-cc"
     wrapper.write_text(
@@ -197,8 +211,7 @@ def build(source: Path, work: Path, output: Path, receipt: Path,
         shutil.rmtree(build_root)
     (build_root / "tools").mkdir(parents=True)
     shutil.copytree(source / "tools/fwprep", build_root / "tools/fwprep")
-    command(["git", "apply", "--check", PATCH], cwd=build_root)
-    command(["git", "apply", PATCH], cwd=build_root)
+    apply_source_patch(build_root)
 
     wrapper = _make_zig_cc_wrapper(work, zig)
     environment = dict(os.environ)
