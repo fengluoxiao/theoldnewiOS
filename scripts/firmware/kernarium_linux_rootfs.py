@@ -562,6 +562,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define EAGAIN           11
 #define EBUSY            16
 #define EEXIST           17
+#define ENOTDIR          20
 #define ENOENT           2
 #define SIGCHLD          17
 #define SEED_HEADER      48
@@ -588,6 +589,7 @@ static const char SysDir[] = "/sys";
 static const char DisksDir[] = "/disks";
 static const char DataDevice[] = "/dev/ubdb1";
 static const char IosRoot[] = "/disks/ios-root";
+static const char IosRootLegacyPath[] = "/disks/ios-root.legacy-conflict";
 static const char DataDiskDir[] = "/disks/disks";
 static const char DataDiskPath[] = "/disks/disks/disk0s1";
 static const char ScratchPath[] = "/disks/fwprep-scratch";
@@ -1101,6 +1103,47 @@ static int ensure_directory(const char *path) {
         return fail_path("cannot close required directory", path);
     return 0;
 }
+static int ensure_ios_root_directory(void) {
+    long result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)IosRoot, 0755);
+    if (result == 0) return 0;
+    if (result != -EEXIST)
+        return fail_path("cannot create required directory", IosRoot);
+    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)IosRoot,
+                               O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (directory >= 0) {
+        if (sys_call(SYS_close, directory) != 0)
+            return fail_path("cannot close required directory", IosRoot);
+        return 0;
+    }
+    if (directory != -ENOTDIR)
+        return fail_path("cannot inspect existing iOS root path", IosRoot);
+    long backup = sys_call4(SYS_openat, AT_FDCWD,
+                            (long)IosRootLegacyPath,
+                            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (backup < 0)
+        return fail_path("cannot reserve legacy iOS root backup",
+                         IosRootLegacyPath);
+    if (sys_call(SYS_close, backup) != 0) {
+        (void)sys_call3(SYS_unlinkat, AT_FDCWD,
+                        (long)IosRootLegacyPath, 0);
+        return fail_path("cannot close legacy iOS root backup",
+                         IosRootLegacyPath);
+    }
+    long renamed = sys_call4(SYS_renameat, AT_FDCWD, (long)IosRoot,
+                             AT_FDCWD, (long)IosRootLegacyPath);
+    if (renamed < 0) {
+        (void)sys_call3(SYS_unlinkat, AT_FDCWD,
+                        (long)IosRootLegacyPath, 0);
+        return fail_path("cannot preserve non-directory iOS root path",
+                         IosRoot);
+    }
+    result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)IosRoot, 0755);
+    if (result != 0)
+        return fail_path("cannot create iOS root after preserving legacy path",
+                         IosRoot);
+    warn("preserved the non-directory iOS root path as legacy conflict");
+    return 0;
+}
 static int ensure_prepared_directory(void) {
     long result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)PreparedDir, 0755);
     if (result == 0) return 0;
@@ -1251,8 +1294,9 @@ static int prepare_data_volume(void) {
     };
     for (unsigned index = 0;
          index < sizeof(directories) / sizeof(directories[0]); ++index) {
-        int status = index == 4 ? ensure_prepared_directory()
-                                : ensure_directory(directories[index]);
+        int status = index == 0 ? ensure_ios_root_directory()
+                    : index == 4 ? ensure_prepared_directory()
+                                 : ensure_directory(directories[index]);
         if (status != 0) return -1;
     }
     return 0;
@@ -1656,7 +1700,6 @@ static int classify_partition(int *fresh) {
 }
 
 int kernarium_init_main(void) {
-    (void)ensure_directory(DevDir);
     if (mount_devtmpfs() != 0) {
         (void)fail("cannot mount devtmpfs");
         return 8;

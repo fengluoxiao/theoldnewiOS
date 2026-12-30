@@ -941,6 +941,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             '"/dev/null"',
             '"/disks"',
             '"/disks/ios-root"',
+            '"/disks/ios-root.legacy-conflict"',
             '"/disks/disks/disk0s1"',
             '"/disks/fwprep-scratch"',
             '"/disks/kernarium-fwprep-upload"',
@@ -995,6 +996,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             ("SYS_clone", 220), ("SYS_execve", 221), ("SYS_accept4", 242),
             ("SYS_wait4", 260),
             ("EBUSY", 16),
+            ("ENOTDIR", 20),
             ("MS_NOATIME", 1024),
         ):
             self.assertRegex(source, rf"#define {macro}\s+{number}\b")
@@ -1043,6 +1045,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertIn("if (path_exists(DevNull)) return 0;", devmount)
         self.assertIn("result == -EBUSY && path_exists(DevNull)", devmount)
         self.assertIn("if (mount_devtmpfs() != 0)", source)
+        self.assertNotIn("ensure_directory(DevDir)", source)
         self.assertNotIn(
             "mount_filesystem(DevTmpfsSource, DevDir, DevTmpfsType,",
             source,
@@ -1134,6 +1137,20 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         ]
         self.assertIn("O_RDONLY | O_DIRECTORY | O_CLOEXEC", ensure_directory)
         self.assertIn("result != -EEXIST", ensure_directory)
+        ensure_ios_root = source[
+            source.index("static int ensure_ios_root_directory(void)"):
+            source.index("static int ensure_prepared_directory(void)")
+        ]
+        self.assertIn("if (directory != -ENOTDIR)", ensure_ios_root)
+        self.assertIn("O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC", ensure_ios_root)
+        self.assertIn("SYS_renameat", ensure_ios_root)
+        self.assertIn('warn("preserved the non-directory iOS root path as legacy conflict");',
+                      ensure_ios_root)
+        self.assertLess(
+            ensure_ios_root.index("IosRootLegacyPath"),
+            ensure_ios_root.index("SYS_renameat"),
+        )
+        self.assertIn("index == 0 ? ensure_ios_root_directory()", source)
         marker_valid = source[
             source.index("static int prepared_marker_valid(void)"):
             source.index("static int write_prepared_marker(void)")
