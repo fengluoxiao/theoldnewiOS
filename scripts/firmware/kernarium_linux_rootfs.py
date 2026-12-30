@@ -522,6 +522,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SYS_write        64
 #define SYS_pread64      67
 #define SYS_pwrite64     68
+#define SYS_statx        291
 #define SYS_fsync        82
 #define SYS_fdatasync    83
 #define SYS_exit         93
@@ -548,6 +549,10 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define O_DIRECTORY      0200000
 #define O_NOFOLLOW       0400000
 #define O_CLOEXEC        02000000
+#define AT_SYMLINK_NOFOLLOW 0x100
+#define STATX_TYPE       0x00000001U
+#define S_IFMT           0170000
+#define S_IFDIR          0040000
 #define SOCK_STREAM      1
 #define SOCK_NONBLOCK    00004000
 #define SOCK_CLOEXEC     02000000
@@ -562,9 +567,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define EAGAIN           11
 #define EBUSY            16
 #define EEXIST           17
-#define ENOTDIR          20
 #define ENOENT           2
-#define ELOOP            40
 #define SIGCHLD          17
 #define SEED_HEADER      48
 #define SEED_RECORD      16
@@ -1119,12 +1122,16 @@ static int ensure_directory(const char *path) {
     if (result == 0) return 0;
     if (result != -EEXIST)
         return fail_path("cannot create required directory", path);
-    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)path,
-                               O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (directory < 0)
+    u8 metadata[256];
+    long inspected = sys_call5(SYS_statx, AT_FDCWD, (long)path,
+                               AT_SYMLINK_NOFOLLOW, STATX_TYPE,
+                               (long)metadata);
+    if (inspected != 0)
+        return fail_path_errno("cannot inspect existing required path",
+                               path, inspected);
+    u16 mode = load_u16(metadata + 28);
+    if ((mode & S_IFMT) != S_IFDIR)
         return fail_path("existing required path is not a directory", path);
-    if (sys_call(SYS_close, directory) != 0)
-        return fail_path("cannot close required directory", path);
     return 0;
 }
 static int ensure_ios_root_directory(void) {
@@ -1132,17 +1139,24 @@ static int ensure_ios_root_directory(void) {
     if (result == 0) return 0;
     if (result != -EEXIST)
         return fail_path("cannot create required directory", IosRoot);
-    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)IosRoot,
-                               O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (directory >= 0) {
-        if (sys_call(SYS_close, directory) != 0)
-            return fail_path("cannot close required directory", IosRoot);
-        return 0;
+    u8 metadata[256];
+    long inspected = sys_call5(SYS_statx, AT_FDCWD, (long)IosRoot,
+                               AT_SYMLINK_NOFOLLOW, STATX_TYPE,
+                               (long)metadata);
+    if (inspected == -ENOENT) {
+        result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)IosRoot, 0755);
+        if (result == 0) return 0;
+        if (result != -EEXIST)
+            return fail_path("cannot create required directory", IosRoot);
+        inspected = sys_call5(SYS_statx, AT_FDCWD, (long)IosRoot,
+                              AT_SYMLINK_NOFOLLOW, STATX_TYPE,
+                              (long)metadata);
     }
-    if (directory != -ENOTDIR && directory != -ENOENT &&
-        directory != -ELOOP)
+    if (inspected != 0)
         return fail_path_errno("cannot inspect existing iOS root path",
-                               IosRoot, directory);
+                               IosRoot, inspected);
+    u16 mode = load_u16(metadata + 28);
+    if ((mode & S_IFMT) == S_IFDIR) return 0;
     long backup = sys_call4(SYS_openat, AT_FDCWD,
                             (long)IosRootLegacyPath,
                             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -1175,13 +1189,15 @@ static int ensure_prepared_directory(void) {
     if (result == 0) return 0;
     if (result != -EEXIST)
         return fail_path("cannot create prepared marker directory", PreparedDir);
-    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedDir,
-                               O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (directory >= 0) {
-        if (sys_call(SYS_close, directory) != 0)
-            return fail_path("cannot close prepared marker directory", PreparedDir);
-        return 0;
-    }
+    u8 metadata[256];
+    long inspected = sys_call5(SYS_statx, AT_FDCWD, (long)PreparedDir,
+                               AT_SYMLINK_NOFOLLOW, STATX_TYPE,
+                               (long)metadata);
+    if (inspected != 0)
+        return fail_path_errno("cannot inspect prepared marker path",
+                               PreparedDir, inspected);
+    u16 mode = load_u16(metadata + 28);
+    if ((mode & S_IFMT) == S_IFDIR) return 0;
     long legacy = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedDir,
                             O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
     if (legacy < 0)

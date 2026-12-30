@@ -989,15 +989,14 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 self.assertIn(token, source)
         for macro, number in (
             ("SYS_mkdirat", 34), ("SYS_unlinkat", 35), ("SYS_renameat", 38),
-            ("SYS_mount", 40), ("SYS_pipe2", 59),
+            ("SYS_mount", 40), ("SYS_openat", 56), ("SYS_statx", 291),
+            ("SYS_pipe2", 59),
             ("SYS_pwrite64", 68), ("SYS_fsync", 82), ("SYS_fdatasync", 83),
             ("SYS_nanosleep", 101), ("SYS_socket", 198), ("SYS_bind", 200),
             ("SYS_listen", 201), ("SYS_accept", 202), ("SYS_shutdown", 210),
             ("SYS_clone", 220), ("SYS_execve", 221), ("SYS_accept4", 242),
             ("SYS_wait4", 260),
             ("EBUSY", 16),
-            ("ENOTDIR", 20),
-            ("ELOOP", 40),
             ("MS_NOATIME", 1024),
         ):
             self.assertRegex(source, rf"#define {macro}\s+{number}\b")
@@ -1136,18 +1135,17 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 "static int ensure_directory(const char *path)"
             ))
         ]
-        self.assertIn("O_RDONLY | O_DIRECTORY | O_CLOEXEC", ensure_directory)
+        self.assertIn("AT_SYMLINK_NOFOLLOW, STATX_TYPE", ensure_directory)
+        self.assertIn("load_u16(metadata + 28)", ensure_directory)
+        self.assertIn("(mode & S_IFMT) != S_IFDIR", ensure_directory)
         self.assertIn("result != -EEXIST", ensure_directory)
         ensure_ios_root = source[
             source.index("static int ensure_ios_root_directory(void)"):
             source.index("static int ensure_prepared_directory(void)")
         ]
-        self.assertIn(
-            "if (directory != -ENOTDIR && directory != -ENOENT &&",
-            ensure_ios_root,
-        )
-        self.assertIn("directory != -ENOENT", ensure_ios_root)
-        self.assertIn("directory != -ELOOP", ensure_ios_root)
+        self.assertIn("inspected == -ENOENT", ensure_ios_root)
+        self.assertIn("AT_SYMLINK_NOFOLLOW, STATX_TYPE", ensure_ios_root)
+        self.assertIn("(mode & S_IFMT) == S_IFDIR", ensure_ios_root)
         self.assertIn("fail_path_errno(", ensure_ios_root)
         self.assertIn("O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC", ensure_ios_root)
         self.assertIn("SYS_renameat", ensure_ios_root)
