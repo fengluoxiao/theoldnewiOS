@@ -997,6 +997,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             ("SYS_wait4", 260),
             ("EBUSY", 16),
             ("ENOTDIR", 20),
+            ("ELOOP", 40),
             ("MS_NOATIME", 1024),
         ):
             self.assertRegex(source, rf"#define {macro}\s+{number}\b")
@@ -1141,7 +1142,13 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             source.index("static int ensure_ios_root_directory(void)"):
             source.index("static int ensure_prepared_directory(void)")
         ]
-        self.assertIn("if (directory != -ENOTDIR)", ensure_ios_root)
+        self.assertIn(
+            "if (directory != -ENOTDIR && directory != -ENOENT &&",
+            ensure_ios_root,
+        )
+        self.assertIn("directory != -ENOENT", ensure_ios_root)
+        self.assertIn("directory != -ELOOP", ensure_ios_root)
+        self.assertIn("fail_path_errno(", ensure_ios_root)
         self.assertIn("O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC", ensure_ios_root)
         self.assertIn("SYS_renameat", ensure_ios_root)
         self.assertIn('warn("preserved the non-directory iOS root path as legacy conflict");',

@@ -564,6 +564,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define EEXIST           17
 #define ENOTDIR          20
 #define ENOENT           2
+#define ELOOP            40
 #define SIGCHLD          17
 #define SEED_HEADER      48
 #define SEED_RECORD      16
@@ -874,6 +875,29 @@ static int fail_path(const char *reason, const char *path) {
     write_text(2, "\n");
     return -1;
 }
+static int fail_path_errno(const char *reason, const char *path, long result) {
+    char digits[24];
+    unsigned long number = (unsigned long)(result < 0 ? -result : result);
+    unsigned used = 0;
+    do {
+        digits[used++] = (char)('0' + number % 10);
+        number /= 10;
+    } while (number && used < sizeof(digits) - 1);
+    digits[used] = 0;
+    for (unsigned left = 0, right = used - 1; left < right; ++left, --right) {
+        char temporary = digits[left];
+        digits[left] = digits[right];
+        digits[right] = temporary;
+    }
+    write_text(2, "kernarium compact init: ");
+    write_text(2, reason);
+    write_text(2, ": ");
+    write_text(2, path);
+    write_text(2, " (errno ");
+    write_text(2, digits);
+    write_text(2, ")\n");
+    return -1;
+}
 static void warn(const char *reason) {
     write_text(2, "kernarium compact init: warning: ");
     write_text(2, reason);
@@ -1115,8 +1139,10 @@ static int ensure_ios_root_directory(void) {
             return fail_path("cannot close required directory", IosRoot);
         return 0;
     }
-    if (directory != -ENOTDIR)
-        return fail_path("cannot inspect existing iOS root path", IosRoot);
+    if (directory != -ENOTDIR && directory != -ENOENT &&
+        directory != -ELOOP)
+        return fail_path_errno("cannot inspect existing iOS root path",
+                               IosRoot, directory);
     long backup = sys_call4(SYS_openat, AT_FDCWD,
                             (long)IosRootLegacyPath,
                             O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
