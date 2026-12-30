@@ -947,6 +947,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             '"/disks/kernarium-fwprep-upload/094-32062-048.dmg.aea.key"',
             '"/disks/kernarium-fwprep-upload/094-31934-048.dmg.aea.key"',
             '"/disks/prepared/22H401.ready"',
+            '"/disks/prepared.legacy-marker"',
             '"/disks/ios-root/.system-volume"',
             '"/disks/ios-root/private/var/.data-volume"',
             'Ext4Type[] = "ext4"',
@@ -1138,6 +1139,20 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             source.index("static int write_prepared_marker(void)")
         ]
         self.assertIn("if (!prepared_root_complete()) return 0;", marker_valid)
+        ensure_prepared = source[
+            source.index("static int ensure_prepared_directory(void)"):
+            source.index("static int mount_filesystem", source.index(
+                "static int ensure_prepared_directory(void)"
+            ))
+        ]
+        self.assertIn("PreparedMarkerContent", ensure_prepared)
+        self.assertIn("O_NOFOLLOW | O_NONBLOCK", ensure_prepared)
+        self.assertIn("O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC", ensure_prepared)
+        self.assertIn("SYS_renameat", ensure_prepared)
+        self.assertIn('warn("preserved the legacy flat prepared marker");',
+                      ensure_prepared)
+        self.assertIn("index == 4 ? ensure_prepared_directory()", source)
+        self.assertIn('write_text(2, path);', source)
         marker_write = source[
             source.index("static int write_prepared_marker(void)"):
             source.index("static int cleanup_upload(void)")

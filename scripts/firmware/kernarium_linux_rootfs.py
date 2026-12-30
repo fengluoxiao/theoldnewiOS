@@ -543,8 +543,10 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define O_RDWR           2
 #define O_CREAT          0100
 #define O_EXCL           0200
+#define O_NONBLOCK       04000
 #define O_TRUNC          01000
 #define O_DIRECTORY      0200000
+#define O_NOFOLLOW       0400000
 #define O_CLOEXEC        02000000
 #define SOCK_STREAM      1
 #define SOCK_NONBLOCK    00004000
@@ -601,6 +603,7 @@ static const char UploadKeyPath1[] =
 static const char UploadKeyPath2[] =
     "/disks/kernarium-fwprep-upload/094-31934-048.dmg.aea.key";
 static const char PreparedDir[] = "/disks/prepared";
+static const char PreparedLegacyPath[] = "/disks/prepared.legacy-marker";
 static const char PreparedTemp[] = "/disks/prepared/.22H401.ready.tmp";
 static const char PreparedMarker[] = "/disks/prepared/22H401.ready";
 static const char LaunchdPath[] = "/disks/ios-root/sbin/launchd";
@@ -615,6 +618,9 @@ static const char PartitionMarker[] = "KERNARIUM NEW USER DATA v1\n";
 static const char SeedMagic[] = "KET4SEED";
 static const char UploadMagic[] = "KFPROV01";
 static const char CompletionMagic[] = "KFPACK01";
+static const u8 PreparedMarkerContent[DEVICE_KEY_BYTES] = {
+    'i','P','h','o','n','e','1','1',',','8','-','2','2','H','4','0','1','\n'
+};
 static const char DevTmpfsType[] = "devtmpfs";
 static const char ProcType[] = "proc";
 static const char SysfsType[] = "sysfs";
@@ -858,6 +864,14 @@ static int fail(const char *reason) {
     write_text(2, "\n");
     return -1;
 }
+static int fail_path(const char *reason, const char *path) {
+    write_text(2, "kernarium compact init: ");
+    write_text(2, reason);
+    write_text(2, ": ");
+    write_text(2, path);
+    write_text(2, "\n");
+    return -1;
+}
 static void warn(const char *reason) {
     write_text(2, "kernarium compact init: warning: ");
     write_text(2, reason);
@@ -1077,11 +1091,62 @@ static int complete_failure(int connection, int status, const char *reason) {
 static int ensure_directory(const char *path) {
     long result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)path, 0755);
     if (result == 0) return 0;
-    if (result != -EEXIST) return -1;
+    if (result != -EEXIST)
+        return fail_path("cannot create required directory", path);
     long directory = sys_call4(SYS_openat, AT_FDCWD, (long)path,
                                O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (directory < 0) return -1;
-    return sys_call(SYS_close, directory) == 0 ? 0 : -1;
+    if (directory < 0)
+        return fail_path("existing required path is not a directory", path);
+    if (sys_call(SYS_close, directory) != 0)
+        return fail_path("cannot close required directory", path);
+    return 0;
+}
+static int ensure_prepared_directory(void) {
+    long result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)PreparedDir, 0755);
+    if (result == 0) return 0;
+    if (result != -EEXIST)
+        return fail_path("cannot create prepared marker directory", PreparedDir);
+    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedDir,
+                               O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (directory >= 0) {
+        if (sys_call(SYS_close, directory) != 0)
+            return fail_path("cannot close prepared marker directory", PreparedDir);
+        return 0;
+    }
+    long legacy = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedDir,
+                            O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+    if (legacy < 0)
+        return fail_path("existing prepared path is not a directory or legacy marker",
+                         PreparedDir);
+    u8 content[DEVICE_KEY_BYTES];
+    u8 extra;
+    int matches = read_exact((int)legacy, content, DEVICE_KEY_BYTES) == 0 &&
+                  bytes_equal(content, PreparedMarkerContent, DEVICE_KEY_BYTES) &&
+                  sys_call3(SYS_read, legacy, (long)&extra, 1) == 0;
+    long closed = sys_call(SYS_close, legacy);
+    if (!matches || closed != 0)
+        return fail_path("existing prepared path is not the expected legacy marker",
+                         PreparedDir);
+    long backup = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedLegacyPath,
+                            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (backup < 0)
+        return fail_path("cannot reserve legacy marker backup path", PreparedLegacyPath);
+    if (sys_call(SYS_close, backup) != 0) {
+        (void)sys_call3(SYS_unlinkat, AT_FDCWD, (long)PreparedLegacyPath, 0);
+        return fail_path("cannot close legacy marker backup path", PreparedLegacyPath);
+    }
+    long renamed = sys_call4(SYS_renameat, AT_FDCWD, (long)PreparedDir,
+                             AT_FDCWD, (long)PreparedLegacyPath);
+    if (renamed < 0) {
+        (void)sys_call3(SYS_unlinkat, AT_FDCWD, (long)PreparedLegacyPath, 0);
+        return fail_path("cannot preserve legacy prepared marker", PreparedDir);
+    }
+    result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)PreparedDir, 0755);
+    if (result != 0)
+        return fail_path("cannot create prepared marker directory after preserving legacy marker",
+                         PreparedDir);
+    warn("preserved the legacy flat prepared marker");
+    return 0;
 }
 static int mount_filesystem(const char *source, const char *target,
                             const char *type, unsigned long flags,
@@ -1186,7 +1251,9 @@ static int prepare_data_volume(void) {
     };
     for (unsigned index = 0;
          index < sizeof(directories) / sizeof(directories[0]); ++index) {
-        if (ensure_directory(directories[index]) != 0) return -1;
+        int status = index == 4 ? ensure_prepared_directory()
+                                : ensure_directory(directories[index]);
+        if (status != 0) return -1;
     }
     return 0;
 }
@@ -1244,12 +1311,9 @@ static int prepared_marker_valid(void) {
                             O_RDONLY | O_CLOEXEC, 0);
     if (marker < 0) return 0;
     u8 content[DEVICE_KEY_BYTES];
-    static const u8 expected[DEVICE_KEY_BYTES] = {
-        'i','P','h','o','n','e','1','1',',','8','-','2','2','H','4','0','1','\n'
-    };
     u8 extra;
     int valid = read_exact((int)marker, content, DEVICE_KEY_BYTES) == 0 &&
-                bytes_equal(content, expected, DEVICE_KEY_BYTES) &&
+                bytes_equal(content, PreparedMarkerContent, DEVICE_KEY_BYTES) &&
                 sys_call3(SYS_read, marker, (long)&extra, 1) == 0;
     (void)sys_call(SYS_close, marker);
     if (!valid) return 0;
@@ -1269,11 +1333,8 @@ static int write_prepared_marker(void) {
         (void)fail("cannot create prepared marker temporary file");
         return -1;
     }
-    static const u8 content[DEVICE_KEY_BYTES] = {
-        'i','P','h','o','n','e','1','1',',','8','-','2','2','H','4','0','1','\n'
-    };
     int failed = 0;
-    if (write_all((int)file, content, DEVICE_KEY_BYTES) != 0) {
+    if (write_all((int)file, PreparedMarkerContent, DEVICE_KEY_BYTES) != 0) {
         (void)fail("cannot write prepared marker temporary file");
         failed = 1;
     }
