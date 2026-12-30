@@ -1086,12 +1086,72 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         recovery_marker = source.index(
             "write_prepared_marker() != 0", recovery_disk
         )
+        recovery_warning = source.index(
+            'warn("continuing without a durable prepared marker");',
+            recovery_marker,
+        )
+        recovery_exec = source.index("return exec_ikernel();", recovery_warning)
         upload = source.index("long connection = listen_for_upload();")
         self.assertLess(recovery_marker, upload)
+        self.assertLess(recovery_warning, recovery_exec)
         incomplete = source.index(
             "incomplete prepared root; accepting a replacement upload"
         )
         self.assertLess(incomplete, upload)
+        fresh_marker = source.index(
+            "write_prepared_marker() != 0", fresh_install
+        )
+        fresh_warning = source.index(
+            'warn("continuing without a durable prepared marker");',
+            fresh_marker,
+        )
+        fresh_completion = source.index(
+            "send_completion((int)connection, 0)", fresh_warning
+        )
+        fresh_exec = source.index("return exec_ikernel();", fresh_completion)
+        self.assertLess(fresh_marker, fresh_warning)
+        self.assertLess(fresh_warning, fresh_completion)
+        self.assertLess(fresh_completion, fresh_exec)
+        self.assertIn(
+            'write_text(2, "kernarium compact init: warning: ");',
+            source,
+        )
+        for stage_error in (
+            "cannot create prepared marker temporary file",
+            "cannot write prepared marker temporary file",
+            "cannot sync prepared marker temporary file",
+            "cannot close prepared marker temporary file",
+            "cannot rename prepared marker",
+            "prepared marker verification failed",
+        ):
+            self.assertIn(stage_error, source)
+        ensure_directory = source[
+            source.index("static int ensure_directory(const char *path)"):
+            source.index("static int mount_filesystem", source.index(
+                "static int ensure_directory(const char *path)"
+            ))
+        ]
+        self.assertIn("O_RDONLY | O_DIRECTORY | O_CLOEXEC", ensure_directory)
+        self.assertIn("result != -EEXIST", ensure_directory)
+        marker_valid = source[
+            source.index("static int prepared_marker_valid(void)"):
+            source.index("static int write_prepared_marker(void)")
+        ]
+        self.assertIn("if (!prepared_root_complete()) return 0;", marker_valid)
+        marker_write = source[
+            source.index("static int write_prepared_marker(void)"):
+            source.index("static int cleanup_upload(void)")
+        ]
+        self.assertIn(
+            "prepared marker directory fsync failed; verifying marker",
+            marker_write,
+        )
+        self.assertLess(
+            marker_write.index(
+                "prepared marker directory fsync failed; verifying marker"
+            ),
+            marker_write.index("if (!prepared_marker_valid())"),
+        )
         prepare = source.index("static int prepare_data_volume(void)")
         prepare_end = source.index("static int path_exists", prepare)
         prepare_body = source[prepare:prepare_end]

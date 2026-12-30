@@ -858,6 +858,11 @@ static int fail(const char *reason) {
     write_text(2, "\n");
     return -1;
 }
+static void warn(const char *reason) {
+    write_text(2, "kernarium compact init: warning: ");
+    write_text(2, reason);
+    write_text(2, "\n");
+}
 static int bytes_equal(const u8 *left, const u8 *right, u32 length) {
     u32 different = 0;
     for (u32 index = 0; index < length; ++index)
@@ -1071,7 +1076,12 @@ static int complete_failure(int connection, int status, const char *reason) {
 
 static int ensure_directory(const char *path) {
     long result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)path, 0755);
-    return result == 0 || result == -EEXIST ? 0 : -1;
+    if (result == 0) return 0;
+    if (result != -EEXIST) return -1;
+    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)path,
+                               O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (directory < 0) return -1;
+    return sys_call(SYS_close, directory) == 0 ? 0 : -1;
 }
 static int mount_filesystem(const char *source, const char *target,
                             const char *type, unsigned long flags,
@@ -1229,6 +1239,7 @@ static int data_disk_is_apfs(void) {
 }
 
 static int prepared_marker_valid(void) {
+    if (!prepared_root_complete()) return 0;
     long marker = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedMarker,
                             O_RDONLY | O_CLOEXEC, 0);
     if (marker < 0) return 0;
@@ -1250,32 +1261,67 @@ static int prepared_marker_valid(void) {
 }
 
 static int write_prepared_marker(void) {
+    if (prepared_marker_valid()) return 0;
     (void)sys_call3(SYS_unlinkat, AT_FDCWD, (long)PreparedTemp, 0);
     long file = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedTemp,
                           O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
-    if (file < 0) return -1;
+    if (file < 0) {
+        (void)fail("cannot create prepared marker temporary file");
+        return -1;
+    }
     static const u8 content[DEVICE_KEY_BYTES] = {
         'i','P','h','o','n','e','1','1',',','8','-','2','2','H','4','0','1','\n'
     };
-    int failed = write_all((int)file, content, DEVICE_KEY_BYTES) != 0 ||
-                 sys_call(SYS_fsync, file) < 0 ||
-                 sys_call(SYS_close, file) < 0;
-    if (!failed &&
-        sys_call4(SYS_renameat, AT_FDCWD, (long)PreparedTemp,
-                  AT_FDCWD, (long)PreparedMarker) < 0) {
+    int failed = 0;
+    if (write_all((int)file, content, DEVICE_KEY_BYTES) != 0) {
+        (void)fail("cannot write prepared marker temporary file");
         failed = 1;
     }
+    long synced;
+    do {
+        synced = sys_call(SYS_fsync, file);
+    } while (synced == -EINTR);
+    if (synced < 0) {
+        (void)fail("cannot sync prepared marker temporary file");
+        failed = 1;
+    }
+    if (sys_call(SYS_close, file) < 0) {
+        (void)fail("cannot close prepared marker temporary file");
+        failed = 1;
+    }
+    if (!failed) {
+        long renamed;
+        do {
+            renamed = sys_call4(SYS_renameat, AT_FDCWD,
+                                (long)PreparedTemp, AT_FDCWD,
+                                (long)PreparedMarker);
+        } while (renamed == -EINTR);
+        if (renamed < 0) {
+            (void)fail("cannot rename prepared marker");
+            failed = 1;
+        }
+    }
     if (failed) {
-        (void)sys_call(SYS_close, file);
         (void)sys_call3(SYS_unlinkat, AT_FDCWD, (long)PreparedTemp, 0);
         return -1;
     }
     long directory = sys_call4(SYS_openat, AT_FDCWD, (long)PreparedDir,
                                O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
-    if (directory < 0) return -1;
-    int synced = sys_call(SYS_fsync, directory) == 0;
-    (void)sys_call(SYS_close, directory);
-    return synced ? 0 : -1;
+    if (directory < 0) {
+        warn("cannot open prepared marker directory; verifying marker");
+    } else {
+        do {
+            synced = sys_call(SYS_fsync, directory);
+        } while (synced == -EINTR);
+        if (synced < 0)
+            warn("prepared marker directory fsync failed; verifying marker");
+        (void)sys_call(SYS_close, directory);
+    }
+    if (!prepared_marker_valid()) {
+        (void)fail("prepared marker verification failed");
+        return -1;
+    }
+    return 0;
 }
 
 static int cleanup_upload(void) {
@@ -1603,10 +1649,11 @@ int kernarium_init_main(void) {
             return status;
         }
         if (recover_marker) {
-            if (!data_disk_is_apfs() || !path_exists(LaunchdPath) ||
-                write_prepared_marker() != 0) {
+            if (!data_disk_is_apfs() || !prepared_root_complete()) {
                 return report_prepared_invalid();
             }
+            if (write_prepared_marker() != 0)
+                warn("continuing without a durable prepared marker");
         }
         return exec_ikernel();
     }
@@ -1643,21 +1690,12 @@ int kernarium_init_main(void) {
         return complete_failure((int)connection, 11,
                                 "cannot clean firmware upload staging");
     }
-    if (!data_disk_is_apfs()) {
+    if (!data_disk_is_apfs() || !prepared_root_complete()) {
         return complete_failure((int)connection, 12,
-                                "fwprep did not create an APFS data disk");
+                                "fwprep prepared evidence is incomplete");
     }
-    long launchd = sys_call4(SYS_openat, AT_FDCWD, (long)LaunchdPath,
-                             O_RDONLY | O_CLOEXEC, 0);
-    if (launchd < 0) {
-        return complete_failure((int)connection, 12,
-                                "prepared root lacks launchd");
-    }
-    (void)sys_call(SYS_close, launchd);
-    if (write_prepared_marker() != 0) {
-        return complete_failure((int)connection, 12,
-                                "cannot persist the prepared marker");
-    }
+    if (write_prepared_marker() != 0)
+        warn("continuing without a durable prepared marker");
     if (send_completion((int)connection, 0) != 0) {
         (void)fail("cannot report the final preparation status");
     }
