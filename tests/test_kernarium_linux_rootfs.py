@@ -971,6 +971,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             'ArgData[] = "data"',
             'ArgFirmware[] = "-firmware"',
             'ArgRoot[] = "-root"',
+            'ArgIkernelRoot[] = "--root"',
             'ArgIkernel[] = "-ikernel"',
             'ArgDevice[] = "-device"',
             'ArgPanelPort[] = "--panel-port"',
@@ -1008,6 +1009,15 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertEqual(builder.FCS_KEY_BYTES, 241)
         self.assertEqual(builder.PREPARED_MARKER_CONTENT, "iPhone11,8-22H401\n")
         self.assertIn("arguments[9] = (char *)FwprepDeviceKey;", source)
+        ikernel_exec = source[
+            source.index("static int exec_ikernel(void)"):
+            source.index("static int classify_partition", source.index(
+                "static int exec_ikernel(void)"
+            ))
+        ]
+        self.assertIn("(char *)ArgIkernelRoot", ikernel_exec)
+        self.assertNotIn("(char *)ArgRoot", ikernel_exec)
+        self.assertIn("(char *)ArgRoot", source[source.index("static int run_fwprep"):])
         cleanup = source[
             source.index("static int cleanup_upload(void)"):
             source.index("static int prepare_directory_with_cleanup(void)")

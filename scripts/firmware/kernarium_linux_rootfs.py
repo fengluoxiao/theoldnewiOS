@@ -639,6 +639,7 @@ static const char ArgInstall[] = "install";
 static const char ArgData[] = "data";
 static const char ArgFirmware[] = "-firmware";
 static const char ArgRoot[] = "-root";
+static const char ArgIkernelRoot[] = "--root";
 static const char ArgIkernel[] = "-ikernel";
 static const char ArgDevice[] = "-device";
 static const char ArgPanelPort[] = "--panel-port";
@@ -1710,7 +1711,7 @@ static int run_fwprep(int fresh) {
 
 static int exec_ikernel(void) {
     char *const arguments[] = {
-        (char *)IkernelPath, (char *)ArgRoot, (char *)IosRoot,
+        (char *)IkernelPath, (char *)ArgIkernelRoot, (char *)IosRoot,
         (char *)ArgPanelPort, (char *)ZeroPort,
         (char *)ArgVsockPort, (char *)VsockPort,
         (char *)ArgLaunchd, 0
