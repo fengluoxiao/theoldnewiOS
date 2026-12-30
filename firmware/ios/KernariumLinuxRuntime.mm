@@ -481,7 +481,7 @@ NSString *ProvisioningStatusDescription(uint32_t status) {
     case 4: return @"Apple 输入大小不匹配";
     case 5: return @"请求中的传输摘要与组件摘要策略不符";
     case 6: return @"客体 SHA-384 校验失败";
-    case 7: return @"客体写入临时文件失败";
+    case 7: return @"客体写入固件临时文件或离线 FCS 密钥缓存失败";
     case 8: return @"vsock 传输错误";
     case 9: return @"客体无法启动 fwprep";
     case 10: return @"fwprep 安装失败";

@@ -182,9 +182,25 @@ jobs:
             --zlib-prefix "$zlib_prefix" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
             --receipt "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-build.json"
+          fcs_key="$GITHUB_WORKSPACE/build/ios-userspace/fcs-key-22H401.pem"
+          curl --fail --location --retry 5 --proto '=https' --tlsv1.2 \
+            --silent --show-error \
+            'https://wkms-public.apple.com/fcs-keys/tfzVNN0Y0Cx2Ui85j26oZueGJBTAlgN-HzOViDodmHU=' \
+            --output "$fcs_key"
+          python3 - "$fcs_key" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import sys
+
+          data = Path(sys.argv[1]).read_bytes()
+          expected = "073f2e2f082595f4b409856024f2f5bbf23e66cb01afc1dbee0608c3e0237b23"
+          if len(data) != 241 or hashlib.sha256(data).hexdigest() != expected:
+              raise SystemExit("Apple 22H401 FCS key does not match the pinned digest")
+          PY
           python3 -u scripts/firmware/kernarium_linux_rootfs.py --compact \
             --ikernel "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel" \
             --fwprep "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
+            --fcs-key "$fcs_key" \
             --zig "$zig" \
             --mke2fs "$(brew --prefix e2fsprogs)/sbin/mke2fs" \
             --erofs "$(command -v mkfs.erofs)" \
@@ -199,6 +215,7 @@ jobs:
           rm -rf \
             "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-linux-arm64-build" \
             "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-src" \
+            "$GITHUB_WORKSPACE/build/ios-userspace/fcs-key-22H401.pem" \
             "$GITHUB_WORKSPACE/build/ios-userspace/zlib/build" \
             "$GITHUB_WORKSPACE/.idroid-linux-source" \
             "$GITHUB_WORKSPACE/.zlib-source" \

@@ -564,6 +564,7 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             'memcmp(completion, "KFPACK01", 8)',
             "GetLE32(completion + 8)",
             "GetLE32(completion + 12)",
+            "case 7: return @\"客体写入固件临时文件或离线 FCS 密钥缓存失败\";",
             "case 13: return @\"客体 prepared 状态校验失败\";",
             "if (_panelConnected.load())",
             "ONFKernariumLinuxProvisioningPhaseAlreadyPrepared",

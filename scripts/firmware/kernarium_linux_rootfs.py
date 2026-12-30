@@ -36,6 +36,9 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 KERNARIUM = LOCK["ios_userspace"]["kernarium"]
 IKERNEL = LOCK["ios_userspace"]["ikernel"]
+FCS_KEY = LOCK["ios_userspace"]["fcs_key_22h401"]
+FCS_KEY_SHA256 = str(FCS_KEY["sha256"])
+FCS_KEY_BYTES = int(FCS_KEY["size_bytes"])
 DEVICE = LOCK["ios_userspace"]["guest"]
 DEVICE_ID = "iPhone11,8"
 BOARD = "n841ap"
@@ -78,6 +81,8 @@ COMPACT_EXT4_SEED_RELATIVE_PATH = "usr/local/share/kernarium/data-ext4.seed"
 COMPACT_EXT4_SEED_GUEST_PATH = "/" + COMPACT_EXT4_SEED_RELATIVE_PATH
 COMPACT_EXT4_SEED_MAGIC = b"KET4SEED"
 COMPACT_EXT4_SEED_VERSION = 1
+COMPACT_FCS_KEY_RELATIVE_PATH = "usr/local/share/kernarium/fcs-key-22H401.pem"
+COMPACT_FCS_KEY_GUEST_PATH = "/" + COMPACT_FCS_KEY_RELATIVE_PATH
 COMPACT_DATA_DISK_GIB = 128
 COMPACT_IOS_ROOT_PATH = "/disks/ios-root"
 COMPACT_FWPREP_DATA_DISK_PATH = "/disks/disks/disk0s1"
@@ -102,6 +107,10 @@ PROTOCOL_UPLOAD_VSOCK_PORT = 27043
 PROTOCOL_HEADER_SIZE = PROTOCOL_HEADER.size
 PROTOCOL_COMPLETION_SIZE = PROTOCOL_COMPLETION.size
 PROTOCOL_TEMP_DIRECTORY = "/disks/kernarium-fwprep-upload"
+COMPACT_FCS_KEY_CACHE_PATHS = tuple(
+    f"{PROTOCOL_TEMP_DIRECTORY}/{name}.key"
+    for name in FCS_KEY["applicable_files"]
+)
 PREPARED_MARKER_DIRECTORY = "/disks/prepared"
 PREPARED_MARKER_PATH = "/disks/prepared/22H401.ready"
 PREPARED_MARKER_CONTENT = f"{DEVICE_KEY}\n"
@@ -564,9 +573,12 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define DEVICE_KEY       "iPhone11,8-22H401"
 #define DEVICE_KEY_BYTES 18
 #define FWPREP_DEVICE_KEY "iPhone11,8"
+#define FCS_KEY_BYTES    241
 
 static const char SeedPath[] =
     "/usr/local/share/kernarium/data-ext4.seed";
+static const char FcsKeySource[] =
+    "/usr/local/share/kernarium/fcs-key-22H401.pem";
 static const char DevDir[] = "/dev";
 static const char DevNull[] = "/dev/null";
 static const char ProcDir[] = "/proc";
@@ -584,6 +596,10 @@ static const char UploadPath1[] =
     "/disks/kernarium-fwprep-upload/094-32062-048.dmg.aea";
 static const char UploadPath2[] =
     "/disks/kernarium-fwprep-upload/094-31934-048.dmg.aea";
+static const char UploadKeyPath1[] =
+    "/disks/kernarium-fwprep-upload/094-32062-048.dmg.aea.key";
+static const char UploadKeyPath2[] =
+    "/disks/kernarium-fwprep-upload/094-31934-048.dmg.aea.key";
 static const char PreparedDir[] = "/disks/prepared";
 static const char PreparedTemp[] = "/disks/prepared/.22H401.ready.tmp";
 static const char PreparedMarker[] = "/disks/prepared/22H401.ready";
@@ -627,6 +643,9 @@ static const char TmpDir[] = "/disks/tmp";
 
 static const char *const UploadPaths[3] = {
     UploadPath0, UploadPath1, UploadPath2
+};
+static const char *const UploadKeyPaths[2] = {
+    UploadKeyPath1, UploadKeyPath2
 };
 static const char *const UploadNames[3] = {
     "DeviceTree.n841ap.im4p",
@@ -897,6 +916,50 @@ static int write_all(int descriptor, const void *source, u64 count) {
         if (written <= 0) return -1;
         input += (unsigned long)written;
         count -= (u64)written;
+    }
+    return 0;
+}
+static int copy_fcs_key(const char *destination) {
+    long input = sys_call4(SYS_openat, AT_FDCWD, (long)FcsKeySource,
+                           O_RDONLY | O_CLOEXEC, 0);
+    if (input < 0) return -1;
+    long output = sys_call4(SYS_openat, AT_FDCWD, (long)destination,
+                            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (output < 0) {
+        (void)sys_call(SYS_close, input);
+        return -1;
+    }
+    u64 total = 0;
+    int failed = 0;
+    for (;;) {
+        long received = sys_call3(SYS_read, input, (long)Buffer,
+                                  sizeof(Buffer));
+        if (received == -EINTR) continue;
+        if (received < 0) {
+            failed = 1;
+            break;
+        }
+        if (received == 0) break;
+        total += (u64)received;
+        if (total > FCS_KEY_BYTES ||
+            write_all((int)output, Buffer, (u64)received) != 0) {
+            failed = 1;
+            break;
+        }
+    }
+    if (total != FCS_KEY_BYTES) failed = 1;
+    if (sys_call(SYS_fsync, output) < 0) failed = 1;
+    if (sys_call(SYS_close, output) < 0) failed = 1;
+    if (sys_call(SYS_close, input) < 0) failed = 1;
+    if (failed) {
+        (void)sys_call3(SYS_unlinkat, AT_FDCWD, (long)destination, 0);
+        return -1;
+    }
+    return 0;
+}
+static int install_fcs_keys(void) {
+    for (unsigned index = 0; index < 2; ++index) {
+        if (copy_fcs_key(UploadKeyPaths[index]) != 0) return -1;
     }
     return 0;
 }
@@ -1220,6 +1283,11 @@ static int cleanup_upload(void) {
     for (unsigned index = 0; index < 3; ++index) {
         long result = sys_call3(SYS_unlinkat, AT_FDCWD,
                                 (long)UploadPaths[index], 0);
+        if (result < 0 && result != -ENOENT) failed = 1;
+    }
+    for (unsigned index = 0; index < 2; ++index) {
+        long result = sys_call3(SYS_unlinkat, AT_FDCWD,
+                                (long)UploadKeyPaths[index], 0);
         if (result < 0 && result != -ENOENT) failed = 1;
     }
     long directory = sys_call3(SYS_unlinkat, AT_FDCWD, (long)UploadDir,
@@ -1558,6 +1626,12 @@ int kernarium_init_main(void) {
             return complete_failure((int)connection, status,
                                     "firmware upload verification failed");
         }
+    }
+    if (install_fcs_keys() != 0) {
+        (void)fail("cannot install offline FCS key cache");
+        (void)cleanup_upload();
+        return complete_failure((int)connection, 7,
+                                "offline FCS key cache installation failed");
     }
     int status = run_fwprep(1);
     if (status) {
@@ -3444,6 +3518,36 @@ def build_package(ios_root: Path, ikernel_path: Path, output: Path, *,
             _remove_tree(temporary)
 
 
+def fcs_key_report(fcs_key_path: Path) -> dict[str, Any]:
+    """Verify the pinned public 22H401 FCS key embedded for offline fwprep."""
+    raw = fcs_key_path.expanduser().absolute()
+    _regular_file(raw, label="pinned 22H401 FCS key")
+    path = raw.resolve(strict=True)
+    data = path.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if len(data) != FCS_KEY_BYTES or digest != FCS_KEY_SHA256:
+        raise PackageError("pinned 22H401 FCS key does not match firmware/sources.json")
+    if not data.startswith(b"-----BEGIN PRIVATE KEY-----\n") or \
+            not data.endswith(b"-----END PRIVATE KEY-----\n"):
+        raise PackageError("pinned 22H401 FCS key is not a PEM private key")
+    aea_names = tuple(
+        member["name"] for member in COMPACT_MEMBERS
+        if member["name"].endswith(".aea")
+    )
+    if tuple(FCS_KEY["applicable_files"]) != aea_names:
+        raise PackageError("pinned 22H401 FCS key AEA coverage is inconsistent")
+    return {
+        "source_path": str(path),
+        "source_url": FCS_KEY["source_url"],
+        "sha256": digest,
+        "size_bytes": len(data),
+        "applicable_files": list(FCS_KEY["applicable_files"]),
+        "in_image_path": COMPACT_FCS_KEY_GUEST_PATH,
+        "cache_paths": list(COMPACT_FCS_KEY_CACHE_PATHS),
+        "cache_mode": "0600",
+    }
+
+
 def _required_compact_guest_contents(root: Path) -> list[dict[str, Any]]:
     records: list[dict[str, Any]] = []
     for relative in (
@@ -3451,6 +3555,7 @@ def _required_compact_guest_contents(root: Path) -> list[dict[str, Any]]:
         "usr/local/bin/ikernel",
         "usr/local/bin/fwprep",
         COMPACT_EXT4_SEED_RELATIVE_PATH,
+        COMPACT_FCS_KEY_RELATIVE_PATH,
     ):
         path = root / relative
         current = _regular_file(path, label=f"staged compact Linux root /{relative}")
@@ -3580,10 +3685,21 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
                 current.st_size != expected_size or \
                 (os.name == "posix" and (current.st_mode & 0o111) == 0):
             raise PackageError(f"{label} does not match the manifest")
-    for value_name in ("initSha256", "fwprepSha256", "ikernelSha256"):
+    for value_name in (
+        "initSha256", "fwprepSha256", "ikernelSha256", "fcsKeySha256",
+    ):
         value = artifacts.get(value_name)
         if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
             raise PackageError(f"compact artifact {value_name} is not a SHA-256 digest")
+    fcs_key = receipt.get("fcs_key", {})
+    if artifacts.get("fcsKeySha256") != fcs_key.get("sha256") or \
+            artifacts.get("fcsKeyBytes") != fcs_key.get("size_bytes") or \
+            fcs_key.get("sha256") != FCS_KEY_SHA256 or \
+            fcs_key.get("size_bytes") != FCS_KEY_BYTES or \
+            fcs_key.get("in_image_path") != COMPACT_FCS_KEY_GUEST_PATH or \
+            fcs_key.get("cache_paths") != list(COMPACT_FCS_KEY_CACHE_PATHS) or \
+            fcs_key.get("cache_mode") != "0600":
+        raise PackageError("compact offline FCS key metadata is inconsistent")
     seed_bytes = artifacts.get("compactDataSeedBytes")
     seed_sha = artifacts.get("compactDataSeedSha256")
     data_partition = receipt.get("data_partition", {})
@@ -3638,6 +3754,7 @@ def verify_compact_package_directory(output: Path) -> dict[str, Any]:
 
 
 def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *,
+                          fcs_key_path: Path | None = None,
                           init_binary: Path | None = None,
                           zig: Path | None = None,
                           mke2fs: Path | None = None,
@@ -3672,6 +3789,9 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
     ikernel_elf = inspect_static_aarch64_elf(ikernel_bytes, label="compact ikernel")
     fwprep_bytes = fwprep_path.read_bytes()
     fwprep_elf = inspect_static_aarch64_elf(fwprep_bytes, label="compact fwprep")
+    if fcs_key_path is None:
+        raise PackageError("compact image-boot package requires a pinned FCS key input")
+    fcs_key = fcs_key_report(fcs_key_path)
     if init_binary is not None:
         raw_init = init_binary.expanduser().absolute()
         _regular_file(raw_init, label="compact init input")
@@ -3724,6 +3844,9 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
         copied_fwprep = linux_root / "usr/local/bin/fwprep"
         shutil.copy2(fwprep_path, copied_fwprep)
         copied_fwprep.chmod(0o755)
+        copied_fcs_key = linux_root / COMPACT_FCS_KEY_RELATIVE_PATH
+        shutil.copy2(Path(fcs_key["source_path"]), copied_fcs_key)
+        copied_fcs_key.chmod(0o444)
         seed_path, seed_report = format_compact_ext4_seed(
             data_gib, temporary / "seed-build", mke2fs=mke2fs,
         )
@@ -3796,6 +3919,8 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                 "ikernelSha256": ikernel_sha,
                 "initSha256": init_report["sha256"],
                 "fwprepSha256": fwprep_sha,
+                "fcsKeySha256": fcs_key["sha256"],
+                "fcsKeyBytes": fcs_key["size_bytes"],
             },
             "execution": {
                 "androidGuestBuilt": False,
@@ -3902,6 +4027,7 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                 "sha256": fwprep_sha,
                 "elf": fwprep_elf,
             },
+            "fcs_key": fcs_key,
             "linux_init": {
                 **init_report,
                 "in_image_path": COMPACT_IMAGE_INIT,
@@ -3982,6 +4108,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ikernel", required=True, type=Path, help="static AArch64 Linux ikernel ELF")
     parser.add_argument("--fwprep", type=Path,
                         help="compact mode: static AArch64 Linux fwprep ELF")
+    parser.add_argument("--fcs-key", type=Path,
+                        help="compact mode: pinned Apple public FCS key PEM")
     parser.add_argument("--output", required=True, type=Path, help="new format-4 package directory")
     parser.add_argument("--init-elf", type=Path, help="optional prebuilt static AArch64 Linux PID-1 initializer")
     parser.add_argument("--zig", type=Path, help="Zig 0.14.1 executable used to cross-compile the Linux init")
@@ -4001,10 +4129,13 @@ def main(argv: list[str] | None = None) -> int:
         if args.compact:
             if args.fwprep is None:
                 raise PackageError("--compact requires --fwprep")
+            if args.fcs_key is None:
+                raise PackageError("--compact requires --fcs-key")
             receipt = build_compact_package(
                 args.ikernel,
                 args.fwprep,
                 args.output,
+                fcs_key_path=args.fcs_key,
                 init_binary=args.init_elf,
                 zig=args.zig,
                 mke2fs=args.mke2fs,

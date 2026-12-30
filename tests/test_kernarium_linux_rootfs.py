@@ -179,6 +179,14 @@ def write_tiny_compact_seed(work: Path, data_gib: int = 48
     }
 
 
+def write_fcs_key_fixture(path: Path) -> bytes:
+    prefix = b"-----BEGIN PRIVATE KEY-----\n"
+    suffix = b"-----END PRIVATE KEY-----\n"
+    data = prefix + b"A" * (241 - len(prefix) - len(suffix)) + suffix
+    path.write_bytes(data)
+    return data
+
+
 def install_fake_mkfs_erofs(arguments: list[str], **kwargs: object) -> mock.Mock:
     if arguments[1:-2] != [
         "-T", "0", "-U", "clear", "-b", "4096",
@@ -190,6 +198,7 @@ def install_fake_mkfs_erofs(arguments: list[str], **kwargs: object) -> mock.Mock
     for relative in (
         "sbin/init", "usr/local/bin/ikernel", "usr/local/bin/fwprep",
         builder.COMPACT_EXT4_SEED_RELATIVE_PATH,
+        builder.COMPACT_FCS_KEY_RELATIVE_PATH,
     ):
         if not (tree / relative).is_file():
             return mock.Mock(returncode=1, stdout=f"missing /{relative}")
@@ -927,6 +936,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             'UploadMagic[] = "KFPROV01"',
             'CompletionMagic[] = "KFPACK01"',
             '"/usr/local/share/kernarium/data-ext4.seed"',
+            '"/usr/local/share/kernarium/fcs-key-22H401.pem"',
             '"/dev/ubdb1"',
             '"/dev/null"',
             '"/disks"',
@@ -934,6 +944,8 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             '"/disks/disks/disk0s1"',
             '"/disks/fwprep-scratch"',
             '"/disks/kernarium-fwprep-upload"',
+            '"/disks/kernarium-fwprep-upload/094-32062-048.dmg.aea.key"',
+            '"/disks/kernarium-fwprep-upload/094-31934-048.dmg.aea.key"',
             '"/disks/prepared/22H401.ready"',
             '"/disks/ios-root/.system-volume"',
             '"/disks/ios-root/private/var/.data-volume"',
@@ -944,6 +956,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             "bytes_equal(supplied_digest, UploadManifestDigests[index], 48)",
             "memcpy(transfer_digest, supplied_digest, 48);",
             "upload payload SHA-384 mismatch",
+            "static int copy_fcs_key(const char *destination)",
+            "static int install_fcs_keys(void)",
+            "O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600",
+            "total != FCS_KEY_BYTES",
+            "cannot install offline FCS key cache",
+            "offline FCS key cache installation failed",
             'FwprepDeviceKey[] = FWPREP_DEVICE_KEY',
             '"/usr/local/bin/fwprep"',
             '"/usr/local/bin/ikernel"',
@@ -981,10 +999,20 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertRegex(source, rf"#define {macro}\s+{number}\b")
         self.assertRegex(source, r"#define DEVICE_KEY\s+\"iPhone11,8-22H401\"")
         self.assertRegex(source, r"#define FWPREP_DEVICE_KEY\s+\"iPhone11,8\"")
+        self.assertRegex(source, r"#define FCS_KEY_BYTES\s+241\b")
         self.assertEqual(builder.DEVICE_KEY, "iPhone11,8-22H401")
         self.assertEqual(builder.FWPREP_DEVICE_KEY, "iPhone11,8")
+        self.assertEqual(builder.FCS_KEY_BYTES, 241)
         self.assertEqual(builder.PREPARED_MARKER_CONTENT, "iPhone11,8-22H401\n")
         self.assertIn("arguments[9] = (char *)FwprepDeviceKey;", source)
+        cleanup = source[
+            source.index("static int cleanup_upload(void)"):
+            source.index("static int prepare_directory_with_cleanup(void)")
+        ]
+        self.assertIn("UploadKeyPaths[index]", cleanup)
+        install_keys = source.index("if (install_fcs_keys() != 0)")
+        fresh_install = source.index("int status = run_fwprep(1);", install_keys)
+        self.assertLess(install_keys, fresh_install)
         self.assertIn("put_u32(address + 4, 27043);", source)
         self.assertIn('VsockPort[] = "27042"', source)
         self.assertNotIn("MS_BIND", source)
@@ -1073,6 +1101,39 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertNotIn(forbidden, prepare_body)
         self.assertIn("fwprep install failed", source)
         self.assertIn("cannot report the final preparation status", source)
+
+    def test_pinned_fcs_key_contract_accepts_only_verified_pem(self) -> None:
+        self.assertEqual(
+            builder.FCS_KEY["source_url"],
+            "https://wkms-public.apple.com/fcs-keys/"
+            "tfzVNN0Y0Cx2Ui85j26oZueGJBTAlgN-HzOViDodmHU=",
+        )
+        self.assertEqual(
+            builder.FCS_KEY_SHA256,
+            "073f2e2f082595f4b409856024f2f5bbf23e66cb01afc1dbee0608c3e0237b23",
+        )
+        self.assertEqual(builder.FCS_KEY_BYTES, 241)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "fcs-key.pem"
+            raw = write_fcs_key_fixture(path)
+            digest = hashlib.sha256(raw).hexdigest()
+            with mock.patch.object(builder, "FCS_KEY_SHA256", digest):
+                report = builder.fcs_key_report(path)
+            self.assertEqual(report["sha256"], digest)
+            self.assertEqual(report["size_bytes"], 241)
+            self.assertEqual(report["in_image_path"], builder.COMPACT_FCS_KEY_GUEST_PATH)
+            self.assertEqual(
+                report["cache_paths"],
+                [
+                    "/disks/kernarium-fwprep-upload/094-32062-048.dmg.aea.key",
+                    "/disks/kernarium-fwprep-upload/094-31934-048.dmg.aea.key",
+                ],
+            )
+            self.assertEqual(report["cache_mode"], "0600")
+            with mock.patch.object(builder, "FCS_KEY_SHA256", "0" * 64):
+                with self.assertRaisesRegex(
+                        builder.PackageError, "does not match firmware/sources.json"):
+                    builder.fcs_key_report(path)
 
     def test_compact_init_compile_uses_pinned_zig_and_compact_source(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1280,9 +1341,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             ikernel = base / "ikernel"
             fwprep = base / "fwprep"
             init = base / "init"
+            fcs_key = base / "fcs-key.pem"
             ikernel.write_bytes(static_arm64_elf() + b"KERNEL")
             fwprep.write_bytes(static_arm64_elf() + b"FWPREP")
             init.write_bytes(static_arm64_elf() + b"INIT")
+            fcs_key_bytes = write_fcs_key_fixture(fcs_key)
+            fcs_key_sha = hashlib.sha256(fcs_key_bytes).hexdigest()
             output = base / "compact-package"
             captured: dict[str, object] = {}
 
@@ -1302,9 +1366,11 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                     mock.patch.object(
                         builder.subprocess, "run",
                         side_effect=install_fake_mkfs_erofs,
-                    ):
+                    ), \
+                    mock.patch.object(builder, "FCS_KEY_SHA256", fcs_key_sha):
                 receipt = builder.build_compact_package(
-                    ikernel, fwprep, output, init_binary=init,
+                    ikernel, fwprep, output, fcs_key_path=fcs_key,
+                    init_binary=init,
                 )
 
             seed_builder.assert_called_once()
@@ -1353,6 +1419,11 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertEqual(artifacts["fwprepSha256"], hashlib.sha256(fwprep.read_bytes()).hexdigest())
             self.assertEqual(artifacts["initSha256"], hashlib.sha256(init.read_bytes()).hexdigest())
             self.assertEqual(
+                artifacts["fcsKeySha256"],
+                fcs_key_sha,
+            )
+            self.assertEqual(artifacts["fcsKeyBytes"], 241)
+            self.assertEqual(
                 artifacts["linuxRootfsSha256"],
                 hashlib.sha256((output / "linux-rootfs.erofs").read_bytes()).hexdigest(),
             )
@@ -1374,6 +1445,7 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                     "/sbin/init", "/usr/local/bin/ikernel",
                     "/usr/local/bin/fwprep",
                     builder.COMPACT_EXT4_SEED_GUEST_PATH,
+                    builder.COMPACT_FCS_KEY_GUEST_PATH,
                 ],
             )
             self.assertEqual(receipt["data_partition"]["partition_bytes"], 51538542080)
@@ -1400,6 +1472,27 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 receipt["data_partition"]["prepared_marker_content"],
                 "iPhone11,8-22H401\n",
             )
+            self.assertEqual(receipt["fcs_key"], {
+                "source_path": str(fcs_key.resolve()),
+                "source_url": (
+                    "https://wkms-public.apple.com/fcs-keys/"
+                    "tfzVNN0Y0Cx2Ui85j26oZueGJBTAlgN-HzOViDodmHU="
+                ),
+                "sha256": fcs_key_sha,
+                "size_bytes": 241,
+                "applicable_files": [
+                    "094-32062-048.dmg.aea",
+                    "094-31934-048.dmg.aea",
+                ],
+                "in_image_path": (
+                    "/usr/local/share/kernarium/fcs-key-22H401.pem"
+                ),
+                "cache_paths": [
+                    "/disks/kernarium-fwprep-upload/094-32062-048.dmg.aea.key",
+                    "/disks/kernarium-fwprep-upload/094-31934-048.dmg.aea.key",
+                ],
+                "cache_mode": "0600",
+            })
             self.assertTrue(receipt["linux_init"]["externally_built"])
             measured = builder.inspect_package_budget(output)
             self.assertEqual(receipt["package_budget"]["transfer_bytes"], measured["total_bytes"])
@@ -1416,11 +1509,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             ).encode("utf-8")
             (output / "firmware.json").write_bytes(tampered_bytes)
             (output / "manifest.json").write_bytes(tampered_bytes)
-            with self.assertRaisesRegex(builder.PackageError, "must omit"):
-                builder._verify_compact_package(output, receipt, tampered_bytes)
-            (output / "firmware.json").write_bytes(manifest_bytes)
-            (output / "manifest.json").write_bytes(manifest_bytes)
-            builder._verify_compact_package(output, receipt, manifest_bytes)
+            with mock.patch.object(builder, "FCS_KEY_SHA256", fcs_key_sha):
+                with self.assertRaisesRegex(builder.PackageError, "must omit"):
+                    builder._verify_compact_package(output, receipt, tampered_bytes)
+                (output / "firmware.json").write_bytes(manifest_bytes)
+                (output / "manifest.json").write_bytes(manifest_bytes)
+                builder._verify_compact_package(output, receipt, manifest_bytes)
 
     def test_compact_package_rejects_missing_dynamic_and_wrong_size_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1480,12 +1574,13 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 with self.assertRaisesRegex(builder.PackageError, "contains a symlink"):
                     builder.inspect_package_budget(root)
 
-    def test_compact_cli_defaults_and_required_fwprep(self) -> None:
+    def test_compact_cli_defaults_and_required_inputs(self) -> None:
         fake_receipt = {"schema": 1, "status": "fixture"}
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             ikernel = base / "ikernel"
             fwprep = base / "fwprep"
+            fcs_key = base / "fcs-key.pem"
             output = base / "package"
             with mock.patch.object(
                     builder, "build_compact_package",
@@ -1494,13 +1589,15 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 with redirect_stdout(captured):
                     result = builder.main([
                         "--compact", "--ikernel", str(ikernel),
-                        "--fwprep", str(fwprep), "--output", str(output),
+                        "--fwprep", str(fwprep), "--fcs-key", str(fcs_key),
+                        "--output", str(output),
                     ])
             self.assertEqual(result, 0)
             build.assert_called_once_with(
                 ikernel,
                 fwprep,
                 output,
+                fcs_key_path=fcs_key,
                 init_binary=None,
                 zig=None,
                 mke2fs=None,
@@ -1511,6 +1608,12 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 builder.main([
                     "--compact", "--ikernel", str(ikernel), "--output", str(output),
+                ])
+            self.assertEqual(caught.exception.code, 1)
+            with self.assertRaises(SystemExit) as caught:
+                builder.main([
+                    "--compact", "--ikernel", str(ikernel),
+                    "--fwprep", str(fwprep), "--output", str(output),
                 ])
             self.assertEqual(caught.exception.code, 1)
 

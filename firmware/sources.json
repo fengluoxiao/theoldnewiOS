@@ -23,6 +23,17 @@
       "license": "Zlib",
       "target": "static AArch64 Linux/musl library for fwprep CGo"
     },
+    "fcs_key_22h401": {
+      "source_url": "https://wkms-public.apple.com/fcs-keys/tfzVNN0Y0Cx2Ui85j26oZueGJBTAlgN-HzOViDodmHU=",
+      "sha256": "073f2e2f082595f4b409856024f2f5bbf23e66cb01afc1dbee0608c3e0237b23",
+      "size_bytes": 241,
+      "applicable_files": [
+        "094-32062-048.dmg.aea",
+        "094-31934-048.dmg.aea"
+      ],
+      "material": "Apple public FCS key PEM referenced by both 22H401 AEA archives",
+      "acquisition": "fetch during packaging and verify the pinned SHA-256 before embedding"
+    },
     "guest": {
       "product": "iPhone 11,8 / n841ap",
       "os_version": "18.7.13",
