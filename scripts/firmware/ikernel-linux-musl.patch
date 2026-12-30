@@ -116,7 +116,6 @@ index b1ba3546..baf44d1c 100644
  #include <sys/random.h>
  #include <sys/uio.h>
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index 24799c46..e5f23aef 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
 @@ -2,7 +2,9 @@
@@ -129,6 +128,110 @@ index 24799c46..e5f23aef 100644
  #include <climits>
  #include <cstdio>
  #include <cstdint>
+@@ -44,6 +46,12 @@
+ #include "threads.h"
+ #include "trap.h"
+ #include "vm.h"
++
++#if defined(__linux__) && !defined(__ANDROID__)
++#include <sys/stat.h>
++#include <sys/sysmacros.h>
++#include "maps_reader.h"
++#endif
+
+ extern "C" void idroid_signal_entry(int, siginfo_t*, void*);
+ extern "C" __attribute__((visibility("hidden"))) uint32_t g_pending_guest_sigs = 0;
+@@ -1460,6 +1468,78 @@
+ }
+
++#if defined(__linux__) && !defined(__ANDROID__)
++char* append_fault_text(char* output, const char* text) {
++  while (*text) *output++ = *text++;
++  return output;
++}
++
++char* append_fault_hex(char* output, uint64_t value) {
++  unsigned shift = 60;
++  while (shift && !(value >> shift)) shift -= 4;
++  for (;;) {
++    *output++ = "0123456789abcdef"[(value >> shift) & 15];
++    if (!shift) return output;
++    shift -= 4;
++  }
++}
++
++bool fault_backing_size(const procmap_query& mapping, uint64_t* size) {
++  if (!mapping.inode) return false;
++  char path[64];
++  char* end = append_fault_text(path, "/proc/self/map_files/");
++  end = append_fault_hex(end, mapping.vma_start);
++  *end++ = '-';
++  end = append_fault_hex(end, mapping.vma_end);
++  *end = '\0';
++  const int fd = open(path, O_PATH | O_CLOEXEC);
++  if (fd < 0) return false;
++  struct stat file {};
++  const bool same_file = fstat(fd, &file) == 0 && S_ISREG(file.st_mode) && file.st_size >= 0 &&
++                         file.st_ino == mapping.inode && major(file.st_dev) == mapping.dev_major &&
++                         minor(file.st_dev) == mapping.dev_minor;
++  (void)close(fd);
++  if (same_file) *size = static_cast<uint64_t>(file.st_size);
++  return same_file;
++}
++
++void log_fault_mapping(uint64_t address) {
++  const int saved_errno = errno;
++  procmap_query mapping{};
++  mapping.size = sizeof(mapping);
++  mapping.query_addr = address;
++  const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
++  const bool found = fd >= 0 && syscall(SYS_ioctl, fd, PROCMAP_QUERY, &mapping) == 0 &&
++                     mapping.vma_start <= address && address < mapping.vma_end;
++  if (fd >= 0) (void)close(fd);
++
++  char line[256];
++  char* end = append_fault_hex(append_fault_text(line, "ikernel: fault-vma address=0x"), address);
++  if (found) {
++    end = append_fault_hex(append_fault_text(end, " start=0x"), mapping.vma_start);
++    end = append_fault_hex(append_fault_text(end, " end=0x"), mapping.vma_end);
++    end = append_fault_text(end, " permissions=");
++    *end++ = (mapping.vma_flags & PROCMAP_QUERY_VMA_READABLE) ? 'r' : '-';
++    *end++ = (mapping.vma_flags & PROCMAP_QUERY_VMA_WRITABLE) ? 'w' : '-';
++    *end++ = (mapping.vma_flags & PROCMAP_QUERY_VMA_EXECUTABLE) ? 'x' : '-';
++    *end++ = (mapping.vma_flags & PROCMAP_QUERY_VMA_SHARED) ? 's' : 'p';
++    end = append_fault_hex(append_fault_text(end, " file_offset=0x"), mapping.vma_offset);
++    end = append_fault_hex(append_fault_text(end, " page_size=0x"), mapping.vma_page_size);
++    end = append_fault_text(end, mapping.inode ? " backing=file" : " backing=anonymous");
++    uint64_t size;
++    if (fault_backing_size(mapping, &size))
++      end = append_fault_hex(append_fault_text(end, " file_size=0x"), size);
++    else if (mapping.inode)
++      end = append_fault_text(end, " file_size=unknown");
++  } else {
++    end = append_fault_text(end, " mapping=unknown");
++  }
++  *end++ = '\n';
++  (void)write(kLogFd, line, static_cast<size_t>(end - line));
++  errno = saved_errno;
++}
++#endif
++
+ }  // namespace
+
+ void crash_report(int sig, siginfo_t* si, ucontext_t* uc, const char* why) {
+   auto& m = uc->uc_mcontext;
+@@ -1467,6 +1547,11 @@
+   logf("ikernel: guest %s (%s pid %d): signal %d code %d pc %#llx lr %#llx sp %#llx fault %#llx", why,
+        g_exe_path, proc::self_pid(), sig, si->si_code, (unsigned long long)m.pc, (unsigned long long)m.regs[30],
+        (unsigned long long)m.sp, (unsigned long long)reinterpret_cast<uint64_t>(si->si_addr));
++#if defined(__linux__) && !defined(__ANDROID__)
++  const uint64_t fault_address = reinterpret_cast<uint64_t>(si->si_addr);
++  if (sig == SIGBUS && si->si_code == BUS_ADRERR && vm::in_guest(fault_address))
++    log_fault_mapping(fault_address);
++#endif
+   if (sig == SIGILL && si->si_code == ILL_ILLOPC && (m.pc & 3) == 0 && vm::range_in_guest(m.pc, 4)) {
+     uint32_t insn = 0;
+     if (read_guest(m.pc, &insn, sizeof insn))
 diff --git a/kernel/trap.h b/kernel/trap.h
 index 9921d5d5..c90181e0 100644
 --- a/kernel/trap.h

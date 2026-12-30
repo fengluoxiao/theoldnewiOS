@@ -299,7 +299,7 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
             "linux_musl_compat_patch": {
                 "path": COMPAT_PATCH.relative_to(ROOT).as_posix(),
                 "sha256": compat_sha,
-                "purpose": "musl rusage, sigcontext, dirent/flock and header compatibility",
+                "purpose": "musl ABI compatibility and fatal guest mapping diagnostics",
                 "changed_files": sorted(COMPAT_CHANGED_FILES),
             },
             "target": "aarch64-linux-musl",

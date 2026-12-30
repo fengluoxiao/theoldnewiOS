@@ -546,8 +546,8 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define O_EXCL           0200
 #define O_NONBLOCK       04000
 #define O_TRUNC          01000
-#define O_DIRECTORY      0200000
-#define O_NOFOLLOW       0400000
+#define O_DIRECTORY      040000
+#define O_NOFOLLOW       0100000
 #define O_CLOEXEC        02000000
 #define AT_SYMLINK_NOFOLLOW 0x100
 #define STATX_TYPE       0x00000001U

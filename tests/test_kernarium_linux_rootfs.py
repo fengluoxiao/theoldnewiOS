@@ -928,6 +928,13 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                     builder.format_erofs_image(tree, rejected)
             self.assertFalse(rejected.exists())
 
+    def test_compact_init_uses_arm64_open_flags_for_prepared_marker(self) -> None:
+        source = builder.COMPACT_INIT_SOURCE
+        self.assertRegex(source, r"(?m)^#define O_DIRECTORY\s+040000$")
+        self.assertRegex(source, r"(?m)^#define O_NOFOLLOW\s+0100000$")
+        self.assertIn("O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC", source)
+        self.assertIn("O_RDONLY | O_DIRECTORY | O_CLOEXEC", source)
+
     def test_compact_init_source_binds_marker_seed_and_persistent_upload(self) -> None:
         source = builder.COMPACT_INIT_SOURCE
         for token in (

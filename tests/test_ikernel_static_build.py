@@ -152,6 +152,33 @@ class IkernelStaticBuildTests(unittest.TestCase):
         ):
             self.assertIn(token, text)
 
+    def test_fatal_guest_fault_maps_use_read_only_metadata(self) -> None:
+        text = ikernel.COMPAT_PATCH.read_text(encoding="utf-8")
+        signals = text.split("diff --git a/kernel/signals.cpp", 1)[1]
+        signals = signals.split("\ndiff --git ", 1)[0]
+        added = "\n".join(line[1:] for line in signals.splitlines()
+                          if line.startswith("+") and not line.startswith("+++"))
+        for token in (
+            "#if defined(__linux__) && !defined(__ANDROID__)",
+            "sig == SIGBUS && si->si_code == BUS_ADRERR && vm::in_guest(fault_address)",
+            'open("/proc/self/maps", O_RDONLY | O_CLOEXEC)',
+            "syscall(SYS_ioctl, fd, PROCMAP_QUERY, &mapping)",
+            "mapping.vma_start <= address && address < mapping.vma_end",
+            "open(path, O_PATH | O_CLOEXEC)",
+            "fstat(fd, &file) == 0 && S_ISREG(file.st_mode)",
+            "file.st_ino == mapping.inode",
+            "major(file.st_dev) == mapping.dev_major",
+            "minor(file.st_dev) == mapping.dev_minor",
+            "file_size=unknown",
+            "mapping=unknown",
+            "write(kLogFd, line, static_cast<size_t>(end - line))",
+            "errno = saved_errno",
+        ):
+            self.assertIn(token, added)
+        for token in ("vma_name_addr", "build_id_addr", "readlink(", "read_guest(",
+                      "mmap(", "mprotect(", "O_RDWR", "O_CREAT", "vsnprintf("):
+            self.assertNotIn(token, added)
+
     def test_panel_vsock_patch_is_limited_to_hostlink_and_cli(self) -> None:
         patch = ikernel.PANEL_PATCH.read_bytes()
         text = patch.decode("utf-8")
