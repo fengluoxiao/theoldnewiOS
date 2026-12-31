@@ -326,6 +326,11 @@ def validate_effective_config(config_bytes: bytes, fragment_bytes: bytes) -> dic
             raise BuildError(f"kernel .config did not keep {key}={expected}")
     for line in fragment_bytes.decode("utf-8").splitlines():
         line = line.strip()
+        if line.startswith("# CONFIG_") and line.endswith(" is not set"):
+            key = line[2:-len(" is not set")]
+            if values.get(key) == "y":
+                raise BuildError(f"kernel .config unexpectedly enabled {key}=y")
+            continue
         if not line.startswith("CONFIG_"):
             continue
         key, _, expected = line.partition("=")
@@ -334,8 +339,6 @@ def validate_effective_config(config_bytes: bytes, fragment_bytes: bytes) -> dic
         actual = values.get(key)
         if expected == "y" and actual != "y":
             raise BuildError(f"kernel .config lost fragment option {key}=y")
-        if expected == "n" and actual == "y":
-            raise BuildError(f"kernel .config unexpectedly enabled {key}=y")
     return required
 
 

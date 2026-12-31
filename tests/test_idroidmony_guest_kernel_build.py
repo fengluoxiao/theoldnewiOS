@@ -177,6 +177,15 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         required = kernel.validate_effective_config(config, fragment)
         self.assertEqual(required["CONFIG_CROSS_MEMORY_ATTACH"], "y")
         self.assertEqual(required["CONFIG_MEMFD_CREATE"], "y")
+        kernel.validate_effective_config(
+            config + b"CONFIG_VT=y\n",
+            fragment + b"CONFIG_VT=n\n",
+        )
+        with self.assertRaisesRegex(kernel.BuildError, "unexpectedly enabled CONFIG_VT"):
+            kernel.validate_effective_config(
+                config + b"CONFIG_VT=y\n",
+                fragment + b"# CONFIG_VT is not set\n",
+            )
         with self.assertRaisesRegex(kernel.BuildError, "missing required"):
             kernel.validate_effective_config(
                 config.replace(b"CONFIG_CROSS_MEMORY_ATTACH=y\n", b""), fragment
