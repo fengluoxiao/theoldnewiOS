@@ -71,6 +71,9 @@ jobs:
           for package in llvm lld bison flex make rsync libtool gettext gperf groff; do
             echo "$(brew --prefix "$package")/bin" >> "$GITHUB_PATH"
           done
+          gmake="$(brew --prefix make)/bin/gmake"
+          test -x "$gmake"
+          "$gmake" --version | head -n 1
           lld="$(brew --prefix lld)/bin/ld.lld"
           test -x "$lld"
           "$lld" --version
@@ -196,7 +199,8 @@ jobs:
             --work "$GITHUB_WORKSPACE/build/ios-userspace/kernel" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/kernel/Image" \
             --receipt "$GITHUB_WORKSPACE/build/ios-userspace/kernel/kernel-build.json" \
-            --jobs "$(sysctl -n hw.ncpu)"
+            --jobs "$(sysctl -n hw.ncpu)" \
+            --make gmake
           fcs_key="$GITHUB_WORKSPACE/build/ios-userspace/fcs-key-22H401.pem"
           curl --fail --location --retry 5 --proto '=https' --tlsv1.2 \
             --silent --show-error \

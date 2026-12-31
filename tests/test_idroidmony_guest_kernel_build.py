@@ -223,6 +223,11 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
     def test_build_commands_and_environment_are_pinned(self) -> None:
         self.assertEqual(kernel.config_command(), ["make", "-s", "allnoconfig"])
         self.assertEqual(kernel.image_command(), ["make", "-s", "-j8", "Image"])
+        self.assertEqual(kernel.config_command("gmake"), ["gmake", "-s", "allnoconfig"])
+        self.assertEqual(
+            kernel.image_command(make="gmake"),
+            ["gmake", "-s", "-j8", "Image"],
+        )
         environment = kernel.build_environment()
         self.assertEqual(environment["ARCH"], "arm64")
         self.assertEqual(environment["LLVM"], "1")
@@ -231,6 +236,10 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         self.assertEqual(environment["KBUILD_BUILD_TIMESTAMP"], "@0")
         with self.assertRaisesRegex(kernel.BuildError, "between 1 and 256"):
             kernel.image_command(0)
+        with self.assertRaisesRegex(kernel.BuildError, "must not be empty"):
+            kernel.config_command("")
+        with self.assertRaisesRegex(kernel.BuildError, "must not be empty"):
+            kernel.image_command(make="")
 
     def test_arm64_image_magic_and_size_validation(self) -> None:
         report = kernel.validate_arm64_image(arm64_image())

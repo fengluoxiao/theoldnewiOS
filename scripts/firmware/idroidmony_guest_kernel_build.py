@@ -352,14 +352,18 @@ def build_environment() -> dict[str, str]:
     return environment
 
 
-def config_command() -> list[str]:
-    return ["make", "-s", "allnoconfig"]
+def config_command(make: str = "make") -> list[str]:
+    if not make:
+        raise BuildError("GNU Make executable must not be empty")
+    return [make, "-s", "allnoconfig"]
 
 
-def image_command(jobs: int = DEFAULT_JOBS) -> list[str]:
+def image_command(jobs: int = DEFAULT_JOBS, make: str = "make") -> list[str]:
     if not 1 <= jobs <= 256:
         raise BuildError("jobs must be between 1 and 256")
-    return ["make", "-s", f"-j{jobs}", "Image"]
+    if not make:
+        raise BuildError("GNU Make executable must not be empty")
+    return [make, "-s", f"-j{jobs}", "Image"]
 
 
 def ensure_macos(platform_name: str | None = None) -> str:
@@ -438,10 +442,13 @@ def prepare_source_tree(tree: Path, source: Path, archive: Path,
 
 
 def build(source: Path, work: Path, output: Path, receipt: Path, *,
-          jobs: int = DEFAULT_JOBS, platform_name: str | None = None) -> dict[str, Any]:
+          jobs: int = DEFAULT_JOBS, make: str = "make",
+          platform_name: str | None = None) -> dict[str, Any]:
     ensure_macos(platform_name)
     if not 1 <= jobs <= 256:
         raise BuildError("jobs must be between 1 and 256")
+    if not make:
+        raise BuildError("GNU Make executable must not be empty")
     source = Path(source).resolve(strict=True)
     work = Path(work).resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -458,10 +465,10 @@ def build(source: Path, work: Path, output: Path, receipt: Path, *,
     environment = build_environment()
     config_environment = environment.copy()
     config_environment["KCONFIG_ALLCONFIG"] = str(tree / "fragment")
-    run_command(config_command(), cwd=tree, env=config_environment, capture=False)
+    run_command(config_command(make), cwd=tree, env=config_environment, capture=False)
     config_bytes = (tree / ".config").read_bytes()
     required = validate_effective_config(config_bytes, fragment)
-    run_command(image_command(jobs), cwd=tree, env=environment, capture=False)
+    run_command(image_command(jobs, make), cwd=tree, env=environment, capture=False)
     image_path = tree / "arch/arm64/boot/Image"
     if not image_path.is_file() or image_path.is_symlink():
         raise BuildError("kernel build did not produce arch/arm64/boot/Image")
@@ -512,7 +519,7 @@ def build(source: Path, work: Path, output: Path, receipt: Path, *,
             "arch": "arm64",
             "llvm": "1",
             "jobs": jobs,
-            "commands": [config_command(), image_command(jobs)],
+            "commands": [config_command(make), image_command(jobs, make)],
             "environment": {
                 "ARCH": "arm64",
                 "LLVM": "1",
@@ -552,10 +559,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="deterministic JSON build receipt path")
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
                         help=f"parallel make jobs (default {DEFAULT_JOBS})")
+    parser.add_argument("--make", default="make",
+                        help="GNU Make >= 4.0 executable (macOS Homebrew: gmake)")
     args = parser.parse_args(argv)
     try:
         report = build(
-            args.source, args.work, args.output, args.receipt, jobs=args.jobs
+            args.source, args.work, args.output, args.receipt,
+            jobs=args.jobs, make=args.make,
         )
     except (BuildError, OSError, ValueError, subprocess.SubprocessError,
             tarfile.TarError, urllib.error.URLError) as error:
