@@ -10,8 +10,10 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -935,6 +937,89 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertIn("O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC", source)
         self.assertIn("O_RDONLY | O_DIRECTORY | O_CLOEXEC", source)
 
+    def test_compact_init_validates_and_syncs_prepared_files_before_boot(self) -> None:
+        source = builder.COMPACT_INIT_SOURCE
+        self.assertIn("#define SYS_syncfs       267", source)
+        self.assertIn("synced = sys_call(SYS_syncfs, directory);", source)
+        resume = source[source.index("if (resume_prepared) {"):
+                        source.index("long connection = listen_for_upload();")]
+        self.assertLess(resume.index("verify_prepared_cache()"), resume.index("run_fwprep(0)"))
+        self.assertLess(resume.index("sync_prepared_data()"), resume.index("write_prepared_marker()"))
+        install = source[source.index("int status = run_fwprep(repair_cache ? 2 : 1);"):]
+        success = install[install.index("if (!data_disk_is_apfs()") :]
+        checkpoints = [success.index(call) for call in (
+            "verify_prepared_cache()", "sync_prepared_data()", "cleanup_upload()",
+            "write_prepared_marker()", "send_completion((int)connection, 0)", "exec_ikernel()",
+        )]
+        self.assertEqual(checkpoints, sorted(checkpoints))
+
+    def test_compact_cache_repair_preserves_live_ios_and_apfs_data(self) -> None:
+        source = builder.COMPACT_INIT_SOURCE
+        self.assertIn('"/disks/ios-root-cache-repair"', source)
+        self.assertIn('"-staged"', source)
+        self.assertIn('"repair-cache"', source)
+        repair = source[source.index("int kernarium_init_main(void)"):]
+        repair = repair[repair.index("if (resume_prepared) {"):
+                        repair.index('long connection = listen_for_upload();')]
+        self.assertIn("repair_cache = 1;", repair)
+        self.assertIn('run_fwprep(repair_cache ? 2 : 1)', source)
+        self.assertIn("verify_cache_directory(repair_cache ? RepairCacheDir : CacheDir)", source)
+        self.assertIn("if (repair_cache && run_fwprep(3) != 0)", source)
+        self.assertIn("existing user data was kept", source)
+        repaired = source.index("if (repair_cache && run_fwprep(3) != 0)")
+        refreshed = source.index("int dataStatus = run_fwprep(0);", repaired)
+        synced = source.index("if (sync_prepared_data() != 0)", refreshed)
+        self.assertLess(refreshed, synced)
+        self.assertIn("prepared data refresh after cache repair failed", source)
+        self.assertLess(source.index("sync_prepared_data() != 0", repair.index("repair_cache = 1;")),
+                        source.index("write_prepared_marker() != 0", repair.index("repair_cache = 1;")))
+
+    def test_compact_cache_file_bounds_with_native_fixture(self) -> None:
+        compiler = os.environ.get("ZIG") or shutil.which("zig")
+        if not compiler:
+            self.skipTest("native C fixture requires Zig on PATH or in ZIG")
+        source = builder.COMPACT_INIT_SOURCE
+        decoders = source[source.index("static u32 load_u32"):
+                          source.index("static u64 rot_right")]
+        compare = source[source.index("static int bytes_equal"):
+                         source.index("static int bytes_zero")]
+        bounds = source[source.index("static int cache_file_has_mapped_bytes"):
+                        source.index("static int verify_cache_directory")]
+        self.assertIn("static int cache_file_name_is_mapped(", bounds)
+        self.assertNotIn("verify_cache_directory", bounds)
+        fixture = ROOT / "tests/firmware-kernarium-cache-bounds.c"
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            (work / "cache-bounds.inc").write_text(decoders + compare + bounds, encoding="ascii")
+            executable = work / ("cache-bounds.exe" if os.name == "nt" else "cache-bounds")
+            subprocess.run([compiler, "cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                            "-I", str(work), str(fixture), "-o", str(executable)],
+                           check=True, timeout=120)
+            subprocess.run([executable], check=True, timeout=10)
+
+    def test_compact_cache_name_filter_matches_go_allowlist(self) -> None:
+        source = builder.COMPACT_INIT_SOURCE
+        self.assertIn(
+            'static const char prefix[] = "dyld_shared_cache_arm64e";',
+            source,
+        )
+        self.assertIn("static int cache_file_name_is_mapped(", source)
+        self.assertIn("if (!cache_file_name_is_mapped(name, name_size)) continue;", source)
+        self.assertNotIn("ignored_suffixes", source)
+        fixture = (ROOT / "tests/firmware-kernarium-cache-bounds.c").read_text(
+            encoding="utf-8"
+        )
+        for name, expected in (
+            ("dyld_shared_cache_arm64e", 1),
+            ("dyld_shared_cache_arm64e.000", 1),
+            ("dyld_shared_cache_arm64e.000.dyldsymbols", 1),
+            ("dyld_shared_cache_arm64e.a2s", 0),
+            ("dyld_shared_cache_arm64e.symbols", 0),
+            ("dyld_shared_cache_arm64e.000.dyld", 0),
+            ("dyld_shared_cache_arm64e.000.dyldsym.bols", 0),
+        ):
+            self.assertIn(f'expect_name("{name}", {expected});', fixture)
+
     def test_compact_init_source_binds_marker_seed_and_persistent_upload(self) -> None:
         source = builder.COMPACT_INIT_SOURCE
         for token in (
@@ -1031,7 +1116,9 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         ]
         self.assertIn("UploadKeyPaths[index]", cleanup)
         install_keys = source.index("if (install_fcs_keys() != 0)")
-        fresh_install = source.index("int status = run_fwprep(1);", install_keys)
+        fresh_install = source.index(
+            "int status = run_fwprep(repair_cache ? 2 : 1);", install_keys
+        )
         self.assertLess(install_keys, fresh_install)
         self.assertIn("put_u32(address + 4, 27043);", source)
         self.assertIn('VsockPort[] = "27042"', source)

@@ -99,6 +99,7 @@ class FwprepLinuxBuildTests(unittest.TestCase):
         self.assertIn('"CGO_ENABLED": "1"', source)
         self.assertIn("aarch64-linux-musl", source)
         self.assertIn("-extldflags=-static", source)
+        self.assertIn('command(["./with-apfs.sh", "test", "./..."]', source)
         self.assertNotIn('"GOOS": "android"', source)
         self.assertIn('"guest_execution_proven": False', source)
         self.assertIn('"ios_userspace_boot_proven": False', source)

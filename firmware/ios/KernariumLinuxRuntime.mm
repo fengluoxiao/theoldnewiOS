@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -996,7 +997,9 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
     @autoreleasepool {
         NSThread.currentThread.name = @"kernarium-apple-input-vsock";
         const uint64_t total = PinnedAppleInputTotalBytes();
-        if (_appleInputs.count != 3) {
+        NSArray<NSDictionary *> *appleInputs = _appleInputs;
+        int descriptor = -1;
+        if (appleInputs.count != 3) {
             [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseWaitingForGuest
                 message:@"数据盘已准备，跳过 8.25 GB Apple 输入复核，正在等待 ikernel 面板…"
                 done:0 total:total];
@@ -1010,19 +1013,69 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
                         done:total total:total];
                     return;
                 }
-                const int probe = kernarium_runtime_loader_connect_vsock(
+                descriptor = kernarium_runtime_loader_connect_vsock(
                     ProvisioningUploadPort, 250);
-                if (probe >= 0) {
-                    close(probe);
+                if (descriptor >= 0) {
                     ForgetPreparedDataDisk(_dataDisk);
-                    [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
-                        message:@"数据盘 prepared 回执与客体状态不一致；请重新复核 Apple 输入后再启动。"
+                    [self reportProvisioningPhase:
+                        ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs
+                        message:@"客体请求重新准备 Apple 输入；正在校验本地输入并继续启动…"
                         done:0 total:total];
-                    return;
+                    __block NSArray<NSDictionary *> *repairInputs = nil;
+                    __block NSError *repairError = nil;
+                    const auto completionClaim =
+                        std::make_shared<std::atomic<bool>>(false);
+                    dispatch_semaphore_t replySignal = dispatch_semaphore_create(0);
+                    dispatch_sync(dispatch_get_main_queue(), ^{
+                        id<ONFKernariumLinuxProvisioningObserver> observer =
+                            self->_provisioningObserver;
+                        if ([observer respondsToSelector:
+                                @selector(kernariumLinuxCacheRepairInputsRequired:)]) {
+                            [observer kernariumLinuxCacheRepairInputsRequired:
+                                ^(NSArray<NSDictionary *> *inputs, NSError *error) {
+                                    bool expected = false;
+                                    if (!completionClaim->compare_exchange_strong(
+                                            expected, true)) return;
+                                    repairInputs = [inputs copy];
+                                    repairError = error;
+                                    dispatch_semaphore_signal(replySignal);
+                                }];
+                        } else {
+                            repairError = LinuxRuntimeError(
+                                ENOTSUP, @"宿主不支持缓存恢复输入复用。");
+                            dispatch_semaphore_signal(replySignal);
+                        }
+                    });
+                    BOOL replyReceived = NO;
+                    while (!_panelConnectorStop.load() && !_runReturned.load() &&
+                           !_provisioningStop.load()) {
+                        const long waitStatus = dispatch_semaphore_wait(
+                            replySignal,
+                            dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC));
+                        if (waitStatus == 0) {
+                            replyReceived = YES;
+                            break;
+                        }
+                    }
+                    if (!replyReceived || repairError || repairInputs.count != 3) {
+                        close(descriptor);
+                        descriptor = -1;
+                        if (!_panelConnectorStop.load() && !_runReturned.load() &&
+                            !_provisioningStop.load()) {
+                            [self reportProvisioningPhase:
+                                ONFKernariumLinuxProvisioningPhaseFailed
+                                message:repairError.localizedDescription ?:
+                                    @"无法恢复已准备数据盘的 Apple 输入。"
+                                done:0 total:total];
+                        }
+                        return;
+                    }
+                    appleInputs = repairInputs;
+                    break;
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(75));
             }
-            return;
+            if (descriptor < 0) return;
         }
         [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseVerifying
                               message:@"正在复核三个 Apple 输入文件（8.25 GB）…"
@@ -1034,7 +1087,7 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
             NSString *pinnedFile = [NSString stringWithUTF8String:pinned.file];
             NSString *pinnedManifestDigest =
                 [NSString stringWithUTF8String:pinned.manifestSHA384];
-            NSDictionary *provided = index < _appleInputs.count ? _appleInputs[index] : nil;
+            NSDictionary *provided = index < appleInputs.count ? appleInputs[index] : nil;
             NSURL *url = [provided[@"url"] isKindOfClass:NSURL.class] ? provided[@"url"] : nil;
             NSString *component = provided[@"component"];
             NSString *file = provided[@"file"];
@@ -1065,6 +1118,10 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
                 !S_ISREG(attributes.st_mode) ||
                 attributes.st_size != (off_t)pinned.bytes ||
                 access(url.fileSystemRepresentation, R_OK) != 0) {
+                if (descriptor >= 0) {
+                    close(descriptor);
+                    descriptor = -1;
+                }
                 [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
                     message:[NSString stringWithFormat:@"Apple 输入 %@ 与固定 22H401 三项计划不符。",
                              pinnedFile ?: @"(unknown)"]
@@ -1085,21 +1142,22 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
         [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseWaitingForGuest
                               message:@"等待 Linux 客体在 27043 端口接收 Apple 输入…"
                                  done:0 total:total];
-        int descriptor = -1;
-        while (!_panelConnectorStop.load() && !_runReturned.load() &&
-               !_provisioningStop.load()) {
-            if (_panelConnected.load()) {
-                if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
-                    LinuxRuntimeLog("prepared receipt persist failed");
-                [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
-                    message:@"数据盘已处于 prepared 状态，继续启动 ikernel 面板。"
-                    done:total total:total];
-                return;
+        if (descriptor < 0) {
+            while (!_panelConnectorStop.load() && !_runReturned.load() &&
+                   !_provisioningStop.load()) {
+                if (_panelConnected.load()) {
+                    if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
+                        LinuxRuntimeLog("prepared receipt persist failed");
+                    [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
+                        message:@"数据盘已处于 prepared 状态，继续启动 ikernel 面板。"
+                        done:total total:total];
+                    return;
+                }
+                descriptor = kernarium_runtime_loader_connect_vsock(
+                    ProvisioningUploadPort, 250);
+                if (descriptor >= 0) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(75));
             }
-            descriptor = kernarium_runtime_loader_connect_vsock(
-                ProvisioningUploadPort, 250);
-            if (descriptor >= 0) break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(75));
         }
         if (descriptor < 0) return;
 

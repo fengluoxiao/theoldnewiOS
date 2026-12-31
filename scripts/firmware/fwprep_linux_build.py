@@ -28,7 +28,7 @@ LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 IDROID = LOCK["ios_userspace"]["ikernel"]
 ZLIB = LOCK["ios_userspace"]["fwprep_zlib"]
 PATCH = ROOT / "scripts/firmware/fwprep_xr_22h401.patch"
-PATCH_SHA256 = "7503f038a74a46d4d3752d7d25138068776315e7022882cf0740b9a15e8137c8"
+PATCH_SHA256 = "59a8d25e25ba021b19e8497d58ea14132c67dff0022ba3bcfe4510307e1d07f9"
 GO_MAJOR_MINOR = (1, 26)
 ZIG_VERSION = "0.14.1"
 
@@ -213,6 +213,16 @@ def build(source: Path, work: Path, output: Path, receipt: Path,
     shutil.copytree(source / "tools/fwprep", build_root / "tools/fwprep")
     apply_source_patch(build_root)
 
+    host_test_environment = dict(os.environ)
+    for variable in (
+        "GOOS", "GOARCH", "GOARM64", "CC", "CXX", "CGO_CFLAGS",
+        "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS", "GOFLAGS",
+    ):
+        host_test_environment.pop(variable, None)
+    host_test_environment["CGO_ENABLED"] = "1"
+    command(["./with-apfs.sh", "test", "./..."],
+            cwd=build_root / "tools/fwprep", env=host_test_environment)
+
     wrapper = _make_zig_cc_wrapper(work, zig)
     environment = dict(os.environ)
     environment.update({
@@ -247,7 +257,11 @@ def build(source: Path, work: Path, output: Path, receipt: Path,
         "source_patch": {
             "path": "scripts/firmware/fwprep_xr_22h401.patch",
             "sha256": PATCH_SHA256,
-            "purpose": "explicit iPhone11,8 22H401 map alias matching the pinned Apple IPSW catalog",
+            "purpose": "iPhone11,8 22H401 alias and bounded, recoverable dyld cache repair",
+        },
+        "patch_tests": {
+            "command": "./with-apfs.sh test ./...",
+            "passed": True,
         },
         "host": xcode,
         "go": go_version,

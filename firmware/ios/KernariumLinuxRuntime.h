@@ -14,7 +14,12 @@ typedef NS_ENUM(NSUInteger, ONFKernariumLinuxProvisioningPhase) {
     ONFKernariumLinuxProvisioningPhaseAlreadyPrepared,
     ONFKernariumLinuxProvisioningPhasePrepared,
     ONFKernariumLinuxProvisioningPhaseFailed,
+    ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs,
 };
+
+typedef void (^ONFKernariumLinuxCacheRepairInputsCompletion)(
+    NSArray<NSDictionary *> * _Nullable inputs,
+    NSError * _Nullable error);
 
 @protocol ONFKernariumLinuxProvisioningObserver <NSObject>
 // Implementations receive this callback on the main queue.
@@ -22,6 +27,8 @@ typedef NS_ENUM(NSUInteger, ONFKernariumLinuxProvisioningPhase) {
                                  message:(NSString *)message
                                     done:(uint64_t)done
                                    total:(uint64_t)total;
+- (void)kernariumLinuxCacheRepairInputsRequired:
+    (ONFKernariumLinuxCacheRepairInputsCompletion)completion;
 @end
 
 typedef NS_ENUM(NSUInteger, ONFKernariumLinuxBootShape) {

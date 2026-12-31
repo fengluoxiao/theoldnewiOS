@@ -38,6 +38,19 @@ static atomic_uint_fast64_t PresentedSerial;
 // Once QEMU starts, only a retained ARM32 machine may be powered on again.
 static atomic_bool FirmwareEngineClaimed;
 
+@interface ONFCacheRepairCancellation : NSObject {
+@public
+    atomic_bool cancelled;
+}
+@end
+
+@implementation ONFCacheRepairCancellation
+- (instancetype)init {
+    if ((self = [super init])) atomic_init(&cancelled, false);
+    return self;
+}
+@end
+
 static NSString * const VMError = @"OldNewFirmware";
 
 static NSURL *Library(void) {
@@ -889,9 +902,18 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 @property(nonatomic) GuestIPAInstaller *installer;
 @property(nonatomic, strong) UIBarButtonItem *logButton;
 @property(nonatomic, strong) UIBarButtonItem *importButton;
+- (void)start:(NSURL *)folder;
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 @property(nonatomic, strong) UIBarButtonItem *settingsButton;
 @property(nonatomic) uint32_t linuxGuestMemoryMiB;
+@property(nonatomic, copy) ONFKernariumLinuxCacheRepairInputsCompletion
+    linuxCacheRepairInputsCompletion;
+@property(nonatomic) BOOL linuxCacheRepairInputsResolving;
+@property(nonatomic) BOOL linuxCacheRepairDownloadStarted;
+@property(nonatomic) BOOL linuxCacheRepairRetryScheduled;
+@property(nonatomic, copy) NSURL *linuxCacheRepairDownloadFolder;
+@property(nonatomic, strong) ONFCacheRepairCancellation *linuxCacheRepairCancellation;
+@property(nonatomic) NSUInteger linuxCacheRepairInputsGeneration;
 #endif
 @property(nonatomic) BOOL modernJITReady;
 @property(nonatomic) BOOL modernJITRequestPending;
@@ -1044,7 +1066,240 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 #endif
 - (void)sourcesChanged:(NSNotification *)notification { [self refresh]; }
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
+- (void)finishLinuxCacheRepairInputs:(NSArray<NSDictionary *> *)inputs
+                               error:(NSError *)error {
+    ONFKernariumLinuxCacheRepairInputsCompletion completion =
+        self.linuxCacheRepairInputsCompletion;
+    ONFCacheRepairCancellation *cancellation = self.linuxCacheRepairCancellation;
+    if (cancellation) {
+        atomic_store_explicit(&cancellation->cancelled, true, memory_order_relaxed);
+    }
+    self.linuxCacheRepairInputsCompletion = nil;
+    self.linuxCacheRepairCancellation = nil;
+    self.linuxCacheRepairInputsGeneration += 1;
+    self.linuxCacheRepairInputsResolving = NO;
+    self.linuxCacheRepairDownloadStarted = NO;
+    self.linuxCacheRepairRetryScheduled = NO;
+    self.linuxCacheRepairDownloadFolder = nil;
+    if (completion) completion(inputs, error);
+}
+- (void)scheduleLinuxCacheRepairRetryAfter:(NSTimeInterval)delay {
+    if (!self.linuxCacheRepairInputsCompletion ||
+        self.shuttingDown ||
+        self.linuxCacheRepairRetryScheduled) return;
+    const NSUInteger generation = self.linuxCacheRepairInputsGeneration;
+    self.linuxCacheRepairRetryScheduled = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        FirmwareController *strongSelf = weakSelf;
+        if (!strongSelf ||
+            strongSelf.linuxCacheRepairInputsGeneration != generation ||
+            !strongSelf.linuxCacheRepairInputsCompletion ||
+            !strongSelf.started || strongSelf.engineEnded ||
+            strongSelf.shuttingDown) return;
+        strongSelf.linuxCacheRepairRetryScheduled = NO;
+        if (!strongSelf.linuxCacheRepairDownloadStarted) {
+            [strongSelf verifyLinuxCacheRepairInputsAllowingDownload:YES];
+            return;
+        }
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        IPSWTaskManager *manager = IPSWTaskManager.shared;
+        if (manager.restoring || manager.busy || IPSWGenerationManager.shared.busy) return;
+        NSURL *expectedFolder = strongSelf.linuxCacheRepairDownloadFolder;
+        if (expectedFolder && manager.folder &&
+            ![expectedFolder isEqual:manager.folder]) {
+            strongSelf.linuxCacheRepairDownloadStarted = NO;
+            strongSelf.linuxCacheRepairDownloadFolder = nil;
+            [strongSelf verifyLinuxCacheRepairInputsAllowingDownload:YES];
+            return;
+        }
+        if (![manager.record[@"state"] isEqual:@"paused"] ||
+            ![manager.record[@"resumeAutomatically"] isEqual:@YES] ||
+            [manager.record[@"componentDownloadCanceled"] isEqual:@YES]) return;
+        NSMutableDictionary *record = manager.record.mutableCopy;
+        NSURL *folder = manager.folder ?: expectedFolder;
+        if (!record || !folder) {
+            [strongSelf finishLinuxCacheRepairInputs:nil
+                error:Failure(@"组件下载已暂停，但找不到可续传的本地目录")];
+            return;
+        }
+        record[@"folder"] = folder;
+        strongSelf.status.text = @"系统暂停过组件任务；正在从已保存的分块自动续传…";
+        [manager beginComponentDownload:record];
+        if (!manager.busy) {
+            [strongSelf finishLinuxCacheRepairInputs:nil
+                error:Failure(manager.message ?: @"无法继续 Apple exact-three 输入下载")];
+        }
+    });
+}
+- (void)verifyLinuxCacheRepairInputsAllowingDownload:(BOOL)allowDownload {
+    if (self.shuttingDown) {
+        [self finishLinuxCacheRepairInputs:nil
+            error:Failure(@"系统正在关机，缓存恢复已取消")];
+        return;
+    }
+    ONFCacheRepairCancellation *cancellation = self.linuxCacheRepairCancellation;
+    if (!self.linuxCacheRepairInputsCompletion || !cancellation ||
+        self.linuxCacheRepairInputsResolving) return;
+    const NSUInteger generation = self.linuxCacheRepairInputsGeneration;
+    IPSWTaskManager *manager = IPSWTaskManager.shared;
+    if (manager.restoring || manager.busy || IPSWGenerationManager.shared.busy) {
+        self.status.text = [NSString stringWithFormat:
+            @"正在等待当前固件任务结束，再复核/续传缓存恢复输入…\n%@",
+            manager.message ?: @"组件下载或恢复中"];
+        [self scheduleLinuxCacheRepairRetryAfter:1.0];
+        return;
+    }
+    self.linuxCacheRepairInputsResolving = YES;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        @autoreleasepool {
+            __block CFTimeInterval lastStatus = 0;
+            NSError *verifyError = nil;
+            NSDictionary *verified = ONFKernariumLinuxFindVerifiedAppleInputs(
+                ^BOOL {
+                    return atomic_load_explicit(&cancellation->cancelled,
+                                                memory_order_relaxed);
+                },
+                ^(NSString *component, uint64_t done, uint64_t total) {
+                    const CFTimeInterval now = CACurrentMediaTime();
+                    if (now - lastStatus < 0.25 && done < total) return;
+                    lastStatus = now;
+                    NSString *progress = [NSString stringWithFormat:
+                        @"正在复核缓存恢复输入 %@：%@ / %@",
+                        component,
+                        [NSByteCountFormatter stringFromByteCount:(long long)done
+                            countStyle:NSByteCountFormatterCountStyleFile],
+                        [NSByteCountFormatter stringFromByteCount:(long long)total
+                            countStyle:NSByteCountFormatterCountStyleFile]];
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        FirmwareController *controller = weakSelf;
+                        if (controller.linuxCacheRepairInputsCompletion &&
+                            controller.linuxCacheRepairInputsGeneration == generation &&
+                            !controller.shuttingDown)
+                            controller.status.text = progress;
+                    });
+                }, &verifyError);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                FirmwareController *strongSelf = weakSelf;
+                if (!strongSelf) return;
+                if (strongSelf.linuxCacheRepairInputsGeneration != generation) return;
+                strongSelf.linuxCacheRepairInputsResolving = NO;
+                if (!strongSelf.linuxCacheRepairInputsCompletion) return;
+                if (strongSelf.shuttingDown) {
+                    [strongSelf finishLinuxCacheRepairInputs:nil
+                        error:Failure(@"系统正在关机，缓存恢复已取消")];
+                    return;
+                }
+                NSArray<NSDictionary *> *inputs =
+                    [verified[@"components"] isKindOfClass:NSArray.class]
+                    ? verified[@"components"] : nil;
+                if (inputs.count == 3) {
+                    [strongSelf finishLinuxCacheRepairInputs:inputs error:nil];
+                    return;
+                }
+                if (!allowDownload) {
+                    [strongSelf finishLinuxCacheRepairInputs:nil
+                        error:verifyError ?: Failure(@"下载完成，但 exact-three Apple 输入复核失败")];
+                    return;
+                }
+                NSDictionary *downloadRecord = ONFKernariumLinuxCompactDownloadRecord();
+                if (!downloadRecord) {
+                    [strongSelf finishLinuxCacheRepairInputs:nil
+                        error:verifyError ?: Failure(@"未找到可下载的 exact-three Apple 输入记录")];
+                    return;
+                }
+                IPSWTaskManager *taskManager = IPSWTaskManager.shared;
+                if (taskManager.restoring || taskManager.busy ||
+                    IPSWGenerationManager.shared.busy) {
+                    strongSelf.status.text = @"当前固件任务仍在运行；结束后会自动续接缓存恢复。";
+                    [strongSelf scheduleLinuxCacheRepairRetryAfter:1.0];
+                    return;
+                }
+                strongSelf.linuxCacheRepairDownloadStarted = YES;
+                strongSelf.linuxCacheRepairDownloadFolder = downloadRecord[@"folder"];
+                strongSelf.status.text =
+                    @"本地 exact-three 输入未通过复核，正在下载/补齐 Apple 三件输入（约 8.25 GB）…";
+                [taskManager beginComponentDownload:downloadRecord];
+                if (taskManager.busy) {
+                    if (!strongSelf.linuxCacheRepairDownloadFolder)
+                        strongSelf.linuxCacheRepairDownloadFolder = taskManager.folder;
+                } else {
+                    [strongSelf finishLinuxCacheRepairInputs:nil
+                        error:Failure(taskManager.message ?: @"无法启动 Apple 输入下载")];
+                }
+            });
+        }
+    });
+}
 - (void)inputsDownloadChanged:(NSNotification *)notification {
+    (void)notification;
+    if (self.linuxCacheRepairInputsCompletion) {
+        if (self.shuttingDown) {
+            [self finishLinuxCacheRepairInputs:nil
+                error:Failure(@"系统正在关机，缓存恢复已取消")];
+            return;
+        }
+        IPSWTaskManager *manager = IPSWTaskManager.shared;
+        if (manager.restoring || manager.busy || IPSWGenerationManager.shared.busy) {
+            self.status.text = [NSString stringWithFormat:
+                @"正在准备缓存恢复所需的 Apple 输入…\n%@",
+                manager.message ?: @"组件下载或恢复中"];
+            [self scheduleLinuxCacheRepairRetryAfter:1.0];
+            return;
+        }
+        if (self.linuxCacheRepairDownloadStarted) {
+            NSURL *expectedFolder = self.linuxCacheRepairDownloadFolder;
+            if (expectedFolder && manager.folder &&
+                ![expectedFolder isEqual:manager.folder]) {
+                self.linuxCacheRepairDownloadStarted = NO;
+                self.linuxCacheRepairDownloadFolder = nil;
+                [self verifyLinuxCacheRepairInputsAllowingDownload:YES];
+                return;
+            }
+            if ([manager.record[@"state"] isEqual:@"paused"] &&
+                [manager.record[@"resumeAutomatically"] isEqual:@YES] &&
+                ![manager.record[@"componentDownloadCanceled"] isEqual:@YES]) {
+                if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+                    self.status.text = @"组件任务被系统暂停；正在从已保存的分块自动续传…";
+                    [self scheduleLinuxCacheRepairRetryAfter:1.0];
+                } else {
+                    self.status.text = @"后台组件任务被系统暂停；返回应用或获得后台调度后自动续传…";
+                }
+                return;
+            }
+            if ([manager.record[@"state"] isEqual:@"extracted"]) {
+                self.status.text = @"本地 IPSW 正在转入组件暂存；等待 exact-three 阶段完成…";
+                const NSUInteger generation = self.linuxCacheRepairInputsGeneration;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!self.linuxCacheRepairInputsCompletion ||
+                        self.linuxCacheRepairInputsGeneration != generation) return;
+                    self.linuxCacheRepairDownloadStarted = NO;
+                    self.linuxCacheRepairDownloadFolder = nil;
+                    [self verifyLinuxCacheRepairInputsAllowingDownload:YES];
+                });
+                return;
+            }
+            BOOL downloaded = [manager.record[@"componentPlan"]
+                                   isEqual:ONFKernariumLinuxCompactComponentPlan] &&
+                [manager.record[@"state"] isEqual:@"components-downloaded"] &&
+                !IPSWRecordedComponentError(manager.record) &&
+                ![manager.record[@"componentDownloadCanceled"] isEqual:@YES];
+            if (!downloaded) {
+                NSString *message = manager.record[@"componentDownloadError"] ?:
+                    manager.message ?: @"Apple exact-three 输入下载未完成";
+                [self finishLinuxCacheRepairInputs:nil error:Failure(message)];
+                return;
+            }
+            self.linuxCacheRepairDownloadStarted = NO;
+            self.linuxCacheRepairDownloadFolder = nil;
+            [self verifyLinuxCacheRepairInputsAllowingDownload:NO];
+            return;
+        }
+        [self verifyLinuxCacheRepairInputsAllowingDownload:YES];
+        return;
+    }
     if (!self.linuxWaitingForInputDownload) return;
     IPSWTaskManager *manager = IPSWTaskManager.shared;
     NSURL *expectedFolder = self.linuxPendingDownloadFolder;
@@ -1096,13 +1351,40 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     (void)done; (void)total;
     if (!self.started) return;
     self.status.text = message;
+    if (phase == ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs) {
+        return;
+    }
     if (phase == ONFKernariumLinuxProvisioningPhaseFailed) {
         fprintf(stderr, "[KERNARIUM-LINUX-PROVISION] %s\n", message.UTF8String);
     }
 }
+- (void)kernariumLinuxCacheRepairInputsRequired:
+    (ONFKernariumLinuxCacheRepairInputsCompletion)completion {
+    if (!completion) return;
+    if (!self.started || self.engineEnded || self.shuttingDown) {
+        completion(nil, Failure(@"Linux 客体未在运行，无法继续缓存恢复"));
+        return;
+    }
+    if (self.linuxCacheRepairInputsCompletion) {
+        completion(nil, Failure(@"已有缓存恢复请求正在处理"));
+        return;
+    }
+    self.linuxCacheRepairInputsGeneration += 1;
+    self.linuxCacheRepairDownloadStarted = NO;
+    self.linuxCacheRepairRetryScheduled = NO;
+    self.linuxCacheRepairDownloadFolder = nil;
+    self.linuxCacheRepairCancellation = [ONFCacheRepairCancellation new];
+    self.linuxCacheRepairInputsCompletion = [completion copy];
+    self.status.text = @"客体已保持运行；正在复核或获取 exact-three Apple 输入，并通过当前 27043 连接续传…";
+    [self verifyLinuxCacheRepairInputsAllowingDownload:YES];
+}
 #endif
 - (void)engineStopped:(NSNotification *)notification {
     if (!self.started || self.engineEnded) return;
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    [self finishLinuxCacheRepairInputs:nil
+        error:Failure(@"Linux 客体已停止，缓存恢复输入请求已结束")];
+#endif
     self.engineEnded = YES; self.installer.canceled = YES;
     [self.displayLink invalidate]; self.displayLink = nil;
     [self.skin releaseButtons]; [self.guest releaseTouches];
@@ -1935,6 +2217,9 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     if (!accepted) { [self error:Failure(@"系统暂时无法关机，请稍后再试。")]; return; }
     self.shuttingDown = YES; self.shutdownButton.title = @"关机中";
     self.shutdownButton.enabled = self.pauseButton.enabled = NO;
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    [self finishLinuxCacheRepairInputs:nil error:Failure(@"系统正在关机，缓存恢复已取消")];
+#endif
 }
 - (void)home {
     if (![self guestReady]) return;
@@ -1959,6 +2244,10 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     if (!self.poweredOff && qemu_ios_ui_ready()) qemu_ios_ui_pause();
 }
 - (void)foreground {
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    if (self.linuxCacheRepairInputsCompletion)
+        [self scheduleLinuxCacheRepairRetryAfter:0.0];
+#endif
     if (self.guestBackend) {
         if (self.paused && !self.poweredOff && [self.guestBackend resume]) {
             self.paused = NO; self.pauseButton.title = @"暂停";

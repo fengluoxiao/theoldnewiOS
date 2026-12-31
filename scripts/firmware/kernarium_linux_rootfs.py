@@ -517,6 +517,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SYS_openat       56
 #define SYS_close        57
 #define SYS_pipe2        59
+#define SYS_getdents64   61
 #define SYS_lseek        62
 #define SYS_read         63
 #define SYS_write        64
@@ -536,6 +537,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SYS_execve       221
 #define SYS_accept4      242
 #define SYS_wait4        260
+#define SYS_syncfs       267
 
 #define AT_FDCWD         (-100)
 #define AT_REMOVEDIR     0x200
@@ -593,6 +595,7 @@ static const char SysDir[] = "/sys";
 static const char DisksDir[] = "/disks";
 static const char DataDevice[] = "/dev/ubdb1";
 static const char IosRoot[] = "/disks/ios-root";
+static const char RepairRoot[] = "/disks/ios-root-cache-repair";
 static const char IosRootLegacyPath[] = "/disks/ios-root.legacy-conflict";
 static const char DataDiskDir[] = "/disks/disks";
 static const char DataDiskPath[] = "/disks/disks/disk0s1";
@@ -613,6 +616,10 @@ static const char PreparedLegacyPath[] = "/disks/prepared.legacy-marker";
 static const char PreparedTemp[] = "/disks/prepared/.22H401.ready.tmp";
 static const char PreparedMarker[] = "/disks/prepared/22H401.ready";
 static const char LaunchdPath[] = "/disks/ios-root/sbin/launchd";
+static const char CacheDir[] =
+    "/disks/ios-root/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld";
+static const char RepairCacheDir[] =
+    "/disks/ios-root-cache-repair/private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld";
 static const char SystemVolumeMarker[] =
     "/disks/ios-root/.system-volume";
 static const char DataVolumeMarker[] =
@@ -637,6 +644,8 @@ static const char SysfsSource[] = "sysfs";
 static const char DevTmpfsData[] = "mode=0755";
 static const char ArgInstall[] = "install";
 static const char ArgData[] = "data";
+static const char ArgRepairCache[] = "repair-cache";
+static const char ArgStaged[] = "-staged";
 static const char ArgFirmware[] = "-firmware";
 static const char ArgRoot[] = "-root";
 static const char ArgIkernelRoot[] = "--root";
@@ -1378,6 +1387,119 @@ static int prepared_root_complete(void) {
            empty_file_exists(DataVolumeMarker);
 }
 
+static int cache_file_has_mapped_bytes(int file, u64 file_size) {
+    u8 header[0x200];
+    if (file_size < sizeof(header) || read_at(file, header, sizeof(header), 0) != 0 ||
+        !bytes_equal(header, (const u8 *)"dyld_v1", 7)) return 0;
+    u64 table = load_u32(header + 0x10);
+    u64 count = load_u32(header + 0x14);
+    u8 mapping[32];
+    if (table < 0x18 || !count || table > file_size ||
+        count > (file_size - table) / sizeof(mapping)) return 0;
+    for (u64 index = 0; index < count; ++index) {
+        if (read_at(file, mapping, sizeof(mapping), table + index * sizeof(mapping)) != 0)
+            return 0;
+        u64 size = load_u64(mapping + 8);
+        u64 offset = load_u64(mapping + 16);
+        if (offset > file_size || size > file_size - offset) return 0;
+    }
+    return 1;
+}
+
+static int cache_file_name_is_mapped(const char *name, unsigned length) {
+    static const char prefix[] = "dyld_shared_cache_arm64e";
+    const unsigned prefix_length = sizeof(prefix) - 1;
+    if (length < prefix_length ||
+        !bytes_equal((const u8 *)name, (const u8 *)prefix, prefix_length))
+        return 0;
+    unsigned cursor = prefix_length;
+    if (cursor == length) return 1;
+    if (name[cursor++] != '.' || cursor == length ||
+        name[cursor] < '0' || name[cursor] > '9') return 0;
+    do {
+        ++cursor;
+    } while (cursor < length && name[cursor] >= '0' && name[cursor] <= '9');
+    if (cursor == length) return 1;
+    if (length - cursor < 6 || name[cursor] != '.' ||
+        name[cursor + 1] != 'd' || name[cursor + 2] != 'y' ||
+        name[cursor + 3] != 'l' || name[cursor + 4] != 'd')
+        return 0;
+    cursor += 5;
+    if (cursor == length) return 0;
+    while (cursor < length) {
+        if (name[cursor] < 'a' || name[cursor] > 'z') return 0;
+        ++cursor;
+    }
+    return 1;
+}
+
+static int verify_cache_directory(const char *cache_dir) {
+    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)cache_dir,
+                              O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (directory < 0) return fail_path_errno("cannot open prepared cache directory", cache_dir, directory);
+    int main_cache_found = 0;
+    int valid = 1;
+    u8 entries[4096];
+    for (;;) {
+        long count = sys_call3(SYS_getdents64, directory, (long)entries, sizeof(entries));
+        if (count == -EINTR) continue;
+        if (!count) break;
+        if (count < 0) { valid = 0; break; }
+        for (long index = 0; index < count;) {
+            const u8 *entry = entries + index;
+            if (count - index < 20) { valid = 0; break; }
+            u16 record_size = load_u16(entry + 16);
+            if (record_size < 20 || record_size > count - index) { valid = 0; break; }
+            index += record_size;
+            const char *name = (const char *)(entry + 19);
+            unsigned name_size = 0;
+            while (name_size < (unsigned)record_size - 19 && name[name_size]) ++name_size;
+            if (name_size == (unsigned)record_size - 19) { valid = 0; break; }
+            if (!cache_file_name_is_mapped(name, name_size)) continue;
+            long file = sys_call4(SYS_openat, directory, (long)name,
+                                  O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+            long length = file >= 0 ? sys_call3(SYS_lseek, file, 0, SEEK_END) : -1;
+            valid = length > 0 && cache_file_has_mapped_bytes((int)file, (u64)length);
+            if (file >= 0) (void)sys_call(SYS_close, file);
+            if (!valid) {
+                char detail[256];
+                unsigned path_length = (unsigned)text_length(cache_dir);
+                if (path_length > 200) path_length = 200;
+                memcpy(detail, cache_dir, path_length);
+                detail[path_length++] = '/';
+                for (unsigned copy = 0; copy < name_size && path_length < sizeof(detail) - 1; ++copy)
+                    detail[path_length++] = name[copy];
+                detail[path_length] = 0;
+                (void)fail_path("prepared cache has missing or invalid mapped bytes", detail);
+                break;
+            }
+            if (name_size == sizeof("dyld_shared_cache_arm64e") - 1)
+                main_cache_found = 1;
+        }
+        if (!valid) break;
+    }
+    (void)sys_call(SYS_close, directory);
+    if (!valid || !main_cache_found) return fail_path("prepared cache is incomplete", cache_dir);
+    return 0;
+}
+
+static int verify_prepared_cache(void) {
+    return verify_cache_directory(CacheDir);
+}
+
+static int sync_prepared_data(void) {
+    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)DisksDir,
+                              O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+    if (directory < 0) return fail_path_errno("cannot open prepared data volume", DisksDir, directory);
+    long synced;
+    do {
+        synced = sys_call(SYS_syncfs, directory);
+    } while (synced == -EINTR);
+    (void)sys_call(SYS_close, directory);
+    if (synced < 0) return fail_path_errno("cannot sync prepared data volume", DisksDir, synced);
+    return 0;
+}
+
 static int data_disk_is_apfs(void) {
     long disk = sys_call4(SYS_openat, AT_FDCWD, (long)DataDiskPath,
                           O_RDONLY | O_CLOEXEC, 0);
@@ -1636,7 +1758,7 @@ static int receive_member(int connection, unsigned index) {
     return 0;
 }
 
-static int run_fwprep(int fresh) {
+static int run_fwprep(int mode) {
     int pipe_descriptors[2] __attribute__((aligned(8)));
     if (sys_call2(SYS_pipe2, (long)pipe_descriptors, O_CLOEXEC) < 0)
         return 9;
@@ -1651,18 +1773,26 @@ static int run_fwprep(int fresh) {
             (void)sys_call(SYS_close, ActiveConnection);
         (void)sys_call(SYS_close, pipe_descriptors[0]);
         char *arguments[11];
-        if (fresh) {
+        if (mode == 1 || mode == 2) {
             arguments[0] = (char *)FwprepPath;
             arguments[1] = (char *)ArgInstall;
             arguments[2] = (char *)ArgFirmware;
             arguments[3] = (char *)UploadDir;
             arguments[4] = (char *)ArgRoot;
-            arguments[5] = (char *)IosRoot;
+            arguments[5] = (char *)(mode == 2 ? RepairRoot : IosRoot);
             arguments[6] = (char *)ArgIkernel;
             arguments[7] = (char *)IkernelPath;
             arguments[8] = (char *)ArgDevice;
             arguments[9] = (char *)FwprepDeviceKey;
             arguments[10] = 0;
+        } else if (mode == 3) {
+            arguments[0] = (char *)FwprepPath;
+            arguments[1] = (char *)ArgRepairCache;
+            arguments[2] = (char *)ArgRoot;
+            arguments[3] = (char *)IosRoot;
+            arguments[4] = (char *)ArgStaged;
+            arguments[5] = (char *)RepairRoot;
+            arguments[6] = 0;
         } else {
             arguments[0] = (char *)FwprepPath;
             arguments[1] = (char *)ArgData;
@@ -1777,6 +1907,7 @@ int kernarium_init_main(void) {
     }
     int recover_marker = 0;
     int resume_prepared = 0;
+    int repair_cache = 0;
     if (!fresh) {
         if (prepared_marker_valid()) {
             resume_prepared = 1;
@@ -1788,21 +1919,26 @@ int kernarium_init_main(void) {
         }
     }
     if (resume_prepared) {
-        int status = run_fwprep(0);
-        if (status) {
-            (void)fail(recover_marker
-                       ? "legacy prepared root data recovery failed"
-                       : "prepared fwprep data failed");
-            return status;
-        }
-        if (recover_marker) {
-            if (!data_disk_is_apfs() || !prepared_root_complete()) {
-                return report_prepared_invalid();
+        if (verify_prepared_cache() != 0) {
+            repair_cache = 1;
+        } else {
+            int status = run_fwprep(0);
+            if (status) {
+                (void)fail(recover_marker
+                           ? "legacy prepared root data recovery failed"
+                           : "prepared fwprep data failed");
+                return status;
             }
-            if (write_prepared_marker() != 0)
-                warn("continuing without a durable prepared marker");
+            if (recover_marker) {
+                if (!data_disk_is_apfs() || !prepared_root_complete()) {
+                    return report_prepared_invalid();
+                }
+                if (sync_prepared_data() != 0) return report_prepared_invalid();
+                if (write_prepared_marker() != 0)
+                    warn("continuing without a durable prepared marker");
+            }
+            return exec_ikernel();
         }
-        return exec_ikernel();
     }
     long connection = listen_for_upload();
     if (connection < 0) {
@@ -1827,19 +1963,39 @@ int kernarium_init_main(void) {
         return complete_failure((int)connection, 7,
                                 "offline FCS key cache installation failed");
     }
-    int status = run_fwprep(1);
+    int status = run_fwprep(repair_cache ? 2 : 1);
     if (status) {
         (void)cleanup_upload();
         return complete_failure((int)connection, status,
                                 "fwprep install failed");
     }
+    if (!data_disk_is_apfs() || !prepared_root_complete() ||
+        verify_cache_directory(repair_cache ? RepairCacheDir : CacheDir) != 0) {
+        return complete_failure((int)connection, 12,
+                                "fwprep prepared evidence is incomplete");
+    }
+    if (repair_cache && run_fwprep(3) != 0) {
+        return complete_failure((int)connection, 12,
+                                "iOS cache replacement failed; existing user data was kept");
+    }
+    if (verify_prepared_cache() != 0) {
+        return complete_failure((int)connection, 12,
+                                "iOS cache replacement did not verify; existing user data was kept");
+    }
+    if (repair_cache) {
+        int dataStatus = run_fwprep(0);
+        if (dataStatus) {
+            return complete_failure((int)connection, dataStatus,
+                                    "prepared data refresh after cache repair failed");
+        }
+    }
+    if (sync_prepared_data() != 0) {
+        return complete_failure((int)connection, 12,
+                                "cannot make the prepared firmware durable");
+    }
     if (cleanup_upload() != 0) {
         return complete_failure((int)connection, 11,
                                 "cannot clean firmware upload staging");
-    }
-    if (!data_disk_is_apfs() || !prepared_root_complete()) {
-        return complete_failure((int)connection, 12,
-                                "fwprep prepared evidence is incomplete");
     }
     if (write_prepared_marker() != 0)
         warn("continuing without a durable prepared marker");

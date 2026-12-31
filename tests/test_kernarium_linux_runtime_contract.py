@@ -166,6 +166,62 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertNotIn('NSLog(@"Kernarium Linux memory plan', ADAPTER)
         self.assertNotIn('NSLog(@"Kernarium Linux GPU budget', ADAPTER)
 
+    def test_invalid_prepared_cache_resumes_original_upload_connection(self) -> None:
+        self.assertIn(
+            "ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs",
+            HEADER,
+        )
+        self.assertIn("dispatch_sync(dispatch_get_main_queue(), ^{", ADAPTER)
+        no_inputs = ADAPTER.split("if (appleInputs.count != 3)", 1)[1].split(
+            "[self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseVerifying",
+            1,
+        )[0]
+        forget = no_inputs.index("ForgetPreparedDataDisk(_dataDisk);")
+        request = no_inputs.index(
+            "ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs"
+        )
+        close = no_inputs.index("close(descriptor);", request)
+        self.assertLess(forget, request)
+        self.assertLess(request, close)
+        self.assertIn("kernariumLinuxCacheRepairInputsRequired:", HEADER)
+        self.assertIn("completionClaim->compare_exchange_strong", ADAPTER)
+        self.assertIn("!replyReceived || repairError || repairInputs.count != 3", ADAPTER)
+        validation = ADAPTER.split("NSMutableArray<NSDictionary *> *files", 1)[1].split(
+            "[self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseWaitingForGuest",
+            1,
+        )[0]
+        self.assertIn("close(descriptor);", validation)
+        self.assertIn("self.linuxCacheRepairInputsCompletion = [completion copy];", MAIN)
+        self.assertIn("ONFKernariumLinuxFindVerifiedAppleInputs(", MAIN)
+        self.assertIn("beginComponentDownload:downloadRecord", MAIN)
+        self.assertIn("verifyLinuxCacheRepairInputsAllowingDownload:NO", MAIN)
+        self.assertIn('manager.record[@"state"] isEqual:@"paused"', MAIN)
+        self.assertIn('manager.record[@"state"] isEqual:@"extracted"', MAIN)
+        self.assertIn("IPSWGenerationManager.shared.busy", MAIN)
+        self.assertIn("scheduleLinuxCacheRepairRetryAfter:", MAIN)
+        self.assertIn("strongSelf.linuxCacheRepairInputsGeneration != generation", MAIN)
+        retry = MAIN.split("- (void)scheduleLinuxCacheRepairRetryAfter:", 1)[1].split(
+            "- (void)verifyLinuxCacheRepairInputsAllowingDownload:", 1
+        )[0]
+        self.assertIn("UIApplicationStateActive", retry)
+        self.assertIn("[manager beginComponentDownload:record];", retry)
+        self.assertIn("系统正在关机，缓存恢复已取消", MAIN)
+        shutdown = MAIN.split("- (void)shutdown {", 1)[1].split("- (void)home {", 1)[0]
+        self.assertLess(
+            shutdown.index("self.shuttingDown = YES"),
+            shutdown.index("finishLinuxCacheRepairInputs:nil"),
+        )
+        foreground = MAIN.split("- (void)foreground {", 1)[1].split(
+            "- (void)frame", 1
+        )[0]
+        self.assertIn("scheduleLinuxCacheRepairRetryAfter:0.0", foreground)
+        stopped = MAIN.split("- (void)engineStopped:", 1)[1].split(
+            "- (void)memoryWarning:", 1
+        )[0]
+        self.assertNotIn("linuxRepairFolder", stopped)
+        self.assertNotIn("[self start:linuxRepairFolder];", stopped)
+        self.assertNotIn("linuxCacheRepairRestartPending", MAIN)
+
     def test_gpu_budget_shortfall_warns_but_keeps_upstream_launch_behavior(self) -> None:
         start = ADAPTER.index("snapshot.gpu_plan_short_of_floor")
         section = ADAPTER[start:ADAPTER.index("if (_skipRun.load()) return nil;", start)]
@@ -413,7 +469,7 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             "ONFKernariumLinuxDataDiskMarkPrepared(\n    NSURL *dataDiskURL, uint32_t dataGiB)",
             "Kernarium-Linux-Prepared.plist",
             "ForgetPreparedDataDisk(_dataDisk);",
-            "数据盘 prepared 回执与客体状态不一致",
+            "ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs",
         ):
             self.assertIn(token, ADAPTER)
         skip = MAIN.split(

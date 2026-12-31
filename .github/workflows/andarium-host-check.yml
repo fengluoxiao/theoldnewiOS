@@ -25,6 +25,7 @@ on:
       - tests/firmware-ipsw-range-fixtures.py
       - tests/firmware-ipsw-range.m
       - tests/firmware-frame-screenshot.c
+      - tests/firmware-kernarium-cache-bounds.c
       - tests/test_andarium_*.py
       - tests/test_andarium_simulator_fixture_contract.py
       - tests/test_embedded_native_view_contract.py

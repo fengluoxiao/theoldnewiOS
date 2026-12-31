@@ -23,3 +23,349 @@ index 7ca05c0..ae7ecf2 100644
  		t.Run(device, func(t *testing.T) { testLocalIPSW(t, firmwares[device].members()) })
  	}
  }
+
+diff --git a/tools/fwprep/main.go b/tools/fwprep/main.go
+index 0c2eb33..2e97dc8 100644
+--- a/tools/fwprep/main.go
++++ b/tools/fwprep/main.go
+@@ -5,6 +5,7 @@
+ //
+ //	fwprep install -firmware DIR -root DIR -ikernel PATH [-device MODEL]   all of it (what the app runs)
+ //	fwprep cache [-from SRC | -patch-only] [-ldar] [-nopauth] [-nolse2] DIR      the shared cache (cache.go)
++//	fwprep repair-cache -root LIVE -staged STAGED                         atomically replace only a prepared cache
+ //	fwprep registry DEVICETREE OUT.bin                       the IOKit registry (registry.go)
+ //	fwprep registry -root DIR [DEVICETREE]                   the root's, again if an older fwprep
+ //	                                                         made it (what the app runs at boot)
+@@ -49,6 +50,8 @@ func main() {
+ 		err = cacheCmd(os.Args[2:])
+ 	case "camera":
+ 		err = cameraCmd(os.Args[2:])
++	case "repair-cache":
++		err = repairCacheCmd(os.Args[2:])
+ 	case "registry":
+ 		err = registryCmd(os.Args[2:])
+ 	case "data":
+@@ -85,6 +88,7 @@ func usage() {
+        fwprep decrypt IMAGE.aea OUT
+        fwprep cache [-from SRC | -patch-only] [-ldar] [-nopauth] [-nolse2] DIR
+        fwprep camera ROOT PROVIDER CAPABILITIES.json
++       fwprep repair-cache -root LIVE -staged STAGED
+        fwprep registry DEVICETREE OUT.bin
+        fwprep registry -root DIR [DEVICETREE]
+        fwprep data -root DIR -ikernel PATH [-lockscreen] [-island-fill yes|no|keep]
+diff --git a/tools/fwprep/cache.go b/tools/fwprep/cache.go
+index 0e50b3a..acf6618 100644
+--- a/tools/fwprep/cache.go
++++ b/tools/fwprep/cache.go
+@@ -1658,10 +1658,198 @@ func clearMacIconIndexes(root string) error {
+ // cloneCache puts the firmware's cache files from src into dir, as clones where the file
+ // system has them (APFS: only the blocks the preparation changes take space), for
+ // prepareCache to prepare: the main file and its subcaches, not the symbols, the atlas or
+ // what other tools leave beside them (ipsw's .a2s).
+ var cacheFileName = regexp.MustCompile(`^dyld_shared_cache_arm64e(\.[0-9]+(\.dyld[a-z]+)?)?$`)
+-
++
++func validMappedCacheFile(path string) error {
++	pathInfo, err := os.Lstat(path)
++	if err != nil {
++		return err
++	}
++	if !pathInfo.Mode().IsRegular() {
++		return fmt.Errorf("%s is not a regular file", path)
++	}
++	f, err := os.Open(path)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	info, err := f.Stat()
++	if err != nil {
++		return err
++	}
++	if !info.Mode().IsRegular() {
++		return fmt.Errorf("%s is not a regular file", path)
++	}
++	if info.Size() < 0x200 {
++		return fmt.Errorf("%s has a short dyld cache header", path)
++	}
++	var header [0x200]byte
++	n, err := f.ReadAt(header[:], 0)
++	if err != nil {
++		return fmt.Errorf("%s has an unreadable dyld cache header: %w", path, err)
++	}
++	if n != len(header) {
++		return fmt.Errorf("%s has an incomplete dyld cache header", path)
++	}
++	if !bytes.HasPrefix(header[:], []byte("dyld_v1")) {
++		return fmt.Errorf("%s has invalid dyld cache magic", path)
++	}
++	fileSize := uint64(info.Size())
++	table := uint64(le.Uint32(header[0x10:]))
++	count := uint64(le.Uint32(header[0x14:]))
++	const entrySize = uint64(32)
++	if table < 0x18 || count == 0 || table > fileSize || count > (fileSize-table)/entrySize {
++		return fmt.Errorf("%s has an invalid plain mapping table", path)
++	}
++	var entry [32]byte
++	for i := uint64(0); i < count; i++ {
++		offset := table + i*entrySize
++		n, err := f.ReadAt(entry[:], int64(offset))
++		if err != nil {
++			return fmt.Errorf("%s has an unreadable plain mapping %d: %w", path, i, err)
++		}
++		if n != len(entry) {
++			return fmt.Errorf("%s has an incomplete plain mapping %d", path, i)
++		}
++		size := le.Uint64(entry[8:])
++		fileOffset := le.Uint64(entry[16:])
++		if fileOffset > fileSize || size > fileSize-fileOffset {
++			return fmt.Errorf("%s plain mapping %d extends past EOF", path, i)
++		}
++	}
++	return nil
++}
++
++func validateMappedCacheDirectory(dir string) error {
++	info, err := os.Lstat(dir)
++	if err != nil {
++		return err
++	}
++	if !info.IsDir() {
++		return fmt.Errorf("%s is not a real directory", dir)
++	}
++	paths, err := filepath.Glob(filepath.Join(dir, "dyld_shared_cache_arm64e*"))
++	if err != nil {
++		return err
++	}
++	var count int
++	mainFound := false
++	for _, path := range paths {
++		name := filepath.Base(path)
++		if !cacheFileName.MatchString(name) {
++			continue
++		}
++		if err := validMappedCacheFile(path); err != nil {
++			return err
++		}
++		count++
++		mainFound = mainFound || name == "dyld_shared_cache_arm64e"
++	}
++	if count == 0 || !mainFound {
++		return fmt.Errorf("%s has no usable primary dyld shared cache", dir)
++	}
++	return nil
++}
++
++func syncCacheDirectory(dir string) error {
++	f, err := os.Open(dir)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	err = f.Sync()
++	if err != nil && runtime.GOOS == "darwin" && errors.Is(err, syscall.EINVAL) {
++		return nil
++	}
++	return err
++}
++
++func repairCacheCmd(args []string) error {
++	fl := flag.NewFlagSet("repair-cache", flag.ExitOnError)
++	live := fl.String("root", "", "existing iOS root; files other than its cache remain untouched")
++	staged := fl.String("staged", "", "fresh, separately prepared iOS root")
++	fl.Parse(args)
++	if fl.NArg() != 0 || *live == "" || *staged == "" {
++		return errors.New("repair-cache requires distinct live and staged roots")
++	}
++	liveRoot, err := filepath.Abs(filepath.Clean(*live))
++	if err != nil {
++		return err
++	}
++	stagedRoot, err := filepath.Abs(filepath.Clean(*staged))
++	if err != nil {
++		return err
++	}
++	if liveRoot == stagedRoot || filepath.Dir(liveRoot) != filepath.Dir(stagedRoot) ||
++		filepath.Base(liveRoot) != "ios-root" || filepath.Base(stagedRoot) != "ios-root-cache-repair" {
++		return errors.New("live and staged iOS roots do not match the cache repair layout")
++	}
++	for _, root := range []string{liveRoot, stagedRoot} {
++		info, err := os.Lstat(root)
++		if err != nil {
++			return err
++		}
++		if !info.IsDir() {
++			return fmt.Errorf("%s is not a real directory", root)
++		}
++	}
++	liveCache := filepath.Join(liveRoot, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld")
++	stagedCache := filepath.Join(stagedRoot, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld")
++	if err := validateMappedCacheDirectory(stagedCache); err != nil {
++		return fmt.Errorf("staged dyld cache is incomplete: %w", err)
++	}
++	parent := filepath.Dir(liveCache)
++	liveInfo, err := os.Lstat(liveCache)
++	liveExists := err == nil
++	if err != nil && !errors.Is(err, os.ErrNotExist) {
++		return err
++	}
++	if liveExists && !liveInfo.IsDir() {
++		return fmt.Errorf("live dyld cache %s is not a real directory", liveCache)
++	}
++	var backup string
++	if liveExists {
++		for index := 0; index < 1000; index++ {
++			candidate := filepath.Join(parent, fmt.Sprintf(".oldnewios-cache-recovery-%03d", index))
++			if err := os.Mkdir(candidate, 0o755); err != nil {
++				if os.IsExist(err) {
++					continue
++				}
++				return err
++			}
++			backup = candidate
++			break
++		}
++		if backup == "" {
++			return errors.New("no unused dyld cache recovery path is available")
++		}
++		if err := os.Rename(liveCache, backup); err != nil {
++			_ = os.Remove(backup)
++			return fmt.Errorf("preserve original dyld cache: %w", err)
++		}
++	}
++	if err := os.Rename(stagedCache, liveCache); err != nil {
++		if backup != "" {
++			if restoreErr := os.Rename(backup, liveCache); restoreErr != nil {
++				return fmt.Errorf("install staged cache: %w; restore original cache from %s: %v", err, backup, restoreErr)
++			}
++		}
++		return fmt.Errorf("install staged dyld cache: %w", err)
++	}
++	if err := syncCacheDirectory(parent); err != nil {
++		return fmt.Errorf("sync installed dyld cache directory: %w", err)
++	}
++	if err := os.RemoveAll(stagedRoot); err != nil {
++		return fmt.Errorf("remove completed cache repair staging tree: %w", err)
++	}
++	if err := syncCacheDirectory(filepath.Dir(liveRoot)); err != nil {
++		return fmt.Errorf("sync completed cache repair: %w", err)
++	}
++	return nil
++}
++
+ func cloneCache(src, dir string) error {
+ 	all, err := filepath.Glob(filepath.Join(src, "dyld_shared_cache_arm64e*"))
+ 	if err != nil {
+ 		return err
+diff --git a/tools/fwprep/cache_repair_test.go b/tools/fwprep/cache_repair_test.go
+new file mode 100644
+index 0000000..ac77ad1
+--- /dev/null
++++ b/tools/fwprep/cache_repair_test.go
+@@ -0,0 +1,106 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++package main
++
++import (
++	"encoding/binary"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func writeRepairCache(t *testing.T, dir, payload string) {
++	t.Helper()
++	if err := os.MkdirAll(dir, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	b := make([]byte, 0x2000)
++	copy(b, "dyld_v1 arm64e")
++	binary.LittleEndian.PutUint32(b[0x10:], 0x200)
++	binary.LittleEndian.PutUint32(b[0x14:], 1)
++	binary.LittleEndian.PutUint64(b[0x208:], 0x1000)
++	binary.LittleEndian.PutUint64(b[0x210:], 0x1000)
++	b[0x1000] = payload[0]
++	if err := os.WriteFile(filepath.Join(dir, "dyld_shared_cache_arm64e"), b, 0o644); err != nil {
++		t.Fatal(err)
++	}
++}
++
++func TestRepairCachePreservesUserDataAndDataDisk(t *testing.T) {
++	base := t.TempDir()
++	live := filepath.Join(base, "ios-root")
++	staged := filepath.Join(base, "ios-root-cache-repair")
++	oldCache := filepath.Join(live, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld")
++	newCache := filepath.Join(staged, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld")
++	userData := filepath.Join(live, "private/var/mobile/Library/Preferences/user.plist")
++	dataDisk := filepath.Join(base, "disks", "disk0s1")
++	if err := os.MkdirAll(filepath.Dir(userData), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(userData, []byte("user preferences"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.MkdirAll(filepath.Dir(dataDisk), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(dataDisk, []byte("user APFS disk"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	writeRepairCache(t, oldCache, "b")
++	writeRepairCache(t, newCache, "n")
++
++	if err := repairCacheCmd([]string{"-root", live, "-staged", staged}); err != nil {
++		t.Fatal(err)
++	}
++	if got, err := os.ReadFile(userData); err != nil || string(got) != "user preferences" {
++		t.Fatalf("existing /private/var changed: %q, %v", got, err)
++	}
++	if got, err := os.ReadFile(dataDisk); err != nil || string(got) != "user APFS disk" {
++		t.Fatalf("existing sibling data disk changed: %q, %v", got, err)
++	}
++	active := filepath.Join(oldCache, "dyld_shared_cache_arm64e")
++	cache, err := os.ReadFile(active)
++	if err != nil || cache[0x1000] != 'n' {
++		t.Fatalf("new cache was not installed: %q, %v", cache, err)
++	}
++	if _, err := os.Stat(filepath.Join(oldCache, "dyld_shared_cache_arm64e.000")); !os.IsNotExist(err) {
++		t.Fatalf("unexpected staged cache name: %v", err)
++	}
++	if _, err := os.Stat(staged); !os.IsNotExist(err) {
++		t.Fatalf("staging tree remains: %v", err)
++	}
++	backup := filepath.Join(filepath.Dir(oldCache), ".oldnewios-cache-recovery-000")
++	previous, err := os.ReadFile(filepath.Join(backup, "dyld_shared_cache_arm64e"))
++	if err != nil || previous[0x1000] != 'b' {
++		t.Fatalf("original cache was not preserved: %q, %v", previous, err)
++	}
++}
++
++func TestRepairCacheRejectsInvalidStagingWithoutTouchingLiveTree(t *testing.T) {
++	base := t.TempDir()
++	live := filepath.Join(base, "ios-root")
++	staged := filepath.Join(base, "ios-root-cache-repair")
++	oldCache := filepath.Join(live, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld")
++	newCache := filepath.Join(staged, "private/preboot/Cryptexes/OS/System/Library/Caches/com.apple.dyld")
++	if err := os.MkdirAll(filepath.Dir(oldCache), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.MkdirAll(filepath.Dir(newCache), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(oldCache, "preserved"), []byte("old tree"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(newCache, "dyld_shared_cache_arm64e"), []byte("short"), 0o600); err != nil {
++		t.Fatal(err)
++	}
++	if err := repairCacheCmd([]string{"-root", live, "-staged", staged}); err == nil {
++		t.Fatal("invalid staged cache was accepted")
++	}
++	if got, err := os.ReadFile(filepath.Join(oldCache, "preserved")); err != nil || string(got) != "old tree" {
++		t.Fatalf("live tree changed after rejected staging: %q, %v", got, err)
++	}
++	if info, err := os.Stat(staged); err != nil || !info.IsDir() {
++		t.Fatalf("staging tree was removed after rejection: %v", err)
++	}
++}
