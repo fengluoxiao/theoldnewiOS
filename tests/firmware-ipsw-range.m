@@ -244,7 +244,11 @@ int main(int argc, char **argv) {
         NSData *treeTransferDigest = nil;
         assert(IPSWRangeVerifyReceiptComponent(treeURL, deviceTree, treeDigest,
             ^BOOL { return NO; }, nil, &treeTransferDigest, &verifyError));
-        assert(!verifyError && [treeTransferDigest isEqualToData:treeDigest]);
+        NSData *expectedTreeTransferDigest =
+            IPSWRangeDigestData(metadata[@"components"][@"DeviceTree"][@"rawSha384"]);
+        assert(!verifyError && treeTransferDigest.length == CC_SHA384_DIGEST_LENGTH);
+        assert([treeTransferDigest isEqualToData:expectedTreeTransferDigest]);
+        assert(![treeTransferDigest isEqualToData:treeDigest]);
         assert(IPSWRangeVerifyZIPMember(treeURL, treeMember, treeDigest, ^BOOL { return NO; }, &verifyError));
         assert(!verifyError);
         assert(!IPSWRangeVerifyZIPMember(treeURL, treeMember, treeDigest, ^BOOL { return YES; }, &verifyError));
