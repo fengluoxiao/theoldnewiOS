@@ -74,10 +74,15 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
 
     def test_macos_host_build_supplies_libelf_elf_header_shim(self) -> None:
         shim = ROOT / "scripts/firmware/idroidmony-host-include/elf.h"
+        byteswap = ROOT / "scripts/firmware/idroidmony-host-include/byteswap.h"
         workflow = (ROOT / ".github/workflows/firmware-public-package.yml").read_text(
             encoding="utf-8"
         )
         self.assertEqual(shim.read_text(encoding="utf-8"), "#include <libelf/libelf.h>\n")
+        byteswap_text = byteswap.read_text(encoding="utf-8")
+        self.assertIn("#define bswap_16(value) __builtin_bswap16", byteswap_text)
+        self.assertIn("#define bswap_32(value) __builtin_bswap32", byteswap_text)
+        self.assertIn("#define bswap_64(value) __builtin_bswap64", byteswap_text)
         self.assertIn("erofs-utils libelf", workflow)
         self.assertIn("idroidmony-host-include", workflow)
         self.assertIn("CPATH=", workflow)
