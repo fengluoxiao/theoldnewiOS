@@ -75,6 +75,9 @@ MIN_IMAGE_BYTES = 1 << 20
 MAX_IMAGE_BYTES = 256 << 20
 DEFAULT_JOBS = 8
 STAMP_NAME = ".idroidmony-kernel-source.json"
+SORTTABLE_MAKEFILE = "scripts/Makefile"
+SORTTABLE_FLAGS_LINE = "HOSTCFLAGS_sorttable.o = -I$(srctree)/tools/include"
+SORTTABLE_COMPAT_FLAG = "-Wno-incompatible-pointer-types"
 
 
 class BuildError(RuntimeError):
@@ -299,6 +302,34 @@ def install_slow_clock(tree: Path, slow_bytes: bytes) -> None:
         raise BuildError("kernel/time/sched_clock.c has no expected sched_clock_register signature")
 
 
+def install_macos_sorttable_compat(tree: Path) -> None:
+    makefile = Path(tree) / SORTTABLE_MAKEFILE
+    try:
+        make_text = makefile.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise BuildError(f"could not read Linux host-tool makefile: {makefile}") from error
+    lines = make_text.splitlines()
+    expected = f"{SORTTABLE_FLAGS_LINE} {SORTTABLE_COMPAT_FLAG}"
+    matches = [
+        index for index, line in enumerate(lines)
+        if line == SORTTABLE_FLAGS_LINE or line.startswith(f"{SORTTABLE_FLAGS_LINE} ")
+    ]
+    if len(matches) != 1:
+        raise BuildError(
+            f"{SORTTABLE_MAKEFILE} has no unique sorttable host-flags assignment"
+        )
+    index = matches[0]
+    if lines[index] == expected:
+        return
+    if lines[index] != SORTTABLE_FLAGS_LINE:
+        raise BuildError(
+            f"{SORTTABLE_MAKEFILE} has an unexpected sorttable host-flags assignment"
+        )
+    lines[index] = expected
+    ending = "\n" if make_text.endswith("\n") else ""
+    makefile.write_text("\n".join(lines) + ending, encoding="utf-8", newline="\n")
+
+
 def parse_kernel_config(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
     for line in text.splitlines():
@@ -397,13 +428,14 @@ def validate_arm64_image(data: bytes) -> dict[str, int | str]:
 
 def source_stamp(source: dict[str, Any], tarball_sha256: str) -> dict[str, Any]:
     return {
-        "schema": 1,
+        "schema": 2,
         "source_commit": source["commit"],
         "kernel_version": KERNEL_VERSION,
         "tarball_sha256": tarball_sha256,
         "kernel_patch_sha256": source["files"][PATCH_RELATIVE.as_posix()],
         "kernel_config_sha256": source["files"][CONFIG_RELATIVE.as_posix()],
         "slow_c_sha256": source["files"][SLOW_RELATIVE.as_posix()],
+        "macos_sorttable_compat": SORTTABLE_COMPAT_FLAG,
     }
 
 
@@ -433,6 +465,7 @@ def prepare_source_tree(tree: Path, source: Path, archive: Path,
         fragment = prepare_fragment(config_bytes)
         (temporary / "fragment").write_bytes(fragment)
         install_slow_clock(temporary, slow_bytes)
+        install_macos_sorttable_compat(temporary)
         (temporary / STAMP_NAME).write_text(
             json.dumps(stamp, indent=2, sort_keys=True) + "\n",
             encoding="utf-8", newline="\n",
@@ -515,6 +548,12 @@ def build(source: Path, work: Path, output: Path, receipt: Path, *,
             "installed": "kernel/time/slow.c",
             "makefile_entry": "obj-y += slow.o",
             "sched_clock_edit": "void __init\\nsched_clock_register -> void\\nsched_clock_register",
+        },
+        "macos_host_tool_compat": {
+            "makefile": SORTTABLE_MAKEFILE,
+            "target": "scripts/sorttable",
+            "makefile_entry": f"{SORTTABLE_FLAGS_LINE} {SORTTABLE_COMPAT_FLAG}",
+            "reason": "Darwin libelf uses unsigned long for 64-bit ELF fields while Linux uses uint64_t",
         },
         "build": {
             "platform": "macOS",

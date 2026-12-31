@@ -82,6 +82,77 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         self.assertIn("idroidmony-host-include", workflow)
         self.assertIn("CPATH=", workflow)
 
+    def test_macos_sorttable_compat_only_changes_expected_line_idempotently(self) -> None:
+        tree = self.base / "linux"
+        scripts = tree / "scripts"
+        scripts.mkdir(parents=True)
+        makefile = scripts / "Makefile"
+        makefile.write_text(
+            "# host tools\n"
+            f"{kernel.SORTTABLE_FLAGS_LINE}\n"
+            "HOSTLDLIBS_sorttable = -lpthread\n",
+            encoding="utf-8",
+        )
+        kernel.install_macos_sorttable_compat(tree)
+        once = makefile.read_text(encoding="utf-8")
+        kernel.install_macos_sorttable_compat(tree)
+        self.assertEqual(makefile.read_text(encoding="utf-8"), once)
+        self.assertEqual(
+            once,
+            "# host tools\n"
+            f"{kernel.SORTTABLE_FLAGS_LINE} {kernel.SORTTABLE_COMPAT_FLAG}\n"
+            "HOSTLDLIBS_sorttable = -lpthread\n",
+        )
+
+    def test_macos_sorttable_compat_rejects_unexpected_makefile(self) -> None:
+        tree = self.base / "bad-linux"
+        scripts = tree / "scripts"
+        scripts.mkdir(parents=True)
+        makefile = scripts / "Makefile"
+        makefile.write_text("hostprogs-always-y += sorttable\n", encoding="utf-8")
+        with self.assertRaisesRegex(kernel.BuildError, "no unique sorttable"):
+            kernel.install_macos_sorttable_compat(tree)
+        makefile.write_text(
+            f"{kernel.SORTTABLE_FLAGS_LINE} -DMCOUNT_SORT_ENABLED\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(kernel.BuildError, "unexpected sorttable"):
+            kernel.install_macos_sorttable_compat(tree)
+
+    def test_prepare_source_tree_installs_macos_compat_before_stamp(self) -> None:
+        for relative, data in {
+            kernel.PATCH_RELATIVE: self.patch_bytes,
+            kernel.CONFIG_RELATIVE: self.config_bytes,
+            kernel.SLOW_RELATIVE: self.slow_bytes,
+        }.items():
+            (self.source / relative).write_bytes(data)
+        archive = self.base / kernel.KERNEL_TARBALL
+        archive.write_bytes(b"fixture")
+        tree = self.base / f"linux-{kernel.KERNEL_VERSION}"
+        stamp = {"schema": 2, "fixture": True}
+
+        def fake_extract(_archive: Path, destination: Path) -> None:
+            scripts = destination / "scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "Makefile").write_text(
+                f"{kernel.SORTTABLE_FLAGS_LINE}\n", encoding="utf-8"
+            )
+
+        with patch.object(kernel, "extract_tarball", side_effect=fake_extract), \
+                patch.object(kernel, "apply_kernel_patch"), \
+                patch.object(kernel, "prepare_fragment", return_value=b"fragment\n"), \
+                patch.object(kernel, "install_slow_clock"):
+            prepared = kernel.prepare_source_tree(tree, self.source, archive, stamp)
+        self.assertEqual(prepared, tree)
+        self.assertEqual((tree / "fragment").read_bytes(), b"fragment\n")
+        self.assertIn(
+            f"{kernel.SORTTABLE_FLAGS_LINE} {kernel.SORTTABLE_COMPAT_FLAG}",
+            (tree / "scripts/Makefile").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(
+            json.loads((tree / kernel.STAMP_NAME).read_text(encoding="utf-8")), stamp
+        )
+
     def test_cached_tarball_checksum_is_verified_before_use(self) -> None:
         archive = self.base / kernel.KERNEL_TARBALL
         archive.write_bytes(b"not the pinned kernel")
@@ -340,6 +411,10 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         self.assertEqual(report["build"]["runner"], "xcode-27")
         self.assertEqual(report["build"]["arch"], "arm64")
         self.assertEqual(report["build"]["llvm"], "1")
+        self.assertEqual(
+            report["macos_host_tool_compat"]["makefile_entry"],
+            f"{kernel.SORTTABLE_FLAGS_LINE} {kernel.SORTTABLE_COMPAT_FLAG}",
+        )
         self.assertEqual(report["image"]["magic"], "0x644d5241")
         self.assertTrue(report["kernel_built"])
         self.assertFalse(report["guest_executed"])
