@@ -1,7 +1,6 @@
-// GPL-2.0-or-later. External StikDebug acquisition for the native AArch64
-// QEMU TCG backend. This coordinator only confirms debugger attachment. The
-// actual JIT region is prepared and the debugger detached by QEMU's patched
-// tcg/region.c; the host is not marked JIT-ready until that callback returns.
+// GPL-2.0-or-later. External StikDebug acquisition for native JIT backends.
+// This coordinator only confirms debugger attachment. Each backend prepares
+// its own JIT region and detaches the debugger before guest execution.
 #ifndef ONFW_STIKDEBUG_HANDSHAKE_INC
 #define ONFW_STIKDEBUG_HANDSHAKE_INC
 

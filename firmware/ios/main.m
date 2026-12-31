@@ -906,6 +906,7 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 @property(nonatomic, strong) UIBarButtonItem *settingsButton;
 @property(nonatomic) uint32_t linuxGuestMemoryMiB;
+@property(nonatomic) uint32_t linuxGuestProcessorCount;
 @property(nonatomic, copy) ONFKernariumLinuxCacheRepairInputsCompletion
     linuxCacheRepairInputsCompletion;
 @property(nonatomic) BOOL linuxCacheRepairInputsResolving;
@@ -975,7 +976,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     self.settingsButton = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"gearshape"]
         style:UIBarButtonItemStylePlain target:self action:@selector(showSettings:)];
     self.settingsButton.accessibilityLabel = @"设置";
-    self.linuxGuestMemoryMiB = 6144;
+    self.linuxGuestMemoryMiB = 4096;
+    self.linuxGuestProcessorCount = 2;
     self.navigationItem.rightBarButtonItems = @[self.importButton, self.logButton, self.settingsButton];
 #else
     self.navigationItem.rightBarButtonItems = @[self.importButton, self.logButton];
@@ -1034,9 +1036,13 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 - (void)showSettings:(UIBarButtonItem *)sender {
     (void)sender;
-    NSString *jitStatus = @"Linux / iDroid 使用 Kernarium Gadgets 引擎；不使用宿主 QEMU TCG JIT，StikDebug 不适用。现代 QEMU 仅在启动时执行 StikDebug prepare/detach 流程。";
+    NSString *jitStatus = @"Linux / iDroid 在设备上使用 Kernarium JIT；启动前需要 StikDebug prepare/detach。";
     if (self.started && [self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
-        jitStatus = @"正在使用 Kernarium Gadgets 引擎；宿主 QEMU TCG JIT 未启用，StikDebug 不参与此 Linux / iDroid 路径。";
+        const BOOL prepared = ONFKernariumLinuxJITMatchesPrepared(
+            self.linuxGuestMemoryMiB, self.linuxGuestProcessorCount);
+        jitStatus = prepared
+            ? @"Kernarium Linux + iDroid：JIT 已准备并匹配当前内存/vCPU 配置。"
+            : @"Kernarium Linux + iDroid：JIT 尚未准备或配置不匹配；客体未使用 Gadgets 回退。";
     } else if (self.started && self.guestBackend) {
 #if TARGET_OS_SIMULATOR
         jitStatus = self.modernJITReady
@@ -1798,7 +1804,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
     } else if (linuxUserspace) {
         // The generic Linux runtime is started by its native backend below.
-        // No QEMU arguments, Android boot fields or StikDebug/JIT are involved.
+        // No QEMU arguments or Android boot fields are involved. The native
+        // Kernarium backend still requests StikDebug before preparing JIT.
         arguments = [NSMutableArray array];
         machine = @"iPhone11,8";
 #endif
@@ -1826,13 +1833,14 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 #if TARGET_OS_SIMULATOR
     // Simulator's signed process is granted executable-memory access by the
     // simulator host and does not use StikDebug or the device trap protocol.
-    debuggerAttached = modern;
+    debuggerAttached = modern || linuxUserspace;
 #else
-    if (modern && !self.modernDebuggerAttachedForLaunch) {
+    if ((modern || linuxUserspace) && !self.modernDebuggerAttachedForLaunch) {
         self.modernJITRequestPending = YES;
         if (!self.stikDebugHandshake) self.stikDebugHandshake = [ONFStikDebugHandshake new];
         self.status.text = ONFStikDebugSupportsURL()
-            ? @"正在请求 StikDebug 附加…"
+            ? (linuxUserspace ? @"正在请求 StikDebug，为 Kernarium Linux / iDroid 准备 JIT…"
+                              : @"正在请求 StikDebug 附加…")
             : @"iOS 16–17.3：等待 AltJIT/外部调试器附加…";
         [self.stikDebugHandshake requestJITWithCompletion:^(BOOL attached, NSError *jitError) {
             if (!attached) {
@@ -1843,21 +1851,25 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             }
             self.modernDebuggerAttachedForLaunch = YES;
             self.modernJITRequestPending = YES;
-            self.status.text = @"StikDebug 已附加，正在准备 QEMU 原生 TCG 区域…";
+            self.status.text = modern
+                ? @"StikDebug 已附加，正在准备 QEMU 原生 TCG 区域…"
+                : @"StikDebug 已附加，正在准备 Kernarium Linux JIT 区域…";
             [self start:folder];
         }];
         return;
     }
-    debuggerAttached = modern && self.modernDebuggerAttachedForLaunch &&
+    debuggerAttached = (modern || linuxUserspace) && self.modernDebuggerAttachedForLaunch &&
         ONFStikDebugDebuggerAttached();
 #endif
-    if (modern && !debuggerAttached) {
+    if ((modern || linuxUserspace) && !debuggerAttached) {
         self.modernDebuggerAttachedForLaunch = NO;
         self.modernJITRequestPending = NO;
-        [self error:Failure(@"StikDebug 调试器已脱离，QEMU 尚未启动")];
+        [self error:Failure(linuxUserspace
+            ? @"StikDebug 调试器已脱离，Kernarium Linux JIT 尚未准备"
+            : @"StikDebug 调试器已脱离，QEMU 尚未启动")];
         return;
     }
-    if (modern) self.modernDebuggerAttachedForLaunch = NO;
+    if (modern || linuxUserspace) self.modernDebuggerAttachedForLaunch = NO;
 
     [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
     fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", (modern || linuxUserspace) ? self.guestBackendName.UTF8String : "arm32-legacy",
@@ -1979,6 +1991,7 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         configuration.guestMemoryMiB = [manifest[@"_onfLinuxMemoryMiB"] unsignedIntValue];
         self.linuxGuestMemoryMiB = configuration.guestMemoryMiB;
         configuration.guestProcessorCount = [manifest[@"_onfLinuxProcessorCount"] unsignedIntValue];
+        self.linuxGuestProcessorCount = configuration.guestProcessorCount;
         configuration.displayWidth = [manifest[@"_onfLinuxDisplayWidth"] unsignedIntValue];
         configuration.displayHeight = [manifest[@"_onfLinuxDisplayHeight"] unsignedIntValue];
         configuration.dotsPerInch = [manifest[@"_onfLinuxDPI"] unsignedIntValue];
@@ -2003,8 +2016,12 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             id<ONFGuestRuntimeBackend> active = weakBackend;
             if (!active || controller.guestBackend != active || controller.engineEnded) return;
             fprintf(stderr, "[KERNARIUM-LINUX-HOST-STATE] state=%ld\n", (long)state);
+            controller.modernJITReady = [active isExecutionPrepared];
+            if (controller.modernJITReady) controller.modernJITRequestPending = NO;
             if (state == ONFGuestRuntimeStateRunning) {
-                controller.status.text = @"Linux 客体正在执行；ikernel / iOS launchd 尚未确认";
+                controller.status.text = controller.modernJITReady
+                    ? @"Linux 客体正在使用 Kernarium JIT；ikernel / iOS launchd 尚未确认"
+                    : @"Linux 客体正在执行；JIT 状态尚未确认";
             }
         };
         backend.stopped = ^(NSError *stopError) {

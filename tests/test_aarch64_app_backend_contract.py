@@ -758,7 +758,7 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('#if TARGET_OS_SIMULATOR', gate)
         simulator = gate.split('#if TARGET_OS_SIMULATOR', 1)[1].split('#else', 1)[0]
         device = gate.split('#else', 1)[1].split('#endif', 1)[0]
-        self.assertIn('debuggerAttached = modern;', simulator)
+        self.assertIn('debuggerAttached = modern || linuxUserspace;', simulator)
         self.assertIn('ONFStikDebugDebuggerAttached()', device)
         backend_simulator = BACKEND.split('#if TARGET_OS_SIMULATOR', 1)[1].split('#endif', 1)[0]
         self.assertIn('debuggerAttached = YES;', backend_simulator)

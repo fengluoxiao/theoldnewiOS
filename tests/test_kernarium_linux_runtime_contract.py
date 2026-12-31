@@ -40,16 +40,26 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertNotIn("KERNARIUM_RUNTIME_GUEST_ANDROID", ADAPTER)
         self.assertNotIn("android_", ADAPTER)
 
-    def test_jit_is_not_requested(self) -> None:
-        self.assertIn("KERNARIUM_RUNTIME_ENGINE_GADGETS", ADAPTER)
-        self.assertNotIn("KERNARIUM_RUNTIME_ENGINE_JIT", ADAPTER)
-        self.assertIn("宿主 QEMU TCG JIT 未启用，StikDebug 不参与此 Linux / iDroid 路径。", MAIN)
+    def test_linux_device_prepares_and_selects_jit_without_gadgets_fallback(self) -> None:
+        self.assertIn("kernarium_runtime_loader_prepare_jit(", ADAPTER)
+        self.assertIn("kernarium_runtime_loader_jit_matches_prepared(", ADAPTER)
+        self.assertIn("KERNARIUM_RUNTIME_JIT_READY", ADAPTER)
+        self.assertIn("KERNARIUM_RUNTIME_ENGINE_JIT", ADAPTER)
+        self.assertIn("未启动客体，未回退 Gadgets", ADAPTER)
+        self.assertLess(
+            ADAPTER.index('LinuxRuntimeLog("loader run returned status=%d", status);'),
+            ADAPTER.index("_jitReady.store(false);", ADAPTER.index(
+                'LinuxRuntimeLog("loader run returned status=%d", status);')),
+        )
+        self.assertIn("Kernarium Linux JIT", MAIN)
+        self.assertIn("StikDebug prepare/detach", MAIN)
+        self.assertIn("linuxUserspace", MAIN)
 
-    def test_linux_idroid_defaults_to_six_gib_guest_ram(self) -> None:
-        self.assertIn("long long memory = 6144, processors = 2", PACKAGE)
-        self.assertIn('manifest[@"memoryMiB"] ?: @6144', PACKAGE)
-        self.assertEqual(ROOTFS_BUILDER.count('"memoryMiB": 6144'), 2)
-        self.assertIn("self.linuxGuestMemoryMiB = 6144;", MAIN)
+    def test_linux_idroid_defaults_to_four_gib_guest_ram(self) -> None:
+        self.assertIn("long long memory = 4096, processors = 2", PACKAGE)
+        self.assertIn('manifest[@"memoryMiB"] ?: @4096', PACKAGE)
+        self.assertEqual(ROOTFS_BUILDER.count('"memoryMiB": 4096'), 2)
+        self.assertIn("self.linuxGuestMemoryMiB = 4096;", MAIN)
 
     def test_format_four_uses_kernarium_instead_of_qemu(self) -> None:
         self.assertIn("ONFMakeKernariumLinuxRuntime(configuration, &error)", MAIN)

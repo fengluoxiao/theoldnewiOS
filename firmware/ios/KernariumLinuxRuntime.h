@@ -122,6 +122,12 @@ ONFMakeKernariumLinuxRuntime(
 FOUNDATION_EXPORT BOOL
 ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapshot);
 
+// Reports whether the selected Kernarium runtime has executable JIT memory
+// prepared for the next Linux guest with this exact memory/vCPU shape.
+FOUNDATION_EXPORT BOOL
+ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
+                                    uint32_t guestProcessorCount);
+
 #ifdef __cplusplus
 }
 #endif

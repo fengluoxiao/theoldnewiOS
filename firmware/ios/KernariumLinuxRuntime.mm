@@ -3,6 +3,7 @@
 #import "KernariumRuntimeLoader.h"
 #import "IKernelPanelBridge.h"
 #import <MetalKit/MetalKit.h>
+#import <TargetConditionals.h>
 #import <UIKit/UIKit.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -536,6 +537,12 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
     return snapshot->available != 0;
 }
 
+BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
+                                         uint32_t guestProcessorCount) {
+    return kernarium_runtime_loader_jit_matches_prepared(
+        guestMemoryMiB, guestProcessorCount) != 0;
+}
+
 @implementation ONFKernariumLinuxRuntime {
     MTKView *_display;
     ONFKernariumLinuxBootShape _bootShape;
@@ -564,6 +571,7 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
     BOOL _workerRequiresReopen;
     BOOL _attemptedStopSync;
     BOOL _reportedDeferredLayout;
+    std::atomic_bool _jitReady;
     std::atomic_bool _skipRun;
     std::atomic_bool _runReturned;
     std::atomic_bool _panelConnectorStop;
@@ -613,6 +621,7 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
         _memoryMiB = memoryMiB;
         _processors = processors;
         _state = ONFGuestRuntimeStateCreated;
+        _jitReady.store(false);
         _skipRun.store(false);
         _runReturned.store(false);
         _panelConnected.store(false);
@@ -625,7 +634,7 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
 - (NSInteger)maximumContacts { return KERNARIUM_RUNTIME_TOUCH_CONTACTS; }
 - (UIView *)nativeDisplayView { return _display; }
 - (CGSize)nativeGuestDisplaySize { return _displaySize; }
-- (BOOL)isExecutionPrepared { return _state == ONFGuestRuntimeStateRunning && [self live]; }
+- (BOOL)isExecutionPrepared { return _jitReady.load() && [self live]; }
 - (BOOL)isReady {
     const BOOL displayReady = _bootShape == ONFKernariumLinuxBootShapeImageDisk
         ? _panelConnected.load() && _panelFrameReceived.load()
@@ -659,6 +668,7 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
                     (long)_state, (long)error.code,
                     error.localizedDescription.UTF8String ?: "none");
     _ready = NO;
+    _jitReady.store(false);
     _panelConnectorStop.store(true);
     _provisioningStop.store(true);
     _panelConnected.store(false);
@@ -822,6 +832,33 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
     }
     if (_skipRun.load()) return nil;
 
+#if TARGET_OS_SIMULATOR
+    const BOOL requiresJIT = NO;
+#else
+    const BOOL requiresJIT = YES;
+#endif
+    if (requiresJIT) {
+        LinuxRuntimeLog("jit prepare enter memory=%u processors=%u",
+                        _memoryMiB, _processors);
+        const int jitStatus = kernarium_runtime_loader_prepare_jit(
+            1, _memoryMiB, _processors);
+        const int jitMatches = jitStatus == KERNARIUM_RUNTIME_JIT_READY
+            ? kernarium_runtime_loader_jit_matches_prepared(_memoryMiB, _processors)
+            : 0;
+        LinuxRuntimeLog("jit prepare returned status=%d matches=%d", jitStatus, jitMatches);
+        if (jitStatus != KERNARIUM_RUNTIME_JIT_READY || !jitMatches) {
+            _jitReady.store(false);
+            NSString *message = [NSString stringWithFormat:
+                @"Kernarium Linux JIT 准备失败（status=%d, matches=%d）；未启动客体，未回退 Gadgets。",
+                jitStatus, jitMatches];
+            return LinuxRuntimeError(24, message);
+        }
+        _jitReady.store(true);
+    } else {
+        LinuxRuntimeLog("jit prepare skipped on simulator; using gadgets");
+        _jitReady.store(false);
+    }
+
     _panelConnectorStop.store(false);
     _panelConnected.store(false);
     _provisioningStop.store(false);
@@ -842,8 +879,10 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
         const char *imagePath = _image.fileSystemRepresentation;
         const char *initPath = _imageInit.fileSystemRepresentation;
         const char *dataDiskPath = _dataDisk.fileSystemRepresentation;
-        if (!imagePath || !dataDiskPath)
+        if (!imagePath || !dataDiskPath) {
+            _jitReady.store(false);
             return LinuxRuntimeError(23, @"Kernarium Linux EROFS 或数据盘路径不可读。");
+        }
         request.image_path = imagePath;
         request.image_init = _imageInit ? initPath : nullptr;
         request.data_disk_path = dataDiskPath;
@@ -856,8 +895,10 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
     } else {
         const char *rootfsPath = _rootfs.fileSystemRepresentation;
         const char *overlayPath = _overlay.fileSystemRepresentation;
-        if (!rootfsPath || !overlayPath)
+        if (!rootfsPath || !overlayPath) {
+            _jitReady.store(false);
             return LinuxRuntimeError(7, @"Kernarium Linux rootfs 或 overlay 路径不可读。");
+        }
         request.rootfs_path = rootfsPath;
         request.overlay_path = overlayPath;
         LinuxRuntimeLog("boot request shape=legacy-overlay rootfs=%s overlay=%s",
@@ -866,12 +907,16 @@ BOOL ONFKernariumLinuxReadMemorySnapshot(ONFKernariumLinuxMemorySnapshot *snapsh
     request.gpu_budget_application_mib = memory.application_mib;
     request.gpu_budget_engine_mib = memory.engine_mib;
     request.gpu_budget_headroom_mib = memory.headroom_mib;
-    // Keep execution in the generic guest interpreter; do not request JIT.
-    request.use_jit = KERNARIUM_RUNTIME_ENGINE_GADGETS;
+    request.use_jit = requiresJIT
+        ? KERNARIUM_RUNTIME_ENGINE_JIT
+        : KERNARIUM_RUNTIME_ENGINE_GADGETS;
+    LinuxRuntimeLog("engine selected=%s",
+                    requiresJIT ? "jit" : "gadgets");
     LinuxRuntimeLog("loader run enter display=%.0fx%.0f dpi=%u",
                     _displaySize.width, _displaySize.height, _dpi);
     const int status = kernarium_runtime_loader_run(_display, &request);
     LinuxRuntimeLog("loader run returned status=%d", status);
+    _jitReady.store(false);
     {
         std::lock_guard<std::mutex> hold(LinuxMemorySnapshotMutex);
         LinuxMemorySnapshot.runtime_running = 0;
