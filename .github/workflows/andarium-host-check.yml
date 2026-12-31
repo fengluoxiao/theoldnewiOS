@@ -20,6 +20,8 @@ on:
       - scripts/firmware/ikernel-linux-musl.patch
       - scripts/firmware/ikernel-panel-vsock.patch
       - scripts/firmware/ikernel-vsock-listener.patch
+      - scripts/firmware/ikernel-frame-hash.patch
+      - scripts/firmware/ikernel-container-expected.patch
       - scripts/firmware/ikernel_static_build.py
       - tests/firmware-andarium-*.mm
       - tests/firmware-ipsw-range-fixtures.py

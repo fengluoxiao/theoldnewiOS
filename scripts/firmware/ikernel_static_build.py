@@ -28,6 +28,8 @@ LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 IKERNEL_LOCK = LOCK["ios_userspace"]["ikernel"]
 PANEL_PATCH = ROOT / "scripts/firmware/ikernel-panel-vsock.patch"
 COMPAT_PATCH = ROOT / "scripts/firmware/ikernel-linux-musl.patch"
+CONTAINER_PATCH = ROOT / "scripts/firmware/ikernel-container-expected.patch"
+FRAME_HASH_PATCH = ROOT / "scripts/firmware/ikernel-frame-hash.patch"
 ZIG_VERSION = str(IKERNEL_LOCK.get("zig_version", "0.14.1"))
 PANEL_CHANGED_FILES = frozenset({"kernel/hostlink.cpp", "kernel/hostlink.h", "kernel/main.cpp"})
 COMPAT_CHANGED_FILES = frozenset({
@@ -40,6 +42,14 @@ COMPAT_CHANGED_FILES = frozenset({
     "kernel/signals.cpp",
     "kernel/trap.h",
 })
+CONTAINER_CHANGED_FILES = frozenset({
+    "kernel/bsd.cpp",
+    "kernel/proc.cpp",
+    "kernel/proc.h",
+    "kernel/sandbox.cpp",
+    "kernel/sandbox.h",
+})
+FRAME_HASH_CHANGED_FILES = frozenset({"kernel/hostlink.cpp"})
 
 
 class BuildError(RuntimeError):
@@ -103,7 +113,9 @@ def patched_source(source: Path, work: Path):
     """Create an isolated pinned-source worktree with the reviewed Linux patches."""
     for patch, prefix, label in (
         (PANEL_PATCH, b"diff --git a/kernel/hostlink.cpp", "panel-vsock"),
+        (FRAME_HASH_PATCH, b"diff --git a/kernel/hostlink.cpp", "frame-hash"),
         (COMPAT_PATCH, b"diff --git a/kernel/bsd_fd.cpp", "Linux/musl compatibility"),
+        (CONTAINER_PATCH, b"diff --git a/kernel/bsd.cpp", "container-expected"),
     ):
         if not patch.is_file():
             raise BuildError(f"missing reviewed iDroid {label} patch: {patch}")
@@ -111,9 +123,15 @@ def patched_source(source: Path, work: Path):
             raise BuildError(f"iDroid {label} patch does not begin at the expected pinned file")
     if IKERNEL_LOCK.get("linux_compat_patch") != COMPAT_PATCH.relative_to(ROOT).as_posix():
         raise BuildError("iDroid Linux/musl compatibility patch pin mismatch")
+    if IKERNEL_LOCK.get("container_expected_patch") != CONTAINER_PATCH.relative_to(ROOT).as_posix():
+        raise BuildError("iDroid container-expected patch pin mismatch")
+    if IKERNEL_LOCK.get("frame_hash_patch") != FRAME_HASH_PATCH.relative_to(ROOT).as_posix():
+        raise BuildError("iDroid frame-hash patch pin mismatch")
     patch_bytes = PANEL_PATCH.read_bytes()
     patch_sha = hashlib.sha256(patch_bytes).hexdigest()
     compat_sha = hashlib.sha256(COMPAT_PATCH.read_bytes()).hexdigest()
+    container_sha = hashlib.sha256(CONTAINER_PATCH.read_bytes()).hexdigest()
+    frame_hash_sha = hashlib.sha256(FRAME_HASH_PATCH.read_bytes()).hexdigest()
     destination = work / "ikernel-panel-vsock-source"
     if destination.exists():
         # A prior interrupted build may leave a linked worktree. Remove it
@@ -124,12 +142,16 @@ def patched_source(source: Path, work: Path):
     try:
         command(["git", "-C", destination, "apply", "--check", PANEL_PATCH])
         command(["git", "-C", destination, "apply", PANEL_PATCH])
+        command(["git", "-C", destination, "apply", "--check", FRAME_HASH_PATCH])
+        command(["git", "-C", destination, "apply", FRAME_HASH_PATCH])
         command(["git", "-C", destination, "apply", "--check", COMPAT_PATCH])
         command(["git", "-C", destination, "apply", COMPAT_PATCH])
+        command(["git", "-C", destination, "apply", "--check", CONTAINER_PATCH])
+        command(["git", "-C", destination, "apply", CONTAINER_PATCH])
         changed = command(["git", "-C", destination, "diff", "--name-only"], capture=True)
-        if set(changed.splitlines()) != PANEL_CHANGED_FILES | COMPAT_CHANGED_FILES:
+        if set(changed.splitlines()) != PANEL_CHANGED_FILES | FRAME_HASH_CHANGED_FILES | COMPAT_CHANGED_FILES | CONTAINER_CHANGED_FILES:
             raise BuildError("reviewed iDroid patches changed files outside their pinned surfaces")
-        yield destination, patch_sha, compat_sha
+        yield destination, patch_sha, frame_hash_sha, compat_sha, container_sha
     except BaseException:
         raise
     finally:
@@ -263,7 +285,7 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
     build_dir = work / "ikernel-linux-arm64-build"
     binary = build_dir / "ikernel"
     cxx, cc, asm = make_zig_wrappers(work, zig_path)
-    with patched_source(repo, work) as (patched_repo, patch_sha, compat_sha):
+    with patched_source(repo, work) as (patched_repo, patch_sha, frame_hash_sha, compat_sha, container_sha):
         command([
             "cmake", "-S", patched_repo, "-B", build_dir, "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
@@ -301,6 +323,18 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
                 "sha256": compat_sha,
                 "purpose": "musl ABI compatibility and fatal guest mapping diagnostics",
                 "changed_files": sorted(COMPAT_CHANGED_FILES),
+            },
+            "frame_hash_patch": {
+                "path": FRAME_HASH_PATCH.relative_to(ROOT).as_posix(),
+                "sha256": frame_hash_sha,
+                "purpose": "avoid AArch64 16-pixel XOR cancellation when a framebuffer block changes",
+                "changed_files": sorted(FRAME_HASH_CHANGED_FILES),
+            },
+            "container_expected_patch": {
+                "path": CONTAINER_PATCH.relative_to(ROOT).as_posix(),
+                "sha256": container_sha,
+                "purpose": "Sandbox 0x43 container expectation and per-extension temporary-directory isolation",
+                "changed_files": sorted(CONTAINER_CHANGED_FILES),
             },
             "target": "aarch64-linux-musl",
             "host": xcode,

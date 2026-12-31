@@ -370,3 +370,82 @@ index 0000000..ac77ad1
 +		t.Fatalf("staging tree was removed after rejection: %v", err)
 +	}
 +}
+diff --git a/tools/fwprep/data.go b/tools/fwprep/data.go
+--- a/tools/fwprep/data.go
++++ b/tools/fwprep/data.go
+@@ -139,2 +139,8 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error {
+-	return disableDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root))
++	if err := disableDaemons(filepath.Join(v, "db/com.apple.xpc.launchd"), isWatch(root)); err != nil {
++		return err
++	}
++	if err := quarantineBrokenPosters(root); err != nil {
++		fmt.Fprintf(os.Stderr, "fwprep: cannot quarantine broken Clock posters: %v\n", err)
++	}
++	return nil
+ }
+diff --git a/tools/fwprep/posters_test.go b/tools/fwprep/posters_test.go
+--- a/tools/fwprep/posters_test.go
++++ b/tools/fwprep/posters_test.go
+@@ -106,1 +106,61 @@ func TestQuarantineKeepsEarlierBackupsAndGoesOn(t *testing.T) {
+ }
++
++func TestDataCmdQuarantinesBrokenClockPosters(t *testing.T) {
++	base := t.TempDir()
++	root := filepath.Join(base, "root")
++	disk := filepath.Join(base, "disks", "disk0s1")
++	if err := os.MkdirAll(filepath.Dir(disk), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(disk, []byte("x"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	sysDir := filepath.Join(root, "System/Library/CoreServices")
++	if err := os.MkdirAll(sysDir, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := writePlist(filepath.Join(sysDir, "SystemVersion.plist"), map[string]any{
++		"ProductBuildVersion": "22H401",
++		"ProductVersion":      "18.7.13",
++	}); err != nil {
++		t.Fatal(err)
++	}
++	store := filepath.Join(root, "private/var/mobile/Library/Application Support",
++		"PRBPosterExtensionDataStore/61/Extensions", clockPosterID, "configurations")
++	for _, name := range []string{"A-UNREADABLE", "BROKEN", "GOOD"} {
++		dir := filepath.Join(store, name)
++		if err := os.MkdirAll(filepath.Join(dir, "versions/0"), 0o755); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(filepath.Join(dir, posterRoleFile), []byte(ambientPosterRole), 0o644); err != nil {
++			t.Fatal(err)
++		}
++	}
++	if err := os.WriteFile(filepath.Join(store, "GOOD", posterDescIDFile), []byte("some.descriptor"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Mkdir(filepath.Join(store, "A-UNREADABLE", posterDescIDFile), 0o755); err != nil {
++		t.Fatal(err)
++	}
++
++	args := []string{"-root", root, "-ikernel", "/nonexistent"}
++	for attempt := 0; attempt < 2; attempt++ {
++		if err := dataCmd(args); err != nil {
++			t.Fatalf("dataCmd attempt %d: %v", attempt+1, err)
++		}
++	}
++	if _, err := os.Stat(filepath.Join(store, "BROKEN")); !os.IsNotExist(err) {
++		t.Fatalf("broken configuration was not moved: %v", err)
++	}
++	backups, err := os.ReadDir(filepath.Join(root, brokenPostersDir))
++	if err != nil || len(backups) != 1 || backups[0].Name() != "BROKEN" {
++		t.Fatalf("unexpected backups: %v, %v", backups, err)
++	}
++	if role, err := os.ReadFile(filepath.Join(root, brokenPostersDir, "BROKEN", posterRoleFile)); err != nil || string(role) != ambientPosterRole {
++		t.Fatalf("broken configuration was not preserved: %q, %v", role, err)
++	}
++	for _, name := range []string{"A-UNREADABLE", "GOOD"} {
++		if _, err := os.Stat(filepath.Join(store, name, "versions/0")); err != nil {
++			t.Fatalf("configuration %s was not kept: %v", name, err)
++		}
++	}
++}

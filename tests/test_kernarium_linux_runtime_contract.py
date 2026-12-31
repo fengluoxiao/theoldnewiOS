@@ -105,6 +105,21 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("kernarium_runtime_loader_request_stop()", ADAPTER)
         self.assertIn("kernarium_runtime_loader_quiesce_resident", ADAPTER)
 
+    def test_panel_touch_socket_writes_on_bounded_background_queue(self) -> None:
+        panel = (ROOT / "firmware/ios/IKernelPanelBridge.mm").read_text(encoding="utf-8")
+        queued, writer = panel.split("- (BOOL)sendTouchSlot:", 1)[1].split("- (void)drainTouches {", 1)
+        self.assertIn("_pendingTouches.push(packet)", queued)
+        self.assertIn("!_touchDeliveryScheduled", queued)
+        self.assertIn("dispatch_async(_writerQueue, ^{ [self drainTouches]; })", queued)
+        self.assertNotRegex(queued, r"\b(?:IKernelPanelWriteTouch|IKernelPanelWait|_writeLock|send)\b")
+        self.assertIn("IKernelPanelWriteTouch(fd, packet)", writer)
+        self.assertIn("packets[capacity]", panel)
+        self.assertIn("F_SETFL, fileStatus | O_NONBLOCK", panel)
+        self.assertIn("IKernelPanelWait(fd, POLLOUT, 1000)", panel)
+        self.assertIn("IKernelPanelWait(fd, POLLIN, -1)", panel)
+        close = panel.split("- (void)closeOwnedSocket:(int)fd error:(NSError *)error {", 1)[1]
+        self.assertLess(close.index("shutdown(fd, SHUT_RDWR)"), close.index("[_writeLock lock]"))
+
     def test_image_disk_readiness_uses_hostlink_frames_not_gpu_statistics(self) -> None:
         ready = ADAPTER.split("- (BOOL)isReady {", 1)[1].split(
             "- (BOOL)isRunning", 1
@@ -135,6 +150,31 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("self->_panelFrameReceived.load()", image_tick)
         self.assertNotIn("presented_frames", image_tick)
 
+    def test_panel_reconnect_waits_for_main_queue_disconnect_cleanup(self) -> None:
+        connector = ADAPTER.split("- (void)connectPanelLoop {", 1)[1].split(
+            "- (void)provisioningLoop {", 1
+        )[0]
+        before_connect = connector.split(
+            "kernarium_runtime_loader_connect_vsock(27042, 250)", 1
+        )[0]
+        self.assertIn("if (existing) {", before_connect)
+        self.assertNotIn("_panelBridge = nil", before_connect)
+        self.assertNotIn("[existing stop]", before_connect)
+        callback = connector.split("panel.connectionChanged =", 1)[1].split(
+            "UIView *view = panel.displayView", 1
+        )[0]
+        self.assertIn("strongSelf->_panelBridge == endedPanel", callback)
+        self.assertIn("strongSelf->_panelFrameReceived.store(false);", callback)
+        self.assertIn("[strongSelf cancelAllTouches];", callback)
+        frame = connector.split("panel.frameReceived =", 1)[1].split(
+            "panel.connectionChanged =", 1
+        )[0]
+        self.assertIn("strongSelf->_panelBridge == activePanel", frame)
+        finish = ADAPTER.split("- (void)finish:(NSError *)error {", 1)[1].split(
+            "if (ActiveKernariumLinuxRuntime == self)", 1
+        )[0]
+        self.assertIn("_panelFrameReceived.store(false);", finish)
+
     def test_guest_console_has_a_dedicated_visible_runtime_log(self) -> None:
         for source in (ADAPTER, DIAGNOSTICS, RUNTIME_LOG):
             self.assertIn("Firmware-linux-console.log", source)
@@ -146,6 +186,40 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("Firmware-linux-console-previous.log", DIAGNOSTICS)
         self.assertIn("Firmware-linux-console-previous.log", RUNTIME_LOG)
         self.assertIn("regularExpressionWithPattern", RUNTIME_LOG)
+
+    def test_mesa_shader_cache_uses_writable_ios_caches_before_guest_load(self) -> None:
+        self.assertIn("ConfigureLinuxMesaShaderCache();", ADAPTER)
+        cache = ADAPTER.split("static void ConfigureLinuxMesaShaderCache(void)", 1)[1]
+        cache = cache.split("NSError *LinuxRuntimeError", 1)[0]
+        for token in (
+            'getenv("MESA_SHADER_CACHE_DISABLE")',
+            'NSSearchPathForDirectoriesInDomains(NSCachesDirectory',
+            'createDirectoryAtPath:path',
+            'setenv("MESA_SHADER_CACHE_DIR", path.fileSystemRepresentation, 0)',
+            'setenv("MESA_SHADER_CACHE_MAX_SIZE", "64M", 0)',
+            'setenv("MESA_SHADER_CACHE_DISABLE", "true", 0)',
+        ):
+            self.assertIn(token, cache)
+        self.assertLess(ADAPTER.index("ConfigureLinuxMesaShaderCache();"),
+                        ADAPTER.index("kernarium_runtime_loader_select("))
+
+    def test_panel_frame_ready_requires_an_installed_image(self) -> None:
+        panel = (ROOT / "firmware/ios/IKernelPanelBridge.mm").read_text(encoding="utf-8")
+        self.assertIn("- (BOOL)presentRGBA:", panel)
+        frame = panel.split("- (void)queueFrame:", 1)[1].split("- (BOOL)sendTouchSlot:", 1)[0]
+        self.assertIn("BOOL live = self->_connected && !self->_stopRequested;", frame)
+        self.assertIn("presentRGBA:frame width:frameWidth height:frameHeight] &&", frame)
+        self.assertNotIn(
+            "presentRGBA:frame width:frameWidth height:frameHeight];\n        if (self.frameReceived)",
+            frame,
+        )
+
+    def test_console_tap_does_not_mirror_kernarium_stdout(self) -> None:
+        tap = ADAPTER.split("kernarium_runtime_loader_set_bounded_console_output_handler(", 1)[1]
+        tap = tap.split("}, nil);", 1)[0]
+        self.assertIn("AppendLinuxConsoleLog(bytes, length);", tap)
+        self.assertNotRegex(tap, r"\b(?:stdout|stderr|STDOUT_FILENO|STDERR_FILENO)\b")
+        self.assertIn('freopen(current.path.fileSystemRepresentation, "a", stdout);', DIAGNOSTICS)
 
     def test_runtime_start_and_failures_are_persisted_before_guest_output(self) -> None:
         for token in (

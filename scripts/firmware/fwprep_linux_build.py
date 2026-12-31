@@ -28,7 +28,7 @@ LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 IDROID = LOCK["ios_userspace"]["ikernel"]
 ZLIB = LOCK["ios_userspace"]["fwprep_zlib"]
 PATCH = ROOT / "scripts/firmware/fwprep_xr_22h401.patch"
-PATCH_SHA256 = "4feab15b155ba1731c4d0641179f619b58e5e191e0fc92c23a1089322b2a8f14"
+PATCH_SHA256 = "eb4ae5219fb7844163ec40a0fde47cb1418b2cea7819804a05feb33db5c35b2f"
 GO_MAJOR_MINOR = (1, 26)
 ZIG_VERSION = "0.14.1"
 
@@ -257,7 +257,7 @@ def build(source: Path, work: Path, output: Path, receipt: Path,
         "source_patch": {
             "path": "scripts/firmware/fwprep_xr_22h401.patch",
             "sha256": PATCH_SHA256,
-            "purpose": "iPhone11,8 22H401 alias and bounded, recoverable dyld cache repair",
+            "purpose": "iPhone11,8 22H401 alias, bounded dyld cache repair, and best-effort Clock poster quarantine",
         },
         "patch_tests": {
             "command": "./with-apfs.sh test ./...",

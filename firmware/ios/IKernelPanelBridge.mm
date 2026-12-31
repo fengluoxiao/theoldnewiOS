@@ -47,10 +47,10 @@ static NSError *IKernelPanelError(NSInteger code, NSString *message) {
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
-static BOOL IKernelPanelWait(int fd, short events) {
+static BOOL IKernelPanelWait(int fd, short events, int timeoutMilliseconds) {
     struct pollfd descriptor = {.fd = fd, .events = events, .revents = 0};
     for (;;) {
-        int result = poll(&descriptor, 1, -1);
+        int result = poll(&descriptor, 1, timeoutMilliseconds);
         if (result > 0) return (descriptor.revents & (events | POLLERR | POLLHUP | POLLNVAL)) != 0;
         if (result < 0 && errno == EINTR) continue;
         return NO;
@@ -63,7 +63,7 @@ static BOOL IKernelPanelReadExact(int fd, void *destination, size_t length) {
         ssize_t count = recv(fd, bytes, length, 0);
         if (count < 0 && errno == EINTR) continue;
         if (count < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            if (IKernelPanelWait(fd, POLLIN)) continue;
+            if (IKernelPanelWait(fd, POLLIN, -1)) continue;
             return NO;
         }
         if (count <= 0) { errno = ECONNRESET; return NO; }
@@ -83,15 +83,75 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
     return YES;
 }
 
+struct IKernelPanelTouchPacket {
+    uint8_t bytes[40];
+    uint32_t slot;
+    IKernelPanelTouchPhase phase;
+};
+
+struct IKernelPanelTouchQueue {
+    static constexpr size_t capacity = 64;
+    IKernelPanelTouchPacket packets[capacity];
+    size_t count = 0;
+
+    void remove(size_t index) {
+        --count;
+        if (index < count)
+            memmove(packets + index, packets + index + 1, (count - index) * sizeof(*packets));
+    }
+
+    bool push(const IKernelPanelTouchPacket &packet) {
+        if (count && packet.phase == IKernelPanelTouchPhaseMove &&
+            packets[count - 1].phase == IKernelPanelTouchPhaseMove &&
+            packets[count - 1].slot == packet.slot) {
+            packets[count - 1] = packet;
+            return true;
+        }
+        if (count == capacity) {
+            size_t move = 0;
+            while (move < count && packets[move].phase != IKernelPanelTouchPhaseMove) ++move;
+            if (move == count) return false;
+            remove(move);
+        }
+        packets[count++] = packet;
+        return true;
+    }
+
+    bool pop(IKernelPanelTouchPacket &packet) {
+        if (!count) return false;
+        packet = packets[0];
+        remove(0);
+        return true;
+    }
+};
+
+static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet) {
+    const uint8_t *bytes = packet.bytes;
+    size_t remaining = sizeof(packet.bytes);
+    while (remaining) {
+        const ssize_t sent = send(fd, bytes, remaining, 0);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (IKernelPanelWait(fd, POLLOUT, 1000)) continue;
+            return NO;
+        }
+        if (sent <= 0) return NO;
+        bytes += sent;
+        remaining -= (size_t)sent;
+    }
+    return YES;
+}
+
 @class IKernelPanelBridge;
 
 @interface IKernelPanelDisplayView : UIView
 @property(nonatomic, weak) IKernelPanelBridge *bridge;
-- (void)presentRGBA:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height;
+- (BOOL)presentRGBA:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height;
 @end
 
 @interface IKernelPanelBridge ()
 - (void)readServerPackets;
+- (void)drainTouches;
 - (void)queueFrame:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height
           sequence:(uint32_t)sequence;
 - (void)closeOwnedSocket:(int)fd error:(NSError *)error;
@@ -115,23 +175,24 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
     return self;
 }
 
-- (void)presentRGBA:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height {
+- (BOOL)presentRGBA:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height {
     NSAssert(NSThread.isMainThread, @"Panel image must be installed on the main thread");
-    if (width == 0 || height == 0 || pixels.length != (size_t)width * height * 4) return;
+    if (width == 0 || height == 0 || pixels.length != (size_t)width * height * 4) return NO;
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
-    if (!provider) return;
+    if (!provider) return NO;
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    if (!colorSpace) { CGDataProviderRelease(provider); return; }
+    if (!colorSpace) { CGDataProviderRelease(provider); return NO; }
     CGImageRef image = CGImageCreate(width, height, 8, 32, (size_t)width * 4,
                                      colorSpace,
                                      kCGBitmapByteOrder32Big | kCGImageAlphaLast,
                                      provider, NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(colorSpace);
     CGDataProviderRelease(provider);
-    if (!image) return;
+    if (!image) return NO;
     self.layer.contentsScale = UIScreen.mainScreen.scale;
     self.layer.contents = (__bridge id)image;
     CGImageRelease(image);
+    return self.layer.contents != nil;
 }
 
 - (NSValue *)keyForTouch:(UITouch *)touch {
@@ -161,8 +222,9 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
     double y = self.bounds.size.height > 0 ? point.y / self.bounds.size.height : 0;
     x = fmin(1.0, fmax(0.0, x));
     y = fmin(1.0, fmax(0.0, y));
-    (void)[self.bridge sendTouchSlot:slot phase:phase x:x y:y];
-    if (phase == IKernelPanelTouchPhaseUp || phase == IKernelPanelTouchPhaseCancel) {
+    BOOL queued = [self.bridge sendTouchSlot:slot phase:phase x:x y:y];
+    if (phase == IKernelPanelTouchPhaseUp || phase == IKernelPanelTouchPhaseCancel ||
+        (phase == IKernelPanelTouchPhaseDown && !queued)) {
         [_touchSlots removeObjectForKey:key];
         _occupiedSlots &= (uint16_t)~(1u << slot);
     }
@@ -196,6 +258,9 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
     NSLock *_writeLock;
     NSLock *_frameLock;
     dispatch_queue_t _readerQueue;
+    dispatch_queue_t _writerQueue;
+    IKernelPanelTouchQueue _pendingTouches;
+    BOOL _touchDeliveryScheduled;
     BOOL _frameDeliveryScheduled;
     NSData *_pendingFrame;
     uint32_t _pendingWidth;
@@ -205,6 +270,9 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
 }
 
 - (instancetype)initWithConnectedSocket:(int)connectedSocket error:(NSError **)error {
+    self = [super init];
+    if (!self) return nil;
+    _socketFD = -1;
     if (!NSThread.isMainThread) {
         if (error) *error = IKernelPanelError(EDEADLK, @"UIKit 面板视图必须在主线程创建。");
         return nil;
@@ -230,13 +298,19 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
         return nil;
     }
 #endif
-    self = [super init];
-    if (!self) return nil;
+    int fileStatus = fcntl(connectedSocket, F_GETFL, 0);
+    if (fileStatus < 0 || fcntl(connectedSocket, F_SETFL, fileStatus | O_NONBLOCK) != 0) {
+        if (error) *error = IKernelPanelError(errno ?: EIO,
+                                               @"无法将 Kernarium panel fd 设置为非阻塞。");
+        return nil;
+    }
     _socketFD = connectedSocket; // Adopt the fd only after successful validation.
     _stateLock = [NSLock new];
     _writeLock = [NSLock new];
     _frameLock = [NSLock new];
     _readerQueue = dispatch_queue_create("org.oldnewios.ikernel-panel-reader",
+                                          DISPATCH_QUEUE_SERIAL);
+    _writerQueue = dispatch_queue_create("org.oldnewios.ikernel-panel-writer",
                                           DISPATCH_QUEUE_SERIAL);
     _displayView = [[IKernelPanelDisplayView alloc] initWithFrame:CGRectZero];
     _displayView.bridge = self;
@@ -268,17 +342,24 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
     _stopRequested = YES;
     int fd = _socketFD;
     BOOL started = _started;
+    _pendingTouches.count = 0;
     if (!started) _connected = NO;
-    [_stateLock unlock];
     if (fd >= 0) shutdown(fd, SHUT_RDWR);
+    [_stateLock unlock];
     if (!started) [self closeOwnedSocket:fd error:nil];
 }
 
 - (void)closeOwnedSocket:(int)fd error:(NSError *)error {
+    [_stateLock lock];
+    if (fd < 0 || _socketFD != fd) { [_stateLock unlock]; return; }
+    _connected = NO;
+    _pendingTouches.count = 0;
+    shutdown(fd, SHUT_RDWR);
+    [_stateLock unlock];
     [_writeLock lock];
     [_stateLock lock];
-    BOOL owns = fd >= 0 && _socketFD == fd;
-    if (owns) { _socketFD = -1; _connected = NO; }
+    BOOL owns = _socketFD == fd;
+    if (owns) _socketFD = -1;
     [_stateLock unlock];
     if (owns) close(fd);
     [_writeLock unlock];
@@ -371,8 +452,14 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
         self->_frameDeliveryScheduled = NO;
         [self->_frameLock unlock];
         if (!frame) return;
-        [self->_displayView presentRGBA:frame width:frameWidth height:frameHeight];
-        if (self.frameReceived) self.frameReceived(frameWidth, frameHeight, frameSequence);
+        [self->_stateLock lock];
+        BOOL live = self->_connected && !self->_stopRequested;
+        [self->_stateLock unlock];
+        if (!live) return;
+        if ([self->_displayView presentRGBA:frame width:frameWidth height:frameHeight] &&
+            self.frameReceived) {
+            self.frameReceived(frameWidth, frameHeight, frameSequence);
+        }
     });
 }
 
@@ -386,41 +473,43 @@ static BOOL IKernelPanelDiscardExact(int fd, uint64_t length) {
     float fx = (float)x, fy = (float)y;
     uint32_t xBits = 0, yBits = 0;
     memcpy(&xBits, &fx, sizeof(xBits)); memcpy(&yBits, &fy, sizeof(yBits));
-    uint8_t timeRecord[20] = {};
-    IKernelPanelWriteLE32(timeRecord, IKernelPanelMagic('I','D','T','M'));
-    IKernelPanelWriteLE64(timeRecord + 4, nanoseconds);
-    IKernelPanelWriteLE64(timeRecord + 12, 0);
-    uint8_t touchRecord[20] = {};
-    IKernelPanelWriteLE32(touchRecord, IKernelPanelMagic('I','D','T','C'));
-    IKernelPanelWriteLE32(touchRecord + 4, slot);
-    IKernelPanelWriteLE32(touchRecord + 8, (uint32_t)phase);
-    IKernelPanelWriteLE32(touchRecord + 12, xBits);
-    IKernelPanelWriteLE32(touchRecord + 16, yBits);
+    IKernelPanelTouchPacket packet = {};
+    packet.slot = slot;
+    packet.phase = phase;
+    IKernelPanelWriteLE32(packet.bytes, IKernelPanelMagic('I','D','T','M'));
+    IKernelPanelWriteLE64(packet.bytes + 4, nanoseconds);
+    IKernelPanelWriteLE32(packet.bytes + 20, IKernelPanelMagic('I','D','T','C'));
+    IKernelPanelWriteLE32(packet.bytes + 24, slot);
+    IKernelPanelWriteLE32(packet.bytes + 28, (uint32_t)phase);
+    IKernelPanelWriteLE32(packet.bytes + 32, xBits);
+    IKernelPanelWriteLE32(packet.bytes + 36, yBits);
 
+    [_stateLock lock];
+    if (!_connected || _stopRequested) { [_stateLock unlock]; return NO; }
+    BOOL queued = _pendingTouches.push(packet);
+    BOOL schedule = queued && !_touchDeliveryScheduled;
+    if (schedule) _touchDeliveryScheduled = YES;
+    [_stateLock unlock];
+    if (schedule) dispatch_async(_writerQueue, ^{ [self drainTouches]; });
+    if (!queued && phase != IKernelPanelTouchPhaseMove) [self stop];
+    return queued;
+}
+
+- (void)drainTouches {
     [_writeLock lock];
-    [_stateLock lock]; int fd = (_connected && !_stopRequested) ? _socketFD : -1; [_stateLock unlock];
-    BOOL success = fd >= 0;
-    const uint8_t *records[] = {timeRecord, touchRecord};
-    const size_t lengths[] = {sizeof(timeRecord), sizeof(touchRecord)};
-    for (unsigned record = 0; success && record < 2; ++record) {
-        const uint8_t *bytes = records[record];
-        size_t remaining = lengths[record];
-        while (remaining) {
-            ssize_t sent = send(fd, bytes, remaining, 0);
-            if (sent < 0 && errno == EINTR) continue;
-            if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                if (IKernelPanelWait(fd, POLLOUT)) continue;
-                success = NO;
-                break;
-            }
-            if (sent <= 0) { success = NO; break; }
-            bytes += sent;
-            remaining -= (size_t)sent;
+    for (;;) {
+        IKernelPanelTouchPacket packet;
+        [_stateLock lock];
+        const int fd = _socketFD;
+        BOOL live = fd >= 0 && _connected && !_stopRequested && _pendingTouches.pop(packet);
+        if (!live) _touchDeliveryScheduled = NO;
+        [_stateLock unlock];
+        if (!live) break;
+        if (!IKernelPanelWriteTouch(fd, packet)) {
+            [self stop];
         }
     }
     [_writeLock unlock];
-    if (!success && fd >= 0) [self stop];
-    return success;
 }
 
 - (void)dealloc {

@@ -45,6 +45,7 @@ typedef NS_ENUM(uint32_t, IKernelPanelTouchPhase) {
 
 // Coordinates are top-left-origin normalized values in [0, 1]. Slots remain
 // stable for a contact; the bridge supports the pinned ten-contact maximum.
+// Returns whether the sample was queued, not whether the guest received it.
 - (BOOL)sendTouchSlot:(uint32_t)slot
                  phase:(IKernelPanelTouchPhase)phase
                      x:(double)x

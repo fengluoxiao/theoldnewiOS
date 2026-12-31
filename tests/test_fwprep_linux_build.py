@@ -58,6 +58,8 @@ class FwprepLinuxBuildTests(unittest.TestCase):
         patch = fwprep.PATCH.read_text(encoding="utf-8")
         self.assertIn('"iPhone11,8-22H401": {ipswSize, systemImage, systemSize, cryptexImage, cryptexSize', patch)
         self.assertIn('"iPhone11,8-22H401"', patch)
+        self.assertIn('quarantineBrokenPosters(root)', patch)
+        self.assertIn('cannot quarantine broken Clock posters', patch)
 
     def test_patch_checksum_is_stable_across_line_endings(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

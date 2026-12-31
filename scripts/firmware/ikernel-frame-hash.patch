@@ -1,0 +1,27 @@
+diff --git a/kernel/hostlink.cpp b/kernel/hostlink.cpp
+--- a/kernel/hostlink.cpp
++++ b/kernel/hostlink.cpp
+@@ -367,11 +367,17 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
+       vst1q_u8(d + 16, vorrq_u8(vqtbl1q_u8(v1, kSwiz), kAlpha));
+       vst1q_u8(d + 32, vorrq_u8(vqtbl1q_u8(v2, kSwiz), kAlpha));
+       vst1q_u8(d + 48, vorrq_u8(vqtbl1q_u8(v3, kSwiz), kAlpha));
+-      uint64x2_t q0 = veorq_u64(vreinterpretq_u64_u8(v0), vreinterpretq_u64_u8(v2));
+-      uint64x2_t q1 = veorq_u64(vreinterpretq_u64_u8(v1), vreinterpretq_u64_u8(v3));
+-      h0 = (h0 ^ vgetq_lane_u64(q0, 0)) * kPrime;
+-      h1 = (h1 ^ vgetq_lane_u64(q0, 1)) * kPrime;
+-      h2 = (h2 ^ vgetq_lane_u64(q1, 0)) * kPrime;
+-      h3 = (h3 ^ vgetq_lane_u64(q1, 1)) * kPrime;
++      uint64x2_t q0 = vreinterpretq_u64_u8(v0);
++      uint64x2_t q1 = vreinterpretq_u64_u8(v1);
++      uint64x2_t q2 = vreinterpretq_u64_u8(v2);
++      uint64x2_t q3 = vreinterpretq_u64_u8(v3);
++      h0 = (h0 ^ vgetq_lane_u64(q0, 0)) * kPrime;
++      h1 = (h1 ^ vgetq_lane_u64(q0, 1)) * kPrime;
++      h2 = (h2 ^ vgetq_lane_u64(q1, 0)) * kPrime;
++      h3 = (h3 ^ vgetq_lane_u64(q1, 1)) * kPrime;
++      h0 = (h0 ^ vgetq_lane_u64(q2, 0)) * kPrime;
++      h1 = (h1 ^ vgetq_lane_u64(q2, 1)) * kPrime;
++      h2 = (h2 ^ vgetq_lane_u64(q3, 0)) * kPrime;
++      h3 = (h3 ^ vgetq_lane_u64(q3, 1)) * kPrime;
+     }
+ #endif

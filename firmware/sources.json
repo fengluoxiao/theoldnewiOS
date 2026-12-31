@@ -14,7 +14,9 @@
       "zig_version": "0.14.1",
       "runtime_target": "static AArch64 Linux/musl ELF inside Kernarium Linux guest",
       "toolchain_target": "aarch64-linux-musl",
-      "linux_compat_patch": "scripts/firmware/ikernel-linux-musl.patch"
+      "linux_compat_patch": "scripts/firmware/ikernel-linux-musl.patch",
+      "container_expected_patch": "scripts/firmware/ikernel-container-expected.patch",
+      "frame_hash_patch": "scripts/firmware/ikernel-frame-hash.patch"
     },
     "fwprep_zlib": {
       "repository": "https://github.com/madler/zlib.git",

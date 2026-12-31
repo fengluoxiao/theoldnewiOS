@@ -90,6 +90,14 @@ class IkernelStaticBuildTests(unittest.TestCase):
             ikernel.IKERNEL_LOCK["linux_compat_patch"],
             "scripts/firmware/ikernel-linux-musl.patch",
         )
+        self.assertEqual(
+            ikernel.IKERNEL_LOCK["container_expected_patch"],
+            "scripts/firmware/ikernel-container-expected.patch",
+        )
+        self.assertEqual(
+            ikernel.IKERNEL_LOCK["frame_hash_patch"],
+            "scripts/firmware/ikernel-frame-hash.patch",
+        )
         self.assertNotIn("ndk_revision", ikernel.IKERNEL_LOCK)
         self.assertNotIn("android_api", ikernel.IKERNEL_LOCK)
 
@@ -203,6 +211,57 @@ class IkernelStaticBuildTests(unittest.TestCase):
             self.assertIn(token, text)
         self.assertNotIn("kernel/signals.cpp", text)
         self.assertNotIn("kernel/codesign.cpp", text)
+
+    def test_frame_hash_patch_prevents_aarch64_xor_cancellation(self) -> None:
+        patch = ikernel.FRAME_HASH_PATCH.read_text(encoding="utf-8")
+        paths = [
+            line.split(" b/", 1)[1]
+            for line in patch.splitlines()
+            if line.startswith("diff --git a/")
+        ]
+        self.assertEqual(paths, ["kernel/hostlink.cpp"])
+        self.assertEqual(ikernel.FRAME_HASH_CHANGED_FILES, {"kernel/hostlink.cpp"})
+        self.assertIn("uint64x2_t q2 = vreinterpretq_u64_u8(v2);", patch)
+        self.assertIn("uint64x2_t q3 = vreinterpretq_u64_u8(v3);", patch)
+        added = "\n".join(
+            line[1:] for line in patch.splitlines()
+            if line.startswith("+") and not line.startswith("+++")
+        )
+        self.assertNotIn("veorq_u64", added)
+        self.assertEqual(added.count("vgetq_lane_u64"), 8)
+
+    def test_container_expected_patch_is_limited_to_sandbox_process_state(self) -> None:
+        patch = ikernel.CONTAINER_PATCH.read_bytes()
+        text = patch.decode("utf-8")
+        paths = [
+            line.split(" b/", 1)[1]
+            for line in text.splitlines()
+            if line.startswith("diff --git a/")
+        ]
+        self.assertEqual(paths, [
+            "kernel/bsd.cpp",
+            "kernel/proc.cpp",
+            "kernel/proc.h",
+            "kernel/sandbox.cpp",
+            "kernel/sandbox.h",
+        ])
+        self.assertEqual(set(paths), ikernel.CONTAINER_CHANGED_FILES)
+        for token in (
+            'call == 0x43 && identity::ios()',
+            'sandbox::container_expected(a[2])',
+            'bool container_from_env',
+            'same_container(',
+            'CFFIXED_USER_HOME',
+            'self().container_from_env',
+            'p.container_from_env',
+            'bool container_expected()',
+            'trap::copy_in(out, uargs, sizeof out)',
+            'trap::copy_out(out[i], &answer[i], sizeof answer[i])',
+        ):
+            self.assertIn(token, text)
+        self.assertNotIn('Android', text)
+        self.assertNotIn('kernel/hostlink.cpp', text)
+        self.assertNotIn('kernel/codesign.cpp', text)
 
     def test_receipt_retains_idroid_metadata_only_signature_policy(self) -> None:
         self.assertEqual(ikernel.signature_policy_report(), {

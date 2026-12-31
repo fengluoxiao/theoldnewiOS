@@ -71,6 +71,38 @@ static void AppendLinuxConsoleLog(const void *bytes, size_t length) {
         WriteLinuxConsoleLog(descriptor, bytes, length);
 }
 
+static void ConfigureLinuxMesaShaderCache(void) {
+    if (getenv("MESA_SHADER_CACHE_DISABLE") != nullptr) return;
+    if (const char *existing = getenv("MESA_SHADER_CACHE_DIR"); existing && *existing) {
+        if (getenv("MESA_SHADER_CACHE_MAX_SIZE") == nullptr)
+            setenv("MESA_SHADER_CACHE_MAX_SIZE", "64M", 0);
+        return;
+    }
+    NSArray<NSString *> *directories =
+        NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSString *base = directories.firstObject;
+    NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+    if (!base.length || !bundle.length) {
+        setenv("MESA_SHADER_CACHE_DISABLE", "true", 0);
+        return;
+    }
+    NSString *path = [base stringByAppendingPathComponent:bundle];
+    NSError *problem = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:path
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:&problem]) {
+        LinuxRuntimeLog("Mesa shader cache unavailable path=%s error=%s",
+                        path.fileSystemRepresentation,
+                        problem.localizedDescription.UTF8String ?: "unknown");
+        setenv("MESA_SHADER_CACHE_DISABLE", "true", 0);
+        return;
+    }
+    setenv("MESA_SHADER_CACHE_DIR", path.fileSystemRepresentation, 0);
+    setenv("MESA_SHADER_CACHE_MAX_SIZE", "64M", 0);
+    LinuxRuntimeLog("Mesa shader cache path=%s limit=64M", path.fileSystemRepresentation);
+}
+
 NSError *LinuxRuntimeError(NSInteger code, NSString *message) {
     return [NSError errorWithDomain:@"OldNewFirmware.KernariumLinux" code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
@@ -672,6 +704,7 @@ BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
     _panelConnectorStop.store(true);
     _provisioningStop.store(true);
     _panelConnected.store(false);
+    _panelFrameReceived.store(false);
     _contacts = 0;
     IKernelPanelBridge *panel = nil;
     {
@@ -716,14 +749,11 @@ BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
         return;
     }
     OpenLinuxConsoleLog();
+    ConfigureLinuxMesaShaderCache();
     kernarium_runtime_loader_set_bounded_console_output_handler(
         ^(const void *bytes, size_t length, uint64_t epoch) {
             (void)epoch;
-            if (bytes && length) {
-                AppendLinuxConsoleLog(bytes, length);
-                fwrite(bytes, 1, length, stderr);
-                fflush(stderr);
-            }
+            AppendLinuxConsoleLog(bytes, length);
         }, nil);
     ActiveKernariumLinuxRuntime = self;
     [self publish:ONFGuestRuntimeStateLoaded];
@@ -940,16 +970,9 @@ BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
             std::lock_guard<std::mutex> hold(_panelMutex);
             existing = _panelBridge;
         }
-        if (existing && existing.isConnected) {
+        if (existing) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
-        }
-        if (existing) {
-            {
-                std::lock_guard<std::mutex> hold(_panelMutex);
-                if (_panelBridge == existing) _panelBridge = nil;
-            }
-            [existing stop];
         }
         int descriptor = kernarium_runtime_loader_connect_vsock(27042, 250);
         if (descriptor < 0) {
@@ -975,10 +998,18 @@ BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
             panel.frameReceived = ^(uint32_t width, uint32_t height, uint32_t sequence) {
                 (void)width; (void)height; (void)sequence;
                 ONFKernariumLinuxRuntime *strongSelf = weakSelf;
-                if (strongSelf) {
-                    strongSelf->_panelFrameReceived.store(true);
-                    if (strongSelf->_bootShape == ONFKernariumLinuxBootShapeImageDisk)
-                        strongSelf->_ready = YES;
+                IKernelPanelBridge *activePanel = weakPanel;
+                if (strongSelf && activePanel) {
+                    BOOL current = NO;
+                    {
+                        std::lock_guard<std::mutex> hold(strongSelf->_panelMutex);
+                        current = strongSelf->_panelBridge == activePanel;
+                    }
+                    if (current) {
+                        strongSelf->_panelFrameReceived.store(true);
+                        if (strongSelf->_bootShape == ONFKernariumLinuxBootShapeImageDisk)
+                            strongSelf->_ready = YES;
+                    }
                 }
             };
             panel.connectionChanged = ^(BOOL connected, NSError *panelError) {
@@ -997,10 +1028,9 @@ BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
                     if (!wasCurrent) return;
                     strongSelf->_panelConnected.store(false);
                     strongSelf->_panelFrameReceived.store(false);
-                    if (strongSelf->_bootShape == ONFKernariumLinuxBootShapeImageDisk) {
+                    if (strongSelf->_bootShape == ONFKernariumLinuxBootShapeImageDisk)
                         strongSelf->_ready = NO;
-                        [strongSelf cancelAllTouches];
-                    }
+                    [strongSelf cancelAllTouches];
                     if (panelError)
                         LinuxRuntimeLog("panel vsock ended error=%s",
                                         panelError.localizedDescription.UTF8String ?: "unknown");
@@ -1025,6 +1055,7 @@ BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
             view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
             [self->_display addSubview:view];
             self->_panelView = view;
+            self->_panelFrameReceived.store(false);
             self->_panelConnected.store(true);
             [panel start];
             accepted = YES;
@@ -1490,7 +1521,7 @@ BOOL ONFKernariumLinuxJITMatchesPrepared(uint32_t guestMemoryMiB,
         panel = _panelBridge;
     }
     if (!panel || ![panel sendTouchSlot:slot phase:(IKernelPanelTouchPhase)action x:x y:y]) {
-        if (action == ONFGuestTouchActionEnd) _contacts &= ~bit;
+        if (action == ONFGuestTouchActionBegin || action == ONFGuestTouchActionEnd) _contacts &= ~bit;
         return NO;
     }
     if (action == ONFGuestTouchActionEnd) _contacts &= ~bit;
