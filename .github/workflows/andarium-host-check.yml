@@ -19,6 +19,7 @@ on:
       - scripts/firmware/idroid_gpu_host_linux_build.py
       - scripts/firmware/idroid_venus_probe.c
       - scripts/firmware/idroid_vgpu_payload.py
+      - scripts/firmware/idroidmony-host-include/**
       - scripts/firmware/idroidmony_*.py
       - scripts/firmware/kernarium_ios_framework_build.py
       - scripts/firmware/ikernel-linux-musl.patch

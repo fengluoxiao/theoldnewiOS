@@ -65,7 +65,7 @@ jobs:
       - name: Install source build tools
         run: |
           set -euo pipefail
-          for package in cmake ninja meson pkg-config autoconf automake bison flex make rsync llvm lld libtool gettext gperf groff e2fsprogs erofs-utils; do
+          for package in cmake ninja meson pkg-config autoconf automake bison flex make rsync llvm lld libtool gettext gperf groff e2fsprogs erofs-utils libelf; do
             brew list "$package" >/dev/null 2>&1 || brew install "$package"
           done
           for package in llvm lld bison flex make rsync libtool gettext gperf groff; do
@@ -74,6 +74,8 @@ jobs:
           gmake="$(brew --prefix make)/bin/gmake"
           test -x "$gmake"
           "$gmake" --version | head -n 1
+          libelf_prefix="$(brew --prefix libelf)"
+          test -f "$libelf_prefix/include/libelf/libelf.h"
           lld="$(brew --prefix lld)/bin/ld.lld"
           test -x "$lld"
           "$lld" --version
@@ -194,6 +196,8 @@ jobs:
             --zlib-prefix "$zlib_prefix" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
             --receipt "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-build.json"
+          libelf_prefix="$(brew --prefix libelf)"
+          CPATH="$GITHUB_WORKSPACE/scripts/firmware/idroidmony-host-include:$libelf_prefix/include${CPATH:+:$CPATH}" \
           python3 -u scripts/firmware/idroidmony_guest_kernel_build.py \
             --source "$GITHUB_WORKSPACE/.idroidmony-linux-source" \
             --work "$GITHUB_WORKSPACE/build/ios-userspace/kernel" \

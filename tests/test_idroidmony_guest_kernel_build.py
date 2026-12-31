@@ -72,6 +72,16 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         self.assertEqual(kernel.SLOW_SHA256,
                          "8f5ee03ef4509e0ab09010ca743eaca6645c3b159850d3a843ac9968ff2acd6a")
 
+    def test_macos_host_build_supplies_libelf_elf_header_shim(self) -> None:
+        shim = ROOT / "scripts/firmware/idroidmony-host-include/elf.h"
+        workflow = (ROOT / ".github/workflows/firmware-public-package.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(shim.read_text(encoding="utf-8"), "#include <libelf/libelf.h>\n")
+        self.assertIn("erofs-utils libelf", workflow)
+        self.assertIn("idroidmony-host-include", workflow)
+        self.assertIn("CPATH=", workflow)
+
     def test_cached_tarball_checksum_is_verified_before_use(self) -> None:
         archive = self.base / kernel.KERNEL_TARBALL
         archive.write_bytes(b"not the pinned kernel")
