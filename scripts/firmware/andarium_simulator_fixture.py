@@ -33,6 +33,8 @@ MIN_OS = "27.0"
 STATE_NAME = "andarium-fixture-state.json"
 COMMAND_NAME = "andarium-fixture-command.json"
 NONCE_ENV = "ONF_ANDARIUM_FIXTURE_NONCE"
+SCREENSHOT_ATTEMPTS = 5
+SCREENSHOT_TIMEOUT_SECONDS = 45
 UPSTREAM_FILES = (
     Path("GuestHost/Sources/KernariumRuntimeLoader.h"),
     Path("Kernarium/Runtime/KernariumRuntime.h"),
@@ -218,12 +220,29 @@ def screenshot(udid: str, expected: tuple[int, int, int], suffix: str,
     # A command buffer can complete before the Simulator compositor publishes
     # that frame. The bridge stays at this phase while the independent capture
     # catches up; every accepted capture must still pass the same pixel oracle.
-    for attempt in range(1, 6):
-        capture, captured = graphics.command(
-            ["xcrun", "simctl", "io", udid, "screenshot", "--type=png", image],
-            timeout=12, check=False)
-        logs.append(f"Capture {attempt} exited {capture}: {captured}")
-        if not capture:
+    # simctl can also hang on exit after writing a fresh PNG, so retain that
+    # file as evidence and let the independent oracle decide whether it is valid.
+    for attempt in range(1, SCREENSHOT_ATTEMPTS + 1):
+        image.unlink(missing_ok=True)
+        timed_out = False
+        try:
+            capture, captured = graphics.command(
+                ["xcrun", "simctl", "io", udid, "screenshot", "--type=png", image],
+                timeout=SCREENSHOT_TIMEOUT_SECONDS, check=False)
+            logs.append(f"Capture {attempt} exited {capture}: {captured}")
+        except subprocess.TimeoutExpired as error:
+            timed_out = True
+            captured = error.output or ""
+            if isinstance(captured, bytes):
+                captured = captured.decode("utf-8", errors="replace")
+            logs.append(
+                f"Capture {attempt} timed out after {SCREENSHOT_TIMEOUT_SECONDS}s: {captured}")
+        fresh_image = image.is_file() and image.stat().st_size >= 32
+        if timed_out and fresh_image:
+            logs.append(
+                f"Capture {attempt} wrote {image.stat().st_size} bytes before timeout; "
+                "running the pixel oracle")
+        if (not timed_out and not capture) or (timed_out and fresh_image):
             code, output = graphics.command([verifier, image, *(str(value) for value in expected)],
                                             timeout=10, check=False)
             logs.append(f"Oracle {attempt} exited {code}: {output}")
@@ -231,11 +250,14 @@ def screenshot(udid: str, expected: tuple[int, int, int], suffix: str,
             if not code:
                 command_log.write_text("\n".join(logs), encoding="utf-8")
                 return {"image": image.name, "sha256": digest(image),
-                        "rgb": list(expected), "pixel_oracle": json.loads(output)}
-        if attempt < 5:
+                        "rgb": list(expected), "pixel_oracle": json.loads(output),
+                        "capture_timed_out": timed_out, "capture_attempt": attempt}
+        if attempt < SCREENSHOT_ATTEMPTS:
             time.sleep(0.25)
     command_log.write_text("\n".join(logs), encoding="utf-8")
-    raise RuntimeError(f"Actual Simulator screenshot did not contain {expected}; see {command_log}")
+    raise RuntimeError(
+        f"Actual Simulator screenshot did not contain {expected} after "
+        f"{SCREENSHOT_ATTEMPTS} attempts; see {command_log}")
 
 
 def validate(state: dict, token: str, screens: list[dict]) -> None:

@@ -3,6 +3,7 @@
 from pathlib import Path
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -174,6 +175,61 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             self.assertEqual(failure["error"], "TimeoutError: touch-frame timed out")
             self.assertEqual(failure["simulator_log_error"], "diagnostic output unavailable")
             self.assertEqual(failure["screenshots"], [frame])
+
+    def test_screenshot_accepts_fresh_png_after_simctl_timeout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary)
+            image = evidence / "frame.png"
+            verifier = evidence / "verifier"
+            calls = []
+            payload = b"fresh simulator png bytes" * 2
+
+            def command(args, **kwargs):
+                calls.append((list(map(str, args)), kwargs))
+                if args[2] == "io":
+                    Path(args[-1]).write_bytes(payload)
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="hung on exit")
+                return 0, '{"passed": true}'
+
+            with patch.object(runner.graphics, "command", side_effect=command):
+                result = runner.screenshot(
+                    "fixture-udid", (255, 0, 0), "frame", evidence, verifier)
+
+            self.assertTrue(result["capture_timed_out"])
+            self.assertEqual(result["capture_attempt"], 1)
+            self.assertEqual(result["sha256"], runner.digest(image))
+            self.assertEqual(result["pixel_oracle"], {"passed": True})
+            self.assertEqual(calls[0][0][2:5], ["io", "fixture-udid", "screenshot"])
+            self.assertEqual(calls[0][1]["timeout"], runner.SCREENSHOT_TIMEOUT_SECONDS)
+            self.assertEqual(calls[1][0][0], str(verifier))
+            log = (evidence / "frame-simctl.log").read_text(encoding="utf-8")
+            self.assertIn("timed out after 45s", log)
+            self.assertIn(f"wrote {len(payload)} bytes before timeout", log)
+
+    def test_screenshot_retries_timeout_without_fresh_png(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            evidence = Path(temporary)
+            image = evidence / "frame.png"
+            image.write_bytes(b"stale screenshot must not be reused")
+            verifier = evidence / "verifier"
+            calls = []
+
+            def command(args, **kwargs):
+                calls.append(list(map(str, args)))
+                self.assertFalse(image.exists())
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="")
+
+            with patch.object(runner.graphics, "command", side_effect=command), \
+                    patch.object(runner.time, "sleep"):
+                with self.assertRaisesRegex(
+                        RuntimeError, "after 5 attempts"):
+                    runner.screenshot(
+                        "fixture-udid", (0, 255, 0), "frame", evidence, verifier)
+
+            self.assertEqual(len(calls), runner.SCREENSHOT_ATTEMPTS)
+            log = (evidence / "frame-simctl.log").read_text(encoding="utf-8")
+            self.assertEqual(log.count("timed out after 45s"), runner.SCREENSHOT_ATTEMPTS)
+            self.assertFalse(image.exists())
 
     def test_wrong_or_malformed_nonce_receipt_is_ignored(self):
         with tempfile.TemporaryDirectory() as temporary:
