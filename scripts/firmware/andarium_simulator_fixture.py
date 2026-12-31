@@ -35,6 +35,7 @@ COMMAND_NAME = "andarium-fixture-command.json"
 NONCE_ENV = "ONF_ANDARIUM_FIXTURE_NONCE"
 SCREENSHOT_ATTEMPTS = 5
 SCREENSHOT_TIMEOUT_SECONDS = 45
+SIMCTL_RETRY_DELAY_SECONDS = 1
 UPSTREAM_FILES = (
     Path("GuestHost/Sources/KernariumRuntimeLoader.h"),
     Path("Kernarium/Runtime/KernariumRuntime.h"),
@@ -68,6 +69,39 @@ def checked(args: list, *, timeout: int, log: Path, env: dict | None = None) -> 
     if code:
         raise RuntimeError(f"Command exited {code}; see {log}:\n{output[-5000:]}")
     return output
+
+
+def simctl_command(args: list, *, timeout: int, attempts: int = 1, check: bool = True,
+                   env: dict | None = None, log: Path | None = None) -> tuple[int, str]:
+    if attempts < 1:
+        raise ValueError("simctl_command requires at least one attempt")
+    command = ["xcrun", "simctl", *map(str, args)]
+    records = []
+    for attempt in range(1, attempts + 1):
+        code, output, timed_out, total_bytes = graphics.bounded_command(
+            command, timeout=timeout, env=env)
+        records.append(
+            f"Attempt {attempt}: exit={code}, timed_out={timed_out}, "
+            f"bytes={total_bytes}\n{output}")
+        if timed_out:
+            if attempt < attempts:
+                time.sleep(SIMCTL_RETRY_DELAY_SECONDS)
+                continue
+            break
+        if check and code:
+            if attempt < attempts:
+                time.sleep(SIMCTL_RETRY_DELAY_SECONDS)
+                continue
+            break
+        if log is not None:
+            log.write_text("\n".join(records), encoding="utf-8", errors="replace")
+        return code, output
+    if log is not None:
+        log.write_text("\n".join(records), encoding="utf-8", errors="replace")
+    reason = "timed out" if timed_out else f"exited {code}"
+    detail = f"see {log}" if log is not None else output[-5000:]
+    raise RuntimeError(
+        f"simctl {' '.join(map(str, args))} {reason} after {attempts} attempt(s): {detail}")
 
 
 def wait_responsive(udid: str, evidence: Path, report: dict) -> None:
@@ -208,8 +242,9 @@ def command_file(documents: Path, token: str, operation: str) -> None:
 def launch_fixture(udid: str, token: str, evidence: Path) -> str:
     environment = dict(graphics.COMMAND_ENV or os.environ)
     environment["SIMCTL_CHILD_" + NONCE_ENV] = token
-    return checked(["xcrun", "simctl", "launch", "--terminate-running-process", udid, BUNDLE],
-                   timeout=60, log=evidence / "simctl-launch.log", env=environment)
+    return simctl_command(
+        ["launch", "--terminate-running-process", udid, BUNDLE],
+        timeout=90, attempts=2, env=environment, log=evidence / "simctl-launch.log")[1]
 
 
 def screenshot(udid: str, expected: tuple[int, int, int], suffix: str,
@@ -226,10 +261,11 @@ def screenshot(udid: str, expected: tuple[int, int, int], suffix: str,
         image.unlink(missing_ok=True)
         timed_out = False
         try:
-            capture, captured = graphics.command(
+            capture, captured, timed_out, _ = graphics.bounded_command(
                 ["xcrun", "simctl", "io", udid, "screenshot", "--type=png", image],
-                timeout=SCREENSHOT_TIMEOUT_SECONDS, check=False)
-            logs.append(f"Capture {attempt} exited {capture}: {captured}")
+                timeout=SCREENSHOT_TIMEOUT_SECONDS)
+            logs.append(
+                f"Capture {attempt} exited {capture}, timed_out={timed_out}: {captured}")
         except subprocess.TimeoutExpired as error:
             timed_out = True
             captured = error.output or ""
@@ -305,8 +341,9 @@ def validate(state: dict, token: str, screens: list[dict]) -> None:
 def run(app: Path, runtime: dict, device: dict, evidence: Path, verifier: Path,
         deadline_seconds: int) -> dict:
     token = str(uuid.uuid4())
-    udid = graphics.command(["xcrun", "simctl", "create", "Andarium adapter fixture",
-                             device["identifier"], runtime["identifier"]], timeout=60)[1].strip()
+    udid = simctl_command(
+        ["create", "Andarium adapter fixture", device["identifier"], runtime["identifier"]],
+        timeout=90)[1].strip()
     uuid.UUID(udid)
     report: dict = {
         "schema": 1, "scope": "pinned native host adapter against an authored loader and Metal fixture",
@@ -317,11 +354,12 @@ def run(app: Path, runtime: dict, device: dict, evidence: Path, verifier: Path,
     }
     documents = None
     try:
-        graphics.command(["xcrun", "simctl", "boot", udid], timeout=90)
+        simctl_command(["boot", udid], timeout=120, attempts=2)
         wait_responsive(udid, evidence, report)
-        graphics.command(["xcrun", "simctl", "install", udid, app], timeout=120)
-        container = Path(graphics.command(["xcrun", "simctl", "get_app_container",
-                                           udid, BUNDLE, "data"], timeout=30)[1].strip())
+        simctl_command(["install", udid, app], timeout=120, attempts=2)
+        container = Path(simctl_command(
+            ["get_app_container", udid, BUNDLE, "data"],
+            timeout=90, attempts=3)[1].strip())
         documents = container / "Documents"
         launch_output = launch_fixture(udid, token, evidence)
         report["simulator"]["launch"] = launch_output.strip()
@@ -365,11 +403,11 @@ def run(app: Path, runtime: dict, device: dict, evidence: Path, verifier: Path,
             pass  # Keep the original error in the workflow log and main receipt.
         raise
     finally:
-        for operation in (("terminate", ["xcrun", "simctl", "terminate", udid, BUNDLE]),
-                          ("shutdown", ["xcrun", "simctl", "shutdown", udid]),
-                          ("delete", ["xcrun", "simctl", "delete", udid])):
+        for operation in (("terminate", ["terminate", udid, BUNDLE]),
+                          ("shutdown", ["shutdown", udid]),
+                          ("delete", ["delete", udid])):
             try:
-                graphics.command(operation[1], timeout=30, check=False)
+                simctl_command(operation[1], timeout=30, check=False)
             except Exception as error:
                 report.setdefault("cleanup_errors", []).append({"operation": operation[0], "error": str(error)})
 

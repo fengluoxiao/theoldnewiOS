@@ -121,16 +121,20 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             evidence = Path(temporary)
             original = {"DEVELOPER_DIR": "/Applications/Xcode-27.app/Contents/Developer"}
             with (patch.object(runner.graphics, "COMMAND_ENV", original),
-                  patch.object(runner.graphics, "command", return_value=(0, "fixture: 123\n")) as command):
+                  patch.object(runner.graphics, "bounded_command",
+                               return_value=(0, "fixture: 123\n", False, 14)) as command):
                 self.assertEqual(runner.launch_fixture("fixture-udid", "run-nonce", evidence),
                                  "fixture: 123\n")
             command.assert_called_once_with(
-                ["xcrun", "simctl", "launch", "--terminate-running-process", "fixture-udid", runner.BUNDLE],
-                timeout=60, check=False,
+                ["xcrun", "simctl", "launch", "--terminate-running-process",
+                 "fixture-udid", runner.BUNDLE],
+                timeout=90,
                 env=dict(original, SIMCTL_CHILD_ONF_ANDARIUM_FIXTURE_NONCE="run-nonce"),
             )
             self.assertNotIn("SIMCTL_CHILD_ONF_ANDARIUM_FIXTURE_NONCE", original)
-            self.assertEqual((evidence / "simctl-launch.log").read_text(encoding="utf-8"), "fixture: 123\n")
+            self.assertIn(
+                "fixture: 123\n",
+                (evidence / "simctl-launch.log").read_text(encoding="utf-8"))
 
     def test_simulator_readiness_receives_owned_simulator_record(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -150,14 +154,14 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             udid = "ca56e822-02ce-4a2a-a593-6b01598dd663"
             frame = {"image": "first.png", "sha256": "a" * 64}
 
-            def command(args, **kwargs):
+            def bounded(args, **kwargs):
                 if args[2] == "create":
-                    return 0, udid
+                    return 0, udid, False, len(udid)
                 if args[2] == "get_app_container":
-                    return 0, str(evidence)
-                return 0, ""
+                    return 0, str(evidence), False, len(str(evidence))
+                return 0, "", False, 0
 
-            with (patch.object(runner.graphics, "command", side_effect=command),
+            with (patch.object(runner.graphics, "bounded_command", side_effect=bounded),
                   patch.object(runner.graphics, "wait_until_responsive"),
                   patch.object(runner, "launch_fixture", return_value="fixture: 123"),
                   patch.object(runner, "wait_state", side_effect=[
@@ -184,14 +188,14 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             calls = []
             payload = b"fresh simulator png bytes" * 2
 
-            def command(args, **kwargs):
+            def bounded(args, **kwargs):
                 calls.append((list(map(str, args)), kwargs))
-                if args[2] == "io":
-                    Path(args[-1]).write_bytes(payload)
-                    raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="hung on exit")
-                return 0, '{"passed": true}'
+                Path(args[-1]).write_bytes(payload)
+                return None, "hung on exit", True, 12
 
-            with patch.object(runner.graphics, "command", side_effect=command):
+            with patch.object(runner.graphics, "bounded_command", side_effect=bounded), \
+                    patch.object(runner.graphics, "command",
+                                 return_value=(0, '{"passed": true}')):
                 result = runner.screenshot(
                     "fixture-udid", (255, 0, 0), "frame", evidence, verifier)
 
@@ -201,9 +205,8 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             self.assertEqual(result["pixel_oracle"], {"passed": True})
             self.assertEqual(calls[0][0][2:5], ["io", "fixture-udid", "screenshot"])
             self.assertEqual(calls[0][1]["timeout"], runner.SCREENSHOT_TIMEOUT_SECONDS)
-            self.assertEqual(calls[1][0][0], str(verifier))
             log = (evidence / "frame-simctl.log").read_text(encoding="utf-8")
-            self.assertIn("timed out after 45s", log)
+            self.assertIn("timed_out=True", log)
             self.assertIn(f"wrote {len(payload)} bytes before timeout", log)
 
     def test_screenshot_retries_timeout_without_fresh_png(self):
@@ -214,12 +217,12 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
             verifier = evidence / "verifier"
             calls = []
 
-            def command(args, **kwargs):
+            def bounded(args, **kwargs):
                 calls.append(list(map(str, args)))
                 self.assertFalse(image.exists())
-                raise subprocess.TimeoutExpired(args, kwargs["timeout"], output="")
+                return None, "", True, 0
 
-            with patch.object(runner.graphics, "command", side_effect=command), \
+            with patch.object(runner.graphics, "bounded_command", side_effect=bounded), \
                     patch.object(runner.time, "sleep"):
                 with self.assertRaisesRegex(
                         RuntimeError, "after 5 attempts"):
@@ -228,8 +231,25 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
 
             self.assertEqual(len(calls), runner.SCREENSHOT_ATTEMPTS)
             log = (evidence / "frame-simctl.log").read_text(encoding="utf-8")
-            self.assertEqual(log.count("timed out after 45s"), runner.SCREENSHOT_ATTEMPTS)
+            self.assertEqual(log.count("timed_out=True"), runner.SCREENSHOT_ATTEMPTS)
             self.assertFalse(image.exists())
+
+    def test_simctl_command_retries_timeout_using_bounded_output(self):
+        with patch.object(runner.graphics, "bounded_command", side_effect=[
+                (None, "first attempt", True, 13),
+                (0, "second attempt\n", False, 15),
+            ]) as command, patch.object(runner.time, "sleep"):
+            code, output = runner.simctl_command(
+                ["get_app_container", "fixture-udid", runner.BUNDLE, "data"],
+                timeout=90, attempts=3)
+
+        self.assertEqual((code, output), (0, "second attempt\n"))
+        self.assertEqual(command.call_count, 2)
+        self.assertEqual(command.call_args_list[0].args[0], [
+            "xcrun", "simctl", "get_app_container",
+            "fixture-udid", runner.BUNDLE, "data",
+        ])
+        self.assertEqual(command.call_args_list[0].kwargs["timeout"], 90)
 
     def test_wrong_or_malformed_nonce_receipt_is_ignored(self):
         with tempfile.TemporaryDirectory() as temporary:

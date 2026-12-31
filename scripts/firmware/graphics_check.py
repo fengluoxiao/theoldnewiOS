@@ -41,15 +41,29 @@ OSDEP = '''/* Narrow standalone compatibility prelude for eagl-context.c.
 
 
 def command(args, *, timeout, env=None, capture=True, check=True):
-    proc = subprocess.run(list(map(str, args)), stdout=subprocess.PIPE if capture else None,
-                          stderr=subprocess.STDOUT if capture else None, text=True,
-                          env=COMMAND_ENV if env is None else env,
-                          timeout=timeout)
-    output = (proc.stdout or '') if capture else ''
-    if check and proc.returncode:
+    command = list(map(str, args))
+    if capture:
+        with tempfile.TemporaryFile() as sink:
+            try:
+                proc = subprocess.run(command, stdout=sink, stderr=subprocess.STDOUT,
+                                      env=COMMAND_ENV if env is None else env,
+                                      timeout=timeout)
+            except subprocess.TimeoutExpired:
+                sink.seek(0)
+                output = sink.read().decode('utf-8', errors='replace')
+                raise subprocess.TimeoutExpired(command, timeout, output=output)
+            sink.seek(0)
+            output = sink.read().decode('utf-8', errors='replace')
+        code = proc.returncode
+    else:
+        proc = subprocess.run(command, env=COMMAND_ENV if env is None else env,
+                              timeout=timeout)
+        output = ''
+        code = proc.returncode
+    if check and code:
         raise RuntimeError('Command failed (%d): %s\n%s' %
-                           (proc.returncode, ' '.join(map(str, args)), output[-5000:]))
-    return proc.returncode, output
+                           (code, ' '.join(command), output[-5000:]))
+    return code, output
 
 
 def sha256(path):
@@ -248,8 +262,13 @@ def wait_until_responsive(udid, evidence, report, timeout=360):
         record = {'attempt': attempt}
         remaining = max(0.1, deadline - time.monotonic())
         try:
-            _, output = command(['xcrun', 'simctl', 'list', 'devices', 'available', '--json'],
-                                timeout=min(15, remaining))
+            code, output, timed_out, _ = bounded_command(
+                ['xcrun', 'simctl', 'list', 'devices', 'available', '--json'],
+                timeout=min(15, remaining))
+            if timed_out:
+                raise TimeoutError('simctl list devices timed out')
+            if code:
+                raise RuntimeError(f'simctl list devices exited {code}')
             state = next((device.get('state') for group in json.loads(output).get('devices', {}).values()
                           for device in group if device.get('udid') == udid), None)
             record['device_state'] = state
@@ -259,8 +278,11 @@ def wait_until_responsive(udid, evidence, report, timeout=360):
         remaining = deadline - time.monotonic()
         if state == 'Booted' and remaining > 0:
             try:
-                code, output = command(['xcrun', 'simctl', 'spawn', udid, 'launchctl', 'list'],
-                                       timeout=min(12, remaining), check=False)
+                code, output, timed_out, _ = bounded_command(
+                    ['xcrun', 'simctl', 'spawn', udid, 'launchctl', 'list'],
+                    timeout=min(12, remaining))
+                if timed_out:
+                    raise TimeoutError('simctl launchctl probe timed out')
                 record['launchctl_exit_code'] = code
                 if code == 0:
                     record['responsive'] = True
@@ -322,11 +344,11 @@ def collect_simulator_failure_diagnostics(udid, evidence, report):
     report['simulator']['failure_diagnostics'] = records
 
 
-def bounded_command(args, timeout, output_limit=65536):
+def bounded_command(args, timeout, output_limit=65536, env=None):
     """Run a read-only service probe with bounded in-memory and retained output."""
     with tempfile.TemporaryFile() as sink:
         process = subprocess.Popen(list(map(str, args)), stdout=sink, stderr=subprocess.STDOUT,
-                                   env=COMMAND_ENV)
+                                   env=COMMAND_ENV if env is None else env)
         timed_out = False
         try:
             process.wait(timeout=timeout)
