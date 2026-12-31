@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import os
 from pathlib import Path
+import re
 import struct
 import tempfile
 import unittest
@@ -60,6 +61,36 @@ class FwprepLinuxBuildTests(unittest.TestCase):
         self.assertIn('"iPhone11,8-22H401"', patch)
         self.assertIn('quarantineBrokenPosters(root)', patch)
         self.assertIn('cannot quarantine broken Clock posters', patch)
+
+    def test_patch_hunks_match_declared_line_counts(self) -> None:
+        patch = fwprep.PATCH.read_text(encoding="utf-8").splitlines()
+        hunk = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+        index = 0
+        hunks = 0
+        while index < len(patch):
+            match = hunk.match(patch[index])
+            if not match:
+                index += 1
+                continue
+            old_expected = int(match.group(2) or "1")
+            new_expected = int(match.group(4) or "1")
+            old_count = 0
+            new_count = 0
+            index += 1
+            while index < len(patch) and not patch[index].startswith(("diff --git ", "@@ ")):
+                line = patch[index]
+                if line.startswith((" ", "+")):
+                    new_count += 1
+                if line.startswith((" ", "-")):
+                    old_count += 1
+                index += 1
+            self.assertEqual(
+                (old_count, new_count),
+                (old_expected, new_expected),
+                f"hunk count mismatch at {match.group(0)}",
+            )
+            hunks += 1
+        self.assertGreater(hunks, 0)
 
     def test_patch_checksum_is_stable_across_line_endings(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

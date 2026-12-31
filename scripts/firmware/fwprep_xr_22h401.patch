@@ -386,7 +386,7 @@ diff --git a/tools/fwprep/data.go b/tools/fwprep/data.go
 diff --git a/tools/fwprep/posters_test.go b/tools/fwprep/posters_test.go
 --- a/tools/fwprep/posters_test.go
 +++ b/tools/fwprep/posters_test.go
-@@ -106,1 +106,61 @@ func TestQuarantineKeepsEarlierBackupsAndGoesOn(t *testing.T) {
+@@ -106,1 +106,62 @@ func TestQuarantineKeepsEarlierBackupsAndGoesOn(t *testing.T) {
  }
 +
 +func TestDataCmdQuarantinesBrokenClockPosters(t *testing.T) {

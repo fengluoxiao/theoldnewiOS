@@ -28,7 +28,7 @@ LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
 IDROID = LOCK["ios_userspace"]["ikernel"]
 ZLIB = LOCK["ios_userspace"]["fwprep_zlib"]
 PATCH = ROOT / "scripts/firmware/fwprep_xr_22h401.patch"
-PATCH_SHA256 = "eb4ae5219fb7844163ec40a0fde47cb1418b2cea7819804a05feb33db5c35b2f"
+PATCH_SHA256 = "b5bd904e7f45cceb36cfccc9a95b8cfc3fca212129f322f2a26aef2bf25d0bdd"
 GO_MAJOR_MINOR = (1, 26)
 ZIG_VERSION = "0.14.1"
 
