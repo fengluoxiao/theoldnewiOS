@@ -14,12 +14,15 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
 SCRIPT = ROOT / "scripts/firmware/kernarium_linux_rootfs.py"
 SPEC = importlib.util.spec_from_file_location("kernarium_linux_rootfs", SCRIPT)
 builder = importlib.util.module_from_spec(SPEC)
@@ -41,6 +44,14 @@ def static_arm64_elf() -> bytes:
     struct.pack_into("<Q", data, 96, 0)
     struct.pack_into("<Q", data, 104, 4)
     data.extend(b"CODE")
+    return bytes(data)
+
+
+def arm64_linux_image() -> bytes:
+    """Return a minimal raw arm64 Linux Image with the pinned magic."""
+    data = bytearray(4096)
+    struct.pack_into("<QQQ", data, 8, 0x80000, 4096, 0)
+    data[56:60] = b"ARM\x64"
     return bytes(data)
 
 
@@ -1122,8 +1133,10 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertLess(install_keys, fresh_install)
         self.assertIn("put_u32(address + 4, 27043);", source)
         self.assertIn('VsockPort[] = "27042"', source)
-        self.assertNotIn("MS_BIND", source)
+        self.assertEqual(source.count("MS_BIND"), 2)
+        self.assertIn("mount_filesystem(GpuBundlePath, GpuMountPoint, 0, MS_BIND, 0)", source)
         self.assertNotIn('"/disks/disk0s1"', source)
+
         self.assertNotIn('"/disks/.disk0s1.tmp"', source)
         self.assertIn(
             'static const char DataDiskPath[] = "/disks/disks/disk0s1";',
@@ -1656,6 +1669,8 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             )
             self.assertEqual(receipt["data_partition"]["seed_size_bytes"], len(captured["seed"]))
             self.assertTrue(receipt["data_partition"]["restores_only_when_marker_matches"])
+            self.assertTrue(receipt["data_partition"]["restores_when_framework_marker_matches"])
+            self.assertFalse(receipt["data_partition"]["raw_empty_disk_initialization"])
             self.assertFalse(receipt["data_partition"]["guest_mkfs_executed"])
             self.assertFalse(receipt["data_partition"]["already_ext4_is_overwritten"])
             self.assertEqual(receipt["linux_init"]["in_image_path"], "/sbin/init")
@@ -1717,6 +1732,191 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 (output / "manifest.json").write_bytes(manifest_bytes)
                 builder._verify_compact_package(output, receipt, manifest_bytes)
 
+    def test_idroidmony_compact_package_manifest_initrd_and_relay_contract(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            ikernel = base / "ikernel"
+            fwprep = base / "fwprep"
+            init = base / "init"
+            kernel = base / "Image"
+            fcs_key = base / "fcs-key.pem"
+            ikernel.write_bytes(static_arm64_elf() + b"KERNEL")
+            fwprep.write_bytes(static_arm64_elf() + b"FWPREP")
+            init.write_bytes(static_arm64_elf() + b"INIT")
+            kernel.write_bytes(arm64_linux_image())
+            fcs_key_bytes = write_fcs_key_fixture(fcs_key)
+            fcs_key_sha = hashlib.sha256(fcs_key_bytes).hexdigest()
+            output = base / "idroidmony-package"
+
+            def fake_seed(data_gib: int, work: Path, **kwargs: object
+                          ) -> tuple[Path, dict[str, object]]:
+                return write_tiny_compact_seed(work, data_gib)
+
+            def fake_mount_init(work: Path, **kwargs: object
+                                ) -> tuple[Path, dict[str, object]]:
+                work.mkdir(parents=True, exist_ok=True)
+                binary = work / "initramfs-init"
+                payload = static_arm64_elf() + b"MOUNT-INIT"
+                binary.write_bytes(payload)
+                return binary, {
+                    "source_sha256": "b" * 64,
+                    "size_bytes": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "elf": builder.inspect_static_aarch64_elf(
+                        payload, label="fixture mount init"),
+                    "zig_version": "0.14.1",
+                    "target": "aarch64-linux-musl",
+                    "image_boot_api_version": builder.COMPACT_IMAGE_BOOT_API_VERSION,
+                    "rootfs_source": "/dev/vda",
+                    "rootfs_mount": "/newroot",
+                    "rootfs_format": "erofs",
+                    "execs": "/sbin/init",
+                }
+
+            with mock.patch.object(
+                    builder, "format_compact_ext4_seed", side_effect=fake_seed), \
+                    mock.patch.object(
+                        builder, "resolve_mkfs_erofs",
+                        return_value=Path("mkfs.erofs")), \
+                    mock.patch.object(
+                        builder.subprocess, "run",
+                        side_effect=install_fake_mkfs_erofs), \
+                    mock.patch.object(
+                        builder, "build_idroidmony_initramfs_init_elf",
+                        side_effect=fake_mount_init), \
+                    mock.patch.object(builder, "FCS_KEY_SHA256", fcs_key_sha):
+                receipt = builder.build_compact_package(
+                    ikernel,
+                    fwprep,
+                    output,
+                    fcs_key_path=fcs_key,
+                    init_binary=init,
+                    runtime=builder.COMPACT_RUNTIME_IDROIDMONY_JIT,
+                    kernel_path=kernel,
+                )
+
+            manifest_bytes = (output / "firmware.json").read_bytes()
+            manifest = json.loads(manifest_bytes)
+            self.assertEqual(manifest["backend"], builder.COMPACT_BACKEND_IDROIDMONY_JIT)
+            self.assertEqual(manifest["linuxRuntime"], builder.COMPACT_RUNTIME_IDROIDMONY_JIT)
+            self.assertEqual(manifest["kernelArtifact"], "linux-Image")
+            self.assertEqual(manifest["initrdArtifact"], "linux-initrd.gz")
+            self.assertEqual(manifest["hostlink"], builder.COMPACT_IDROIDMONY_HOSTLINK)
+            self.assertEqual(manifest["imageInit"], "/sbin/init")
+            artifacts = manifest["artifacts"]
+            self.assertEqual(artifacts["kernelBytes"], len(kernel.read_bytes()))
+            self.assertEqual(
+                artifacts["kernelSha256"],
+                hashlib.sha256(kernel.read_bytes()).hexdigest(),
+            )
+            initrd = output / "linux-initrd.gz"
+            initrd_report = builder.inspect_idroidmony_initramfs(initrd)
+            self.assertEqual(initrd_report["format"], "gzip-newc-cpio")
+            self.assertEqual(artifacts["initrdBytes"], initrd.stat().st_size)
+            self.assertEqual(artifacts["initrdSha256"], initrd_report["sha256"])
+            self.assertEqual(receipt["linux_runtime"], "idroidmony-jit")
+            self.assertEqual(receipt["kernel"]["sha256"], artifacts["kernelSha256"])
+            self.assertEqual(receipt["initrd"]["sha256"], artifacts["initrdSha256"])
+            self.assertEqual(receipt["source_pins"]["idroidmony"]["commit"],
+                             builder.LOCK["ios_userspace"]["idroidmony"]["commit"])
+            self.assertEqual(
+                receipt["source_pins"]["linux_kernel"]["sha256"],
+                builder.LOCK["ios_userspace"]["idroidmony"]["linux"]["sha256"],
+            )
+            records = receipt["package_budget"]["file_records"]
+            self.assertEqual(
+                {record["path"] for record in records},
+                {
+                    "firmware.json", "manifest.json", "receipt.json",
+                    "linux-rootfs-receipt.json", "linux-rootfs.erofs",
+                    "ikernel", "fwprep", "linux-Image", "linux-initrd.gz",
+                },
+            )
+            self.assertEqual(receipt["linux_init"]["upload_transport"],
+                             "virtio-console")
+            self.assertEqual(receipt["linux_init"]["panel_arguments"], [
+                "--panel-port", "0", "--panel-socket", "/run/panel.sock",
+            ])
+            self.assertEqual(receipt["data_partition"]["device_candidates"], [
+                "/dev/vdb1", "/dev/vdb",
+            ])
+            self.assertEqual(
+                receipt["data_partition"]["restore_target"],
+                "first-valid-of:/dev/vdb1,/dev/vdb",
+            )
+            self.assertFalse(receipt["data_partition"]["restores_only_when_marker_matches"])
+            self.assertTrue(receipt["data_partition"]["restores_when_framework_marker_matches"])
+            self.assertTrue(receipt["data_partition"]["raw_empty_disk_initialization"])
+            self.assertNotIn("upload_vsock_port", receipt["linux_init"])
+            with mock.patch.object(builder, "FCS_KEY_SHA256", fcs_key_sha):
+                builder._verify_compact_package(output, receipt, manifest_bytes)
+
+            kernel.write_bytes(b"not an arm64 image".ljust(4096, b"\0"))
+            os.chmod(output / "linux-Image", 0o644)
+            (output / "linux-Image").write_bytes(kernel.read_bytes())
+            with mock.patch.object(builder, "FCS_KEY_SHA256", fcs_key_sha):
+                with self.assertRaisesRegex(builder.PackageError, "raw arm64 Image"):
+                    builder._verify_compact_package(output, receipt, manifest_bytes)
+
+    def test_idroidmony_init_sources_use_console_relay_and_data_fallback(self) -> None:
+        source = builder.IDROIDMONY_INIT_SOURCE
+        self.assertLess(
+            source.index('static const char DataDevice[] = "/dev/vdb1";'),
+            source.index('static const char RawDataDevice[] = "/dev/vdb";'),
+        )
+        self.assertIn("select_data_device()", source)
+        self.assertIn("raw_disk_is_empty", source)
+        self.assertIn("COMPACT_RAW_DISK_BYTES 51539607552ULL", source)
+        self.assertIn(
+            "bytes != COMPACT_RAW_DISK_BYTES && bytes != COMPACT_DISK_BYTES",
+            source,
+        )
+        self.assertIn(
+            "read_at(device, Buffer, SEED_BLOCK, 0)",
+            source,
+        )
+        self.assertIn(
+            "read_at(device, Buffer, SEED_BLOCK,\n"
+            "                   bytes - SEED_BLOCK) == 0",
+            source,
+        )
+        self.assertIn("candidates[index] == RawDataDevice", source)
+        self.assertIn("ActiveDataDevice == RawDataDevice", source)
+        self.assertIn("restore_data_seed()", source)
+        self.assertIn('open_named_console("moe.n4tsu.droidmony.snd"', source)
+        self.assertIn('open_named_console(\n        "moe.n4tsu.droidmony.ctl"', source)
+        self.assertIn('/dev/vport0p2', source)
+        self.assertIn('/dev/vport0p1', source)
+        self.assertNotIn('/dev/hvc0', source)
+        self.assertNotIn('/dev/hvc1', source)
+        self.assertIn('mount_filesystem(TmpfsSource, RunDir, TmpfsType', source)
+        self.assertIn('fail("cannot mount tmpfs /run")', source)
+        self.assertIn("SYS_ppoll", source)
+        self.assertIn("relay_panel(panel, child)", source)
+        relay = source[source.index("static int exec_ikernel(void)"):
+                       source.index("static int select_data_device(void)")]
+        self.assertIn("ArgPanelSocket", relay)
+        self.assertIn("PanelSocket", relay)
+        self.assertNotIn("--panel-vsock-port", relay)
+        self.assertNotIn("AF_VSOCK", relay)
+        mount_init = builder.IDROIDMONY_INITRAMFS_INIT_SOURCE
+        self.assertIn('static const char RootSource[] = "/dev/vda";', mount_init)
+        self.assertIn('static const char NewRootDev[] = "/newroot/dev";', mount_init)
+        self.assertIn('static const char DevTmpfsData[] = "mode=0755";', mount_init)
+        self.assertIn("SYS_chroot", mount_init)
+        self.assertIn('static const char InitPath[] = "/sbin/init";', mount_init)
+        root_mount = mount_init.index("(long)RootSource")
+        new_root_dev = mount_init.index("ensure_directory(NewRootDev)")
+        dev_mount = mount_init.index("(long)NewRootDev")
+        mode_check = mount_init.index("confirm_directory_mode(NewRootDev, 0755)")
+        chroot = mount_init.index("sys_call(SYS_chroot")
+        self.assertLess(root_mount, new_root_dev)
+        self.assertLess(new_root_dev, dev_mount)
+        self.assertLess(dev_mount, mode_check)
+        self.assertLess(mode_check, chroot)
+        self.assertIn("STATX_TYPE | STATX_MODE", mount_init)
+        self.assertIn("(mode & S_IFMT) == S_IFDIR", mount_init)
+
     def test_compact_package_rejects_missing_dynamic_and_wrong_size_inputs(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
@@ -1775,6 +1975,40 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 with self.assertRaisesRegex(builder.PackageError, "contains a symlink"):
                     builder.inspect_package_budget(root)
 
+    def test_compact_gpu_is_optional_and_keeps_the_cpu_panel(self) -> None:
+        source = builder.COMPACT_INIT_SOURCE
+        startup = source[source.index("static int start_gpu_host(void)"):
+                         source.index("static int classify_partition")]
+        self.assertLess(startup.index("if (executable < 0) return 0;"),
+                        startup.index("syscall6(SYS_clone"))
+        self.assertIn("attempt < 100", startup)
+        self.assertIn("sleep_milliseconds(100)", startup)
+        self.assertIn("gpu_host_is_listening()", startup)
+        self.assertIn("empty_gpu_mount_point()", startup)
+        self.assertIn("sys_call2(SYS_kill, child, SIGKILL)", startup)
+        self.assertIn("(char *)ArgVsockPort, (char *)VsockPort", startup)
+        self.assertIn('"--gpu-optional"', startup)
+        self.assertIn('"--gpu-only"', startup)
+        self.assertIn('"SBRendererService"', startup)
+        self.assertNotIn('"--display"', startup)
+
+    def test_compact_gpu_refuses_old_ikernel_or_unverified_init(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            ikernel = root / "ikernel"
+            fwprep = root / "fwprep"
+            ikernel.write_bytes(static_arm64_elf())
+            fwprep.write_bytes(static_arm64_elf())
+            with self.assertRaisesRegex(builder.PackageError, "optional GPU attach"):
+                builder.build_compact_package(
+                    ikernel, fwprep, root / "package", vgpu_runtime=root / "gpu",
+                )
+            with self.assertRaisesRegex(builder.PackageError, "built-in compact initializer"):
+                builder.build_compact_package(
+                    ikernel, fwprep, root / "package", init_binary=root / "old-init",
+                    vgpu_runtime=root / "gpu",
+                )
+
     def test_compact_cli_defaults_and_required_inputs(self) -> None:
         fake_receipt = {"schema": 1, "status": "fixture"}
         with tempfile.TemporaryDirectory() as temporary:
@@ -1803,6 +2037,9 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 zig=None,
                 mke2fs=None,
                 mkfs_erofs=None,
+                vgpu_runtime=None,
+                runtime=builder.COMPACT_RUNTIME_KERNARIUM,
+                kernel_path=None,
                 data_gib=48,
             )
             self.assertEqual(json.loads(captured.getvalue()), fake_receipt)
@@ -1815,6 +2052,57 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
                 builder.main([
                     "--compact", "--ikernel", str(ikernel),
                     "--fwprep", str(fwprep), "--output", str(output),
+                ])
+            self.assertEqual(caught.exception.code, 1)
+
+    def test_idroidmony_cli_requires_kernel_and_passes_runtime(self) -> None:
+        fake_receipt = {"schema": 1, "status": "fixture"}
+        with tempfile.TemporaryDirectory() as temporary:
+            base = Path(temporary)
+            ikernel = base / "ikernel"
+            fwprep = base / "fwprep"
+            kernel = base / "Image"
+            fcs_key = base / "fcs-key.pem"
+            output = base / "package"
+            with mock.patch.object(
+                    builder, "build_compact_package",
+                    return_value=fake_receipt) as build:
+                captured = io.StringIO()
+                with redirect_stdout(captured):
+                    result = builder.main([
+                        "--compact", "--runtime", "idroidmony-jit",
+                        "--ikernel", str(ikernel), "--fwprep", str(fwprep),
+                        "--kernel", str(kernel), "--fcs-key", str(fcs_key),
+                        "--output", str(output),
+                    ])
+            self.assertEqual(result, 0)
+            build.assert_called_once_with(
+                ikernel,
+                fwprep,
+                output,
+                fcs_key_path=fcs_key,
+                init_binary=None,
+                zig=None,
+                mke2fs=None,
+                mkfs_erofs=None,
+                vgpu_runtime=None,
+                runtime="idroidmony-jit",
+                kernel_path=kernel,
+                data_gib=48,
+            )
+            self.assertEqual(json.loads(captured.getvalue()), fake_receipt)
+            with self.assertRaises(SystemExit) as caught:
+                builder.main([
+                    "--compact", "--runtime", "idroidmony-jit",
+                    "--ikernel", str(ikernel), "--fwprep", str(fwprep),
+                    "--fcs-key", str(fcs_key), "--output", str(output),
+                ])
+            self.assertEqual(caught.exception.code, 1)
+            with self.assertRaises(SystemExit) as caught:
+                builder.main([
+                    "--compact", "--ikernel", str(ikernel),
+                    "--fwprep", str(fwprep), "--kernel", str(kernel),
+                    "--fcs-key", str(fcs_key), "--output", str(output),
                 ])
             self.assertEqual(caught.exception.code, 1)
 

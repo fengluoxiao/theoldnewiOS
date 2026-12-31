@@ -30,6 +30,7 @@ PANEL_PATCH = ROOT / "scripts/firmware/ikernel-panel-vsock.patch"
 COMPAT_PATCH = ROOT / "scripts/firmware/ikernel-linux-musl.patch"
 CONTAINER_PATCH = ROOT / "scripts/firmware/ikernel-container-expected.patch"
 FRAME_HASH_PATCH = ROOT / "scripts/firmware/ikernel-frame-hash.patch"
+GPU_OPTIONAL_PATCH = ROOT / "scripts/firmware/ikernel-gpu-optional.patch"
 ZIG_VERSION = str(IKERNEL_LOCK.get("zig_version", "0.14.1"))
 PANEL_CHANGED_FILES = frozenset({"kernel/hostlink.cpp", "kernel/hostlink.h", "kernel/main.cpp"})
 COMPAT_CHANGED_FILES = frozenset({
@@ -50,6 +51,7 @@ CONTAINER_CHANGED_FILES = frozenset({
     "kernel/sandbox.h",
 })
 FRAME_HASH_CHANGED_FILES = frozenset({"kernel/hostlink.cpp"})
+GPU_OPTIONAL_CHANGED_FILES = frozenset({"kernel/gpu.cpp", "kernel/gpu.h", "kernel/main.cpp"})
 
 
 class BuildError(RuntimeError):
@@ -116,6 +118,7 @@ def patched_source(source: Path, work: Path):
         (FRAME_HASH_PATCH, b"diff --git a/kernel/hostlink.cpp", "frame-hash"),
         (COMPAT_PATCH, b"diff --git a/kernel/bsd_fd.cpp", "Linux/musl compatibility"),
         (CONTAINER_PATCH, b"diff --git a/kernel/bsd.cpp", "container-expected"),
+        (GPU_OPTIONAL_PATCH, b"diff --git a/kernel/gpu.cpp", "gpu-optional"),
     ):
         if not patch.is_file():
             raise BuildError(f"missing reviewed iDroid {label} patch: {patch}")
@@ -127,11 +130,14 @@ def patched_source(source: Path, work: Path):
         raise BuildError("iDroid container-expected patch pin mismatch")
     if IKERNEL_LOCK.get("frame_hash_patch") != FRAME_HASH_PATCH.relative_to(ROOT).as_posix():
         raise BuildError("iDroid frame-hash patch pin mismatch")
+    if IKERNEL_LOCK.get("gpu_optional_patch") != GPU_OPTIONAL_PATCH.relative_to(ROOT).as_posix():
+        raise BuildError("iDroid gpu-optional patch pin mismatch")
     patch_bytes = PANEL_PATCH.read_bytes()
     patch_sha = hashlib.sha256(patch_bytes).hexdigest()
     compat_sha = hashlib.sha256(COMPAT_PATCH.read_bytes()).hexdigest()
     container_sha = hashlib.sha256(CONTAINER_PATCH.read_bytes()).hexdigest()
     frame_hash_sha = hashlib.sha256(FRAME_HASH_PATCH.read_bytes()).hexdigest()
+    gpu_optional_sha = hashlib.sha256(GPU_OPTIONAL_PATCH.read_bytes()).hexdigest()
     destination = work / "ikernel-panel-vsock-source"
     if destination.exists():
         # A prior interrupted build may leave a linked worktree. Remove it
@@ -148,10 +154,14 @@ def patched_source(source: Path, work: Path):
         command(["git", "-C", destination, "apply", COMPAT_PATCH])
         command(["git", "-C", destination, "apply", "--check", CONTAINER_PATCH])
         command(["git", "-C", destination, "apply", CONTAINER_PATCH])
+        command(["git", "-C", destination, "apply", "--check", GPU_OPTIONAL_PATCH])
+        command(["git", "-C", destination, "apply", GPU_OPTIONAL_PATCH])
         changed = command(["git", "-C", destination, "diff", "--name-only"], capture=True)
-        if set(changed.splitlines()) != PANEL_CHANGED_FILES | FRAME_HASH_CHANGED_FILES | COMPAT_CHANGED_FILES | CONTAINER_CHANGED_FILES:
+        expected = (PANEL_CHANGED_FILES | FRAME_HASH_CHANGED_FILES | COMPAT_CHANGED_FILES |
+                    CONTAINER_CHANGED_FILES | GPU_OPTIONAL_CHANGED_FILES)
+        if set(changed.splitlines()) != expected:
             raise BuildError("reviewed iDroid patches changed files outside their pinned surfaces")
-        yield destination, patch_sha, frame_hash_sha, compat_sha, container_sha
+        yield destination, patch_sha, frame_hash_sha, compat_sha, container_sha, gpu_optional_sha
     except BaseException:
         raise
     finally:
@@ -285,7 +295,9 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
     build_dir = work / "ikernel-linux-arm64-build"
     binary = build_dir / "ikernel"
     cxx, cc, asm = make_zig_wrappers(work, zig_path)
-    with patched_source(repo, work) as (patched_repo, patch_sha, frame_hash_sha, compat_sha, container_sha):
+    with patched_source(repo, work) as (
+        patched_repo, patch_sha, frame_hash_sha, compat_sha, container_sha, gpu_optional_sha,
+    ):
         command([
             "cmake", "-S", patched_repo, "-B", build_dir, "-G", "Ninja",
             "-DCMAKE_BUILD_TYPE=Release",
@@ -335,6 +347,12 @@ def build(work: Path, output: Path, receipt: Path, *, source: Path | None = None
                 "sha256": container_sha,
                 "purpose": "Sandbox 0x43 container expectation and per-extension temporary-directory isolation",
                 "changed_files": sorted(CONTAINER_CHANGED_FILES),
+            },
+            "gpu_optional_patch": {
+                "path": GPU_OPTIONAL_PATCH.relative_to(ROOT).as_posix(),
+                "sha256": gpu_optional_sha,
+                "purpose": "bound the optional GPU startup handshake and retain strict GPU behavior",
+                "changed_files": sorted(GPU_OPTIONAL_CHANGED_FILES),
             },
             "target": "aarch64-linux-musl",
             "host": xcode,

@@ -17,7 +17,7 @@ on:
         default: false
         type: boolean
       include_ios_userspace:
-        description: Build and include only the pinned Kernarium Linux runtime for the iDroid-style iOS userspace path
+        description: Build the pinned iDroidmony JIT runtime and legacy Kernarium fallback for the iDroid iOS userspace path
         required: true
         default: false
         type: boolean
@@ -118,6 +118,14 @@ jobs:
           ref: 68f954512524ad797966eaffb8b9eb6517384f74
           path: .kernarium-linux-source
           persist-credentials: false
+      - name: Checkout pinned iDroidmony source
+        if: ${{ inputs.include_ios_userspace }}
+        uses: actions/checkout@v4
+        with:
+          repository: ZONGRUICHD-Rd/iDroidmony
+          ref: 62febf8785e284c35c9a34c37574fe19164ed7cd
+          path: .idroidmony-linux-source
+          persist-credentials: false
       - name: Checkout pinned iDroid guest tools
         if: ${{ inputs.include_ios_userspace }}
         uses: actions/checkout@v4
@@ -139,6 +147,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C .kernarium-linux-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
+          test "$(git -C .idroidmony-linux-source rev-parse HEAD)" = '62febf8785e284c35c9a34c37574fe19164ed7cd'
           test "$(git -C .idroid-linux-source rev-parse HEAD)" = 'b534aa4ff51ad004a20562465ad694f84eb6ae03'
           test "$(git -C .zlib-source rev-parse HEAD)" = 'da607da739fa6047df13e66a2af6b8bec7c2a498'
           zig="$(command -v zig)"
@@ -182,6 +191,12 @@ jobs:
             --zlib-prefix "$zlib_prefix" \
             --output "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
             --receipt "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-build.json"
+          python3 -u scripts/firmware/idroidmony_guest_kernel_build.py \
+            --source "$GITHUB_WORKSPACE/.idroidmony-linux-source" \
+            --work "$GITHUB_WORKSPACE/build/ios-userspace/kernel" \
+            --output "$GITHUB_WORKSPACE/build/ios-userspace/kernel/Image" \
+            --receipt "$GITHUB_WORKSPACE/build/ios-userspace/kernel/kernel-build.json" \
+            --jobs "$(sysctl -n hw.ncpu)"
           fcs_key="$GITHUB_WORKSPACE/build/ios-userspace/fcs-key-22H401.pem"
           curl --fail --location --retry 5 --proto '=https' --tlsv1.2 \
             --silent --show-error \
@@ -198,6 +213,8 @@ jobs:
               raise SystemExit("Apple 22H401 FCS key does not match the pinned digest")
           PY
           python3 -u scripts/firmware/kernarium_linux_rootfs.py --compact \
+            --runtime idroidmony-jit \
+            --kernel "$GITHUB_WORKSPACE/build/ios-userspace/kernel/Image" \
             --ikernel "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel" \
             --fwprep "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep" \
             --fcs-key "$fcs_key" \
@@ -215,6 +232,8 @@ jobs:
           rm -rf \
             "$GITHUB_WORKSPACE/build/ios-userspace/ikernel/ikernel-linux-arm64-build" \
             "$GITHUB_WORKSPACE/build/ios-userspace/fwprep/fwprep-src" \
+            "$GITHUB_WORKSPACE/build/ios-userspace/kernel/linux-6.12.123" \
+            "$GITHUB_WORKSPACE/build/ios-userspace/kernel/linux-6.12.123.tar.xz" \
             "$GITHUB_WORKSPACE/build/ios-userspace/fcs-key-22H401.pem" \
             "$GITHUB_WORKSPACE/build/ios-userspace/zlib/build" \
             "$GITHUB_WORKSPACE/.idroid-linux-source" \
@@ -338,6 +357,26 @@ jobs:
             fi
           done
           df -h "$GITHUB_WORKSPACE"
+      - name: Build pinned iDroidmony iOS device engine
+        if: ${{ inputs.include_ios_userspace }}
+        run: |
+          set -euo pipefail
+          python3 -u scripts/firmware/idroidmony_engine_build.py \
+            --source "$GITHUB_WORKSPACE/.idroidmony-linux-source" \
+            --work "$GITHUB_WORKSPACE/build/idroidmony-engine/work" \
+            --output "$GITHUB_WORKSPACE/build/idroidmony-engine/package/machine.framework" \
+            --receipt "$GITHUB_WORKSPACE/build/idroidmony-engine/receipt.json"
+          framework="$GITHUB_WORKSPACE/build/idroidmony-engine/package/machine.framework"
+          test -f "$framework/machine"
+          rm -rf \
+            "$GITHUB_WORKSPACE/build/idroidmony-engine/work" \
+            "$GITHUB_WORKSPACE/.zig-cache"
+          {
+            echo "OLDNEW_IDROIDMONTY_SOURCE=$GITHUB_WORKSPACE/.idroidmony-linux-source"
+            echo "OLDNEW_IDROIDMONTY_FRAMEWORK=$framework"
+            echo "OLDNEW_IDROIDMONTY_FRAMEWORK_RECEIPT=$GITHUB_WORKSPACE/build/idroidmony-engine/receipt.json"
+            echo "OLDNEW_IDROIDMONTY_KERNEL_RECEIPT=$GITHUB_WORKSPACE/build/ios-userspace/kernel/kernel-build.json"
+          } >> "$GITHUB_ENV"
       - name: Build pinned Kernarium iOS device frameworks
         if: ${{ inputs.include_ios_userspace }}
         run: |
@@ -413,6 +452,7 @@ jobs:
             dist/firmware/build.json
             firmware-public-build.log
             build/kernarium-ios-framework/receipt.json
+            build/idroidmony-engine/**
             build/ios-userspace/**
             aarch64-ios-device-build.log
             aarch64-ios-embed.log
@@ -429,6 +469,7 @@ jobs:
           path: |
             firmware-public-build.log
             build/kernarium-ios-framework/receipt.json
+            build/idroidmony-engine/**
             build/ios-userspace/**
             aarch64-ios-device-build.log
             aarch64-ios-embed.log

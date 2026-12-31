@@ -60,6 +60,10 @@ typedef struct ONFKernariumLinuxRuntimeConfiguration {
     __unsafe_unretained NSURL *dataDiskURL;
     uint32_t dataDiskGiB;
     uint32_t dataLayout;
+    // Optional iDroidmony guest inputs. The Kernarium runtime ignores these
+    // fields; the explicit iDroidmony backend requires both URLs.
+    __unsafe_unretained NSURL * _Nullable kernelURL;
+    __unsafe_unretained NSURL * _Nullable initrdURL;
     // Exactly three verified Apple input dictionaries from
     // ONFKernariumLinuxVerifyStagedTargets, in DeviceTree -> SystemOS -> OS
     // order. A repeat image boot may instead leave this nil or empty when
@@ -102,8 +106,9 @@ typedef struct ONFKernariumLinuxMemorySnapshot {
 } ONFKernariumLinuxMemorySnapshot;
 
 // Persistent data-disk boot receipt helpers. They live in the app's Library
-// directory and bind to the GPT disk GUID plus the expected sparse size; they
-// are not package files and never replace the guest's own prepared marker.
+// directory and bind to the GPT disk GUID, or to a reserved-area key persisted
+// on a raw kernarium-data ext4 disk, plus the expected sparse size; they are
+// not package files and never replace the guest's own prepared marker.
 #ifdef __cplusplus
 extern "C" {
 #endif

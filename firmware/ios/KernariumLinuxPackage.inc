@@ -10,10 +10,15 @@
 
 static NSString *const ONFKernariumLinuxSignaturePolicy = @"skipped-idroid-parity";
 static NSString *const ONFKernariumLinuxCompactPackageMode = @"compact-image-boot";
+static NSString *const ONFKernariumLinuxBackend = @"kernarium-linux-ikernel";
+static NSString *const ONFKernariumLinuxIDroidmonyBackend = @"idroidmony-jit-ikernel";
+static NSString *const ONFKernariumLinuxIDroidmonyRuntime = @"idroidmony-jit";
+static NSString *const ONFKernariumLinuxKernariumRuntime = @"kernarium";
 static const unsigned long long ONFKernariumLinuxMinimumRootfsBytes = 512ULL << 20;
 static const unsigned long long ONFKernariumLinuxMaximumRootfsBytes = 64ULL << 30;
 static const unsigned long long ONFKernariumLinuxCompactMinimumRootfsBytes = 32ULL << 20;
 static const unsigned long long ONFKernariumLinuxCompactMaximumRootfsBytes = 128ULL << 20;
+static const unsigned long long ONFKernariumLinuxMaximumGuestInputBytes = 512ULL << 20;
 static const unsigned long long ONFKernariumLinuxCompactRootfsAlignment = 16ULL << 20;
 static const unsigned long long ONFKernariumLinuxOverlayGiB = 1ULL << 30;
 static const long long ONFKernariumLinuxCompactOverlayGiB = 48;
@@ -105,10 +110,12 @@ static BOOL ONFKernariumLinuxIsSHA256(id value) {
     return [[(NSString *)value lowercaseString] rangeOfCharacterFromSet:hex.invertedSet].location == NSNotFound;
 }
 
-static NSString *ONFKernariumLinuxFileSHA256(NSURL *url, NSError **error) {
+static NSString *ONFKernariumLinuxFileSHA256Labeled(NSURL *url, NSString *label,
+                                                     NSError **error) {
     int descriptor = open(url.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
     if (descriptor < 0) {
-        if (error) *error = ONFKernariumLinuxPOSIXFailure(@"无法读取 Linux rootfs", errno);
+        if (error) *error = ONFKernariumLinuxPOSIXFailure(
+            [NSString stringWithFormat:@"无法读取 %@", label], errno);
         return nil;
     }
     CC_SHA256_CTX context;
@@ -116,7 +123,8 @@ static NSString *ONFKernariumLinuxFileSHA256(NSURL *url, NSError **error) {
     uint8_t *buffer = malloc(1024 * 1024);
     if (!buffer) {
         close(descriptor);
-        if (error) *error = Failure(@"无法分配 Linux rootfs 校验缓冲区");
+        if (error) *error = Failure(
+            [NSString stringWithFormat:@"无法分配 %@ 校验缓冲区", label]);
         return nil;
     }
     for (;;) {
@@ -126,7 +134,8 @@ static NSString *ONFKernariumLinuxFileSHA256(NSURL *url, NSError **error) {
             const int code = errno;
             free(buffer);
             close(descriptor);
-            if (error) *error = ONFKernariumLinuxPOSIXFailure(@"读取 Linux rootfs 失败", code);
+            if (error) *error = ONFKernariumLinuxPOSIXFailure(
+                [NSString stringWithFormat:@"读取 %@ 失败", label], code);
             return nil;
         }
         if (count == 0) break;
@@ -136,7 +145,8 @@ static NSString *ONFKernariumLinuxFileSHA256(NSURL *url, NSError **error) {
     const int closeCode = errno;
     free(buffer);
     if (closeStatus != 0) {
-        if (error) *error = ONFKernariumLinuxPOSIXFailure(@"关闭 Linux rootfs 失败", closeCode);
+        if (error) *error = ONFKernariumLinuxPOSIXFailure(
+            [NSString stringWithFormat:@"关闭 %@ 失败", label], closeCode);
         return nil;
     }
     uint8_t digest[CC_SHA256_DIGEST_LENGTH];
@@ -145,6 +155,10 @@ static NSString *ONFKernariumLinuxFileSHA256(NSURL *url, NSError **error) {
     for (unsigned index = 0; index < sizeof(digest); ++index)
         [result appendFormat:@"%02x", digest[index]];
     return result;
+}
+
+static NSString *ONFKernariumLinuxFileSHA256(NSURL *url, NSError **error) {
+    return ONFKernariumLinuxFileSHA256Labeled(url, @"Linux rootfs", error);
 }
 
 static BOOL ONFKernariumLinuxIsExt4(NSURL *url, NSError **error) {
@@ -209,6 +223,36 @@ static BOOL ONFKernariumLinuxSameFile(NSURL *firstURL, NSURL *secondURL) {
     if (lstat(firstURL.fileSystemRepresentation, &first) != 0 ||
         lstat(secondURL.fileSystemRepresentation, &second) != 0) return NO;
     return first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
+
+static NSString *ONFKernariumLinuxVerifiedGuestInput(NSURL *url,
+                                                     NSNumber *expectedBytes,
+                                                     NSString *label,
+                                                     NSError **error) {
+    struct stat before = {};
+    if (lstat(url.fileSystemRepresentation, &before) != 0 ||
+        !S_ISREG(before.st_mode) ||
+        before.st_size != (off_t)expectedBytes.unsignedLongLongValue ||
+        access(url.fileSystemRepresentation, R_OK) != 0) {
+        if (error) *error = Failure(
+            [NSString stringWithFormat:@"%@ 必须是大小与清单一致的可读普通文件", label]);
+        return nil;
+    }
+    NSString *actual = ONFKernariumLinuxFileSHA256Labeled(url, label, error);
+    if (!actual) return nil;
+    struct stat after = {};
+    if (lstat(url.fileSystemRepresentation, &after) != 0 ||
+        after.st_dev != before.st_dev || after.st_ino != before.st_ino ||
+        after.st_size != before.st_size ||
+        after.st_mtimespec.tv_sec != before.st_mtimespec.tv_sec ||
+        after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec ||
+        after.st_ctimespec.tv_sec != before.st_ctimespec.tv_sec ||
+        after.st_ctimespec.tv_nsec != before.st_ctimespec.tv_nsec) {
+        if (error) *error = Failure(
+            [NSString stringWithFormat:@"%@ 在完整性校验期间发生变化", label]);
+        return nil;
+    }
+    return actual;
 }
 
 static BOOL ONFKernariumLinuxEnsureReadOnlyRootfs(NSURL *rootfs, NSError **error) {
@@ -324,8 +368,15 @@ static BOOL ONFKernariumLinuxEnsureOverlay(NSURL *overlay, unsigned long long ex
 
 static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionary *manifest,
                                                       NSError **error) {
+    const BOOL idroidmonyBackend =
+        [manifest[@"backend"] isEqual:ONFKernariumLinuxIDroidmonyBackend];
+    const BOOL kernariumBackend =
+        [manifest[@"backend"] isEqual:ONFKernariumLinuxBackend];
     if (![manifest[@"format"] isEqual:@4] ||
-        ![manifest[@"backend"] isEqual:@"kernarium-linux-ikernel"] ||
+        (!kernariumBackend && !idroidmonyBackend) ||
+        (idroidmonyBackend &&
+         ![manifest[@"linuxRuntime"] isEqual:ONFKernariumLinuxIDroidmonyRuntime]) ||
+        (kernariumBackend && manifest[@"linuxRuntime"]) ||
         ![manifest[@"device"] isEqual:@"iPhone11,8"] ||
         ![manifest[@"board"] isEqual:@"n841ap"] ||
         ![manifest[@"osVersion"] isEqual:@"18.7.13"] ||
@@ -335,6 +386,10 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
     }
     id packageMode = manifest[@"packageMode"];
     const BOOL compact = [packageMode isEqual:ONFKernariumLinuxCompactPackageMode];
+    if (idroidmonyBackend && !compact) {
+        *error = Failure(@"iDroidmony JIT 后端只支持 compact-image-boot 包");
+        return nil;
+    }
     if (packageMode && !compact) {
         *error = Failure(@"format 4 包声明了不支持的 packageMode");
         return nil;
@@ -358,8 +413,19 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
         ONFKernariumLinuxResolvePath(folder, manifest[@"overlay"], NO, &problem);
     NSURL *dataDisk = compact && rootfs ?
         ONFKernariumLinuxResolvePath(folder, manifest[@"dataDisk"], NO, &problem) : nil;
+    NSURL *kernel = idroidmonyBackend ?
+        ONFKernariumLinuxResolvePath(folder, manifest[@"kernelArtifact"], YES, &problem) : nil;
+    NSURL *initrd = idroidmonyBackend ?
+        ONFKernariumLinuxResolvePath(folder, manifest[@"initrdArtifact"], YES, &problem) : nil;
     if (!rootfs || (!compact && !overlay) || (compact && !dataDisk)) {
         *error = problem ?: Failure(@"format 4 必须声明 Linux rootfs 与对应的 overlay/dataDisk 路径");
+        return nil;
+    }
+    if (idroidmonyBackend &&
+        (!kernel || !initrd ||
+         ![manifest[@"kernelArtifact"] isEqual:@"linux-Image"] ||
+         ![manifest[@"initrdArtifact"] isEqual:@"linux-initrd.gz"])) {
+        *error = problem ?: Failure(@"iDroidmony 包必须声明 linux-Image 与 linux-initrd.gz 普通文件");
         return nil;
     }
     if (!ONFKernariumLinuxUsableUBDPath(rootfs.path) ||
@@ -404,6 +470,7 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
         return nil;
     }
     long long rootfsBytes = 0, overlayGiB = 0, overlayBytes = 0;
+    long long kernelBytes = 0, initrdBytes = 0;
     const long long minimumRootfsBytes = (long long)(compact
         ? ONFKernariumLinuxCompactMinimumRootfsBytes
         : ONFKernariumLinuxMinimumRootfsBytes);
@@ -475,6 +542,18 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
             *error = Failure(@"compact-image-boot 的 API 65 数据盘或固件摘要声明无效");
             return nil;
         }
+        if (idroidmonyBackend &&
+            (!ONFModernReadInteger(artifacts[@"kernelBytes"], 1,
+                                   (long long)ONFKernariumLinuxMaximumGuestInputBytes,
+                                   &kernelBytes) ||
+             !ONFModernReadInteger(artifacts[@"initrdBytes"], 1,
+                                   (long long)ONFKernariumLinuxMaximumGuestInputBytes,
+                                   &initrdBytes) ||
+             !ONFKernariumLinuxIsSHA256(artifacts[@"kernelSha256"]) ||
+             !ONFKernariumLinuxIsSHA256(artifacts[@"initrdSha256"]))) {
+            *error = Failure(@"iDroidmony 包缺少 kernel/initrd 大小或 SHA-256 声明");
+            return nil;
+        }
     } else {
         if (!ONFKernariumLinuxIsSHA256(manifest[@"overlaySHA256"]) ||
             !ONFKernariumLinuxIsSHA256(artifacts[@"overlaySha256"]) ||
@@ -491,6 +570,26 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
         ![NSFileManager.defaultManager isReadableFileAtPath:rootfs.path]) {
         *error = Failure(@"Linux rootfs 必须是可读、大小与清单一致的普通镜像");
         return nil;
+    }
+    if (idroidmonyBackend) {
+        struct stat kernelAttributes = {};
+        struct stat initrdAttributes = {};
+        if (lstat(kernel.fileSystemRepresentation, &kernelAttributes) != 0 ||
+            !S_ISREG(kernelAttributes.st_mode) ||
+            kernelAttributes.st_size != (off_t)kernelBytes ||
+            ![NSFileManager.defaultManager isReadableFileAtPath:kernel.path] ||
+            lstat(initrd.fileSystemRepresentation, &initrdAttributes) != 0 ||
+            !S_ISREG(initrdAttributes.st_mode) ||
+            initrdAttributes.st_size != (off_t)initrdBytes ||
+            ![NSFileManager.defaultManager isReadableFileAtPath:initrd.path] ||
+            ONFKernariumLinuxSameFile(rootfs, kernel) ||
+            ONFKernariumLinuxSameFile(rootfs, initrd) ||
+            ONFKernariumLinuxSameFile(kernel, initrd) ||
+            ONFKernariumLinuxSameFile(dataDisk, kernel) ||
+            ONFKernariumLinuxSameFile(dataDisk, initrd)) {
+            *error = Failure(@"iDroidmony kernel/initrd 必须是独立、可读且大小与清单一致的普通文件");
+            return nil;
+        }
     }
     struct stat overlayAttributes = {};
     if (!compact) {
@@ -511,12 +610,24 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
 
     NSDictionary *hostlink = manifest[@"hostlink"];
     long long guestPort = 0, tcpPort = 0;
-    if (![hostlink isKindOfClass:NSDictionary.class] ||
-        ![hostlink[@"transport"] isEqual:@"vsock"] ||
-        !ONFModernReadInteger(hostlink[@"guestPort"], 27042, 27042, &guestPort) ||
-        !ONFModernReadInteger(hostlink[@"tcpPort"], 0, 0, &tcpPort)) {
-        *error = Failure(@"format 4 hostlink 必须固定为 guest vsock 27042 且关闭 TCP panel");
-        return nil;
+    if (idroidmonyBackend) {
+        if (![hostlink isKindOfClass:NSDictionary.class] ||
+            ![hostlink[@"transport"] isEqual:@"virtio-console"] ||
+            ![hostlink[@"panelPort"] isEqual:@"ctl"] ||
+            ![hostlink[@"provisioningPort"] isEqual:@"snd"] ||
+            ![hostlink[@"devicePort"] isEqual:@"dev"] ||
+            !ONFModernReadInteger(hostlink[@"tcpPort"], 0, 0, &tcpPort)) {
+            *error = Failure(@"iDroidmony hostlink 必须固定为 ctl/snd/dev virtio-console 且关闭 TCP panel");
+            return nil;
+        }
+    } else {
+        if (![hostlink isKindOfClass:NSDictionary.class] ||
+            ![hostlink[@"transport"] isEqual:@"vsock"] ||
+            !ONFModernReadInteger(hostlink[@"guestPort"], 27042, 27042, &guestPort) ||
+            !ONFModernReadInteger(hostlink[@"tcpPort"], 0, 0, &tcpPort)) {
+            *error = Failure(@"format 4 hostlink 必须固定为 guest vsock 27042 且关闭 TCP panel");
+            return nil;
+        }
     }
 
     long long memory = 4096, processors = 2, width = 828, height = 1792, dpi = 326;
@@ -538,6 +649,9 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
     resolved[@"_onfLinuxRootfsSHA256"] = manifest[@"rootfsSHA256"];
     resolved[@"_onfLinuxRootfsExpectedBytes"] = @((unsigned long long)rootfsBytes);
     resolved[@"_onfLinuxImageBoot"] = @(compact);
+    resolved[@"_onfLinuxRuntime"] = idroidmonyBackend
+        ? ONFKernariumLinuxIDroidmonyRuntime
+        : ONFKernariumLinuxKernariumRuntime;
     if (compact) {
         resolved[@"_onfLinuxImageInit"] = manifest[@"imageInit"];
         resolved[@"_onfLinuxDataDiskURL"] = dataDisk;
@@ -545,6 +659,16 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
         resolved[@"_onfLinuxDataDiskExpectedBytes"] = @((unsigned long long)overlayBytes);
         resolved[@"_onfLinuxDataLayout"] = manifest[@"dataLayout"];
         resolved[@"_onfLinuxImageBootAPIVersion"] = artifacts[@"imageBootApiVersion"];
+        if (idroidmonyBackend) {
+            resolved[@"_onfLinuxKernelURL"] = kernel;
+            resolved[@"_onfLinuxKernelExpectedBytes"] =
+                @((unsigned long long)kernelBytes);
+            resolved[@"_onfLinuxKernelSHA256"] = artifacts[@"kernelSha256"];
+            resolved[@"_onfLinuxInitrdURL"] = initrd;
+            resolved[@"_onfLinuxInitrdExpectedBytes"] =
+                @((unsigned long long)initrdBytes);
+            resolved[@"_onfLinuxInitrdSHA256"] = artifacts[@"initrdSha256"];
+        }
     } else {
         resolved[@"_onfLinuxOverlayURL"] = overlay;
         resolved[@"_onfLinuxOverlayExpectedBytes"] = @((unsigned long long)overlayBytes);
@@ -566,6 +690,17 @@ static NSDictionary *ONFKernariumLinuxVerifyPackage(NSDictionary *resolved, NSEr
     NSURL *rootfs = resolved[@"_onfLinuxRootfsURL"];
     NSString *expectedSHA256 = resolved[@"_onfLinuxRootfsSHA256"];
     NSNumber *expectedRootfsBytes = resolved[@"_onfLinuxRootfsExpectedBytes"];
+    NSString *runtime = resolved[@"_onfLinuxRuntime"];
+    const BOOL idroidmonyRuntime =
+        [runtime isEqual:ONFKernariumLinuxIDroidmonyRuntime];
+    const BOOL kernariumRuntime =
+        runtime == nil || [runtime isEqual:ONFKernariumLinuxKernariumRuntime];
+    NSURL *kernel = resolved[@"_onfLinuxKernelURL"];
+    NSURL *initrd = resolved[@"_onfLinuxInitrdURL"];
+    NSString *expectedKernelSHA256 = resolved[@"_onfLinuxKernelSHA256"];
+    NSString *expectedInitrdSHA256 = resolved[@"_onfLinuxInitrdSHA256"];
+    NSNumber *expectedKernelBytes = resolved[@"_onfLinuxKernelExpectedBytes"];
+    NSNumber *expectedInitrdBytes = resolved[@"_onfLinuxInitrdExpectedBytes"];
     NSNumber *imageBootValue = resolved[@"_onfLinuxImageBoot"];
     const BOOL imageBoot = [imageBootValue isKindOfClass:NSNumber.class] &&
                            imageBootValue.boolValue;
@@ -573,7 +708,8 @@ static NSDictionary *ONFKernariumLinuxVerifyPackage(NSDictionary *resolved, NSEr
     NSURL *dataDisk = resolved[@"_onfLinuxDataDiskURL"];
     NSNumber *expectedOverlayBytes = resolved[@"_onfLinuxOverlayExpectedBytes"];
     NSNumber *overlayIncludedValue = resolved[@"_onfLinuxOverlayIncluded"];
-    if (![rootfs isKindOfClass:NSURL.class] ||
+    if ((!idroidmonyRuntime && !kernariumRuntime) ||
+        ![rootfs isKindOfClass:NSURL.class] ||
         !ONFKernariumLinuxIsSHA256(expectedSHA256) ||
         ![expectedRootfsBytes isKindOfClass:NSNumber.class] ||
         (!imageBoot && (![overlay isKindOfClass:NSURL.class] ||
@@ -583,7 +719,14 @@ static NSDictionary *ONFKernariumLinuxVerifyPackage(NSDictionary *resolved, NSEr
                        ![resolved[@"_onfLinuxDataDiskExpectedBytes"] isKindOfClass:NSNumber.class] ||
                        ![resolved[@"_onfLinuxDataDiskGiB"] isKindOfClass:NSNumber.class] ||
                        ![resolved[@"_onfLinuxDataLayout"] isKindOfClass:NSNumber.class] ||
-                       ![resolved[@"_onfLinuxImageInit"] isEqual:@"/sbin/init"]))) {
+                       ![resolved[@"_onfLinuxImageInit"] isEqual:@"/sbin/init"])) ||
+        (idroidmonyRuntime &&
+         (![kernel isKindOfClass:NSURL.class] ||
+          ![initrd isKindOfClass:NSURL.class] ||
+          !ONFKernariumLinuxIsSHA256(expectedKernelSHA256) ||
+          !ONFKernariumLinuxIsSHA256(expectedInitrdSHA256) ||
+          ![expectedKernelBytes isKindOfClass:NSNumber.class] ||
+          ![expectedInitrdBytes isKindOfClass:NSNumber.class]))) {
         if (error) *error = Failure(@"format 4 包缺少完整校验所需的元数据");
         return nil;
     }
@@ -647,6 +790,36 @@ static NSDictionary *ONFKernariumLinuxVerifyPackage(NSDictionary *resolved, NSEr
                 overlayIncludedValue.boolValue, error)) return nil;
         if (ONFKernariumLinuxSameFile(rootfs, overlay)) {
             if (error) *error = Failure(@"Linux rootfs 与 overlay 不能指向同一文件");
+            return nil;
+        }
+    }
+
+    if (idroidmonyRuntime) {
+        if (ONFKernariumLinuxSameFile(rootfs, kernel) ||
+            ONFKernariumLinuxSameFile(rootfs, initrd) ||
+            ONFKernariumLinuxSameFile(dataDisk, kernel) ||
+            ONFKernariumLinuxSameFile(dataDisk, initrd) ||
+            ONFKernariumLinuxSameFile(kernel, initrd)) {
+            if (error) *error = Failure(
+                @"iDroidmony rootfs、kernel、initrd 与数据盘必须指向独立文件");
+            return nil;
+        }
+        NSString *actualKernelSHA256 =
+            ONFKernariumLinuxVerifiedGuestInput(
+                kernel, expectedKernelBytes, @"iDroidmony Linux kernel", error);
+        if (!actualKernelSHA256) return nil;
+        if (![actualKernelSHA256 isEqual:expectedKernelSHA256]) {
+            if (error) *error = Failure(
+                @"iDroidmony Linux kernel 的 SHA-256 与固件清单不符");
+            return nil;
+        }
+        NSString *actualInitrdSHA256 =
+            ONFKernariumLinuxVerifiedGuestInput(
+                initrd, expectedInitrdBytes, @"iDroidmony Linux initrd", error);
+        if (!actualInitrdSHA256) return nil;
+        if (![actualInitrdSHA256 isEqual:expectedInitrdSHA256]) {
+            if (error) *error = Failure(
+                @"iDroidmony Linux initrd 的 SHA-256 与固件清单不符");
             return nil;
         }
     }

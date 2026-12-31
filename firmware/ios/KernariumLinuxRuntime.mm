@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <stdlib.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #import <unistd.h>
@@ -124,6 +125,18 @@ BOOL UsableUBDPath(NSString *path) {
     return YES;
 }
 
+static NSString *PreparedDataDiskEncodedKey(const uint8_t raw[16]) {
+    static const char alphabet[] = "0123456789abcdef";
+    char encoded[33] = {};
+    unsigned nonzero = 0;
+    for (size_t index = 0; index < 16; ++index) {
+        nonzero |= raw[index];
+        encoded[index * 2] = alphabet[raw[index] >> 4];
+        encoded[index * 2 + 1] = alphabet[raw[index] & 15];
+    }
+    return nonzero ? [NSString stringWithUTF8String:encoded] : nil;
+}
+
 static NSString *PreparedDataDiskGUID(NSURL *dataDiskURL) {
     if (!dataDiskURL.isFileURL || !dataDiskURL.path.isAbsolutePath) return nil;
     const int descriptor = open(dataDiskURL.fileSystemRepresentation,
@@ -133,15 +146,63 @@ static NSString *PreparedDataDiskGUID(NSURL *dataDiskURL) {
     const ssize_t count = pread(descriptor, raw, sizeof(raw), 512 + 56);
     close(descriptor);
     if (count != (ssize_t)sizeof(raw)) return nil;
-    static const char alphabet[] = "0123456789abcdef";
-    char encoded[33] = {};
-    unsigned nonzero = 0;
-    for (size_t index = 0; index < sizeof(raw); ++index) {
-        nonzero |= raw[index];
-        encoded[index * 2] = alphabet[raw[index] >> 4];
-        encoded[index * 2 + 1] = alphabet[raw[index] & 15];
+    return PreparedDataDiskEncodedKey(raw);
+}
+
+static NSString *PreparedDataDiskReceiptKey(NSURL *dataDiskURL, uint32_t dataGiB) {
+    if (!dataDiskURL.isFileURL || !dataDiskURL.path.isAbsolutePath ||
+        dataGiB == 0 || dataGiB > 2048) return nil;
+    const uint64_t expectedBytes = (uint64_t)dataGiB << 30;
+    const int descriptor = open(dataDiskURL.fileSystemRepresentation,
+                                O_RDWR | O_CLOEXEC);
+    if (descriptor < 0) return nil;
+    struct stat attributes = {};
+    uint8_t gptSignature[8] = {};
+    uint8_t superblock[136] = {};
+    uint8_t raw[16] = {};
+    if (fstat(descriptor, &attributes) != 0 ||
+        !S_ISREG(attributes.st_mode) ||
+        attributes.st_size != (off_t)expectedBytes) {
+        close(descriptor);
+        return nil;
     }
-    return nonzero ? [NSString stringWithUTF8String:encoded] : nil;
+    const BOOL gpt =
+        pread(descriptor, gptSignature, sizeof(gptSignature), 512) ==
+            (ssize_t)sizeof(gptSignature) &&
+        memcmp(gptSignature, "EFI PART", sizeof(gptSignature)) == 0;
+    if (gpt) {
+        const ssize_t count = pread(descriptor, raw, sizeof(raw), 512 + 56);
+        NSString *existing = count == (ssize_t)sizeof(raw)
+            ? PreparedDataDiskEncodedKey(raw) : nil;
+        close(descriptor);
+        return existing;
+    }
+    const BOOL kernariumExt4 =
+        pread(descriptor, superblock, sizeof(superblock), 1024) ==
+            (ssize_t)sizeof(superblock) &&
+        superblock[56] == 0x53 && superblock[57] == 0xef &&
+        memcmp(superblock + 120, "kernarium-data", 14) == 0 &&
+        superblock[134] == 0 && superblock[135] == 0;
+    if (!kernariumExt4) {
+        close(descriptor);
+        return nil;
+    }
+    if (pread(descriptor, raw, sizeof(raw), 512 + 56) == (ssize_t)sizeof(raw)) {
+        NSString *concurrent = PreparedDataDiskEncodedKey(raw);
+        if (concurrent) {
+            close(descriptor);
+            return concurrent;
+        }
+    }
+    for (;;) {
+        arc4random_buf(raw, sizeof(raw));
+        if (PreparedDataDiskEncodedKey(raw)) break;
+    }
+    BOOL persisted =
+        pwrite(descriptor, raw, sizeof(raw), 512 + 56) == (ssize_t)sizeof(raw) &&
+        fsync(descriptor) == 0;
+    close(descriptor);
+    return persisted ? PreparedDataDiskEncodedKey(raw) : nil;
 }
 
 static NSString *PreparedDataDiskReceiptPath(void) {
@@ -1612,7 +1673,7 @@ extern "C" BOOL ONFKernariumLinuxDataDiskMarkPrepared(
     if (lstat(dataDiskURL.fileSystemRepresentation, &attributes) != 0 ||
         !S_ISREG(attributes.st_mode) ||
         attributes.st_size != (off_t)expectedBytes) return NO;
-    NSString *guid = PreparedDataDiskGUID(dataDiskURL);
+    NSString *guid = PreparedDataDiskReceiptKey(dataDiskURL, dataGiB);
     if (!guid) return NO;
     NSMutableDictionary *receipts = [ReadPreparedDataDiskReceipts() mutableCopy];
     receipts[guid] = @{

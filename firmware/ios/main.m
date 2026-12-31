@@ -19,6 +19,7 @@
 #import "FramePool.h"
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 #import "KernariumLinuxRuntime.h"
+#import "IDroidmonyRuntime.h"
 #endif
 #import "qemu-ios-ui.h"
 #import "qemu-macos-extras.h"
@@ -939,7 +940,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     self.logButton.image = [UIImage systemImageNamed:@"doc.text.magnifyingglass"]; self.logButton.accessibilityLabel = @"运行日志";
     self.shutdownButton.image = [UIImage systemImageNamed:@"power"]; self.shutdownButton.accessibilityLabel = @"关机";
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
-    if ([self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
+    if ([self.guestBackendName isEqual:@"Kernarium Linux + ikernel"] ||
+        [self.guestBackendName isEqual:@"iDroidmony JIT Linux + iDroid ikernel"]) {
         self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton,self.settingsButton];
     } else {
         self.navigationItem.rightBarButtonItems = @[self.shutdownButton,self.pauseButton,self.logButton];
@@ -1037,7 +1039,11 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 - (void)showSettings:(UIBarButtonItem *)sender {
     (void)sender;
     NSString *jitStatus = @"Linux / iDroid 在设备上使用 Kernarium JIT；启动前需要 StikDebug prepare/detach。";
-    if (self.started && [self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
+    if (self.started && [self.guestBackendName isEqual:@"iDroidmony JIT Linux + iDroid ikernel"]) {
+        jitStatus = self.modernJITReady
+            ? @"iDroidmony JIT Linux：自研 ARM64 JIT 已准备，当前会话已进入执行。"
+            : @"iDroidmony JIT Linux：自研 ARM64 JIT 尚未准备或会话尚未执行。";
+    } else if (self.started && [self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
         const BOOL prepared = ONFKernariumLinuxJITMatchesPrepared(
             self.linuxGuestMemoryMiB, self.linuxGuestProcessorCount);
         jitStatus = prepared
@@ -1663,6 +1669,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     BOOL usingPreparedLinuxDataDisk = NO;
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
     BOOL linuxUserspace = [manifest[@"format"] isEqual:@4];
+    const BOOL idroidmonyLinux = linuxUserspace &&
+        [manifest[@"linuxRuntime"] isEqual:@"idroidmony-jit"];
     if (!linuxUserspace) {
         self.verifiedLinuxManifest = nil;
         self.verifiedLinuxManifestFolder = nil;
@@ -1787,9 +1795,15 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     }
 #else
     BOOL linuxUserspace = NO;
+    const BOOL idroidmonyLinux = NO;
 #endif
-    self.guestBackendName = linuxUserspace ? @"Kernarium Linux + ikernel" :
-        (modern ? ONFModernBackendName(manifest) : nil);
+    if (linuxUserspace) {
+        self.guestBackendName = idroidmonyLinux
+            ? @"iDroidmony JIT Linux + iDroid ikernel"
+            : @"Kernarium Linux + ikernel";
+    } else {
+        self.guestBackendName = modern ? ONFModernBackendName(manifest) : nil;
+    }
     BOOL prepared = !modern && !linuxUserspace && PreparationOwnsDevice(folder);
     if (!prepared && atomic_load(&FirmwareEngineClaimed)) {
         [self error:Failure(@"当前进程保留了另一台设备，请重开宿主切换；镜像已保留。")]; return;
@@ -1835,11 +1849,14 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     // simulator host and does not use StikDebug or the device trap protocol.
     debuggerAttached = modern || linuxUserspace;
 #else
+    NSString *linuxJITName = idroidmonyLinux
+        ? @"iDroidmony JIT" : @"Kernarium Linux JIT";
     if ((modern || linuxUserspace) && !self.modernDebuggerAttachedForLaunch) {
         self.modernJITRequestPending = YES;
         if (!self.stikDebugHandshake) self.stikDebugHandshake = [ONFStikDebugHandshake new];
         self.status.text = ONFStikDebugSupportsURL()
-            ? (linuxUserspace ? @"正在请求 StikDebug，为 Kernarium Linux / iDroid 准备 JIT…"
+            ? (linuxUserspace ? [NSString stringWithFormat:
+                    @"正在请求 StikDebug，为 %@ / iDroid 准备…", linuxJITName]
                               : @"正在请求 StikDebug 附加…")
             : @"iOS 16–17.3：等待 AltJIT/外部调试器附加…";
         [self.stikDebugHandshake requestJITWithCompletion:^(BOOL attached, NSError *jitError) {
@@ -1853,7 +1870,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             self.modernJITRequestPending = YES;
             self.status.text = modern
                 ? @"StikDebug 已附加，正在准备 QEMU 原生 TCG 区域…"
-                : @"StikDebug 已附加，正在准备 Kernarium Linux JIT 区域…";
+                : [NSString stringWithFormat:
+                    @"StikDebug 已附加，正在准备 %@ 区域…", linuxJITName];
             [self start:folder];
         }];
         return;
@@ -1865,7 +1883,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         self.modernDebuggerAttachedForLaunch = NO;
         self.modernJITRequestPending = NO;
         [self error:Failure(linuxUserspace
-            ? @"StikDebug 调试器已脱离，Kernarium Linux JIT 尚未准备"
+            ? [NSString stringWithFormat:
+                @"StikDebug 调试器已脱离，%@ 尚未准备", linuxJITName]
             : @"StikDebug 调试器已脱离，QEMU 尚未启动")];
         return;
     }
@@ -1981,6 +2000,10 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             configuration.dataDiskURL = manifest[@"_onfLinuxDataDiskURL"];
             configuration.dataDiskGiB = [manifest[@"_onfLinuxDataDiskGiB"] unsignedIntValue];
             configuration.dataLayout = [manifest[@"_onfLinuxDataLayout"] unsignedIntValue];
+            if (idroidmonyLinux) {
+                configuration.kernelURL = manifest[@"_onfLinuxKernelURL"];
+                configuration.initrdURL = manifest[@"_onfLinuxInitrdURL"];
+            }
             configuration.appleInputs = usingPreparedLinuxDataDisk
                 ? @[] : self.verifiedLinuxAppleInputs;
             configuration.provisioningObserver = self;
@@ -1995,15 +2018,21 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         configuration.displayWidth = [manifest[@"_onfLinuxDisplayWidth"] unsignedIntValue];
         configuration.displayHeight = [manifest[@"_onfLinuxDisplayHeight"] unsignedIntValue];
         configuration.dotsPerInch = [manifest[@"_onfLinuxDPI"] unsignedIntValue];
-        id<ONFGuestRuntimeBackend> backend =
-            ONFMakeKernariumLinuxRuntime(configuration, &error);
+        id<ONFGuestRuntimeBackend> backend = nil;
+        if (idroidmonyLinux) {
+            backend = ONFMakeIDroidmonyRuntime(configuration, &error);
+        } else {
+            backend = ONFMakeKernariumLinuxRuntime(configuration, &error);
+        }
         if (!backend) {
             self.started = NO; self.homeScroll.hidden = NO;
             UIApplication.sharedApplication.idleTimerDisabled = NO;
             [self.displayLink invalidate]; self.displayLink = nil;
             [self.skin removeFromSuperview]; self.skin = nil; self.guest = nil;
             [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
-            [self refresh]; [self error:error ?: Failure(@"无法创建 Kernarium Linux 客体")];
+            [self refresh]; [self error:error ?: Failure(idroidmonyLinux
+                ? @"无法创建 iDroidmony JIT Linux 客体"
+                : @"无法创建 Kernarium Linux 客体")];
             return;
         }
         self.verifiedLinuxManifest = nil;
@@ -2015,13 +2044,19 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             FirmwareController *controller = weakSelf;
             id<ONFGuestRuntimeBackend> active = weakBackend;
             if (!active || controller.guestBackend != active || controller.engineEnded) return;
-            fprintf(stderr, "[KERNARIUM-LINUX-HOST-STATE] state=%ld\n", (long)state);
+            fprintf(stderr, idroidmonyLinux
+                ? "[IDROIDMONTY-LINUX-HOST-STATE] state=%ld\n"
+                : "[KERNARIUM-LINUX-HOST-STATE] state=%ld\n", (long)state);
             controller.modernJITReady = [active isExecutionPrepared];
             if (controller.modernJITReady) controller.modernJITRequestPending = NO;
             if (state == ONFGuestRuntimeStateRunning) {
-                controller.status.text = controller.modernJITReady
-                    ? @"Linux 客体正在使用 Kernarium JIT；ikernel / iOS launchd 尚未确认"
-                    : @"Linux 客体正在执行；JIT 状态尚未确认";
+                if (controller.modernJITReady) {
+                    controller.status.text = idroidmonyLinux
+                        ? @"Linux 客体正在使用 iDroidmony JIT；ikernel / iOS launchd 尚未确认"
+                        : @"Linux 客体正在使用 Kernarium JIT；ikernel / iOS launchd 尚未确认";
+                } else {
+                    controller.status.text = @"Linux 客体正在执行；JIT 状态尚未确认";
+                }
             }
         };
         backend.stopped = ^(NSError *stopError) {
@@ -2038,11 +2073,17 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             if (button == QEMU_IOS_BUTTON_HOME) { [weakBackend home]; return; }
             if (button == QEMU_IOS_BUTTON_POWER) { [weakSelf shutdown]; return; }
         };
-        self.status.text = imageBoot
-            ? (usingPreparedLinuxDataDisk
-                ? @"数据盘已准备，跳过 Apple 输入复核；正在启动紧凑 EROFS 客体与 ikernel 面板…"
-                : @"正在启动紧凑 EROFS 客体内核；Apple 准备/面板启动状态尚未确认")
-            : @"正在启动 Linux 用户态；iOS 用户态尚未确认";
+        if (idroidmonyLinux) {
+            self.status.text = usingPreparedLinuxDataDisk
+                ? @"数据盘已准备，跳过 Apple 输入复核；正在启动 iDroidmony JIT Linux 与 ikernel 面板…"
+                : @"正在启动 iDroidmony JIT Linux 客体内核；Apple 准备/面板启动状态尚未确认";
+        } else {
+            self.status.text = imageBoot
+                ? (usingPreparedLinuxDataDisk
+                    ? @"数据盘已准备，跳过 Apple 输入复核；正在启动紧凑 EROFS 客体与 ikernel 面板…"
+                    : @"正在启动紧凑 EROFS 客体内核；Apple 准备/面板启动状态尚未确认")
+                : @"正在启动 Linux 用户态；iOS 用户态尚未确认";
+        }
 #endif
     } else if (prepared) {
         onios_set_host_foreground(true);

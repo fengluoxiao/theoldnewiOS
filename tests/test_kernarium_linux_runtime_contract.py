@@ -589,6 +589,74 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             factory,
         )
 
+    def test_raw_ext4_prepared_receipt_key_preserves_gpt_and_rejects_other_layouts(self) -> None:
+        receipt = ADAPTER.split(
+            "static NSString *PreparedDataDiskEncodedKey", 1
+        )[1].split("static NSString *PreparedDataDiskReceiptPath", 1)[0]
+        for token in (
+            "static NSString *PreparedDataDiskReceiptKey(NSURL *dataDiskURL, uint32_t dataGiB)",
+            "if (fstat(descriptor, &attributes) != 0 ||",
+            'memcmp(gptSignature, "EFI PART", sizeof(gptSignature)) == 0',
+            "if (gpt) {",
+            "superblock[56] == 0x53 && superblock[57] == 0xef",
+            'memcmp(superblock + 120, "kernarium-data", 14) == 0',
+            "superblock[134] == 0 && superblock[135] == 0",
+            "arc4random_buf(raw, sizeof(raw));",
+            "pwrite(descriptor, raw, sizeof(raw), 512 + 56)",
+            "fsync(descriptor) == 0",
+            "if (!kernariumExt4)",
+        ):
+            self.assertIn(token, receipt)
+        self.assertNotIn("PreparedDataDiskGUID(dataDiskURL)", receipt)
+
+        metadata_check = receipt.index("if (fstat(descriptor, &attributes) != 0 ||")
+        gpt_check = receipt.index("const BOOL gpt =")
+        gpt_branch = receipt.index("if (gpt) {")
+        ext4_check = receipt.index("const BOOL kernariumExt4 =")
+        ext4_reject = receipt.index("if (!kernariumExt4)")
+        raw_key_read = receipt.index(
+            "if (pread(descriptor, raw, sizeof(raw), 512 + 56) == (ssize_t)sizeof(raw)) {",
+            ext4_reject,
+        )
+        random_key = receipt.index("arc4random_buf(raw, sizeof(raw));")
+        self.assertLess(metadata_check, gpt_check)
+        self.assertLess(gpt_check, gpt_branch)
+        self.assertLess(gpt_branch, ext4_check)
+        self.assertLess(ext4_check, ext4_reject)
+        self.assertLess(ext4_reject, raw_key_read)
+        self.assertLess(raw_key_read, random_key)
+
+        gpt_only = receipt[gpt_branch:ext4_check]
+        self.assertIn(
+            "const ssize_t count = pread(descriptor, raw, sizeof(raw), 512 + 56);",
+            gpt_only,
+        )
+        self.assertIn("return existing;", gpt_only)
+        self.assertNotIn("arc4random_buf", gpt_only)
+        self.assertNotIn("pwrite", gpt_only)
+
+        ext4_only = receipt[ext4_check:raw_key_read]
+        self.assertIn("if (!kernariumExt4)", ext4_only)
+        self.assertIn("return nil;", ext4_only)
+
+        other_layout = receipt[metadata_check:gpt_check]
+        self.assertIn("attributes.st_size != (off_t)expectedBytes", other_layout)
+        self.assertIn("return nil;", other_layout)
+
+        self.assertIn("raw kernarium-data ext4", HEADER)
+        mark = ADAPTER.split(
+            "extern \"C\" BOOL ONFKernariumLinuxDataDiskMarkPrepared(", 1
+        )[1].split("extern \"C\" id<ONFGuestRuntimeBackend>", 1)[0]
+        self.assertIn(
+            "PreparedDataDiskReceiptKey(dataDiskURL, dataGiB)",
+            mark,
+        )
+        is_prepared = ADAPTER.split(
+            "extern \"C\" BOOL ONFKernariumLinuxDataDiskIsPrepared(", 1
+        )[1].split("extern \"C\" BOOL ONFKernariumLinuxDataDiskMarkPrepared(", 1)[0]
+        self.assertIn("PreparedDataDiskGUID(dataDiskURL)", is_prepared)
+        self.assertNotIn("PreparedDataDiskReceiptKey", is_prepared)
+
     def test_settings_page_exposes_memory_gpu_jit_and_optional_linux_import(self) -> None:
         settings = MAIN.split("- (void)showSettings:(UIBarButtonItem *)sender {", 1)[1].split(
             "- (void)sourcesChanged:", 1

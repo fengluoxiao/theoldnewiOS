@@ -42,6 +42,13 @@ KERNARIUM_FRAMEWORK_IDENTIFIERS = {
     'KosmicKrisp': 'org.linux-um-darwin.KosmicKrisp',
 }
 KERNARIUM_IMAGE_BOOT_PATCH_SHA256 = '2ba7a762f11bddb6808022ebd89ba0a9308fd698e628071dd12d6e7f54168d28'
+IDROIDMONTY_FRAMEWORK_NAME = 'machine.framework'
+IDROIDMONTY_EXECUTABLE_NAME = 'machine'
+IDROIDMONTY_BUNDLE_IDENTIFIER = 'moe.n4tsu.droidmony.machine'
+IDROIDMONTY_EXPORTS = (
+    '_dm_create', '_dm_run', '_dm_stop', '_dm_hold', '_dm_heat',
+    '_dm_shown', '_dm_shared', '_dm_jit', '_dm_apart',
+)
 KERNARIUM_PACKAGE_LIMIT_BYTES = 150 * 1024 * 1024
 N42_MANIFEST_FIXTURE = ROOT / 'tests/fixtures/n42-buildmanifest-contract.json'
 N42_MANIFEST_FIXTURE_SHA256 = '51964d416d698a2fde825b34b262e78a58681e84f15b1c5a86593a93956b74eb'
@@ -203,22 +210,166 @@ def validate_kernarium_signature_policy():
             'signature_policy': 'skipped-idroid-parity'}
 
 
+def _load_firmware_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError('Could not load firmware build helper: ' + str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def validate_idroidmony_engine_inputs(source, framework, framework_receipt,
+                                      kernel_receipt, manifest):
+    """Validate the pinned iDroidmony JIT framework and guest kernel receipt."""
+    expected = LOCK['ios_userspace']['idroidmony']
+    paths = (source, framework, framework_receipt, kernel_receipt)
+    if not source.is_dir() or not framework.is_dir() or \
+            not framework_receipt.is_file() or not kernel_receipt.is_file():
+        raise RuntimeError(
+            'The pinned iDroidmony framework, source and kernel receipts must be '
+            'built in this xcode-27 job')
+    engine_builder = _load_firmware_module(
+        'oldnew_idroidmony_engine_builder',
+        ROOT / 'scripts/firmware/idroidmony_engine_build.py')
+    kernel_builder = _load_firmware_module(
+        'oldnew_idroidmony_guest_kernel_builder',
+        ROOT / 'scripts/firmware/idroidmony_guest_kernel_build.py')
+    source_info = engine_builder.verify_source(source)
+    guest_source_info = kernel_builder.verify_source(source)
+    if source_info.get('commit') != expected['commit'] or \
+            run(['git', '-C', source, 'status', '--porcelain'], capture=True).strip():
+        raise RuntimeError(
+            'iDroidmony source checkout does not match the reviewed clean runtime pin')
+    if framework.name != IDROIDMONTY_FRAMEWORK_NAME:
+        raise RuntimeError(
+            'iDroidmony input must be the complete machine.framework bundle')
+    validated = engine_builder.validate_framework(framework)
+    try:
+        built = json.loads(framework_receipt.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError('iDroidmony framework build receipt is invalid') from error
+    build = built.get('build', {}) if isinstance(built, dict) else {}
+    if built.get('schema') != 1 or built.get('framework_built') is not True or \
+            built.get('guest_executed') is not False or \
+            built.get('guest_execution_proven') is not False or \
+            built.get('ios_userspace_booted') is not False or \
+            built.get('source_repository') != expected['repository'] or \
+            built.get('source_commit') != expected['commit'] or \
+            built.get('engine_tree_git_sha1') != expected['engine_tree_git_sha1'] or \
+            built.get('source_files') != source_info.get('files') or \
+            source_info.get('files', {}).get('ios/engine/engine.sh') != \
+                expected['engine']['script_sha256'] or \
+            source_info.get('files', {}).get('ios/engine/engine.patch') != \
+                expected['engine']['patch_sha256'] or \
+            source_info.get('files', {}).get('ios/engine/board.h') != \
+                expected['engine']['board_header_sha256'] or \
+            built.get('framework') != validated or \
+            built.get('upstream', {}).get('windowsios', {}).get('commit') != \
+                expected['engine']['windowsios_commit'] or \
+            built.get('upstream', {}).get('virglrenderer', {}).get('commit') != \
+                expected['engine']['virglrenderer_commit'] or \
+            build.get('runner') != 'xcode-27' or build.get('arch') != 'arm64' or \
+            not str(build.get('xcode', '')).startswith('27.') or \
+            not str(build.get('iphoneos_sdk', '')).startswith('27.'):
+        raise RuntimeError(
+            'iDroidmony framework receipt is incomplete or does not match its source pin')
+    try:
+        kernel = json.loads(kernel_receipt.read_text(encoding='utf-8'))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError('iDroidmony guest kernel build receipt is invalid') from error
+    artifacts = manifest.get('artifacts', {}) if isinstance(manifest, dict) else {}
+    linux = expected['linux']
+    if kernel.get('schema') != 1 or kernel.get('kernel_built') is not True or \
+            kernel.get('guest_executed') is not False or \
+            kernel.get('guest_execution_proven') is not False or \
+            kernel.get('source_commit') != expected['commit'] or \
+            guest_source_info.get('commit') != expected['commit'] or \
+            kernel.get('source_files') != guest_source_info.get('files') or \
+            kernel.get('linux', {}).get('version') != linux['version'] or \
+            kernel.get('linux', {}).get('url') != linux['url'] or \
+            kernel.get('linux', {}).get('sha256') != linux['sha256'] or \
+            kernel.get('kernel_patch', {}).get('sha256') != \
+                linux['kernel_patch_sha256'] or \
+            kernel.get('kernel_config', {}).get('sha256') != \
+                linux['kernel_config_sha256'] or \
+            kernel.get('slow_clock', {}).get('sha256') != \
+                linux['slow_clock_sha256'] or \
+            kernel.get('build', {}).get('runner') != 'xcode-27' or \
+            kernel.get('build', {}).get('arch') != 'arm64' or \
+            kernel.get('build', {}).get('llvm') != '1' or \
+            kernel.get('image', {}).get('name') != 'Image' or \
+            kernel.get('image', {}).get('magic') != '0x644d5241' or \
+            artifacts.get('kernelSha256') != kernel.get('image', {}).get('sha256') or \
+            artifacts.get('kernelBytes') != kernel.get('image', {}).get('size_bytes'):
+        raise RuntimeError(
+            'iDroidmony guest kernel receipt does not match the reviewed source, '
+            'toolchain or package Image')
+    return {
+        'source': source,
+        'source_commit': source_info['commit'],
+        'source_files': source_info['files'],
+        'framework': framework,
+        'framework_name': framework.name,
+        'binary': framework / IDROIDMONTY_EXECUTABLE_NAME,
+        'binary_sha256': validated['binary_sha256'],
+        'validated_framework': validated,
+        'framework_receipt': framework_receipt,
+        'framework_receipt_sha256': hashlib.sha256(
+            framework_receipt.read_bytes()).hexdigest(),
+        'kernel_receipt': kernel_receipt,
+        'kernel_receipt_sha256': hashlib.sha256(
+            kernel_receipt.read_bytes()).hexdigest(),
+        'kernel_image_sha256': kernel['image']['sha256'],
+        'kernel_image_bytes': kernel['image']['size_bytes'],
+    }
+
+
 def validate_kernarium_linux_backend(enabled):
     """Accept only pinned Linux frameworks and the compact EROFS package."""
     source = Path(os.environ.get('OLDNEW_KERNARIUM_SOURCE', '')).resolve()
     framework = Path(os.environ.get('OLDNEW_KERNARIUM_LINUX_FRAMEWORK', '')).resolve()
     framework_receipt = Path(os.environ.get('OLDNEW_KERNARIUM_LINUX_FRAMEWORK_RECEIPT', '')).resolve()
     package = Path(os.environ.get('OLDNEW_KERNARIUM_LINUX_PACKAGE', '')).resolve()
+    idroidmony_source = Path(os.environ.get('OLDNEW_IDROIDMONTY_SOURCE', '')).resolve()
+    idroidmony_framework = Path(os.environ.get('OLDNEW_IDROIDMONTY_FRAMEWORK', '')).resolve()
+    idroidmony_framework_receipt = Path(
+        os.environ.get('OLDNEW_IDROIDMONTY_FRAMEWORK_RECEIPT', '')).resolve()
+    idroidmony_kernel_receipt = Path(
+        os.environ.get('OLDNEW_IDROIDMONTY_KERNEL_RECEIPT', '')).resolve()
+    runtime_environment = (
+        'OLDNEW_IDROIDMONTY_SOURCE', 'OLDNEW_IDROIDMONTY_FRAMEWORK',
+        'OLDNEW_IDROIDMONTY_FRAMEWORK_RECEIPT',
+        'OLDNEW_IDROIDMONTY_KERNEL_RECEIPT',
+    )
     if not enabled:
         if any(os.environ.get(name) for name in (
                 'OLDNEW_KERNARIUM_SOURCE', 'OLDNEW_KERNARIUM_LINUX_FRAMEWORK',
                 'OLDNEW_KERNARIUM_LINUX_FRAMEWORK_RECEIPT',
-                'OLDNEW_KERNARIUM_LINUX_PACKAGE')):
+                'OLDNEW_KERNARIUM_LINUX_PACKAGE', *runtime_environment)):
             raise RuntimeError('Do not inject Kernarium runtime paths into an ordinary package build')
         return None
     if not source.is_dir() or not framework.is_dir() or not framework_receipt.is_file() or not package.is_dir():
         raise RuntimeError(
             'The pinned Kernarium framework set and compact Linux package must be built in this xcode-27 job')
+    manifest_path = package / 'firmware.json'
+    try:
+        package_manifest = (
+            json.loads(manifest_path.read_text(encoding='utf-8'))
+            if manifest_path.exists() else {})
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise RuntimeError('Compact Linux package manifest is invalid') from error
+    idroidmony_runtime = isinstance(package_manifest, dict) and \
+        package_manifest.get('linuxRuntime') == 'idroidmony-jit'
+    idroidmony_input = None
+    if idroidmony_runtime:
+        idroidmony_input = validate_idroidmony_engine_inputs(
+            idroidmony_source, idroidmony_framework,
+            idroidmony_framework_receipt, idroidmony_kernel_receipt,
+            package_manifest)
+    elif any(os.environ.get(name) for name in runtime_environment):
+        raise RuntimeError(
+            'An explicit iDroidmony runtime environment requires the new package manifest')
     signature_policy = validate_kernarium_signature_policy()
     expected = LOCK['ios_userspace']['kernarium']
     commit = run(['git', '-C', source, 'rev-parse', 'HEAD'], capture=True).strip()
@@ -340,7 +491,10 @@ def validate_kernarium_linux_backend(enabled):
         'package_receipt_sha256': hashlib.sha256(
             (package / 'receipt.json').read_bytes()
         ).hexdigest(),
-        'guest_flavor': 'KERNARIUM_RUNTIME_GUEST_LINUX',
+        'runtime_kind': 'idroidmony' if idroidmony_input else 'kernarium',
+        'idroidmony': idroidmony_input,
+        'guest_flavor': ('IDROIDMONTY_ARM64_JIT' if idroidmony_input
+                         else 'KERNARIUM_RUNTIME_GUEST_LINUX'),
         'guest_execution_proven': False,
         'ios_userspace_boot_proven': False,
         **signature_policy,
@@ -462,6 +616,9 @@ def main():
             ('kernarium-runtime-loader.o', guesthost_source / 'KernariumRuntimeLoader.mm'),
             ('ikernel-panel-bridge.o', ROOT / 'firmware/ios/IKernelPanelBridge.mm'),
             ('kernarium-linux-backend.o', ROOT / 'firmware/ios/KernariumLinuxRuntime.mm'),
+            *((('idroidmony-linux-backend.o',
+                ROOT / 'firmware/ios/IDroidmonyRuntime.mm'),)
+              if kernarium_linux_input else ()),
         ):
             object_path = WORK / name
             run([cxx, *flags, '-std=gnu++20', *class_flags, *kernarium_include_flags, '-fobjc-arc', '-fmodules',
@@ -993,6 +1150,14 @@ def main():
             }
         kernarium_linux_input['staged_frameworks'] = staged_frameworks
         kernarium_linux_input['staged_binary_sha256'] = staged_frameworks['KRuntime_6_18_4K']['binary_sha256']
+        if kernarium_linux_input.get('idroidmony'):
+            idroidmony = kernarium_linux_input['idroidmony']
+            destination = app / 'Frameworks' / IDROIDMONTY_FRAMEWORK_NAME
+            shutil.copytree(idroidmony['framework'], destination)
+            run(['codesign', '--force', '--sign', '-', destination])
+            idroidmony['staged_framework'] = destination
+            idroidmony['staged_binary_sha256'] = hashlib.sha256(
+                (destination / IDROIDMONTY_EXECUTABLE_NAME).read_bytes()).hexdigest()
         package_destination = app / 'KernariumLinux'
         shutil.copytree(kernarium_linux_input['package'], package_destination)
     shutil.copy2(preparer_resource/'PreparationCatalog.json', app/'PreparationCatalog.json')
@@ -1056,6 +1221,21 @@ def main():
         performance_receipt['tcti_selector_contract'] = tcti_selector_report
         performance_receipt['runtime_executable_code'] = False
         performance_receipt['guest_aot'] = False
+    idroidmony_backend = None
+    if kernarium_linux_input and kernarium_linux_input.get('idroidmony'):
+        idroidmony = kernarium_linux_input['idroidmony']
+        idroidmony_backend = {
+            'source_commit': idroidmony['source_commit'],
+            'source_files': idroidmony['source_files'],
+            'framework': 'Frameworks/' + IDROIDMONTY_FRAMEWORK_NAME,
+            'binary_sha256': idroidmony['staged_binary_sha256'],
+            'framework_receipt_sha256': idroidmony['framework_receipt_sha256'],
+            'kernel_receipt_sha256': idroidmony['kernel_receipt_sha256'],
+            'kernel_image_sha256': idroidmony['kernel_image_sha256'],
+            'kernel_image_bytes': idroidmony['kernel_image_bytes'],
+            'exports': list(IDROIDMONTY_EXPORTS),
+        }
+    idroidmony_selected = bool(idroidmony_backend)
     receipt = dict(source_commit=commit, objc_host_classes=host_classes, engine_resource='Frameworks/'+engine_name,
                    aarch64_backend={'resource': 'Frameworks/libAArch64System.dylib' if aarch64_dylib else None,
                                     'embedded': bool(aarch64_dylib),
@@ -1069,12 +1249,23 @@ def main():
                                     'exports': list(aarch64_input['macho']['exports']) if aarch64_input else [],
                                     'guest_execution_proven': False, 'ios_boot_proven': False},
                    ios_userspace_backend={
-                       'runtime': 'Kernarium Linux + iDroid ikernel' if kernarium_linux_input else None,
-                       'framework': 'Frameworks/' + kernarium_linux_input['framework_name'] if kernarium_linux_input else None,
-                       'framework_sha256': (kernarium_linux_input['staged_binary_sha256']
-                                            if kernarium_linux_input else None),
+                       'runtime': (('iDroidmony JIT Linux + iDroid ikernel'
+                                    if idroidmony_selected else
+                                    'Kernarium Linux + iDroid ikernel')
+                                   if kernarium_linux_input else None),
+                       'framework': (
+                           ('Frameworks/' + IDROIDMONTY_FRAMEWORK_NAME)
+                           if idroidmony_selected else
+                           ('Frameworks/' + kernarium_linux_input['framework_name']
+                            if kernarium_linux_input else None)),
+                       'framework_sha256': (
+                           idroidmony_backend['binary_sha256']
+                           if idroidmony_selected else
+                           (kernarium_linux_input['staged_binary_sha256']
+                            if kernarium_linux_input else None)),
                        'frameworks': (kernarium_linux_input['staged_frameworks']
                                       if kernarium_linux_input else None),
+                       'idroidmony': idroidmony_backend,
                        'compact_package': ({
                            'resource': 'KernariumLinux',
                            'sha256': kernarium_linux_input['package_sha256'],
@@ -1185,6 +1376,9 @@ def main():
                      ROOT/'firmware/ios/KernariumLinuxAppleInputs.inc',
                      ROOT/'firmware/ios/KernariumLinuxPackage.inc',
                      ROOT/'firmware/ios/KernariumLinuxRuntime.h', ROOT/'firmware/ios/KernariumLinuxRuntime.mm',
+                     ROOT/'firmware/ios/IDroidmonyRuntime.h', ROOT/'firmware/ios/IDroidmonyRuntime.mm',
+                     ROOT/'scripts/firmware/idroidmony_engine_build.py',
+                     ROOT/'scripts/firmware/idroidmony_guest_kernel_build.py',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
                      ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/IPSWPreparationArguments.inc',
                      ROOT/'firmware/ios/IPSWPreparationRuntime.inc',
@@ -1233,6 +1427,22 @@ def main():
     licenses = app/'Licenses'
     licenses.mkdir(exist_ok=True)
     shutil.copy2(ROOT/'firmware/dependencies.json', licenses/'sources.json')
+    if kernarium_linux_input and kernarium_linux_input.get('idroidmony'):
+        idroidmony_source = kernarium_linux_input['idroidmony']['source']
+        idroidmony_licenses = licenses/'idroidmony'
+        idroidmony_licenses.mkdir(exist_ok=True)
+        for relative in (
+                'LICENSE', 'ios/engine/engine.sh', 'ios/engine/engine.patch',
+                'ios/engine/board.h', 'ios/engine/venus.patch',
+                'ios/engine/venus_config.h', 'ios/guest/kernel.patch',
+                'ios/guest/kernel.config', 'ios/guest/slow.c'):
+            source_file = idroidmony_source / relative
+            if not source_file.is_file():
+                raise RuntimeError(
+                    'Pinned iDroidmony license/source file is missing: ' + relative)
+            destination_file = idroidmony_licenses / relative
+            destination_file.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source_file, destination_file)
     for name, spec in deps.items():
         dep_path = WORK/'sources'/(name + '-' + spec['version'])
         for filename in ('COPYING', 'COPYING.LIB', 'COPYING.LGPLv2.1', 'COPYING.LGPLv3', 'LICENSE', 'LICENSE.txt', 'LICENCE', 'AUTHORS'):

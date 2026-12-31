@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import argparse
 import errno
+import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -30,6 +32,11 @@ import subprocess
 import sys
 import tempfile
 from typing import Any, Iterator
+
+if __name__ == "__main__":
+    from idroid_vgpu_payload import stage_vgpu_payload
+else:
+    from scripts.firmware.idroid_vgpu_payload import stage_vgpu_payload
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -75,6 +82,27 @@ COMPACT_ROOTFS_FILENAME = "linux-rootfs.erofs"
 COMPACT_ROOTFS_FORMAT = "erofs"
 COMPACT_EROFS_LABEL = "kernarium-root"
 COMPACT_IMAGE_INIT = "/sbin/init"
+COMPACT_RUNTIME_KERNARIUM = "kernarium"
+COMPACT_RUNTIME_IDROIDMONY_JIT = "idroidmony-jit"
+COMPACT_RUNTIMES = (COMPACT_RUNTIME_KERNARIUM, COMPACT_RUNTIME_IDROIDMONY_JIT)
+COMPACT_BACKEND_KERNARIUM = "kernarium-linux-ikernel"
+COMPACT_BACKEND_IDROIDMONY_JIT = "idroidmony-jit-ikernel"
+COMPACT_KERNEL_ARTIFACT = "linux-Image"
+COMPACT_INITRD_ARTIFACT = "linux-initrd.gz"
+COMPACT_IDROIDMONY_HOSTLINK = {
+    "transport": "virtio-console",
+    "panelPort": "ctl",
+    "provisioningPort": "snd",
+    "devicePort": "dev",
+    "tcpPort": 0,
+}
+COMPACT_IDROIDMONY_UPLOAD_CONSOLE = "moe.n4tsu.droidmony.snd"
+COMPACT_IDROIDMONY_UPLOAD_FALLBACK = "/dev/vport0p2"
+COMPACT_IDROIDMONY_PANEL_CONSOLE = "moe.n4tsu.droidmony.ctl"
+COMPACT_IDROIDMONY_PANEL_FALLBACK = "/dev/vport0p1"
+COMPACT_IDROIDMONY_PANEL_SOCKET = "/run/panel.sock"
+COMPACT_MAX_GUEST_INPUT_BYTES = 512 * MIB
+COMPACT_MAX_INITRD_UNCOMPRESSED_BYTES = 512 * MIB
 COMPACT_EXT4_LABEL = b"kernarium-data"
 COMPACT_EXT4_LABEL_BYTES = 16
 COMPACT_EXT4_SEED_RELATIVE_PATH = "usr/local/share/kernarium/data-ext4.seed"
@@ -491,11 +519,13 @@ int kernarium_init_main(void) {
 
 
 # The compact image-boot path mounts the framework-managed GPT data partition,
-# restores the preformatted ext4 seed only after matching framework's fresh-disk
-# marker, then receives the exact three pinned firmware inputs over vsock 27043.
-# It never runs mkfs in the guest and never overwrites an already formatted ext4
-# data partition.  The upload staging directory lives on that persistent ext4
-# partition, not in tmpfs; only a 1 MiB static receive buffer is used.
+# restores the preformatted ext4 seed only after matching the framework's
+# fresh-disk marker (or, for the iDroidmony raw-disk fallback, after proving a
+# correctly sized raw disk is empty), then receives the exact three pinned
+# firmware inputs over vsock 27043. It never runs mkfs in the guest and never
+# overwrites an already formatted ext4 data partition. The upload staging
+# directory lives on that persistent ext4 partition, not in tmpfs; only a 1 MiB
+# static receive buffer is used.
 COMPACT_INIT_SOURCE = r"""typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -528,10 +558,12 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SYS_fdatasync    83
 #define SYS_exit         93
 #define SYS_nanosleep    101
+#define SYS_kill         129
 #define SYS_socket       198
 #define SYS_bind         200
 #define SYS_listen       201
 #define SYS_accept       202
+#define SYS_connect      203
 #define SYS_shutdown     210
 #define SYS_clone        220
 #define SYS_execve       221
@@ -556,21 +588,26 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define S_IFMT           0170000
 #define S_IFDIR          0040000
 #define SOCK_STREAM      1
+#define SOCK_SEQPACKET   5
 #define SOCK_NONBLOCK    00004000
 #define SOCK_CLOEXEC     02000000
+#define AF_UNIX          1
 #define AF_VSOCK         40
 #define VMADDR_CID_ANY   0xffffffffU
 #define SHUT_RDWR        2
 #define MS_NOSUID        2
 #define MS_NODEV         4
 #define MS_NOATIME       1024
+#define MS_BIND          4096
 #define SEEK_END         2
 #define EINTR            4
 #define EAGAIN           11
 #define EBUSY            16
 #define EEXIST           17
 #define ENOENT           2
+#define SIGKILL          9
 #define SIGCHLD          17
+#define WNOHANG          1
 #define SEED_HEADER      48
 #define SEED_RECORD      16
 #define SEED_BLOCK       4096
@@ -662,6 +699,15 @@ static const char EnvHome[] = "HOME=/";
 static const char EnvTerm[] = "TERM=linux";
 static const char EnvTmp[] = "TMPDIR=/disks/tmp";
 static const char TmpDir[] = "/disks/tmp";
+static const char GpuHostPath[] = "/usr/local/libexec/idroid-vgpu/gpu-host";
+static const char GpuBundlePath[] = "/usr/local/libexec/idroid-vgpu/reims-graphics.bundle";
+static const char GpuSocket[] = "@oldnew-idroid-vgpu";
+static const char GpuExtensions[] = "/disks/ios-root/System/Library/Extensions";
+static const char GpuMountPoint[] = "/disks/ios-root/System/Library/Extensions/reims-graphics.bundle";
+static const char GpuLibraryPath[] = "LD_LIBRARY_PATH=/usr/local/libexec/idroid-vgpu/lib";
+static const char GpuDriver[] = "VK_DRIVER_FILES=/usr/local/libexec/idroid-vgpu/virtio_icd.json";
+static const char GpuCompilePath[] = "PATH=/usr/local/libexec/idroid-vgpu:/usr/local/bin:/usr/bin";
+static const char GpuCacheHome[] = "XDG_CACHE_HOME=/disks/tmp";
 
 static const char *const UploadPaths[3] = {
     UploadPath0, UploadPath1, UploadPath2
@@ -1839,13 +1885,110 @@ static int run_fwprep(int mode) {
     return wait_status == 0 ? 0 : 10;
 }
 
+static int empty_gpu_mount_point(void) {
+    if (ensure_directory("/disks/ios-root/System") != 0 ||
+        ensure_directory("/disks/ios-root/System/Library") != 0 ||
+        ensure_directory(GpuExtensions) != 0 || ensure_directory(GpuMountPoint) != 0)
+        return 0;
+    long directory = sys_call4(SYS_openat, AT_FDCWD, (long)GpuMountPoint,
+                               O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0);
+    if (directory < 0) return 0;
+    u8 entries[256];
+    int empty = 1;
+    for (;;) {
+        long count = sys_call3(SYS_getdents64, directory, (long)entries, sizeof(entries));
+        if (count == -EINTR) continue;
+        if (count == 0) break;
+        if (count < 0) { empty = 0; break; }
+        for (long offset = 0; offset < count;) {
+            if (count - offset < 24) { empty = 0; break; }
+            u16 length = load_u16(entries + offset + 16);
+            const u8 *name = entries + offset + 19;
+            if (length < 24 || length > count - offset || name[0] != '.' ||
+                (name[1] != 0 && (name[1] != '.' || name[2] != 0))) {
+                empty = 0;
+                break;
+            }
+            offset += length;
+        }
+        if (!empty) break;
+    }
+    (void)sys_call(SYS_close, directory);
+    return empty;
+}
+
+static int gpu_host_is_listening(void) {
+    struct { u16 family; char path[sizeof(GpuSocket) - 1]; } address = {AF_UNIX, {0}};
+    memcpy(address.path + 1, GpuSocket + 1, sizeof(GpuSocket) - 2);
+    long socket = sys_call3(SYS_socket, AF_UNIX,
+                            SOCK_SEQPACKET | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (socket < 0) return 0;
+    long result = sys_call3(SYS_connect, socket, (long)&address,
+                            sizeof(address.family) + sizeof(address.path));
+    (void)sys_call(SYS_close, socket);
+    return result == 0;
+}
+
+static int start_gpu_host(void) {
+    long executable = sys_call4(SYS_openat, AT_FDCWD, (long)GpuHostPath,
+                                 O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0);
+    if (executable < 0) return 0;
+    (void)sys_call(SYS_close, executable);
+    long child = syscall6(SYS_clone, SIGCHLD, 0, 0, 0, 0, 0);
+    if (child < 0) { warn("vGPU: could not start gpu-host; using CPU"); return 0; }
+    if (child == 0) {
+        char *const arguments[] = {
+            (char *)GpuHostPath, (char *)"-v", (char *)"--no-frame-hint", (char *)"--surface-ram",
+            (char *)"128", (char *)GpuSocket, 0
+        };
+        char *const environment[] = {
+            (char *)GpuCompilePath, (char *)EnvHome, (char *)EnvTmp,
+            (char *)GpuLibraryPath, (char *)GpuDriver, (char *)GpuCacheHome, 0
+        };
+        (void)sys_call3(SYS_execve, (long)GpuHostPath, (long)arguments, (long)environment);
+        (void)sys_call(SYS_exit, 127);
+        for (;;) { }
+    }
+    for (unsigned attempt = 0; attempt < 100; ++attempt) {
+        long waited = sys_call4(SYS_wait4, child, 0, WNOHANG, 0);
+        if (waited == -EINTR) continue;
+        if (waited != 0) {
+            warn("vGPU: gpu-host exited before attach; using CPU");
+            return 0;
+        }
+        if (gpu_host_is_listening()) {
+            if (empty_gpu_mount_point() &&
+                mount_filesystem(GpuBundlePath, GpuMountPoint, 0, MS_BIND, 0) == 0) {
+                warn("vGPU: gpu-host listening; requesting Metal for SBRendererService only");
+                return 1;
+            }
+            break;
+        }
+        (void)sleep_milliseconds(100);
+    }
+    (void)sys_call2(SYS_kill, child, SIGKILL);
+    (void)sys_call4(SYS_wait4, child, 0, WNOHANG, 0);
+    warn("vGPU: host or bundle not ready; using CPU");
+    return 0;
+}
+
 static int exec_ikernel(void) {
-    char *const arguments[] = {
+    int gpu_ready = start_gpu_host();
+    char *arguments[14] = {
         (char *)IkernelPath, (char *)ArgIkernelRoot, (char *)IosRoot,
         (char *)ArgPanelPort, (char *)ZeroPort,
-        (char *)ArgVsockPort, (char *)VsockPort,
-        (char *)ArgLaunchd, 0
+        (char *)ArgVsockPort, (char *)VsockPort
     };
+    unsigned argument_count = 7;
+    if (gpu_ready) {
+        arguments[argument_count++] = (char *)"--gpu";
+        arguments[argument_count++] = (char *)GpuSocket;
+        arguments[argument_count++] = (char *)"--gpu-optional";
+        arguments[argument_count++] = (char *)"--gpu-only";
+        arguments[argument_count++] = (char *)"SBRendererService";
+    }
+    arguments[argument_count++] = (char *)ArgLaunchd;
+    arguments[argument_count] = 0;
     char *const environment[] = {
         (char *)EnvPath, (char *)EnvHome, (char *)EnvTerm,
         (char *)EnvTmp, 0
@@ -2005,6 +2148,587 @@ int kernarium_init_main(void) {
     (void)sys_call(SYS_close, connection);
     ActiveConnection = -1;
     return exec_ikernel();
+}
+"""
+
+
+def _replace_c_section(source: str, start: str, end: str, replacement: str) -> str:
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise RuntimeError(f"compact init source markers are not unique: {start!r}, {end!r}")
+    begin = source.index(start)
+    finish = source.index(end, begin)
+    return source[:begin] + replacement + source[finish:]
+
+
+def _build_idroidmony_init_source() -> str:
+    source = COMPACT_INIT_SOURCE
+    source = source.replace(
+        "#define SYS_wait4        260\n",
+        "#define SYS_ppoll        73\n"
+        "#define SYS_sendto       206\n"
+        "#define SYS_wait4        260\n",
+        1,
+    )
+    source = source.replace(
+        "#define WNOHANG          1\n",
+        "#define WNOHANG          1\n"
+        "#define POLLIN           0x001\n"
+        "#define POLLERR          0x008\n"
+        "#define POLLHUP          0x010\n"
+        "#define MSG_NOSIGNAL     0x4000\n",
+        1,
+    )
+    source = source.replace(
+        "#define COMPACT_PARTITION_BYTES 51538542080ULL\n",
+        "#define COMPACT_PARTITION_BYTES 51538542080ULL\n"
+        "#define COMPACT_RAW_DISK_BYTES 51539607552ULL\n",
+        1,
+    )
+    source = source.replace(
+        'static const char DataDevice[] = "/dev/ubdb1";\n',
+        'static const char DataDevice[] = "/dev/vdb1";\n'
+        'static const char RawDataDevice[] = "/dev/vdb";\n'
+        'static const char *ActiveDataDevice = DataDevice;\n',
+        1,
+    )
+    source = source.replace(
+        'static const char ArgVsockPort[] = "--panel-vsock-port";\n',
+        'static const char ArgVsockPort[] = "--panel-vsock-port";\n'
+        'static const char ArgPanelSocket[] = "--panel-socket";\n'
+        'static const char PanelSocket[] = "/run/panel.sock";\n',
+        1,
+    )
+    source = source.replace(
+        'static const char SysfsSource[] = "sysfs";\n',
+        'static const char SysfsSource[] = "sysfs";\n'
+        'static const char TmpfsSource[] = "tmpfs";\n'
+        'static const char TmpfsType[] = "tmpfs";\n'
+        'static const char RunDir[] = "/run";\n',
+        1,
+    )
+
+    restore_start = "static int restore_data_seed(void) {"
+    restore_end = "static int prepare_data_volume(void) {"
+    restore_begin = source.index(restore_start)
+    restore_finish = source.index(restore_end, restore_begin)
+    restore_block = source[restore_begin:restore_finish].replace(
+        "(long)DataDevice", "(long)ActiveDataDevice"
+    )
+    source = source[:restore_begin] + restore_block + source[restore_finish:]
+
+    console_helpers = r'''static unsigned append_text(char *output, unsigned used,
+                            unsigned capacity, const char *text) {
+    while (*text && used + 1 < capacity) output[used++] = *text++;
+    output[used] = 0;
+    return used;
+}
+static unsigned append_digit(char *output, unsigned used,
+                             unsigned capacity, unsigned value) {
+    if (value > 9 || used + 1 >= capacity) return used;
+    output[used++] = (char)('0' + value);
+    output[used] = 0;
+    return used;
+}
+static int console_name_matches(const char *wanted, const char *path) {
+    long file = sys_call4(SYS_openat, AT_FDCWD, (long)path,
+                          O_RDONLY | O_CLOEXEC, 0);
+    if (file < 0) return 0;
+    u8 name[64];
+    long count = sys_call3(SYS_read, file, (long)name, sizeof(name) - 1);
+    (void)sys_call(SYS_close, file);
+    if (count <= 0) return 0;
+    while (count > 0 &&
+           (name[count - 1] == '\n' || name[count - 1] == '\r' ||
+            name[count - 1] == ' ' || name[count - 1] == '\t'))
+        --count;
+    return (unsigned long)count == text_length(wanted) &&
+           bytes_equal(name, (const u8 *)wanted, (u32)count);
+}
+static int resolve_named_console(const char *wanted, const char *fallback,
+                                 char *output, unsigned capacity) {
+    for (unsigned device = 0; device < 8; ++device) {
+        for (unsigned port = 1; port < 9; ++port) {
+            char sysfs[96] = {0};
+            char device_path[64] = {0};
+            unsigned used = 0;
+            used = append_text(sysfs, used, sizeof(sysfs),
+                               "/sys/class/virtio-ports/vport");
+            used = append_digit(sysfs, used, sizeof(sysfs), device);
+            used = append_text(sysfs, used, sizeof(sysfs), "p");
+            used = append_digit(sysfs, used, sizeof(sysfs), port);
+            (void)append_text(sysfs, used, sizeof(sysfs), "/name");
+            used = 0;
+            used = append_text(device_path, used, sizeof(device_path),
+                               "/dev/vport");
+            used = append_digit(device_path, used, sizeof(device_path), device);
+            used = append_text(device_path, used, sizeof(device_path), "p");
+            (void)append_digit(device_path, used, sizeof(device_path), port);
+            if (console_name_matches(wanted, sysfs)) {
+                unsigned length = (unsigned)text_length(device_path);
+                if (length + 1 > capacity) return 0;
+                memcpy(output, device_path, length + 1);
+                return 1;
+            }
+        }
+    }
+    unsigned length = (unsigned)text_length(fallback);
+    if (length + 1 > capacity) return 0;
+    memcpy(output, fallback, length + 1);
+    return 1;
+}
+static long open_named_console(const char *wanted, const char *fallback) {
+    char path[96] = {0};
+    if (!resolve_named_console(wanted, fallback, path, sizeof(path))) return -1;
+    return sys_call4(SYS_openat, AT_FDCWD, (long)path,
+                     O_RDWR | O_CLOEXEC, 0);
+}
+static int listen_for_upload(void) {
+    if (prepare_directory_with_cleanup() != 0) return -1;
+    return (int)open_named_console("moe.n4tsu.droidmony.snd", "/dev/vport0p2");
+}
+'''
+    source = _replace_c_section(
+        source,
+        "static int listen_for_upload(void) {",
+        "static int report_prepared_invalid(void) {",
+        console_helpers,
+    )
+
+    invalid_report = r'''static int write_completion_record(int connection, u32 status) {
+    u8 completion[16];
+    for (unsigned index = 0; index < 8; ++index)
+        completion[index] = (u8)CompletionMagic[index];
+    put_u32(completion + 8, status);
+    put_u32(completion + 12, 0);
+    return write_all(connection, completion, 16);
+}
+
+static int report_prepared_invalid(void) {
+    (void)fail("prepared data volume state is invalid");
+    for (unsigned attempt = 0; attempt < 600; ++attempt) {
+        int connection = (int)open_named_console(
+            "moe.n4tsu.droidmony.snd", "/dev/vport0p2");
+        if (connection >= 0) {
+            (void)write_completion_record(connection, 13);
+            (void)sys_call(SYS_close, connection);
+        }
+        (void)sleep_milliseconds(100);
+    }
+    return 13;
+}
+
+'''
+    source = _replace_c_section(
+        source,
+        "static int report_prepared_invalid(void) {",
+        "static int validate_upload_header(",
+        invalid_report,
+    )
+
+    relay = r'''struct PollDescriptor {
+    int descriptor;
+    short events;
+    short revents;
+};
+
+static int child_waited_nonblocking(long child, int *wait_status) {
+    long waited;
+    do {
+        waited = sys_call4(SYS_wait4, child, (long)wait_status, WNOHANG, 0);
+    } while (waited == -EINTR);
+    return waited == child;
+}
+
+static int child_status_code(int wait_status) {
+    if ((wait_status & 0x7f) == 0) return (wait_status >> 8) & 0xff;
+    return 1;
+}
+
+static int write_socket_nosignal(int descriptor, const void *source, u64 count) {
+    const u8 *input = source;
+    while (count) {
+        long written = syscall6(SYS_sendto, descriptor, (long)input, count,
+                                MSG_NOSIGNAL, 0, 0);
+        if (written == -EINTR) continue;
+        if (written <= 0) return -1;
+        input += (unsigned long)written;
+        count -= (u64)written;
+    }
+    return 0;
+}
+
+static int connect_panel_socket(void) {
+    long socket = sys_call3(SYS_socket, AF_UNIX,
+                            SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (socket < 0) return -1;
+    struct {
+        u16 family;
+        char path[108];
+    } address = {AF_UNIX, {0}};
+    unsigned length = (unsigned)text_length(PanelSocket);
+    memcpy(address.path, PanelSocket, length + 1);
+    long connected = sys_call3(SYS_connect, socket, (long)&address,
+                               sizeof(address.family) + length + 1);
+    if (connected != 0) {
+        (void)sys_call(SYS_close, socket);
+        return -1;
+    }
+    return (int)socket;
+}
+
+static int stop_panel_child(long child) {
+    (void)sys_call2(SYS_kill, child, SIGKILL);
+    int wait_status = 0;
+    long waited;
+    do {
+        waited = sys_call4(SYS_wait4, child, (long)&wait_status, 0, 0);
+    } while (waited == -EINTR);
+    return waited == child ? child_status_code(wait_status) : 1;
+}
+
+static int relay_panel(int panel, long child) {
+    int socket = -1;
+    int wait_status = 0;
+    for (unsigned attempt = 0; attempt < 600; ++attempt) {
+        if (child_waited_nonblocking(child, &wait_status))
+            return child_status_code(wait_status);
+        socket = connect_panel_socket();
+        if (socket >= 0) break;
+        (void)sleep_milliseconds(100);
+    }
+    if (socket < 0) {
+        (void)fail("ikernel panel socket did not become ready");
+        return stop_panel_child(child);
+    }
+    struct PollDescriptor descriptors[2] = {
+        {panel, POLLIN, 0}, {socket, POLLIN, 0}
+    };
+    for (;;) {
+        descriptors[0].revents = 0;
+        descriptors[1].revents = 0;
+        s64 timeout[2] = {0, 100000000};
+        long ready = sys_call5(SYS_ppoll, (long)descriptors, 2,
+                               (long)timeout, 0, 0);
+        if (ready == -EINTR) continue;
+        if (ready < 0) break;
+        if (descriptors[0].revents & POLLIN) {
+            long count = sys_call3(SYS_read, panel, (long)Buffer,
+                                   sizeof(Buffer));
+            if (count <= 0 ||
+                write_socket_nosignal(socket, Buffer, (u64)count) != 0) break;
+        }
+        if (descriptors[1].revents & POLLIN) {
+            long count = sys_call3(SYS_read, socket, (long)Buffer,
+                                   sizeof(Buffer));
+            if (count <= 0 ||
+                write_all(panel, Buffer, (u64)count) != 0) break;
+        }
+        if ((descriptors[0].revents |
+             descriptors[1].revents) & (POLLERR | POLLHUP)) break;
+        if (child_waited_nonblocking(child, &wait_status)) {
+            (void)sys_call(SYS_close, socket);
+            (void)sys_call(SYS_close, panel);
+            return child_status_code(wait_status);
+        }
+    }
+    (void)sys_call(SYS_close, socket);
+    (void)sys_call(SYS_close, panel);
+    return stop_panel_child(child);
+}
+
+static int exec_ikernel(void) {
+    int gpu_ready = start_gpu_host();
+    long child = syscall6(SYS_clone, SIGCHLD, 0, 0, 0, 0, 0);
+    if (child < 0) {
+        (void)fail("cannot start ikernel");
+        return 1;
+    }
+    if (child == 0) {
+        char *arguments[20] = {
+            (char *)IkernelPath, (char *)ArgIkernelRoot, (char *)IosRoot,
+            (char *)ArgPanelPort, (char *)ZeroPort,
+            (char *)ArgPanelSocket, (char *)PanelSocket
+        };
+        unsigned argument_count = 7;
+        if (gpu_ready) {
+            arguments[argument_count++] = (char *)"--gpu";
+            arguments[argument_count++] = (char *)GpuSocket;
+            arguments[argument_count++] = (char *)"--gpu-optional";
+            arguments[argument_count++] = (char *)"--gpu-only";
+            arguments[argument_count++] = (char *)"SBRendererService";
+        }
+        arguments[argument_count++] = (char *)ArgLaunchd;
+        arguments[argument_count] = 0;
+        char *const environment[] = {
+            (char *)EnvPath, (char *)EnvHome, (char *)EnvTerm,
+            (char *)EnvTmp, 0
+        };
+        (void)sys_call3(SYS_execve, (long)IkernelPath,
+                        (long)arguments, (long)environment);
+        (void)fail("exec ikernel failed");
+        (void)sys_call(SYS_exit, 127);
+        for (;;) { }
+    }
+    int panel = (int)open_named_console(
+        "moe.n4tsu.droidmony.ctl", "/dev/vport0p1");
+    if (panel < 0) {
+        (void)fail("cannot open the ctl virtio-console");
+        return stop_panel_child(child);
+    }
+    return relay_panel(panel, child);
+}
+
+'''
+    source = _replace_c_section(
+        source,
+        "static int exec_ikernel(void) {",
+        "static int classify_partition(int *fresh) {",
+        relay,
+    )
+
+    partition = r'''static int raw_disk_is_empty(int device) {
+    long end = sys_call3(SYS_lseek, device, 0, SEEK_END);
+    if (end < 0) return 0;
+    u64 bytes = (u64)end;
+    if (bytes != COMPACT_RAW_DISK_BYTES && bytes != COMPACT_DISK_BYTES)
+        return 0;
+    if (read_at(device, Buffer, SEED_BLOCK, 0) != 0 ||
+        !bytes_zero(Buffer, SEED_BLOCK)) return 0;
+    return read_at(device, Buffer, SEED_BLOCK,
+                   bytes - SEED_BLOCK) == 0 &&
+           bytes_zero(Buffer, SEED_BLOCK);
+}
+
+static int select_data_device(void) {
+    static const char *const candidates[2] = {DataDevice, RawDataDevice};
+    for (unsigned index = 0; index < 2; ++index) {
+        long device = sys_call4(SYS_openat, AT_FDCWD,
+                                (long)candidates[index],
+                                O_RDWR | O_CLOEXEC, 0);
+        if (device < 0) continue;
+        int valid = marker_matches((int)device) ||
+                    ext4_layout_matches((int)device) ||
+                    (candidates[index] == RawDataDevice &&
+                     raw_disk_is_empty((int)device));
+        (void)sys_call(SYS_close, device);
+        if (valid) {
+            ActiveDataDevice = candidates[index];
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int classify_partition(int *fresh) {
+    if (select_data_device() != 0) return -1;
+    long device = sys_call4(SYS_openat, AT_FDCWD, (long)ActiveDataDevice,
+                            O_RDWR | O_CLOEXEC, 0);
+    if (device < 0) return -1;
+    if (marker_matches((int)device)) {
+        (void)sys_call(SYS_close, device);
+        if (restore_data_seed() != 0) return -1;
+        *fresh = 1;
+        return 0;
+    }
+    int formatted = ext4_layout_matches((int)device);
+    if (!formatted && ActiveDataDevice == RawDataDevice &&
+        raw_disk_is_empty((int)device)) {
+        (void)sys_call(SYS_close, device);
+        if (restore_data_seed() != 0) return -1;
+        *fresh = 1;
+        return 0;
+    }
+    (void)sys_call(SYS_close, device);
+    if (!formatted) return -1;
+    *fresh = 0;
+    return 0;
+}
+
+'''
+    source = _replace_c_section(
+        source,
+        "static int classify_partition(int *fresh) {",
+        "int kernarium_init_main(void) {",
+        partition,
+    )
+    source = source.replace(
+        "mount_filesystem(DataDevice, DisksDir, Ext4Type,",
+        "mount_filesystem(ActiveDataDevice, DisksDir, Ext4Type,",
+        1,
+    )
+    source = source.replace(
+        '    (void)ensure_directory(SysDir);\n'
+        '    if (mount_filesystem(SysfsSource, SysDir, SysfsType,\n'
+        '                         MS_NOSUID | MS_NODEV, 0) != 0) {\n'
+        '        (void)fail("cannot mount sysfs");\n'
+        '        return 8;\n'
+        '    }\n',
+        '    (void)ensure_directory(SysDir);\n'
+        '    if (mount_filesystem(SysfsSource, SysDir, SysfsType,\n'
+        '                         MS_NOSUID | MS_NODEV, 0) != 0) {\n'
+        '        (void)fail("cannot mount sysfs");\n'
+        '        return 8;\n'
+        '    }\n'
+        '    (void)ensure_directory(RunDir);\n'
+        '    if (mount_filesystem(TmpfsSource, RunDir, TmpfsType,\n'
+        '                         MS_NOSUID | MS_NODEV, "mode=0755") != 0) {\n'
+        '        (void)fail("cannot mount tmpfs /run");\n'
+        '        return 8;\n'
+        '    }\n',
+        1,
+    )
+    source = source.replace(
+        '"cannot accept firmware on vsock 27043"',
+        '"cannot open firmware upload virtio-console snd"',
+        1,
+    )
+    return source
+
+
+IDROIDMONY_INIT_SOURCE = _build_idroidmony_init_source()
+
+IDROIDMONY_INITRAMFS_INIT_SOURCE = r"""typedef unsigned char u8;
+typedef long long s64;
+
+void *memcpy(void *destination, const void *source, unsigned long count) {
+    u8 *target = (u8 *)destination;
+    const u8 *input = (const u8 *)source;
+    for (unsigned long index = 0; index < count; ++index)
+        target[index] = input[index];
+    return destination;
+}
+
+#define SYS_mkdirat 34
+#define SYS_mount   40
+#define SYS_chdir   49
+#define SYS_chroot  51
+#define SYS_write   64
+#define SYS_statx   291
+#define SYS_exit    93
+#define SYS_execve  221
+#define AT_FDCWD    (-100)
+#define AT_SYMLINK_NOFOLLOW 0x100
+#define STATX_TYPE  0x00000001U
+#define STATX_MODE  0x00000002U
+#define S_IFMT      0170000
+#define S_IFDIR     0040000
+#define EEXIST      17
+#define MS_RDONLY   1
+#define MS_NOSUID   2
+#define MS_NODEV    4
+#define MS_NOATIME  1024
+
+static const char DevDir[] = "/dev";
+static const char NewRoot[] = "/newroot";
+static const char NewRootDev[] = "/newroot/dev";
+static const char RootSource[] = "/dev/vda";
+static const char RootType[] = "erofs";
+static const char DevTmpfsType[] = "devtmpfs";
+static const char DevTmpfsSource[] = "devtmpfs";
+static const char DevTmpfsData[] = "mode=0755";
+static const char InitPath[] = "/sbin/init";
+static const char EnvPath[] =
+    "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+static const char EnvHome[] = "HOME=/";
+
+static inline long syscall6(long number, long a1, long a2, long a3,
+                            long a4, long a5, long a6) {
+    register long x0 __asm__("x0") = a1;
+    register long x1 __asm__("x1") = a2;
+    register long x2 __asm__("x2") = a3;
+    register long x3 __asm__("x3") = a4;
+    register long x4 __asm__("x4") = a5;
+    register long x5 __asm__("x5") = a6;
+    register long x8 __asm__("x8") = number;
+    __asm__ volatile("svc #0"
+                     : "+r"(x0)
+                     : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+                     : "memory");
+    return x0;
+}
+static long sys_call(long number, long a1) {
+    return syscall6(number, a1, 0, 0, 0, 0, 0);
+}
+static long sys_call3(long number, long a1, long a2, long a3) {
+    return syscall6(number, a1, a2, a3, 0, 0, 0);
+}
+static long sys_call5(long number, long a1, long a2, long a3,
+                      long a4, long a5) {
+    return syscall6(number, a1, a2, a3, a4, a5, 0);
+}
+static void fail(const char *message) {
+    unsigned long length = 0;
+    while (message[length]) ++length;
+    (void)sys_call3(SYS_write, 2, (long)message, length);
+}
+static unsigned short load_u16(const u8 *input) {
+    return (unsigned short)(input[0] | ((unsigned short)input[1] << 8));
+}
+static int inspect_mode(const char *path, unsigned short *mode_out) {
+    u8 metadata[256];
+    long inspected = sys_call5(SYS_statx, AT_FDCWD, (long)path,
+                               AT_SYMLINK_NOFOLLOW,
+                               STATX_TYPE | STATX_MODE, (long)metadata);
+    if (inspected != 0) return -1;
+    *mode_out = load_u16(metadata + 28);
+    return 0;
+}
+static int ensure_directory(const char *path) {
+    unsigned short mode = 0;
+    if (inspect_mode(path, &mode) == 0)
+        return (mode & S_IFMT) == S_IFDIR ? 0 : -1;
+    long result = sys_call3(SYS_mkdirat, AT_FDCWD, (long)path, 0755);
+    if (result == 0) return 0;
+    if (result != -EEXIST) return -1;
+    if (inspect_mode(path, &mode) != 0) return -1;
+    return (mode & S_IFMT) == S_IFDIR ? 0 : -1;
+}
+static int confirm_directory_mode(const char *path, unsigned short expected) {
+    unsigned short mode = 0;
+    if (inspect_mode(path, &mode) != 0) return -1;
+    return (mode & S_IFMT) == S_IFDIR && (mode & 07777) == expected ? 0 : -1;
+}
+
+int kernarium_init_main(void) {
+    if (ensure_directory(DevDir) != 0 ||
+        sys_call5(SYS_mount, (long)DevTmpfsSource, (long)DevDir,
+                  (long)DevTmpfsType, MS_NOSUID,
+                  (long)DevTmpfsData) != 0 ||
+        confirm_directory_mode(DevDir, 0755) != 0) {
+        fail("idroidmony initramfs: cannot mount devtmpfs at /dev\n");
+        return 1;
+    }
+    if (ensure_directory(NewRoot) != 0) {
+        fail("idroidmony initramfs: cannot create /newroot\n");
+        return 1;
+    }
+    long mounted = sys_call5(SYS_mount, (long)RootSource, (long)NewRoot,
+                             (long)RootType, MS_RDONLY | MS_NOATIME, 0);
+    if (mounted != 0) {
+        fail("idroidmony initramfs: cannot mount EROFS rootfs from /dev/vda\n");
+        return 1;
+    }
+    if (ensure_directory(NewRootDev) != 0 ||
+        sys_call5(SYS_mount, (long)DevTmpfsSource, (long)NewRootDev,
+                  (long)DevTmpfsType, MS_NOSUID,
+                  (long)DevTmpfsData) != 0 ||
+        confirm_directory_mode(NewRootDev, 0755) != 0) {
+        fail("idroidmony initramfs: cannot mount devtmpfs at /newroot/dev\n");
+        return 1;
+    }
+    if (sys_call(SYS_chroot, (long)NewRoot) != 0 ||
+        sys_call(SYS_chdir, (long)"/") != 0) {
+        fail("idroidmony initramfs: cannot enter EROFS rootfs\n");
+        return 1;
+    }
+    char *const arguments[] = {(char *)InitPath, 0};
+    char *const environment[] = {
+        (char *)EnvPath, (char *)EnvHome, 0
+    };
+    (void)sys_call3(SYS_execve, (long)InitPath,
+                    (long)arguments, (long)environment);
+    fail("idroidmony initramfs: cannot exec /sbin/init\n");
+    return 1;
 }
 """
 
@@ -2212,6 +2936,259 @@ def build_compact_init_elf(work: Path, *, zig: Path | None = None
             "persistent": True,
             "avoids_tmpfs_upload": True,
         },
+    }
+
+
+def _build_static_init_variant(work: Path, *, stem: str, source_text: str,
+                               label: str, zig: Path | None = None
+                               ) -> tuple[Path, dict[str, Any]]:
+    zig_path, zig_version = _resolve_zig(zig)
+    work = work.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    assembly = work / f"{stem}.S"
+    source = work / f"{stem}.c"
+    binary = work / stem
+    assembly.write_text(INIT_ASSEMBLY, encoding="utf-8", newline="\n")
+    source.write_text(source_text, encoding="utf-8", newline="\n")
+    command = [
+        str(zig_path), "cc", "-target", "aarch64-linux-musl", "-O2",
+        "-std=gnu11", "-nostdlib", "-static",
+        "-ffreestanding", "-fno-builtin", "-fno-stack-protector",
+        "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+        "-Wl,-e,_start", "-Wl,-z,noexecstack",
+        str(assembly), str(source), "-o", str(binary),
+    ]
+    result = subprocess.run(
+        command, check=False, text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if result.returncode:
+        raise PackageError(
+            f"could not compile the {label}: {(result.stdout or '')[-5000:]}"
+        )
+    if not binary.is_file():
+        raise PackageError(f"Zig linker did not produce the {label}")
+    data = binary.read_bytes()
+    elf = inspect_static_aarch64_elf(data, label=label)
+    source_digest = hashlib.sha256(
+        (INIT_ASSEMBLY + "\n" + source_text).encode("utf-8")
+    ).hexdigest()
+    return binary, {
+        "source_sha256": source_digest,
+        "size_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "elf": elf,
+        "zig_version": zig_version,
+        "target": "aarch64-linux-musl",
+    }
+
+
+def build_idroidmony_init_elf(work: Path, *, zig: Path | None = None
+                              ) -> tuple[Path, dict[str, Any]]:
+    """Compile the EROFS PID 1 that provisions data and relays the panel."""
+    binary, report = _build_static_init_variant(
+        work,
+        stem="idroidmony-init",
+        source_text=IDROIDMONY_INIT_SOURCE,
+        label="iDroidmony compact Linux init",
+        zig=zig,
+    )
+    return binary, {
+        **report,
+        "image_boot_api_version": COMPACT_IMAGE_BOOT_API_VERSION,
+        "runtime": COMPACT_RUNTIME_IDROIDMONY_JIT,
+        "data_materialization": {
+            "filesystem": "ext4",
+            "mount_path": "/disks",
+            "seed_path": COMPACT_EXT4_SEED_GUEST_PATH,
+            "upload_directory": PROTOCOL_TEMP_DIRECTORY,
+            "persistent": True,
+            "avoids_tmpfs_upload": True,
+            "device_candidates": ["/dev/vdb1", "/dev/vdb"],
+        },
+    }
+
+
+def build_idroidmony_initramfs_init_elf(
+        work: Path, *, zig: Path | None = None
+) -> tuple[Path, dict[str, Any]]:
+    """Compile the initramfs /init that mounts EROFS and enters /sbin/init."""
+    binary, report = _build_static_init_variant(
+        work,
+        stem="idroidmony-initramfs-init",
+        source_text=IDROIDMONY_INITRAMFS_INIT_SOURCE,
+        label="iDroidmony initramfs mount init",
+        zig=zig,
+    )
+    return binary, {
+        **report,
+        "image_boot_api_version": COMPACT_IMAGE_BOOT_API_VERSION,
+        "rootfs_source": "/dev/vda",
+        "rootfs_mount": "/newroot",
+        "rootfs_format": COMPACT_ROOTFS_FORMAT,
+        "execs": COMPACT_IMAGE_INIT,
+    }
+
+
+def _newc_cpio_archive(entries: list[tuple[str, int, bytes]]) -> bytes:
+    archive = bytearray()
+    for inode, (name, mode, data) in enumerate(entries, 1):
+        encoded_name = name.encode("ascii") + b"\0"
+        fields = (
+            inode, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0,
+            len(encoded_name), 0,
+        )
+        header = b"070701" + b"".join(f"{value:08X}".encode("ascii")
+                                      for value in fields)
+        if len(header) != 110:
+            raise PackageError("newc CPIO header has an unexpected size")
+        archive.extend(header)
+        archive.extend(encoded_name)
+        archive.extend(b"\0" * (-len(archive) % 4))
+        archive.extend(data)
+        archive.extend(b"\0" * (-len(archive) % 4))
+    trailer = b"TRAILER!!!\0"
+    header = b"070701" + b"".join(
+        f"{value:08X}".encode("ascii")
+        for value in (0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, len(trailer), 0)
+    )
+    archive.extend(header)
+    archive.extend(trailer)
+    archive.extend(b"\0" * (-len(archive) % 4))
+    archive.extend(b"\0" * (-len(archive) % 512))
+    return bytes(archive)
+
+
+def build_idroidmony_initramfs(init_binary: Path, output: Path) -> dict[str, Any]:
+    """Wrap the static initramfs /init in a deterministic gzip-newc archive."""
+    init_data = init_binary.read_bytes()
+    inspect_static_aarch64_elf(init_data, label="iDroidmony initramfs init")
+    archive = _newc_cpio_archive([
+        (".", 0o040755, b""),
+        ("dev", 0o040755, b""),
+        ("newroot", 0o040755, b""),
+        ("init", 0o100755, init_data),
+    ])
+    if len(archive) > COMPACT_MAX_INITRD_UNCOMPRESSED_BYTES:
+        raise PackageError("iDroidmony initramfs exceeds the 512 MiB unpacked limit")
+    compressed_buffer = io.BytesIO()
+    with gzip.GzipFile(
+            filename="", mode="wb", fileobj=compressed_buffer,
+            compresslevel=9, mtime=0) as stream:
+        stream.write(archive)
+    compressed = compressed_buffer.getvalue()
+    if not compressed or len(compressed) > COMPACT_MAX_GUEST_INPUT_BYTES:
+        raise PackageError("iDroidmony initramfs exceeds the 512 MiB input limit")
+    output.write_bytes(compressed)
+    os.chmod(output, 0o444)
+    return inspect_idroidmony_initramfs(output)
+
+
+def inspect_idroidmony_initramfs(path: Path) -> dict[str, Any]:
+    """Validate a gzip-newc initramfs and return digest-bound evidence."""
+    current = _regular_file(path, label="iDroidmony initrd")
+    if current.st_size > COMPACT_MAX_GUEST_INPUT_BYTES:
+        raise PackageError("iDroidmony initrd exceeds the 512 MiB input limit")
+    compressed = path.read_bytes()
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(compressed), mode="rb") as stream:
+            archive = stream.read(COMPACT_MAX_INITRD_UNCOMPRESSED_BYTES + 1)
+    except (OSError, EOFError) as error:
+        raise PackageError("iDroidmony initrd is not valid gzip data") from error
+    if len(archive) > COMPACT_MAX_INITRD_UNCOMPRESSED_BYTES:
+        raise PackageError("iDroidmony initrd exceeds the 512 MiB unpacked limit")
+
+    position = 0
+    entries: list[dict[str, Any]] = []
+    init_sha256: str | None = None
+    init_size: int | None = None
+    trailer_seen = False
+    while position + 110 <= len(archive):
+        header = archive[position:position + 110]
+        if header[:6] != b"070701":
+            raise PackageError("iDroidmony initrd contains an invalid newc header")
+        try:
+            values = [int(header[6 + index * 8:14 + index * 8], 16)
+                      for index in range(13)]
+        except ValueError as error:
+            raise PackageError("iDroidmony initrd contains non-hex newc fields") from error
+        inode, mode, _uid, _gid, _links, _mtime, size = values[:7]
+        name_size = values[11]
+        if name_size < 2 or position + 110 + name_size > len(archive):
+            raise PackageError("iDroidmony initrd has a truncated entry name")
+        raw_name = archive[position + 110:position + 110 + name_size]
+        if raw_name[-1:] != b"\0":
+            raise PackageError("iDroidmony initrd entry name is not terminated")
+        try:
+            name = raw_name[:-1].decode("ascii")
+        except UnicodeDecodeError as error:
+            raise PackageError("iDroidmony initrd entry name is not ASCII") from error
+        data_start = position + 110 + name_size
+        data_start += -data_start % 4
+        data_end = data_start + size
+        if data_end > len(archive):
+            raise PackageError("iDroidmony initrd entry data is truncated")
+        data = archive[data_start:data_end]
+        next_position = data_end + (-data_end % 4)
+        if name == "TRAILER!!!":
+            if size != 0 or any(archive[next_position:]):
+                raise PackageError("iDroidmony initrd has data after TRAILER!!!")
+            trailer_seen = True
+            position = len(archive)
+            break
+        if not name or name.startswith("/") or ".." in name.split("/"):
+            raise PackageError("iDroidmony initrd contains an unsafe path")
+        file_type = stat.S_IFMT(mode)
+        if file_type not in (stat.S_IFREG, stat.S_IFDIR):
+            raise PackageError("iDroidmony initrd may contain only regular files and directories")
+        if file_type == stat.S_IFREG:
+            entry = {
+                "name": name,
+                "size_bytes": size,
+                "mode": f"{stat.S_IMODE(mode):04o}",
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "inode": inode,
+            }
+            entries.append(entry)
+            if name == "init":
+                if stat.S_IMODE(mode) & 0o111 == 0:
+                    raise PackageError("iDroidmony initrd /init is not executable")
+                init_sha256 = entry["sha256"]
+                init_size = size
+        position = next_position
+    if not trailer_seen or position != len(archive):
+        raise PackageError("iDroidmony initrd is missing a valid TRAILER!!!")
+    if init_sha256 is None or init_size is None:
+        raise PackageError("iDroidmony initrd does not contain /init")
+    return {
+        "format": "gzip-newc-cpio",
+        "size_bytes": len(compressed),
+        "sha256": hashlib.sha256(compressed).hexdigest(),
+        "uncompressed_bytes": len(archive),
+        "entries": entries,
+        "init_sha256": init_sha256,
+        "init_size_bytes": init_size,
+    }
+
+
+def inspect_arm64_linux_image(path: Path) -> dict[str, Any]:
+    """Validate the raw Linux arm64 Image consumed by the iDroidmony engine."""
+    current = _regular_file(path, label="iDroidmony Linux kernel")
+    if not 64 <= current.st_size <= COMPACT_MAX_GUEST_INPUT_BYTES:
+        raise PackageError("iDroidmony Linux kernel size is outside 64 bytes..512 MiB")
+    with path.open("rb") as stream:
+        header = stream.read(64)
+    if header[56:60] != b"ARM\x64":
+        raise PackageError("iDroidmony Linux kernel is not a raw arm64 Image")
+    image_size = int.from_bytes(header[16:24], "little")
+    text_offset = int.from_bytes(header[8:16], "little")
+    return {
+        "format": "arm64-linux-Image",
+        "magic": "ARMd",
+        "size_bytes": current.st_size,
+        "sha256": sha256_file(path),
+        "declared_image_size_bytes": image_size,
+        "text_offset": text_offset,
     }
 
 
@@ -3961,9 +4938,16 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
         manifest = json.loads(manifest_bytes)
     except json.JSONDecodeError as error:
         raise PackageError("compact package manifest is not valid JSON") from error
+    runtime = manifest.get("linuxRuntime")
+    idroidmony_runtime = runtime == COMPACT_RUNTIME_IDROIDMONY_JIT
+    expected_backend = (
+        COMPACT_BACKEND_IDROIDMONY_JIT
+        if idroidmony_runtime else COMPACT_BACKEND_KERNARIUM
+    )
     if manifest.get("format") != 4 or \
             manifest.get("packageMode") != "compact-image-boot" or \
-            manifest.get("backend") != "kernarium-linux-ikernel" or \
+            manifest.get("backend") != expected_backend or \
+            (not idroidmony_runtime and runtime is not None) or \
             manifest.get("externalPackage") is not True:
         raise PackageError("compact manifest identity or delivery mode is inconsistent")
     if manifest.get("linuxRootfs") != COMPACT_ROOTFS_FILENAME or \
@@ -3978,6 +4962,16 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
             manifest.get("overlayGiB") != COMPACT_DATA_GIB or \
             manifest.get("overlayIncluded") is not False:
         raise PackageError("compact manifest API-65 data disk declaration is invalid")
+    if idroidmony_runtime:
+        if manifest.get("kernelArtifact") != COMPACT_KERNEL_ARTIFACT or \
+                manifest.get("initrdArtifact") != COMPACT_INITRD_ARTIFACT or \
+                manifest.get("hostlink") != COMPACT_IDROIDMONY_HOSTLINK:
+            raise PackageError(
+                "iDroidmony compact manifest kernel, initrd, or hostlink declaration is invalid"
+            )
+    elif manifest.get("hostlink") != {
+            "transport": "vsock", "guestPort": 27042, "tcpPort": 0}:
+        raise PackageError("compact manifest hostlink declaration is invalid")
     for forbidden in ("overlay", "overlaySHA256"):
         if forbidden in manifest:
             raise PackageError(f"compact manifest must omit top-level {forbidden}")
@@ -4007,6 +5001,26 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
     )
     if rootfs["sha256"] != manifest["rootfsSHA256"]:
         raise PackageError("compact top-level rootfs SHA-256 mismatch")
+    if idroidmony_runtime:
+        kernel = output / COMPACT_KERNEL_ARTIFACT
+        initrd = output / COMPACT_INITRD_ARTIFACT
+        kernel_report = inspect_arm64_linux_image(kernel)
+        initrd_report = inspect_idroidmony_initramfs(initrd)
+        if artifacts.get("kernelBytes") != kernel_report["size_bytes"] or \
+                artifacts.get("kernelSha256") != kernel_report["sha256"] or \
+                artifacts.get("initrdBytes") != initrd_report["size_bytes"] or \
+                artifacts.get("initrdSha256") != initrd_report["sha256"]:
+            raise PackageError("iDroidmony kernel or initrd metadata does not match staged files")
+        if receipt.get("linux_runtime") != COMPACT_RUNTIME_IDROIDMONY_JIT or \
+                receipt.get("kernel", {}).get("sha256") != kernel_report["sha256"] or \
+                receipt.get("kernel", {}).get("size_bytes") != kernel_report["size_bytes"] or \
+                receipt.get("initrd", {}).get("sha256") != initrd_report["sha256"] or \
+                receipt.get("initrd", {}).get("size_bytes") != initrd_report["size_bytes"] or \
+                receipt.get("initrd", {}).get("mount_init", {}).get("sha256") != \
+                    initrd_report["init_sha256"] or \
+                receipt.get("initrd", {}).get("mount_init", {}).get("size_bytes") != \
+                    initrd_report["init_size_bytes"]:
+            raise PackageError("iDroidmony kernel/initrd receipt metadata is inconsistent")
     for absent in (COMPACT_DATA_FILENAME, "linux-overlay.ext4"):
         if os.path.lexists(output / absent):
             raise PackageError(f"compact package must not embed data disk artifact {absent}")
@@ -4026,9 +5040,12 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
                 current.st_size != expected_size or \
                 (os.name == "posix" and (current.st_mode & 0o111) == 0):
             raise PackageError(f"{label} does not match the manifest")
-    for value_name in (
+    digest_names = [
         "initSha256", "fwprepSha256", "ikernelSha256", "fcsKeySha256",
-    ):
+    ]
+    if idroidmony_runtime:
+        digest_names.extend(("kernelSha256", "initrdSha256"))
+    for value_name in digest_names:
         value = artifacts.get(value_name)
         if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
             raise PackageError(f"compact artifact {value_name} is not a SHA-256 digest")
@@ -4062,10 +5079,22 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
             recorded_budget.get("limit_bytes") != COMPACT_PACKAGE_LIMIT_BYTES or \
             budget["total_bytes"] > COMPACT_PACKAGE_LIMIT_BYTES:
         raise PackageError("compact package embedding budget does not match measured files")
+    if idroidmony_runtime and (
+            recorded_budget.get("files") != budget["files"] or
+            recorded_budget.get("file_records") != budget["file_records"]):
+        raise PackageError(
+            "iDroidmony package budget file records do not match measured files"
+        )
     if receipt.get("linux_init", {}).get("sha256") != artifacts.get("initSha256"):
         raise PackageError("compact init receipt digest mismatch")
     if receipt.get("linux_init", {}).get("in_image_path") != COMPACT_IMAGE_INIT:
         raise PackageError("compact init receipt path mismatch")
+    if idroidmony_runtime:
+        if receipt.get("linux_init", {}).get("runtime") != COMPACT_RUNTIME_IDROIDMONY_JIT or \
+                receipt.get("linux_init", {}).get("upload_transport") != "virtio-console" or \
+                receipt.get("linux_init", {}).get("panel_arguments") != [
+                    "--panel-port", "0", "--panel-socket", COMPACT_IDROIDMONY_PANEL_SOCKET]:
+            raise PackageError("iDroidmony compact init transport metadata is inconsistent")
     if receipt.get("guest_execution_proven") is not False or \
             receipt.get("ios_userspace_boot_proven") is not False:
         raise PackageError("compact builder must not claim guest execution proof")
@@ -4100,9 +5129,15 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                           zig: Path | None = None,
                           mke2fs: Path | None = None,
                           mkfs_erofs: Path | None = None,
+                          vgpu_runtime: Path | None = None,
+                          runtime: str = COMPACT_RUNTIME_KERNARIUM,
+                          kernel_path: Path | None = None,
                           data_gib: int = COMPACT_DATA_GIB) -> dict[str, Any]:
     """Stage the compact API-65 EROFS image, data seed, and PIN-backed inputs."""
     signature_policy = signature_policy_report()
+    if runtime not in COMPACT_RUNTIMES:
+        raise PackageError(f"unsupported compact Linux runtime: {runtime}")
+    idroidmony_runtime = runtime == COMPACT_RUNTIME_IDROIDMONY_JIT
     if data_gib != COMPACT_DATA_GIB:
         raise PackageError("compact image-boot package requires a 48 GiB data disk")
     layout = compact_disk_layout(data_gib)
@@ -4112,14 +5147,27 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
     raw_fwprep = fwprep_path.expanduser().absolute()
     _regular_file(raw_fwprep, label="compact fwprep input")
     fwprep_path = raw_fwprep.resolve(strict=True)
+    if idroidmony_runtime:
+        if kernel_path is None:
+            raise PackageError("iDroidmony JIT compact package requires --kernel")
+        raw_kernel = kernel_path.expanduser().absolute()
+        _regular_file(raw_kernel, label="iDroidmony Linux kernel input")
+        kernel_path = raw_kernel.resolve(strict=True)
+    else:
+        if kernel_path is not None:
+            raise PackageError("--kernel is only valid with --runtime idroidmony-jit")
+        kernel_path = None
     raw_output = output.expanduser().absolute()
     if os.path.lexists(raw_output):
         raise PackageError(f"output already exists: {raw_output}")
     output = raw_output.resolve(strict=False)
-    for label, input_path in (
+    compact_inputs = [
         ("compact ikernel input", ikernel_path),
         ("compact fwprep input", fwprep_path),
-    ):
+    ]
+    if kernel_path is not None:
+        compact_inputs.append(("iDroidmony Linux kernel input", kernel_path))
+    for label, input_path in compact_inputs:
         try:
             input_path.relative_to(output)
         except ValueError:
@@ -4128,8 +5176,18 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
             raise PackageError(f"output must not contain the {label}")
     ikernel_bytes = ikernel_path.read_bytes()
     ikernel_elf = inspect_static_aarch64_elf(ikernel_bytes, label="compact ikernel")
+    if vgpu_runtime is not None:
+        if init_binary is not None:
+            raise PackageError("optional vGPU requires the built-in compact initializer")
+        if b"--gpu-optional\x00" not in ikernel_bytes:
+            raise PackageError("optional vGPU requires an ikernel built with optional GPU attach")
     fwprep_bytes = fwprep_path.read_bytes()
     fwprep_elf = inspect_static_aarch64_elf(fwprep_bytes, label="compact fwprep")
+    kernel_bytes = kernel_path.read_bytes() if kernel_path is not None else None
+    kernel_report = (
+        inspect_arm64_linux_image(kernel_path)
+        if kernel_path is not None else None
+    )
     if fcs_key_path is None:
         raise PackageError("compact image-boot package requires a pinned FCS key input")
     fcs_key = fcs_key_report(fcs_key_path)
@@ -4146,9 +5204,14 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
     stage.mkdir()
     try:
         if init_binary is None:
-            init_binary, init_report = build_compact_init_elf(
-                temporary / "init-build", zig=zig,
-            )
+            if idroidmony_runtime:
+                init_binary, init_report = build_idroidmony_init_elf(
+                    temporary / "init-build", zig=zig,
+                )
+            else:
+                init_binary, init_report = build_compact_init_elf(
+                    temporary / "init-build", zig=zig,
+                )
         else:
             init_data = init_binary.read_bytes()
             init_elf = inspect_static_aarch64_elf(init_data, label="compact Linux init")
@@ -4168,13 +5231,23 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                     "avoids_tmpfs_upload": True,
                 },
             }
+        initramfs_init_binary: Path | None = None
+        initramfs_init_report: dict[str, Any] | None = None
+        if idroidmony_runtime:
+            initramfs_init_binary, initramfs_init_report = \
+                build_idroidmony_initramfs_init_elf(
+                    temporary / "initramfs-init-build", zig=zig,
+                )
 
         linux_root = temporary / "compact-linux-root"
         linux_root.mkdir()
-        for name in (
+        root_directories = [
             "dev", "disks", "proc", "sys", "sbin",
             "usr/local/bin", "usr/local/share/kernarium",
-        ):
+        ]
+        if idroidmony_runtime:
+            root_directories.append("run")
+        for name in root_directories:
             (linux_root / name).mkdir(parents=True, exist_ok=True)
         copied_init = linux_root / "sbin/init"
         shutil.copy2(init_binary, copied_init)
@@ -4188,6 +5261,9 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
         copied_fcs_key = linux_root / COMPACT_FCS_KEY_RELATIVE_PATH
         shutil.copy2(Path(fcs_key["source_path"]), copied_fcs_key)
         copied_fcs_key.chmod(0o444)
+        vgpu_report = None
+        if vgpu_runtime is not None:
+            vgpu_report = stage_vgpu_payload(vgpu_runtime, linux_root)
         seed_path, seed_report = format_compact_ext4_seed(
             data_gib, temporary / "seed-build", mke2fs=mke2fs,
         )
@@ -4215,13 +5291,43 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
         if sha256_file(external_ikernel) != ikernel_sha or \
                 sha256_file(external_fwprep) != fwprep_sha:
             raise PackageError("separately staged compact artifacts do not match inputs")
+        external_kernel: Path | None = None
+        initrd_report: dict[str, Any] | None = None
+        if idroidmony_runtime:
+            if kernel_path is None or kernel_bytes is None or kernel_report is None:
+                raise PackageError("iDroidmony kernel input was not prepared")
+            external_kernel = stage / COMPACT_KERNEL_ARTIFACT
+            shutil.copy2(kernel_path, external_kernel)
+            external_kernel.chmod(0o444)
+            staged_kernel_report = inspect_arm64_linux_image(external_kernel)
+            if staged_kernel_report["sha256"] != kernel_report["sha256"] or \
+                    staged_kernel_report["size_bytes"] != len(kernel_bytes):
+                raise PackageError("staged iDroidmony Linux kernel does not match its input")
+            if initramfs_init_binary is None or initramfs_init_report is None:
+                raise PackageError("iDroidmony initramfs mount init was not prepared")
+            initrd_report = build_idroidmony_initramfs(
+                initramfs_init_binary,
+                stage / COMPACT_INITRD_ARTIFACT,
+            )
+            if initrd_report["init_sha256"] != initramfs_init_report["sha256"]:
+                raise PackageError("iDroidmony initrd does not contain the compiled mount init")
         if _logical_file_size(seed_path) != seed_report["seed_size_bytes"]:
             raise PackageError("compact data seed size does not match its report")
 
+        backend_name = (
+            COMPACT_BACKEND_IDROIDMONY_JIT
+            if idroidmony_runtime else COMPACT_BACKEND_KERNARIUM
+        )
+        hostlink = (
+            dict(COMPACT_IDROIDMONY_HOSTLINK)
+            if idroidmony_runtime else {
+                "transport": "vsock", "guestPort": 27042, "tcpPort": 0,
+            }
+        )
         manifest = {
             "format": 4,
             "packageMode": "compact-image-boot",
-            "backend": "kernarium-linux-ikernel",
+            "backend": backend_name,
             "name": "iPhone XR · iOS 18.7.13 (22H401)",
             "device": DEVICE_ID,
             "board": BOARD,
@@ -4243,7 +5349,7 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
             "memoryMiB": 4096,
             "vcpuCount": 2,
             "display": {"width": 828, "height": 1792, "dotsPerInch": 326},
-            "hostlink": {"transport": "vsock", "guestPort": 27042, "tcpPort": 0},
+            "hostlink": hostlink,
             "artifacts": {
                 "linuxRootfsSha256": rootfs_sha,
                 "rootfsBytes": rootfs_format["size_bytes"],
@@ -4271,6 +5377,20 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                 "springboardVisible": False,
             },
         }
+        if idroidmony_runtime:
+            if kernel_report is None or initrd_report is None:
+                raise PackageError("iDroidmony kernel/initrd reports are missing")
+            manifest.update({
+                "linuxRuntime": COMPACT_RUNTIME_IDROIDMONY_JIT,
+                "kernelArtifact": COMPACT_KERNEL_ARTIFACT,
+                "initrdArtifact": COMPACT_INITRD_ARTIFACT,
+            })
+            manifest["artifacts"].update({
+                "kernelSha256": kernel_report["sha256"],
+                "kernelBytes": kernel_report["size_bytes"],
+                "initrdSha256": initrd_report["sha256"],
+                "initrdBytes": initrd_report["size_bytes"],
+            })
         manifest_bytes = (
             json.dumps(manifest, indent=2, sort_keys=True) + "\n"
         ).encode("utf-8")
@@ -4278,13 +5398,68 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
         (stage / "manifest.json").write_bytes(manifest_bytes)
         manifest_hash = hashlib.sha256(manifest_bytes).hexdigest()
         rootfs_allocated = getattr(os.lstat(root_image), "st_blocks", None)
+        linux_init_report: dict[str, Any] = {
+            **init_report,
+            "in_image_path": COMPACT_IMAGE_INIT,
+            "uses_direct_linux_syscalls": True,
+            "upload_vsock_port": PROTOCOL_UPLOAD_VSOCK_PORT,
+            "upload_member_order": [
+                member["name"] for member in COMPACT_MEMBERS
+            ],
+            "prepared_marker_path": PREPARED_MARKER_PATH,
+            "fwprep_install_arguments": [
+                "install", "-firmware", PROTOCOL_TEMP_DIRECTORY,
+                "-root", COMPACT_IOS_ROOT_PATH,
+                "-ikernel", "/usr/local/bin/ikernel",
+                "-device", FWPREP_DEVICE_KEY,
+            ],
+            "fwprep_data_arguments": [
+                "data", "-root", COMPACT_IOS_ROOT_PATH,
+                "-ikernel", "/usr/local/bin/ikernel",
+            ],
+            "panel_arguments": [
+                "--panel-port", "0", "--panel-vsock-port", "27042",
+            ],
+            "launchd_arguments": [
+                "--root", COMPACT_IOS_ROOT_PATH,
+                "--panel-port", "0", "--panel-vsock-port", "27042",
+                "/sbin/launchd",
+            ],
+        }
+        if idroidmony_runtime:
+            linux_init_report.pop("upload_vsock_port", None)
+            linux_init_report.update({
+                "runtime": COMPACT_RUNTIME_IDROIDMONY_JIT,
+                "upload_transport": "virtio-console",
+                "upload_console": COMPACT_IDROIDMONY_UPLOAD_CONSOLE,
+                "upload_fallback": COMPACT_IDROIDMONY_UPLOAD_FALLBACK,
+                "panel_console": COMPACT_IDROIDMONY_PANEL_CONSOLE,
+                "panel_fallback": COMPACT_IDROIDMONY_PANEL_FALLBACK,
+                "panel_socket": COMPACT_IDROIDMONY_PANEL_SOCKET,
+                "panel_arguments": [
+                    "--panel-port", "0",
+                    "--panel-socket", COMPACT_IDROIDMONY_PANEL_SOCKET,
+                ],
+                "launchd_arguments": [
+                    "--root", COMPACT_IOS_ROOT_PATH,
+                    "--panel-port", "0",
+                    "--panel-socket", COMPACT_IDROIDMONY_PANEL_SOCKET,
+                    "/sbin/launchd",
+                ],
+            })
+        scope = (
+            "compact external format-4 package with readonly EROFS rootfs, "
+            "preformatted ext4 data seed, pinned fwprep/ikernel, Linux arm64 "
+            "Image, gzip-newc initramfs, and virtio-console ctl/snd/dev "
+            "transport; no guest code executed"
+            if idroidmony_runtime else
+            "compact external format-4 package with readonly EROFS rootfs, "
+            "preformatted ext4 data seed, pinned fwprep/ikernel, and three-member "
+            "vsock upload contract; no guest code executed"
+        )
         receipt: dict[str, Any] = {
             "schema": 1,
-            "scope": (
-                "compact external format-4 package with readonly EROFS rootfs, "
-                "preformatted ext4 data seed, pinned fwprep/ikernel, and three-member "
-                "vsock upload contract; no guest code executed"
-            ),
+            "scope": scope,
             "package_mode": "compact-image-boot",
             "image_boot_api_version": COMPACT_IMAGE_BOOT_API_VERSION,
             "delivery": {
@@ -4347,7 +5522,9 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                 "prepared_marker_content": PREPARED_MARKER_CONTENT,
                 "guest_mkfs_executed": False,
                 "already_ext4_is_overwritten": False,
-                "restores_only_when_marker_matches": True,
+                "restores_only_when_marker_matches": not idroidmony_runtime,
+                "restores_when_framework_marker_matches": True,
+                "raw_empty_disk_initialization": idroidmony_runtime,
                 **seed_report,
             },
             "ikernel": {
@@ -4369,34 +5546,7 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                 "elf": fwprep_elf,
             },
             "fcs_key": fcs_key,
-            "linux_init": {
-                **init_report,
-                "in_image_path": COMPACT_IMAGE_INIT,
-                "uses_direct_linux_syscalls": True,
-                "upload_vsock_port": PROTOCOL_UPLOAD_VSOCK_PORT,
-                "upload_member_order": [
-                    member["name"] for member in COMPACT_MEMBERS
-                ],
-                "prepared_marker_path": PREPARED_MARKER_PATH,
-                "fwprep_install_arguments": [
-                    "install", "-firmware", PROTOCOL_TEMP_DIRECTORY,
-                    "-root", COMPACT_IOS_ROOT_PATH,
-                    "-ikernel", "/usr/local/bin/ikernel",
-                    "-device", FWPREP_DEVICE_KEY,
-                ],
-                "fwprep_data_arguments": [
-                    "data", "-root", COMPACT_IOS_ROOT_PATH,
-                    "-ikernel", "/usr/local/bin/ikernel",
-                ],
-                "panel_arguments": [
-                    "--panel-port", "0", "--panel-vsock-port", "27042",
-                ],
-                "launchd_arguments": [
-                    "--root", COMPACT_IOS_ROOT_PATH,
-                    "--panel-port", "0", "--panel-vsock-port", "27042",
-                    "/sbin/launchd",
-                ],
-            },
+            "linux_init": linux_init_report,
             "manifest": {
                 "path": "firmware.json",
                 "sha256": manifest_hash,
@@ -4409,19 +5559,93 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
             "touch_verified": False,
             **signature_policy,
         }
+        if idroidmony_runtime:
+            if kernel_report is None or initrd_report is None or \
+                    initramfs_init_report is None:
+                raise PackageError("iDroidmony artifact reports are incomplete")
+            receipt.update({
+                "linux_runtime": COMPACT_RUNTIME_IDROIDMONY_JIT,
+                "kernel": {
+                    "source_path": str(kernel_path),
+                    "artifact_path": COMPACT_KERNEL_ARTIFACT,
+                    **kernel_report,
+                },
+                "initrd": {
+                    "artifact_path": COMPACT_INITRD_ARTIFACT,
+                    "mount_init": initramfs_init_report,
+                    **initrd_report,
+                },
+            })
+            receipt["data_partition"]["device_candidates"] = [
+                "/dev/vdb1", "/dev/vdb",
+            ]
+            receipt["data_partition"]["restore_target"] = \
+                "first-valid-of:/dev/vdb1,/dev/vdb"
+            idroidmony_lock = LOCK["ios_userspace"].get("idroidmony")
+            if isinstance(idroidmony_lock, dict):
+                receipt["source_pins"]["idroidmony"] = {
+                    "repository": idroidmony_lock.get("repository"),
+                    "commit": idroidmony_lock.get("commit"),
+                    "license": idroidmony_lock.get("license"),
+                    "framework": idroidmony_lock.get("framework"),
+                    "engine_tree_git_sha1": idroidmony_lock.get(
+                        "engine_tree_git_sha1"),
+                }
+                linux_lock = idroidmony_lock.get("linux")
+                if isinstance(linux_lock, dict):
+                    receipt["source_pins"]["linux_kernel"] = {
+                        "repository": idroidmony_lock.get("repository"),
+                        "commit": idroidmony_lock.get("commit"),
+                        "version": linux_lock.get("version"),
+                        "url": linux_lock.get("url"),
+                        "sha256": linux_lock.get("sha256"),
+                        "kernel_patch_sha256": linux_lock.get(
+                            "kernel_patch_sha256"),
+                        "kernel_config_sha256": linux_lock.get(
+                            "kernel_config_sha256"),
+                        "slow_clock_sha256": linux_lock.get(
+                            "slow_clock_sha256"),
+                    }
+        if vgpu_report is not None:
+            receipt["idroid_vgpu"] = {
+                **vgpu_report,
+                "mode": "headless-metal-optional",
+                "allowed_processes": ["SBRendererService"],
+                "desktop_compositor": "cpu",
+                "device_execution_proven": False,
+            }
         recorded_bytes = -1
-        for _attempt in range(6):
+        if idroidmony_runtime:
             receipt["package_budget"] = {
                 "limit_bytes": COMPACT_PACKAGE_LIMIT_BYTES,
-                "transfer_bytes": max(recorded_bytes, 0),
+                "transfer_bytes": 0,
+                "files": 0,
+                "file_records": [],
             }
+        for _attempt in range(12 if idroidmony_runtime else 6):
+            if not idroidmony_runtime:
+                receipt["package_budget"] = {
+                    "limit_bytes": COMPACT_PACKAGE_LIMIT_BYTES,
+                    "transfer_bytes": max(recorded_bytes, 0),
+                }
             receipt_text = json.dumps(receipt, indent=2, sort_keys=True) + "\n"
             (stage / "linux-rootfs-receipt.json").write_text(
                 receipt_text, encoding="utf-8",
             )
             (stage / "receipt.json").write_text(receipt_text, encoding="utf-8")
-            measured = inspect_package_budget(stage)["total_bytes"]
-            if measured == recorded_bytes:
+            measured_report = inspect_package_budget(stage)
+            measured = measured_report["total_bytes"]
+            if idroidmony_runtime:
+                measured_budget = {
+                    "limit_bytes": COMPACT_PACKAGE_LIMIT_BYTES,
+                    "transfer_bytes": measured,
+                    "files": measured_report["files"],
+                    "file_records": measured_report["file_records"],
+                }
+                if measured_budget == receipt["package_budget"]:
+                    break
+                receipt["package_budget"] = measured_budget
+            elif measured == recorded_bytes:
                 break
             recorded_bytes = measured
         else:
@@ -4447,6 +5671,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--disk0s1", type=Path,
                         help="optional explicit path to prepared disks/disk0s1; defaults beside root/")
     parser.add_argument("--ikernel", required=True, type=Path, help="static AArch64 Linux ikernel ELF")
+    parser.add_argument("--runtime", choices=COMPACT_RUNTIMES,
+                        default=COMPACT_RUNTIME_KERNARIUM,
+                        help="compact mode: Linux runtime backend")
+    parser.add_argument("--kernel", type=Path,
+                        help="compact iDroidmony mode: raw arm64 Linux Image")
     parser.add_argument("--fwprep", type=Path,
                         help="compact mode: static AArch64 Linux fwprep ELF")
     parser.add_argument("--fcs-key", type=Path,
@@ -4457,6 +5686,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mke2fs", type=Path, help="e2fsprogs mke2fs executable")
     parser.add_argument("--erofs", "--mkfs-erofs", dest="mkfs_erofs", type=Path,
                         help="compact mode: erofs-utils mkfs.erofs executable")
+    parser.add_argument("--vgpu-runtime", type=Path,
+                        help="compact mode: optional Linux GPU service and iOS 18 Metal bundle directory")
     parser.add_argument("--data-gib", type=int, default=COMPACT_DATA_GIB,
                         help="compact mode: data disk size in whole GiB (default: 48)")
     parser.add_argument("--overlay-gib", type=int, default=DEFAULT_OVERLAY_GIB,
@@ -4472,6 +5703,10 @@ def main(argv: list[str] | None = None) -> int:
                 raise PackageError("--compact requires --fwprep")
             if args.fcs_key is None:
                 raise PackageError("--compact requires --fcs-key")
+            if args.runtime == COMPACT_RUNTIME_IDROIDMONY_JIT and args.kernel is None:
+                raise PackageError("--runtime idroidmony-jit requires --kernel")
+            if args.runtime != COMPACT_RUNTIME_IDROIDMONY_JIT and args.kernel is not None:
+                raise PackageError("--kernel requires --runtime idroidmony-jit")
             receipt = build_compact_package(
                 args.ikernel,
                 args.fwprep,
@@ -4481,9 +5716,16 @@ def main(argv: list[str] | None = None) -> int:
                 zig=args.zig,
                 mke2fs=args.mke2fs,
                 mkfs_erofs=args.mkfs_erofs,
+                vgpu_runtime=args.vgpu_runtime,
+                runtime=args.runtime,
+                kernel_path=args.kernel,
                 data_gib=args.data_gib,
             )
         else:
+            if args.vgpu_runtime is not None:
+                raise PackageError("--vgpu-runtime requires --compact")
+            if args.runtime != COMPACT_RUNTIME_KERNARIUM or args.kernel is not None:
+                raise PackageError("--runtime and --kernel require --compact")
             if args.ios_root is None:
                 raise PackageError("legacy mode requires --ios-root")
             receipt = build_package(

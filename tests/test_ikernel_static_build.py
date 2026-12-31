@@ -98,6 +98,10 @@ class IkernelStaticBuildTests(unittest.TestCase):
             ikernel.IKERNEL_LOCK["frame_hash_patch"],
             "scripts/firmware/ikernel-frame-hash.patch",
         )
+        self.assertEqual(
+            ikernel.IKERNEL_LOCK["gpu_optional_patch"],
+            "scripts/firmware/ikernel-gpu-optional.patch",
+        )
         self.assertNotIn("ndk_revision", ikernel.IKERNEL_LOCK)
         self.assertNotIn("android_api", ikernel.IKERNEL_LOCK)
 
@@ -229,6 +233,23 @@ class IkernelStaticBuildTests(unittest.TestCase):
         )
         self.assertNotIn("veorq_u64", added)
         self.assertEqual(added.count("vgetq_lane_u64"), 8)
+
+    def test_optional_gpu_boot_has_one_bounded_handshake_and_keeps_strict_mode(self) -> None:
+        patch = ikernel.GPU_OPTIONAL_PATCH.read_text(encoding="utf-8")
+        self.assertEqual(
+            {line.split(" b/", 1)[1] for line in patch.splitlines() if line.startswith("diff --git ")},
+            ikernel.GPU_OPTIONAL_CHANGED_FILES,
+        )
+        self.assertIn('!strcmp(argv[i], "--gpu-optional")', patch)
+        self.assertIn("if (!gpu_optional) exit(2);", patch)
+        self.assertIn("gpu_record && !gpu::use_record(gpu_record)", patch)
+        self.assertIn("continuing with CPU rendering", patch)
+        self.assertIn("HandshakeClock::now() + std::chrono::seconds(2)", patch)
+        self.assertIn("nonblocking ? SOCK_NONBLOCK : 0", patch)
+        self.assertIn("socket_io(fd, POLLOUT, deadline,", patch)
+        self.assertIn("socket_io(fd, POLLIN, deadline,", patch)
+        self.assertIn("deadline - HandshakeClock::now()", patch)
+        self.assertIn("exchange(fd, rq, nullptr, rp, bytes, nullptr, deadline)", patch)
 
     def test_container_expected_patch_is_limited_to_sandbox_process_state(self) -> None:
         patch = ikernel.CONTAINER_PATCH.read_bytes()

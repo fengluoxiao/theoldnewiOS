@@ -16,11 +16,17 @@ on:
       - scripts/firmware/fwprep_xr_22h401.patch
       - scripts/firmware/kernarium-ios-image-boot-only.patch
       - scripts/firmware/kernarium_linux_rootfs.py
+      - scripts/firmware/idroid_gpu_host_linux_build.py
+      - scripts/firmware/idroid_venus_probe.c
+      - scripts/firmware/idroid_vgpu_payload.py
+      - scripts/firmware/idroidmony_*.py
       - scripts/firmware/kernarium_ios_framework_build.py
       - scripts/firmware/ikernel-linux-musl.patch
       - scripts/firmware/ikernel-panel-vsock.patch
       - scripts/firmware/ikernel-vsock-listener.patch
       - scripts/firmware/ikernel-frame-hash.patch
+      - scripts/firmware/ikernel-gpu-host-linux.patch
+      - scripts/firmware/ikernel-gpu-optional.patch
       - scripts/firmware/ikernel-container-expected.patch
       - scripts/firmware/ikernel_static_build.py
       - tests/firmware-andarium-*.mm
@@ -36,12 +42,15 @@ on:
       - docs/andarium-single-app-ios27-progress-20261226.md
       - docs/andarium-ios27-simulator-fixture.md
       - docs/andarium-xr-signed-guest-boundary-20261226.md
+      - docs/kernarium-idroid-vgpu.md
       - tests/test_kernarium_linux_runtime_contract.py
       - tests/test_kernarium_linux_build_contract.py
       - tests/test_kernarium_linux_rootfs.py
       - tests/test_kernarium_ios_framework_build.py
       - tests/test_fwprep_linux_build.py
       - tests/test_ikernel_static_build.py
+      - tests/test_idroid_vgpu_payload.py
+      - tests/test_idroidmony_*.py
       - scripts/firmware/build.py
       - scripts/firmware/verify.py
       - tests/test_aarch64_app_backend_contract.py
@@ -80,6 +89,12 @@ jobs:
               tests.test_kernarium_linux_build_contract \
               tests.test_kernarium_linux_rootfs tests.test_kernarium_ios_framework_build \
               tests.test_fwprep_linux_build tests.test_ikernel_static_build \
+              tests.test_idroid_vgpu_payload \
+              tests.test_idroidmony_build_contract \
+              tests.test_idroidmony_engine_build \
+              tests.test_idroidmony_guest_kernel_build \
+              tests.test_idroidmony_runtime_contract \
+              tests.test_idroidmony_verify \
               tests.test_embedded_native_view_contract tests.test_andarium_embed_preflight \
               tests.test_andarium_simulator_fixture_contract tests.test_xr18_stock_staging_contract \
               tests.test_modern_guest_package_contract
@@ -110,6 +125,7 @@ jobs:
               -I firmware/ios -I "$loader" \
               firmware/ios/AndariumRuntime.mm firmware/ios/IKernelPanelBridge.mm \
               firmware/ios/KernariumLinuxRuntime.mm \
+              firmware/ios/IDroidmonyRuntime.mm \
               "$loader/KernariumRuntimeLoader.mm" \
               tests/firmware-andarium-device-host.mm \
               -framework Foundation -framework UIKit -framework CoreFoundation -framework CoreGraphics \

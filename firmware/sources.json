@@ -7,6 +7,51 @@
       "runtime": "KERNARIUM_RUNTIME_GUEST_LINUX",
       "framework": "KRuntime_6_18_4K.framework"
     },
+    "idroidmony": {
+      "repository": "https://github.com/ZONGRUICHD-Rd/iDroidmony.git",
+      "commit": "62febf8785e284c35c9a34c37574fe19164ed7cd",
+      "license": "AGPL-3.0-or-later",
+      "runtime": "IDROIDMONTY_ARM64_JIT",
+      "framework": "machine.framework",
+      "framework_identifier": "moe.n4tsu.droidmony.machine",
+      "engine_tree_git_sha1": "8696256a6d764024f93af6ef9f8ec7d9cf37f331",
+      "framework_exports": [
+        "_dm_create",
+        "_dm_run",
+        "_dm_stop",
+        "_dm_hold",
+        "_dm_heat",
+        "_dm_shown",
+        "_dm_shared",
+        "_dm_jit",
+        "_dm_apart"
+      ],
+      "engine": {
+        "script": "ios/engine/engine.sh",
+        "script_sha256": "27bd1639ee3bd1837958e237f77853daf3b775106fa327faf4f4d72c109387eb",
+        "patch": "ios/engine/engine.patch",
+        "patch_sha256": "c32c0b7f5ce3b71d1879aa645f246286d0ea7da853c4eb934ee50792cba32a86",
+        "board_header": "ios/engine/board.h",
+        "board_header_sha256": "590fbf013492f61f1454b7af1bbf31a0e1c1e30dd75e186ac363066225a57ee0",
+        "venus_patch": "ios/engine/venus.patch",
+        "venus_patch_sha256": "91401d8219743e30d22a05925f535c3571fe15f9dd0e6864a7b727b35187141c",
+        "venus_config": "ios/engine/venus_config.h",
+        "venus_config_sha256": "b19994326dd3aad3b9a2544297538fcbdef24fdf3501a378ff302d2ae8d5f864",
+        "windowsios_commit": "0071d6975287fd720b9046dfd3bd80b6f2aa765e",
+        "virglrenderer_commit": "dd0652b13e589c4c124ea79123a3adcd85173f4f"
+      },
+      "linux": {
+        "version": "6.12.123",
+        "url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.123.tar.xz",
+        "sha256": "392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5",
+        "kernel_patch": "ios/guest/kernel.patch",
+        "kernel_patch_sha256": "e206d23afbb09a7a4de023edee2cfd40b03a267f027f97e9dc3dfe09335a926f",
+        "kernel_config": "ios/guest/kernel.config",
+        "kernel_config_sha256": "92d17f40de568dd191747da11114cc076f1618ec168996ccf6a2025f14723a53",
+        "slow_clock": "ios/guest/slow.c",
+        "slow_clock_sha256": "8f5ee03ef4509e0ab09010ca743eaca6645c3b159850d3a843ac9968ff2acd6a"
+      }
+    },
     "ikernel": {
       "repository": "https://github.com/pnutowo/iDroid-ios18.git",
       "commit": "b534aa4ff51ad004a20562465ad694f84eb6ae03",
@@ -16,7 +61,8 @@
       "toolchain_target": "aarch64-linux-musl",
       "linux_compat_patch": "scripts/firmware/ikernel-linux-musl.patch",
       "container_expected_patch": "scripts/firmware/ikernel-container-expected.patch",
-      "frame_hash_patch": "scripts/firmware/ikernel-frame-hash.patch"
+      "frame_hash_patch": "scripts/firmware/ikernel-frame-hash.patch",
+      "gpu_optional_patch": "scripts/firmware/ikernel-gpu-optional.patch"
     },
     "fwprep_zlib": {
       "repository": "https://github.com/madler/zlib.git",
