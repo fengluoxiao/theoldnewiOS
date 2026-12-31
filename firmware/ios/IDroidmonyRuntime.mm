@@ -455,8 +455,14 @@ static int ConnectUnixSocket(NSString *name, BOOL (^canceled)(void),
         std::chrono::milliseconds((long long)(patience * 1000));
     for (;;) {
         if (canceled()) return -1;
-        const int descriptor = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+        const int descriptor = socket(AF_UNIX, SOCK_STREAM, 0);
         if (descriptor < 0) return -1;
+        if (fcntl(descriptor, F_SETFD, FD_CLOEXEC) != 0) {
+            const int code = errno;
+            close(descriptor);
+            errno = code;
+            return -1;
+        }
         struct sockaddr_un address = {};
         address.sun_family = AF_UNIX;
         const char *path = name.fileSystemRepresentation;

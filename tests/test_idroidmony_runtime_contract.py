@@ -130,6 +130,16 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn("drmy.jit=1", worker)
         self.assertIn("rdinit=/init", worker)
 
+    def test_ios_unix_socket_sets_close_on_exec_portably(self) -> None:
+        connect = section(ADAPTER, "static int ConnectUnixSocket", "}  // namespace")
+        self.assertNotIn("SOCK_CLOEXEC", connect)
+        self.assertIn("socket(AF_UNIX, SOCK_STREAM, 0)", connect)
+        self.assertIn("fcntl(descriptor, F_SETFD, FD_CLOEXEC)", connect)
+        self.assertLess(
+            connect.index("socket(AF_UNIX, SOCK_STREAM, 0)"),
+            connect.index("fcntl(descriptor, F_SETFD, FD_CLOEXEC)"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
