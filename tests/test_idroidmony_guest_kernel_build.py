@@ -78,7 +78,12 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/firmware-public-package.yml").read_text(
             encoding="utf-8"
         )
-        self.assertEqual(shim.read_text(encoding="utf-8"), "#include <libelf/libelf.h>\n")
+        elf_text = shim.read_text(encoding="utf-8")
+        self.assertIn("#include <libelf/libelf.h>\n", elf_text)
+        self.assertIn("#define STT_SPARC_REGISTER 13\n", elf_text)
+        self.assertIn("#define R_386_32 1\n", elf_text)
+        self.assertIn("#define R_ARM_THM_JUMP19 51\n", elf_text)
+        self.assertIn("#define R_MIPS_LO16 6\n", elf_text)
         byteswap_text = byteswap.read_text(encoding="utf-8")
         self.assertIn("#define bswap_16(value) __builtin_bswap16", byteswap_text)
         self.assertIn("#define bswap_32(value) __builtin_bswap32", byteswap_text)
@@ -124,6 +129,39 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(kernel.BuildError, "unexpected sorttable"):
             kernel.install_macos_sorttable_compat(tree)
 
+    def test_macos_modpost_uuid_compat_is_exact_and_idempotent(self) -> None:
+        tree = self.base / "linux-modpost"
+        source = tree / kernel.MODPOST_FILE2ALIAS
+        source.parent.mkdir(parents=True)
+        original = (
+            "#include \"modpost.h\"\n"
+            f"{kernel.MODPOST_UUID_TYPEDEF}\n"
+            f"{kernel.MODPOST_DEVICETABLE_INCLUDE}\n"
+            "static int tee(void) { return uuid->b[0]; }\n"
+        )
+        source.write_text(original, encoding="utf-8")
+        kernel.install_macos_modpost_compat(tree)
+        once = source.read_text(encoding="utf-8")
+        kernel.install_macos_modpost_compat(tree)
+        self.assertEqual(source.read_text(encoding="utf-8"), once)
+        self.assertIn(
+            kernel.MODPOST_UUID_RENAMED_TYPEDEF,
+            once,
+        )
+        self.assertIn(
+            f"{kernel.MODPOST_UUID_MACRO}{kernel.MODPOST_DEVICETABLE_INCLUDE}\n"
+            f"{kernel.MODPOST_UUID_UNDEF}",
+            once,
+        )
+
+    def test_macos_modpost_uuid_compat_rejects_unexpected_source(self) -> None:
+        tree = self.base / "bad-modpost"
+        source = tree / kernel.MODPOST_FILE2ALIAS
+        source.parent.mkdir(parents=True)
+        source.write_text("static int unrelated(void) { return 0; }\n", encoding="utf-8")
+        with self.assertRaisesRegex(kernel.BuildError, "no unique Darwin uuid_t"):
+            kernel.install_macos_modpost_compat(tree)
+
     def test_prepare_source_tree_installs_macos_compat_before_stamp(self) -> None:
         for relative, data in {
             kernel.PATCH_RELATIVE: self.patch_bytes,
@@ -142,6 +180,13 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
             (scripts / "Makefile").write_text(
                 f"{kernel.SORTTABLE_FLAGS_LINE}\n", encoding="utf-8"
             )
+            mod_source = destination / kernel.MODPOST_FILE2ALIAS
+            mod_source.parent.mkdir(parents=True)
+            mod_source.write_text(
+                f"{kernel.MODPOST_UUID_TYPEDEF}\n"
+                f"{kernel.MODPOST_DEVICETABLE_INCLUDE}\n",
+                encoding="utf-8",
+            )
 
         with patch.object(kernel, "extract_tarball", side_effect=fake_extract), \
                 patch.object(kernel, "apply_kernel_patch"), \
@@ -153,6 +198,10 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         self.assertIn(
             f"{kernel.SORTTABLE_FLAGS_LINE} {kernel.SORTTABLE_COMPAT_FLAG}",
             (tree / "scripts/Makefile").read_text(encoding="utf-8"),
+        )
+        self.assertIn(
+            kernel.MODPOST_UUID_MACRO,
+            (tree / kernel.MODPOST_FILE2ALIAS).read_text(encoding="utf-8"),
         )
         self.assertEqual(
             json.loads((tree / kernel.STAMP_NAME).read_text(encoding="utf-8")), stamp
@@ -419,6 +468,10 @@ class IdroidmonyGuestKernelBuildTests(unittest.TestCase):
         self.assertEqual(
             report["macos_host_tool_compat"]["makefile_entry"],
             f"{kernel.SORTTABLE_FLAGS_LINE} {kernel.SORTTABLE_COMPAT_FLAG}",
+        )
+        self.assertEqual(
+            report["macos_host_tool_compat"]["modpost_source"],
+            kernel.MODPOST_FILE2ALIAS,
         )
         self.assertEqual(report["image"]["magic"], "0x644d5241")
         self.assertTrue(report["kernel_built"])

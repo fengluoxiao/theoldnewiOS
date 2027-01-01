@@ -78,6 +78,12 @@ STAMP_NAME = ".idroidmony-kernel-source.json"
 SORTTABLE_MAKEFILE = "scripts/Makefile"
 SORTTABLE_FLAGS_LINE = "HOSTCFLAGS_sorttable.o = -I$(srctree)/tools/include"
 SORTTABLE_COMPAT_FLAG = "-Wno-incompatible-pointer-types"
+MODPOST_FILE2ALIAS = "scripts/mod/file2alias.c"
+MODPOST_UUID_TYPEDEF = "typedef struct {\n\t__u8 b[16];\n} uuid_t;"
+MODPOST_UUID_RENAMED_TYPEDEF = "typedef struct {\n\t__u8 b[16];\n} modpost_uuid_t;"
+MODPOST_UUID_MACRO = "#define uuid_t modpost_uuid_t\n"
+MODPOST_UUID_UNDEF = "#undef uuid_t\n"
+MODPOST_DEVICETABLE_INCLUDE = '#include "../../include/linux/mod_devicetable.h"'
 
 
 class BuildError(RuntimeError):
@@ -330,6 +336,31 @@ def install_macos_sorttable_compat(tree: Path) -> None:
     makefile.write_text("\n".join(lines) + ending, encoding="utf-8", newline="\n")
 
 
+def install_macos_modpost_compat(tree: Path) -> None:
+    source = Path(tree) / MODPOST_FILE2ALIAS
+    try:
+        text = source.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise BuildError(f"could not read Linux modpost source: {source}") from error
+    patched_typedef = MODPOST_UUID_RENAMED_TYPEDEF
+    patched_include = (
+        f"{MODPOST_UUID_MACRO}{MODPOST_DEVICETABLE_INCLUDE}\n{MODPOST_UUID_UNDEF}"
+    )
+    if text.count(patched_typedef) == 1 and text.count(patched_include) == 1:
+        return
+    if text.count(MODPOST_UUID_TYPEDEF) != 1 or \
+            text.count(MODPOST_DEVICETABLE_INCLUDE) != 1:
+        raise BuildError(
+            f"{MODPOST_FILE2ALIAS} has no unique Darwin uuid_t compatibility site"
+        )
+    text = text.replace(
+        MODPOST_UUID_TYPEDEF, patched_typedef, 1
+    ).replace(
+        MODPOST_DEVICETABLE_INCLUDE, patched_include, 1
+    )
+    source.write_text(text, encoding="utf-8", newline="\n")
+
+
 def parse_kernel_config(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
     for line in text.splitlines():
@@ -428,7 +459,7 @@ def validate_arm64_image(data: bytes) -> dict[str, int | str]:
 
 def source_stamp(source: dict[str, Any], tarball_sha256: str) -> dict[str, Any]:
     return {
-        "schema": 2,
+        "schema": 3,
         "source_commit": source["commit"],
         "kernel_version": KERNEL_VERSION,
         "tarball_sha256": tarball_sha256,
@@ -436,6 +467,7 @@ def source_stamp(source: dict[str, Any], tarball_sha256: str) -> dict[str, Any]:
         "kernel_config_sha256": source["files"][CONFIG_RELATIVE.as_posix()],
         "slow_c_sha256": source["files"][SLOW_RELATIVE.as_posix()],
         "macos_sorttable_compat": SORTTABLE_COMPAT_FLAG,
+        "macos_modpost_uuid_compat": "uuid_t -> modpost_uuid_t",
     }
 
 
@@ -466,6 +498,7 @@ def prepare_source_tree(tree: Path, source: Path, archive: Path,
         (temporary / "fragment").write_bytes(fragment)
         install_slow_clock(temporary, slow_bytes)
         install_macos_sorttable_compat(temporary)
+        install_macos_modpost_compat(temporary)
         (temporary / STAMP_NAME).write_text(
             json.dumps(stamp, indent=2, sort_keys=True) + "\n",
             encoding="utf-8", newline="\n",
@@ -554,6 +587,8 @@ def build(source: Path, work: Path, output: Path, receipt: Path, *,
             "target": "scripts/sorttable",
             "makefile_entry": f"{SORTTABLE_FLAGS_LINE} {SORTTABLE_COMPAT_FLAG}",
             "reason": "Darwin libelf uses unsigned long for 64-bit ELF fields while Linux uses uint64_t",
+            "modpost_source": MODPOST_FILE2ALIAS,
+            "modpost_uuid_edit": "rename local uuid_t to modpost_uuid_t around mod_devicetable.h",
         },
         "build": {
             "platform": "macOS",
