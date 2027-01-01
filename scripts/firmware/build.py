@@ -245,6 +245,17 @@ def validate_idroidmony_engine_inputs(source, framework, framework_receipt,
         raise RuntimeError(
             'iDroidmony input must be the complete machine.framework bundle')
     validated = engine_builder.validate_framework(framework)
+    expected_local_patch = {
+        'path': expected['engine']['local_patch'],
+        'sha256': expected['engine']['local_patch_sha256'],
+        'changed_files': sorted(expected['engine']['local_patch_changed_files']),
+    }
+    local_patch_path = ROOT / expected['engine']['local_patch']
+    if not local_patch_path.is_file() or hashlib.sha256(
+            local_patch_path.read_bytes()).hexdigest() != \
+            expected['engine']['local_patch_sha256']:
+        raise RuntimeError(
+            'iDroidmony low-JIT patch is missing or does not match its reviewed pin')
     try:
         built = json.loads(framework_receipt.read_text(encoding='utf-8'))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
@@ -257,6 +268,7 @@ def validate_idroidmony_engine_inputs(source, framework, framework_receipt,
             built.get('source_repository') != expected['repository'] or \
             built.get('source_commit') != expected['commit'] or \
             built.get('engine_tree_git_sha1') != expected['engine_tree_git_sha1'] or \
+            built.get('local_patch') != expected_local_patch or \
             built.get('source_files') != source_info.get('files') or \
             source_info.get('files', {}).get('ios/engine/engine.sh') != \
                 expected['engine']['script_sha256'] or \
@@ -1381,6 +1393,7 @@ def main():
                      ROOT/'firmware/ios/IDroidmonyRuntime.h', ROOT/'firmware/ios/IDroidmonyRuntime.mm',
                      ROOT/'firmware/ios/idroidmony-jit.js',
                      ROOT/'scripts/firmware/idroidmony_engine_build.py',
+                     ROOT/'scripts/firmware/idroidmony-low-jit.patch',
                      ROOT/'scripts/firmware/idroidmony_guest_kernel_build.py',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
                      ROOT/'firmware/ios/IPSWPrepareInspect.inc', ROOT/'firmware/ios/IPSWPreparationArguments.inc',
@@ -1446,6 +1459,9 @@ def main():
             destination_file = idroidmony_licenses / relative
             destination_file.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source_file, destination_file)
+        shutil.copy2(
+            ROOT/'scripts/firmware/idroidmony-low-jit.patch',
+            idroidmony_licenses/'idroidmony-low-jit.patch')
     for name, spec in deps.items():
         dep_path = WORK/'sources'/(name + '-' + spec['version'])
         for filename in ('COPYING', 'COPYING.LIB', 'COPYING.LGPLv2.1', 'COPYING.LGPLv3', 'LICENSE', 'LICENSE.txt', 'LICENCE', 'AUTHORS'):

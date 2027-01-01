@@ -86,6 +86,13 @@ class IDroidmonyBuildContractTests(unittest.TestCase):
             "source_repository": lock["repository"],
             "source_commit": lock["commit"],
             "engine_tree_git_sha1": lock["engine_tree_git_sha1"],
+            "local_patch": {
+                "path": lock["engine"]["local_patch"],
+                "sha256": lock["engine"]["local_patch_sha256"],
+                "changed_files": sorted(
+                    lock["engine"]["local_patch_changed_files"]
+                ),
+            },
             "source_files": self.engine_files,
             "framework": self.engine.validate_framework.return_value,
             "upstream": {
@@ -178,6 +185,13 @@ class IDroidmonyBuildContractTests(unittest.TestCase):
     def test_rejects_receipt_that_claims_guest_execution_or_wrong_sdk(self) -> None:
         report = json.loads(self.framework_receipt.read_text(encoding="utf-8"))
         report["guest_execution_proven"] = True
+        self.framework_receipt.write_text(json.dumps(report), encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "framework receipt is incomplete"):
+            self.validate()
+
+        self.write_receipts()
+        report = json.loads(self.framework_receipt.read_text(encoding="utf-8"))
+        report["local_patch"]["sha256"] = "0" * 64
         self.framework_receipt.write_text(json.dumps(report), encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "framework receipt is incomplete"):
             self.validate()

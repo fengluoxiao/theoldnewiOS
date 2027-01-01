@@ -25,6 +25,7 @@ HOST_BRIDGE_HEADER = (ROOT / "firmware/engine/aarch64_host_bridge.h").read_text(
 HOST_BRIDGE_SOURCE = (ROOT / "firmware/engine/aarch64_host_bridge.c").read_text(encoding="utf-8")
 JIT_HANDSHAKE = (ROOT / "firmware/ios/StikDebugHandshake.inc").read_text(encoding="utf-8")
 JIT_SCRIPT = (ROOT / "firmware/ios/idroidmony-jit.js").read_text(encoding="utf-8")
+JIT_PATCH = (ROOT / "scripts/firmware/idroidmony-low-jit.patch").read_text(encoding="utf-8")
 JIT_PATCHER = (ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py").read_text(encoding="utf-8")
 ENTITLEMENTS = (ROOT / "ios/Config/OldNewiOS.entitlements").read_text(encoding="utf-8")
 INFO = (ROOT / "ios/Config/Info.plist").read_text(encoding="utf-8")
@@ -578,14 +579,30 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn("shutil.copy2(ROOT/'firmware/ios/idroidmony-jit.js', app/'idroidmony-jit.js')", BUILDER)
         self.assertIn("'LSApplicationQueriesSchemes': ['stikdebug', 'stikjit']", BUILDER)
 
-    def test_bundled_jit_script_preserves_full_high_addresses(self):
+    def test_bundled_jit_script_uses_bulk_prepare_and_fails_fast(self):
         self.assertIn('BULK_ADDRESS_LIMIT = 0x1000000000n', JIT_SCRIPT)
         self.assertIn('prepare_memory_region(Number(at), Number(size))', JIT_SCRIPT)
-        self.assertIn("send_command('M' + page.toString(16) + ',1:69')", JIT_SCRIPT)
+        self.assertIn('above-9-hex-limit', JIT_SCRIPT)
+        self.assertNotIn("send_command('M' + page", JIT_SCRIPT)
         self.assertIn('immediate === 0x69n', JIT_SCRIPT)
         self.assertIn('immediate === 0xf00dn', JIT_SCRIPT)
-        self.assertIn("send_command('_M' + size.toString(16) + ',rx')", JIT_SCRIPT)
+        self.assertIn('legacy declined', JIT_SCRIPT)
+        self.assertIn('universal allocation declined', JIT_SCRIPT)
         self.assertIn('prepare(at, size)', JIT_SCRIPT)
+
+    def test_idroidmony_low_jit_patch_pins_low_region_and_direct_universal_prepare(self):
+        for token in (
+            'onf_jit_alias_low',
+            'vm_region_64',
+            'VM_REGION_BASIC_INFO_COUNT_64',
+            'VM_FLAGS_FIXED',
+            'ONF_JIT_LOW_END',
+            '-    uint64_t own = ask_universal(1, 0, n)',
+            '+    uint64_t u = ask_universal(1, at, n)',
+        ):
+            self.assertIn(token, JIT_PATCH)
+        self.assertNotIn('mach/mach_vm.h', JIT_PATCH)
+        self.assertNotIn('mach_vm_region', JIT_PATCH)
 
     def test_qemu_readiness_follows_real_tcg_region_protocol(self):
         self.assertIn('brk #0xf00d', JIT_PATCHER)

@@ -1,0 +1,100 @@
+diff --git a/ios/engine/apple.c b/ios/engine/apple.c
+index 2afe7ba..c59bf82 100644
+--- a/ios/engine/apple.c
++++ b/ios/engine/apple.c
+@@ -22,16 +22,70 @@ static void careful(int on) { struct sigaction a = {.sa_flags = SA_SIGINFO, .sa_
+ #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+ /// iOS 26 and later (Darwin 25). Not __builtin_available: a program built with an older SDK (Xcode 16) is told a smaller number there, and the engine never asked.
+ static int guarded(void) { char s[32] = {0}; size_t n = sizeof s - 1; return !sysctlbyname("kern.osrelease", s, &n, NULL, 0) && atoi(s) >= 25; }
++/// StikDebug's native prepare_memory_region writes nine hex address digits.
++/// Keep the executable alias below 64 GiB so every prepared page retains its full address.
++#define ONF_JIT_LOW_BEGIN ((vm_address_t)0x100000000ULL)
++#define ONF_JIT_LOW_END ((vm_address_t)0x1000000000ULL)
++static kern_return_t onf_jit_alias_low(vm_address_t source, size_t n,
++                                       vm_address_t *target, vm_prot_t *current,
++                                       vm_prot_t *maximum) {
++    if (!n || n > ONF_JIT_LOW_END - ONF_JIT_LOW_BEGIN) return KERN_NO_SPACE;
++    vm_address_t cursor = ONF_JIT_LOW_BEGIN;
++    while (cursor <= ONF_JIT_LOW_END - n) {
++        vm_address_t region = cursor;
++        vm_size_t size = 0;
++        vm_region_basic_info_data_64_t info;
++        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
++        mach_port_t object = MACH_PORT_NULL;
++        kern_return_t status = vm_region_64(
++            mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64,
++            (vm_region_info_t)&info, &count, &object);
++        if (object != MACH_PORT_NULL)
++            mach_port_deallocate(mach_task_self(), object);
++        if (status == KERN_INVALID_ADDRESS) {
++            while (cursor <= ONF_JIT_LOW_END - n) {
++                vm_address_t candidate = (vm_address_t)cursor;
++                status = vm_remap(mach_task_self(), &candidate, n, 0,
++                    VM_FLAGS_FIXED, mach_task_self(), source, FALSE,
++                    current, maximum, VM_INHERIT_NONE);
++                if (!status) { *target = candidate; return KERN_SUCCESS; }
++                cursor += n;
++            }
++            return status;
++        }
++        if (status) return status;
++        if (!size) return KERN_NO_SPACE;
++        if (region > cursor) {
++            vm_address_t gap_end = region < ONF_JIT_LOW_END
++                ? region : ONF_JIT_LOW_END;
++            if (gap_end - cursor >= n) {
++                vm_address_t candidate = (vm_address_t)cursor;
++                status = vm_remap(mach_task_self(), &candidate, n, 0,
++                    VM_FLAGS_FIXED, mach_task_self(), source, FALSE,
++                    current, maximum, VM_INHERIT_NONE);
++                if (!status) { *target = candidate; return KERN_SUCCESS; }
++                cursor += n;
++                continue;
++            }
++        }
++        if (region >= ONF_JIT_LOW_END) return KERN_NO_SPACE;
++        if (size > ONF_JIT_LOW_END - region) return KERN_NO_SPACE;
++        vm_address_t next = region + size;
++        if (next <= cursor) return KERN_NO_SPACE;
++        cursor = next;
++    }
++    return KERN_NO_SPACE;
++}
+ static uint64_t ask(uint64_t at, uint64_t n) { register uint64_t x0 __asm__("x0") = at; register uint64_t x1 __asm__("x1") = n; __asm__ volatile("brk #0x69" : "+r"(x0) : "r"(x1) : "memory", "cc"); return x0; }
+ static uint64_t ask_universal(uint64_t what, uint64_t at, uint64_t n) { register uint64_t x0 __asm__("x0") = at; register uint64_t x1 __asm__("x1") = n; register uint64_t x16 __asm__("x16") = what; __asm__ volatile("brk #0xf00d" : "+r"(x0) : "r"(x1), "r"(x16) : "memory", "cc"); return x0; }
+ /// From iOS 26 on a debugger has to make the memory ready at this moment. The words for that: "brk #0x69" with the place and the size, as UTM's QEMU asks (answered by our ios/App/jit.js, which leaves then), and "brk #0xf00d"
+-/// (x16: 1 make ready, 0 leave) of StikDebug's universal script, which answers the first one with a number of its own and does nothing. That one is asked for memory of the debugger's own making, as Henge and WindowsiOS do.
+-/// *x becomes that memory then. What was said is kept in "said", for the log and for the screen.
+-static char said[96]; static volatile uint64_t place;
++/// (x16: 1 make ready, 0 leave) of StikDebug's universal script. If the legacy request is declined, ask the universal script to prepare the same low region and then detach.
++/// What was said is kept in "said", for the log and for the screen.
++static char said[96];
+ static void prepare(uint64_t at, uint64_t n) {
+-    int m[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()}; struct kinfo_proc i = {0}; size_t l = sizeof i; place = at; if (sysctl(m, 4, &i, &l, NULL, 0) || !(i.kp_proc.p_flag & P_TRACED)) { snprintf(said, sizeof said, "no debugger is there"); return; }
++    int m[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()}; struct kinfo_proc i = {0}; size_t l = sizeof i; if (sysctl(m, 4, &i, &l, NULL, 0) || !(i.kp_proc.p_flag & P_TRACED)) { snprintf(said, sizeof said, "no debugger is there"); return; }
+     snprintf(said, sizeof said, "nobody has answered"); uint64_t r = ask(at, n); snprintf(said, sizeof said, "%llu MB at %llx, answer %llx", (unsigned long long)n >> 20, (unsigned long long)at, (unsigned long long)r); if (r == at) return;
+-    uint64_t own = ask_universal(1, 0, n); if (own && !(own & 0x3fff)) place = own; else r = ask_universal(1, at, n); snprintf(said, sizeof said, "%llu MB at %llx, universal script, answer %llx", (unsigned long long)n >> 20, (unsigned long long)at, (unsigned long long)(own ? own : r)); ask_universal(0, 0, 0); }
++    uint64_t u = ask_universal(1, at, n); snprintf(said, sizeof said, "%llu MB at %llx, universal script, answer %llx", (unsigned long long)n >> 20, (unsigned long long)at, (unsigned long long)u); ask_universal(0, 0, 0); }
+ #else
+ static int guarded(void) { return 0; } static char said[1];
+ #endif
+@@ -44,12 +98,16 @@ static int runs(void *x, void *w) {
+ /// Memory that is seen at two places: written at one, run at the other. From iOS 26 on it must not have been writable at either place before the debugger has made it ready (as in UTM's QEMU, tcg/region.c).
+ const char *dm_jit(size_t n, void **rx, void **rw) {
+     static char no[220]; vm_prot_t a, b; const int late = guarded(); void *w = mmap(NULL, n, late ? PROT_READ | PROT_EXEC : PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); if (w == MAP_FAILED) { snprintf(no, sizeof no, "JIT: no memory: %s", strerror(errno)); return no; }
+-    vm_address_t x = 0; kern_return_t k = vm_remap(mach_task_self(), &x, n, 0, VM_FLAGS_ANYWHERE, mach_task_self(), (vm_address_t)w, FALSE, &a, &b, VM_INHERIT_NONE); if (k) { snprintf(no, sizeof no, "JIT: vm_remap: %s", mach_error_string(k)); munmap(w, n); return no; }
++    vm_address_t x = 0; kern_return_t k;
++#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
++    if (late) k = onf_jit_alias_low((vm_address_t)w, n, &x, &a, &b); else
++#endif
++        k = vm_remap(mach_task_self(), &x, n, 0, VM_FLAGS_ANYWHERE, mach_task_self(), (vm_address_t)w, FALSE, &a, &b, VM_INHERIT_NONE);
++    if (k) { snprintf(no, sizeof no, "JIT: vm_remap: %s", mach_error_string(k)); munmap(w, n); return no; }
+     if (mprotect((void *)x, n, PROT_READ | PROT_EXEC)) { snprintf(no, sizeof no, "JIT: mprotect: %s", strerror(errno)); munmap((void *)x, n); munmap(w, n); return no; }
+ #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+     if (late) {
+-        place = x; int fell = sigsetjmp(back, 1); if (!fell) { careful(1); prepare(x, n); } careful(0); fprintf(stderr, "JIT: %s%s\n", said, fell ? " (a signal)" : "");
+-        if (place != x) { munmap((void *)x, n); munmap(w, n); x = (vm_address_t)place; vm_address_t v = 0; k = vm_remap(mach_task_self(), &v, n, 0, VM_FLAGS_ANYWHERE, mach_task_self(), x, FALSE, &a, &b, VM_INHERIT_NONE); if (k) { snprintf(no, sizeof no, "JIT: vm_remap of the debugger's memory: %s", mach_error_string(k)); return no; } w = (void *)v; }
++        int fell = sigsetjmp(back, 1); if (!fell) { careful(1); prepare(x, n); } careful(0); fprintf(stderr, "JIT: %s%s\n", said, fell ? " (a signal)" : "");
+     }
+ #endif
+     if (mprotect(w, n, PROT_READ | PROT_WRITE)) { snprintf(no, sizeof no, "JIT: mprotect: %s (%s)", strerror(errno), said); return no; }

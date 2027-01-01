@@ -2,11 +2,10 @@
 //
 // iDroidmony's engine asks for its JIT region with the legacy brk #0x69 trap.
 // The patched AArch64 QEMU backend uses StikJIT's universal x16=1/0 brk #0xf00d
-// protocol. This script handles both. For addresses above the 9-hex-digit range
-// accepted by StikDebug's bulk helper, it blesses every 16 KiB page directly so
-// the full address is preserved.
+// protocol. This script handles both and uses StikDebug's native bulk helper;
+// addresses outside its 9-hex-digit range are declined immediately so the
+// engine can fail fast instead of leaving the target stopped for minutes.
 (function () {
-    const PAGE = 16384;
     const BULK_ADDRESS_LIMIT = 0x1000000000n;
 
     function fields(stop) {
@@ -34,18 +33,18 @@
     }
 
     function prepare(at, size) {
-        if (!size) return;
-        if (at + size <= BULK_ADDRESS_LIMIT) {
-            const response = prepare_memory_region(Number(at), Number(size));
-            if (response === 'OK') return;
-            log('OldNewiOS: prepare_memory_region: ' + response);
+        if (!size) return 'OK';
+        if (at + size > BULK_ADDRESS_LIMIT) return 'above-9-hex-limit';
+        return prepare_memory_region(Number(at), Number(size));
+    }
+
+    function skipBreakpoint(pc, tid) {
+        const response = send_command(
+            'P20=' + little(pc + 4n) + ';thread:' + tid + ';');
+        if (!/^OK$/i.test(response || '')) {
+            throw new Error('OldNewiOS: could not skip breakpoint: ' + response);
         }
-        for (let page = at; page < at + size; page += BigInt(PAGE)) {
-            const response = send_command('M' + page.toString(16) + ',1:69');
-            if (response !== 'OK') {
-                throw new Error('page 0x' + page.toString(16) + ': ' + response);
-            }
-        }
+        return response;
     }
 
     const pid = get_pid();
@@ -104,14 +103,17 @@
                 const at = number(registers['00']);
                 const size = number(registers['01']);
                 log('OldNewiOS: ' + (size >> 20n) + ' MB at 0x' + at.toString(16));
-                const started = Date.now();
-                prepare(at, size);
-                log('OldNewiOS: prepared in ' + (Date.now() - started) +
-                    ' ms, last page: ' +
-                    send_command('m' + (at + size - BigInt(PAGE)).toString(16) + ',1'));
-                log('OldNewiOS: skip brk: ' +
-                    send_command('P20=' + little(pc + 4n) + ';thread:' + tid + ';'));
-                break;
+                const response = prepare(at, size);
+                log('OldNewiOS: legacy prepare: ' + response);
+                log('OldNewiOS: skip brk: ' + skipBreakpoint(pc, tid));
+                if (response === 'OK') {
+                    log('OldNewiOS: detached: ' + send_command('D'));
+                    attached = false;
+                    return;
+                }
+                log('OldNewiOS: legacy declined: ' +
+                    send_command('P0=' + little(0n) + ';thread:' + tid + ';'));
+                continue;
             }
 
             if (immediate === 0xf00dn) {
@@ -120,8 +122,7 @@
                     break;
                 }
                 const command = number(registers['10']);
-                const pcResponse = send_command(
-                    'P20=' + little(pc + 4n) + ';thread:' + tid + ';');
+                const pcResponse = skipBreakpoint(pc, tid);
                 if (command === 0n) {
                     log('OldNewiOS: detach: ' + send_command('D'));
                     attached = false;
@@ -135,24 +136,22 @@
                     log('OldNewiOS: missing x0/x1 for brk #0xf00d');
                     break;
                 }
-                let at = number(registers['00']);
+                const at = number(registers['00']);
                 const size = number(registers['01']);
                 if (at === 0n) {
-                    const allocated = send_command('_M' + size.toString(16) + ',rx');
-                    if (!/^[0-9a-f]+$/i.test(allocated || '')) {
-                        throw new Error('OldNewiOS: RX allocation failed: ' + allocated);
-                    }
-                    at = BigInt('0x' + allocated);
-                    log('OldNewiOS: allocated 0x' + at.toString(16));
+                    log('OldNewiOS: universal allocation declined; using the low engine region');
+                    log('OldNewiOS: x0: ' +
+                        send_command('P0=' + little(0n) + ';thread:' + tid + ';'));
+                    continue;
                 }
                 log('OldNewiOS: universal ' + (size >> 20n) +
                     ' MB at 0x' + at.toString(16));
-                const started = Date.now();
-                prepare(at, size);
-                log('OldNewiOS: universal prepared in ' + (Date.now() - started) +
-                    ' ms, pc: ' + pcResponse);
+                const response = prepare(at, size);
+                log('OldNewiOS: universal prepare: ' + response +
+                    ', pc: ' + pcResponse);
                 log('OldNewiOS: x0: ' +
-                    send_command('P0=' + little(at) + ';thread:' + tid + ';'));
+                    send_command('P0=' + little(response === 'OK' ? at : 0n) +
+                        ';thread:' + tid + ';'));
                 continue;
             }
 

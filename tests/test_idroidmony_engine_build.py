@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib.util
 import json
 from pathlib import Path
@@ -133,6 +134,10 @@ class IdroidmonyEngineBuildTests(unittest.TestCase):
                 "_dm_jit",
                 "_dm_apart",
             ),
+        )
+        self.assertEqual(
+            engine.verify_local_patch(),
+            "08a382f8016f597c0e2c4ea8aed7e523d0ef3d7090614a650caf78a5c03c8524",
         )
 
     def test_source_validation_accepts_crlf_checkout_with_lf_pins(self) -> None:
@@ -289,6 +294,36 @@ class IdroidmonyEngineBuildTests(unittest.TestCase):
         with self.assertRaisesRegex(engine.BuildError, "already exists"):
             engine.publish_framework(source, destination)
 
+    def test_patched_source_uses_isolated_worktree_and_reviewed_patch(self) -> None:
+        source = self.base / "source"
+        source.mkdir()
+        work = self.base / "work"
+        work.mkdir()
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **kwargs):
+            rendered = [str(part) for part in argv]
+            calls.append(rendered)
+            if "add" in rendered:
+                destination = Path(rendered[rendered.index("--detach") + 1])
+                destination.mkdir()
+            if "diff" in rendered and "--name-only" in rendered:
+                return b"ios/engine/apple.c\n"
+            return b""
+
+        with patch.object(engine, "run_command", side_effect=fake_run):
+            with engine.patched_source(source, work) as (
+                    patched, build_work, patch_sha):
+                self.assertEqual(patched, work / "source")
+                self.assertEqual(build_work, work / "build")
+                self.assertEqual(patch_sha, engine.LOCAL_PATCH_SHA256)
+
+        self.assertIn("worktree", calls[0])
+        self.assertIn("apply", calls[1])
+        self.assertIn("--check", calls[1])
+        self.assertIn("apply", calls[2])
+        self.assertIn("remove", calls[-1])
+
     def test_build_orchestration_writes_deterministic_receipt(self) -> None:
         source = self.base / "fixture-source"
         source.mkdir()
@@ -309,6 +344,10 @@ class IdroidmonyEngineBuildTests(unittest.TestCase):
                 write_framework(work)
             return b""
 
+        @contextmanager
+        def fake_patched_source(source_arg, work_arg):
+            yield source_arg, work_arg / "build", engine.LOCAL_PATCH_SHA256
+
         reports = []
         for index in range(2):
             work = self.base / f"work-{index}"
@@ -319,6 +358,11 @@ class IdroidmonyEngineBuildTests(unittest.TestCase):
                         engine,
                         "validate_xcode27",
                         return_value={"xcode": "27.1", "iphoneos_sdk": "27.2"},
+                    ), \
+                    patch.object(
+                        engine,
+                        "patched_source",
+                        side_effect=fake_patched_source,
                     ), \
                     patch.object(engine, "run_command", side_effect=fake_run):
                 reports.append(
@@ -343,6 +387,10 @@ class IdroidmonyEngineBuildTests(unittest.TestCase):
         )
         self.assertEqual(calls[0][3], "ios")
         self.assertEqual(reports[0]["build"]["runner"], "xcode-27")
+        self.assertEqual(
+            reports[0]["local_patch"]["sha256"],
+            engine.LOCAL_PATCH_SHA256,
+        )
         self.assertEqual(reports[0]["framework"]["macho"]["sdk"], "27.0")
         self.assertTrue(reports[0]["framework_built"])
         self.assertFalse(reports[0]["guest_executed"])

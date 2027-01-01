@@ -10,6 +10,7 @@ It does not run the VM or claim that iDroid/iOS 18 booted.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -23,12 +24,18 @@ import struct
 import subprocess
 import sys
 import tempfile
-from typing import Any, Iterable
+from typing import Any, Iterable, Iterator
 
 
+ROOT = Path(__file__).resolve().parents[2]
+LOCK = json.loads((ROOT / "firmware/sources.json").read_text(encoding="utf-8"))
+_ENGINE_LOCK = LOCK["ios_userspace"]["idroidmony"]["engine"]
 SOURCE_REPOSITORY = "https://github.com/ZONGRUICHD-Rd/iDroidmony.git"
 SOURCE_COMMIT = "62febf8785e284c35c9a34c37574fe19164ed7cd"
 ENGINE_TREE_GIT_SHA1 = "8696256a6d764024f93af6ef9f8ec7d9cf37f331"
+LOCAL_PATCH = ROOT / str(_ENGINE_LOCK["local_patch"])
+LOCAL_PATCH_SHA256 = str(_ENGINE_LOCK["local_patch_sha256"])
+LOCAL_PATCH_CHANGED_FILES = frozenset(_ENGINE_LOCK["local_patch_changed_files"])
 
 WINDOWSIOS_REPOSITORY = "https://github.com/ammaarreshi/WindowsiOS.git"
 WINDOWSIOS_COMMIT = "0071d6975287fd720b9046dfd3bd80b6f2aa765e"
@@ -227,6 +234,81 @@ def verify_source(source: Path, *, expected_commit: str = SOURCE_COMMIT) -> dict
         "windowsios_commit": WINDOWSIOS_COMMIT,
         "virglrenderer_commit": VIRGLRENDERER_COMMIT,
     }
+
+
+def verify_local_patch() -> str:
+    if not LOCAL_PATCH.is_file():
+        raise BuildError(f"missing reviewed iDroidmony low-JIT patch: {LOCAL_PATCH}")
+    data = LOCAL_PATCH.read_bytes()
+    digest = sha256_bytes(data)
+    if digest != LOCAL_PATCH_SHA256:
+        raise BuildError(
+            "iDroidmony low-JIT patch checksum mismatch: "
+            f"expected {LOCAL_PATCH_SHA256}, got {digest}"
+        )
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise BuildError("iDroidmony low-JIT patch is not UTF-8") from error
+    changed = [
+        line.split(" b/", 1)[1]
+        for line in text.splitlines()
+        if line.startswith("diff --git a/")
+    ]
+    if len(changed) != len(LOCAL_PATCH_CHANGED_FILES) or \
+            set(changed) != LOCAL_PATCH_CHANGED_FILES:
+        raise BuildError(
+            "iDroidmony low-JIT patch must touch exactly "
+            + ", ".join(sorted(LOCAL_PATCH_CHANGED_FILES))
+        )
+    for token in (
+        "onf_jit_alias_low",
+        "vm_region_64",
+        "VM_REGION_BASIC_INFO_COUNT_64",
+        "VM_FLAGS_FIXED",
+        "ask_universal(1, at, n)",
+        "0x1000000000ULL",
+    ):
+        if token not in text:
+            raise BuildError(
+                f"iDroidmony low-JIT patch is missing reviewed symbol: {token}"
+            )
+    for forbidden in ("mach/mach_vm.h", "mach_vm_region"):
+        if forbidden in text:
+            raise BuildError(
+                f"iDroidmony low-JIT patch uses unavailable iOS SDK symbol: {forbidden}"
+            )
+    return digest
+
+
+@contextmanager
+def patched_source(source: Path, work: Path) -> Iterator[tuple[Path, Path, str]]:
+    patch_sha = verify_local_patch()
+    destination = work / "source"
+    build_work = work / "build"
+    if destination.exists() or destination.is_symlink():
+        raise BuildError(f"iDroidmony patched source already exists: {destination}")
+    try:
+        run_command([
+            "git", "-C", source, "worktree", "add", "--detach",
+            destination, SOURCE_COMMIT,
+        ])
+        run_command(["git", "-C", destination, "apply", "--check", LOCAL_PATCH])
+        run_command(["git", "-C", destination, "apply", LOCAL_PATCH])
+        changed = run_command(
+            ["git", "-C", destination, "diff", "--name-only"]
+        ).decode("utf-8").splitlines()
+        if len(changed) != len(LOCAL_PATCH_CHANGED_FILES) or \
+                set(changed) != LOCAL_PATCH_CHANGED_FILES:
+            raise BuildError(
+                "iDroidmony low-JIT patch changed files outside the reviewed surface"
+            )
+        yield destination, build_work, patch_sha
+    finally:
+        if destination.exists():
+            run_command([
+                "git", "-C", source, "worktree", "remove", "--force", destination,
+            ])
 
 
 def _read_c_string(data: bytes, start: int, end: int, label: str) -> str:
@@ -504,6 +586,7 @@ def build(
     ensure_macos_arm64(platform_name, machine)
     source = Path(source).resolve(strict=True)
     source_info = verify_source(source)
+    verify_local_patch()
     toolchain = validate_xcode27()
     work = Path(work).resolve()
     if work.exists():
@@ -515,11 +598,12 @@ def build(
         work.mkdir(parents=True)
     output = Path(output).resolve()
     receipt = Path(receipt).resolve()
-    command = ["sh", source / ENGINE_SCRIPT_RELATIVE, work, "ios"]
-    run_command(command, cwd=source, capture=False)
-    built_framework = work / FRAMEWORK_NAME
-    validate_framework(built_framework)
-    publish_framework(built_framework, output)
+    with patched_source(source, work) as (patched, build_work, local_patch_sha):
+        command = ["sh", patched / ENGINE_SCRIPT_RELATIVE, build_work, "ios"]
+        run_command(command, cwd=patched, capture=False)
+        built_framework = build_work / FRAMEWORK_NAME
+        validate_framework(built_framework)
+        publish_framework(built_framework, output)
     validated = validate_framework(output)
     report: dict[str, Any] = {
         "schema": 1,
@@ -530,6 +614,11 @@ def build(
         "source_repository": SOURCE_REPOSITORY,
         "source_commit": source_info["commit"],
         "engine_tree_git_sha1": source_info["engine_tree_git_sha1"],
+        "local_patch": {
+            "path": LOCAL_PATCH.relative_to(ROOT).as_posix(),
+            "sha256": local_patch_sha,
+            "changed_files": sorted(LOCAL_PATCH_CHANGED_FILES),
+        },
         "source_files": source_info["files"],
         "upstream": {
             "windowsios": {
