@@ -1,8 +1,8 @@
 diff --git a/ios/engine/apple.c b/ios/engine/apple.c
-index 2afe7ba..c59bf82 100644
+index 2afe7ba..8e537fa 100644
 --- a/ios/engine/apple.c
 +++ b/ios/engine/apple.c
-@@ -22,16 +22,70 @@ static void careful(int on) { struct sigaction a = {.sa_flags = SA_SIGINFO, .sa_
+@@ -22,16 +22,74 @@ static void careful(int on) { struct sigaction a = {.sa_flags = SA_SIGINFO, .sa_
  #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
  /// iOS 26 and later (Darwin 25). Not __builtin_available: a program built with an older SDK (Xcode 16) is told a smaller number there, and the engine never asked.
  static int guarded(void) { char s[32] = {0}; size_t n = sizeof s - 1; return !sysctlbyname("kern.osrelease", s, &n, NULL, 0) && atoi(s) >= 25; }
@@ -15,48 +15,52 @@ index 2afe7ba..c59bf82 100644
 +                                       vm_prot_t *maximum) {
 +    if (!n || n > ONF_JIT_LOW_END - ONF_JIT_LOW_BEGIN) return KERN_NO_SPACE;
 +    vm_address_t cursor = ONF_JIT_LOW_BEGIN;
++    natural_t depth = 0;
 +    while (cursor <= ONF_JIT_LOW_END - n) {
-+        vm_address_t region = cursor;
++        vm_address_t probe = cursor;
 +        vm_size_t size = 0;
-+        vm_region_basic_info_data_64_t info;
-+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-+        mach_port_t object = MACH_PORT_NULL;
-+        kern_return_t status = vm_region_64(
-+            mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64,
-+            (vm_region_info_t)&info, &count, &object);
-+        if (object != MACH_PORT_NULL)
-+            mach_port_deallocate(mach_task_self(), object);
++        vm_region_submap_info_data_64_t info = {0};
++        mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
++        kern_return_t status = vm_region_recurse_64(
++            mach_task_self(), &probe, &size, &depth,
++            (vm_region_recurse_info_t)&info, &count);
++        fprintf(stderr, "[JIT-LOW] cursor=%llx probe=%llx size=%llx depth=%u submap=%d kr=%d\n",
++            (unsigned long long)cursor, (unsigned long long)probe,
++            (unsigned long long)size, (unsigned)depth, info.is_submap,
++            status);
 +        if (status == KERN_INVALID_ADDRESS) {
-+            while (cursor <= ONF_JIT_LOW_END - n) {
-+                vm_address_t candidate = (vm_address_t)cursor;
-+                status = vm_remap(mach_task_self(), &candidate, n, 0,
-+                    VM_FLAGS_FIXED, mach_task_self(), source, FALSE,
-+                    current, maximum, VM_INHERIT_NONE);
-+                if (!status) { *target = candidate; return KERN_SUCCESS; }
-+                cursor += n;
-+            }
++            vm_address_t candidate = cursor;
++            status = vm_remap(mach_task_self(), &candidate, n, 0,
++                VM_FLAGS_FIXED, mach_task_self(), source, FALSE,
++                current, maximum, VM_INHERIT_NONE);
++            fprintf(stderr, "[JIT-LOW] remap candidate=%llx size=%llx kr=%d\n",
++                (unsigned long long)candidate, (unsigned long long)n, status);
++            if (!status) { *target = candidate; return KERN_SUCCESS; }
 +            return status;
 +        }
 +        if (status) return status;
 +        if (!size) return KERN_NO_SPACE;
-+        if (region > cursor) {
-+            vm_address_t gap_end = region < ONF_JIT_LOW_END
-+                ? region : ONF_JIT_LOW_END;
-+            if (gap_end - cursor >= n) {
-+                vm_address_t candidate = (vm_address_t)cursor;
-+                status = vm_remap(mach_task_self(), &candidate, n, 0,
-+                    VM_FLAGS_FIXED, mach_task_self(), source, FALSE,
-+                    current, maximum, VM_INHERIT_NONE);
-+                if (!status) { *target = candidate; return KERN_SUCCESS; }
-+                cursor += n;
-+                continue;
-+            }
++        if (probe > cursor && probe - cursor >= n) {
++            vm_address_t candidate = cursor;
++            status = vm_remap(mach_task_self(), &candidate, n, 0,
++                VM_FLAGS_FIXED, mach_task_self(), source, FALSE,
++                current, maximum, VM_INHERIT_NONE);
++            fprintf(stderr, "[JIT-LOW] remap candidate=%llx size=%llx kr=%d\n",
++                (unsigned long long)candidate, (unsigned long long)n, status);
++            if (!status) { *target = candidate; return KERN_SUCCESS; }
++            return status;
 +        }
-+        if (region >= ONF_JIT_LOW_END) return KERN_NO_SPACE;
-+        if (size > ONF_JIT_LOW_END - region) return KERN_NO_SPACE;
-+        vm_address_t next = region + size;
++        if (info.is_submap) {
++            if (depth == (natural_t)-1) return KERN_NO_SPACE;
++            depth++;
++            continue;
++        }
++        if (probe >= ONF_JIT_LOW_END || size > ONF_JIT_LOW_END - probe)
++            return KERN_NO_SPACE;
++        if (probe > (vm_address_t)-1 - size) return KERN_NO_SPACE;
++        vm_address_t next = probe + size;
 +        if (next <= cursor) return KERN_NO_SPACE;
-+        cursor = next;
++        cursor = next > cursor ? next : cursor;
 +    }
 +    return KERN_NO_SPACE;
 +}

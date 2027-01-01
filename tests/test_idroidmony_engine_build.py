@@ -137,7 +137,7 @@ class IdroidmonyEngineBuildTests(unittest.TestCase):
         )
         self.assertEqual(
             engine.verify_local_patch(),
-            "08a382f8016f597c0e2c4ea8aed7e523d0ef3d7090614a650caf78a5c03c8524",
+            "d512a110b748536be9cc7ae39d7fb9ce3f372a9d2bbc0d7c156a4a0b11f5b94a",
         )
 
     def test_source_validation_accepts_crlf_checkout_with_lf_pins(self) -> None:

@@ -47,6 +47,16 @@
         return response;
     }
 
+    function detach() {
+        const response = send_command('D');
+        log('OldNewiOS: detach response: ' + response);
+        if (!/^OK$/i.test(response || '')) {
+            throw new Error('OldNewiOS: debugger detach was not confirmed: ' + response);
+        }
+        attached = false;
+        return response;
+    }
+
     const pid = get_pid();
     const attach = send_command('vAttach;' + pid.toString(16));
     log('OldNewiOS: attach_response = ' + String(attach).slice(0, 40));
@@ -107,8 +117,7 @@
                 log('OldNewiOS: legacy prepare: ' + response);
                 log('OldNewiOS: skip brk: ' + skipBreakpoint(pc, tid));
                 if (response === 'OK') {
-                    log('OldNewiOS: detached: ' + send_command('D'));
-                    attached = false;
+                    log('OldNewiOS: detached: ' + detach());
                     return;
                 }
                 log('OldNewiOS: legacy declined: ' +
@@ -124,8 +133,7 @@
                 const command = number(registers['10']);
                 const pcResponse = skipBreakpoint(pc, tid);
                 if (command === 0n) {
-                    log('OldNewiOS: detach: ' + send_command('D'));
-                    attached = false;
+                    log('OldNewiOS: detach: ' + detach());
                     return;
                 }
                 if (command !== 1n) {
@@ -160,6 +168,12 @@
             break;
         }
     } finally {
-        if (attached) log('OldNewiOS: detached: ' + send_command('D'));
+        if (attached) {
+            try {
+                log('OldNewiOS: detached: ' + detach());
+            } catch (error) {
+                log('OldNewiOS: detach retry failed: ' + error.message);
+            }
+        }
     }
 })();

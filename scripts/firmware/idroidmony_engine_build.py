@@ -263,8 +263,8 @@ def verify_local_patch() -> str:
         )
     for token in (
         "onf_jit_alias_low",
-        "vm_region_64",
-        "VM_REGION_BASIC_INFO_COUNT_64",
+        "vm_region_recurse_64",
+        "VM_REGION_SUBMAP_INFO_COUNT_64",
         "VM_FLAGS_FIXED",
         "ask_universal(1, at, n)",
         "0x1000000000ULL",

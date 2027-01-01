@@ -589,12 +589,19 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('legacy declined', JIT_SCRIPT)
         self.assertIn('universal allocation declined', JIT_SCRIPT)
         self.assertIn('prepare(at, size)', JIT_SCRIPT)
+        self.assertIn("const response = send_command('D')", JIT_SCRIPT)
+        self.assertIn("if (!/^OK$/i.test(response || ''))", JIT_SCRIPT)
+        self.assertIn('debugger detach was not confirmed', JIT_SCRIPT)
+        self.assertIn('detach retry failed', JIT_SCRIPT)
 
     def test_idroidmony_low_jit_patch_pins_low_region_and_direct_universal_prepare(self):
         for token in (
             'onf_jit_alias_low',
-            'vm_region_64',
-            'VM_REGION_BASIC_INFO_COUNT_64',
+            'vm_region_recurse_64',
+            'VM_REGION_SUBMAP_INFO_COUNT_64',
+            'if (info.is_submap)',
+            'depth++',
+            '[JIT-LOW] remap candidate=',
             'VM_FLAGS_FIXED',
             'ONF_JIT_LOW_END',
             '-    uint64_t own = ask_universal(1, 0, n)',
