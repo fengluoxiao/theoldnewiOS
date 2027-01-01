@@ -33,9 +33,11 @@ import sys
 import tempfile
 from typing import Any, Iterator
 
-if __name__ == "__main__":
+try:
     from idroid_vgpu_payload import stage_vgpu_payload
-else:
+except ModuleNotFoundError as error:
+    if error.name != "idroid_vgpu_payload":
+        raise
     from scripts.firmware.idroid_vgpu_payload import stage_vgpu_payload
 
 

@@ -228,6 +228,31 @@ def install_fake_mkfs_erofs(arguments: list[str], **kwargs: object) -> mock.Mock
 
 
 class KernariumLinuxRootfsTests(unittest.TestCase):
+    def test_vgpu_helper_imports_when_loaded_from_script_directory(self) -> None:
+        code = (
+            "import importlib.util, sys\n"
+            "from pathlib import Path\n"
+            f"script = Path({str(SCRIPT)!r})\n"
+            "sys.path.insert(0, str(script.parent))\n"
+            "spec = importlib.util.spec_from_file_location("
+            "'oldnew_kernarium_linux_rootfs', script)\n"
+            "module = importlib.util.module_from_spec(spec)\n"
+            "spec.loader.exec_module(module)\n"
+            "assert callable(module.stage_vgpu_payload)\n"
+        )
+        environment = os.environ.copy()
+        environment.pop("PYTHONPATH", None)
+        with tempfile.TemporaryDirectory() as directory:
+            completed = subprocess.run(
+                [sys.executable, "-c", code],
+                cwd=directory,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+
     def test_remove_tree_makes_readonly_directories_writable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "tree"
