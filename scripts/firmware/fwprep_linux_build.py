@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any
 
 
@@ -179,6 +180,44 @@ def apply_source_patch(build_root: Path) -> None:
         raise BuildError("fwprep source patch did not apply to the nested build copy")
 
 
+def run_fwprep_host_tests(build_root: Path, env: dict[str, str]) -> int:
+    test_command = ["./with-apfs.sh", "test", "./..."]
+    for attempt in range(1, 3):
+        try:
+            output = command(test_command, cwd=build_root, env=env, capture=True)
+        except BuildError as error:
+            failure = str(error)
+            match = re.search(
+                r"TestDMGVolumes/APFS.*?hdiutil \[detach -quiet ([^\]]+)\]: exit status 16",
+                failure,
+                re.DOTALL,
+            )
+            if attempt != 1 or not match:
+                raise
+            mountpoint = Path(match.group(1))
+            temporary_root = Path(tempfile.gettempdir()).resolve()
+            resolved_mountpoint = mountpoint.resolve()
+            try:
+                resolved_mountpoint.relative_to(temporary_root)
+            except ValueError as path_error:
+                raise BuildError(
+                    "fwprep APFS test reported a detach failure outside the temporary directory"
+                ) from path_error
+            if mountpoint.name != "mnt" or not any(
+                    parent.name.startswith("TestDMGVolumes")
+                    for parent in mountpoint.parents):
+                raise BuildError("fwprep APFS test reported an unexpected mountpoint") from error
+            print(failure, flush=True)
+            print("Retrying fwprep tests after force-detaching the failed APFS fixture", flush=True)
+            command(["hdiutil", "detach", "-quiet", "-force", resolved_mountpoint], capture=True)
+            time.sleep(2)
+            continue
+        if output:
+            print(output, end="", flush=True)
+        return attempt
+    raise BuildError("fwprep host tests exhausted the APFS detach retry")
+
+
 def _make_zig_cc_wrapper(work: Path, zig: Path) -> Path:
     wrapper = work / "aarch64-linux-musl-cc"
     wrapper.write_text(
@@ -220,8 +259,8 @@ def build(source: Path, work: Path, output: Path, receipt: Path,
     ):
         host_test_environment.pop(variable, None)
     host_test_environment["CGO_ENABLED"] = "1"
-    command(["./with-apfs.sh", "test", "./..."],
-            cwd=build_root / "tools/fwprep", env=host_test_environment)
+    test_attempts = run_fwprep_host_tests(
+        build_root / "tools/fwprep", host_test_environment)
 
     wrapper = _make_zig_cc_wrapper(work, zig)
     environment = dict(os.environ)
@@ -262,6 +301,7 @@ def build(source: Path, work: Path, output: Path, receipt: Path,
         "patch_tests": {
             "command": "./with-apfs.sh test ./...",
             "passed": True,
+            "attempts": test_attempts,
         },
         "host": xcode,
         "go": go_version,

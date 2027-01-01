@@ -132,11 +132,37 @@ class FwprepLinuxBuildTests(unittest.TestCase):
         self.assertIn('"CGO_ENABLED": "1"', source)
         self.assertIn("aarch64-linux-musl", source)
         self.assertIn("-extldflags=-static", source)
-        self.assertIn('command(["./with-apfs.sh", "test", "./..."]', source)
+        self.assertIn('test_command = ["./with-apfs.sh", "test", "./..."]', source)
         self.assertNotIn('"GOOS": "android"', source)
         self.assertIn('"guest_execution_proven": False', source)
         self.assertIn('"ios_userspace_boot_proven": False', source)
         self.assertIn('"zlib"', source)
+
+    def test_fwprep_tests_retry_only_apfs_detach_exit_16(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            mountpoint = Path(temporary) / "TestDMGVolumesAPFS123" / "001" / "mnt"
+            failure = fwprep.BuildError(
+                "Command failed: TestDMGVolumes/APFS: "
+                f"hdiutil [detach -quiet {mountpoint}]: exit status 16")
+            with (
+                mock.patch.object(
+                    fwprep, "command", side_effect=[failure, "", "ok"]) as run,
+                mock.patch.object(fwprep.time, "sleep") as sleep,
+            ):
+                attempts = fwprep.run_fwprep_host_tests(Path(temporary), {})
+            self.assertEqual(attempts, 2)
+            self.assertEqual(run.call_count, 3)
+            self.assertEqual(run.call_args_list[1].args[0], [
+                "hdiutil", "detach", "-quiet", "-force", mountpoint.resolve(),
+            ])
+            sleep.assert_called_once_with(2)
+
+    def test_fwprep_tests_do_not_retry_other_failures(self) -> None:
+        failure = fwprep.BuildError("Command failed: unrelated test failure")
+        with mock.patch.object(fwprep, "command", side_effect=failure) as run:
+            with self.assertRaisesRegex(fwprep.BuildError, "unrelated test failure"):
+                fwprep.run_fwprep_host_tests(Path("/tmp/fwprep"), {})
+        run.assert_called_once()
 
     def test_zlib_source_is_pinned_for_static_musl_cgo(self) -> None:
         self.assertEqual(fwprep.ZLIB["version"], "1.3.2")
