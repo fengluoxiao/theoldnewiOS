@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #import "IDroidmonyRuntime.h"
+#import "HostRuntimeStatus.h"
 #import "IKernelPanelBridge.h"
 
 #import <Foundation/Foundation.h>
@@ -605,6 +606,7 @@ static BOOL IDroidmonyRequiresReopen;
 - (BOOL)isRunning {
     return _state == ONFGuestRuntimeStateRunning && [self live];
 }
+- (BOOL)hasReceivedDisplayFrame { return _panelFrameReceived.load(); }
 
 - (void)publish:(ONFGuestRuntimeState)state {
     if (_state == state) return;
@@ -1072,8 +1074,10 @@ static BOOL IDroidmonyRequiresReopen;
         ? (512ULL << 20) : (256ULL << 20);
     const char *jitError = _engine->jit(jitBytes, &_jitRX, &_jitRW);
     if (jitError) {
-        return IDroidmonyError(7, [NSString stringWithFormat:
-            @"iDroidmony JIT 准备失败：%s", jitError]);
+        IDroidmonyLog("jit preparation failed bytes=%zu before dm_create: %s",
+                      jitBytes, jitError);
+        return IDroidmonyError(7, ONFIDroidmonyJITFailureDetail(
+            [NSString stringWithUTF8String:jitError], jitBytes));
     }
     _jitBytes = jitBytes;
     _jitReady.store(true);
@@ -1130,8 +1134,7 @@ static BOOL IDroidmonyRequiresReopen;
     IDroidmonyLog("dm_run returned status=%d", status);
     _jitReady.store(false);
     if (_stopRequested) return nil;
-    return IDroidmonyError(9, [NSString stringWithFormat:
-        @"iDroidmony engine 退出（status=%d），未确认客体关机。", status]);
+    return IDroidmonyError(9, ONFIDroidmonyRunExitDetail(status));
 #endif
 }
 

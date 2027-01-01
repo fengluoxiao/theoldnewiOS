@@ -42,6 +42,11 @@ UPSTREAM_FILES = (
 )
 SOURCES = (
     Path("firmware/ios/AndariumRuntime.mm"),
+    Path("firmware/ios/HostBatteryStatus.h"),
+    Path("firmware/ios/HostRuntimeStatus.h"),
+    Path("tests/firmware-andarium-battery-fixture.h"),
+    Path("tests/firmware-andarium-metal-fixture.h"),
+    Path("tests/firmware-andarium-status-fixture.h"),
     Path("tests/firmware-andarium-simulator-fixture.mm"),
     Path("tests/firmware-frame-screenshot.c"),
     Path("scripts/firmware/andarium_simulator_fixture.py"),
@@ -296,6 +301,32 @@ def screenshot(udid: str, expected: tuple[int, int, int], suffix: str,
         f"{SCREENSHOT_ATTEMPTS} attempts; see {command_log}")
 
 
+def validate_host_observations(state: dict) -> None:
+    if state.get("host_status_contract_passed") is not True:
+        raise RuntimeError("Missing host status classification evidence")
+    battery = state.get("battery")
+    if not isinstance(battery, dict):
+        raise RuntimeError("Missing host battery evidence")
+    percent = battery.get("level_percent")
+    contract = battery.get("normalization_contract")
+    if (battery.get("physical_device") is not False or
+            battery.get("host_to_guest_sync_verified") is not False or
+            battery.get("monitoring_enabled_restored") is not True or
+            "level_percent" not in battery or
+            (percent is not None and (type(percent) is not int or not 0 <= percent <= 100)) or
+            battery.get("charge_state") not in ("unknown", "unplugged", "charging", "full") or
+            not isinstance(contract, dict) or contract.get("passed") is not True or
+            contract.get("level_cases") != 6 or contract.get("state_cases") != 5):
+        raise RuntimeError("Invalid host battery evidence: " + json.dumps(battery, sort_keys=True))
+
+    metal = state.get("metal_readback")
+    if (not isinstance(metal, dict) or metal.get("guest_vgpu_verified") is not False or
+            metal.get("command_completed") is not True or
+            not isinstance(metal.get("device"), str) or not metal["device"] or
+            metal.get("words_expected") != 64 or metal.get("words_matched") != 64):
+        raise RuntimeError("Missing or invalid Simulator Metal readback: " + json.dumps(metal, sort_keys=True))
+
+
 def validate(state: dict, token: str, screens: list[dict]) -> None:
     events = state.get("events")
     if (state.get("schema") != 1 or state.get("test") != "authored-andarium-loader-ios27-simulator" or
@@ -317,6 +348,7 @@ def validate(state: dict, token: str, screens: list[dict]) -> None:
     expected_states = [1, 3, 5]
     if state.get("states") != expected_states:
         raise RuntimeError(f"Unexpected main-adapter state sequence: {state.get('states')}")
+    validate_host_observations(state)
     indexes: dict[str, int] = {}
     for index, event in enumerate(events):
         if isinstance(event, str) and event in ("select", "run", "frame-1", "frame-2", "sync", "stop", "run-return"):
@@ -433,10 +465,11 @@ def main() -> None:
         encoding="utf-8")
     receipt: dict = {
         "schema": 1, "result": "running", "ios_target": MIN_OS,
-        "scope": "authored loader lifecycle only; no real runtime/framework, Android, iOS guest, signing profile, or IPA",
+        "scope": "authored loader lifecycle, host status classification, and host Metal/UIDevice checks; no real guest runtime, signing profile, or IPA",
         "claims": {"andarium_booted": False, "android_booted": False,
                    "apple_firmware_booted": False, "physical_device_tested": False,
-                   "ipa_created": False, "memory_entitlement_tested": False},
+                   "ipa_created": False, "memory_entitlement_tested": False,
+                   "guest_vgpu_verified": False, "guest_battery_sync_verified": False},
     }
     save = lambda: (evidence / "andarium-simulator-fixture-receipt.json").write_text(
         json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -475,6 +508,9 @@ def main() -> None:
             "`simctl` screenshots and pixel oracle prove two native-view frames; injected touch caused "
             "the green frame. Start, cancellation, instance exclusion, synchronous data-sync result, "
             "stop and callback/close ordering are in `andarium-simulator-fixture-receipt.json`.\n\n"
+            "The fixture also checked 64 host Metal compute output words and recorded the Simulator's "
+            "UIDevice battery reading. Neither check verifies guest vGPU or guest battery sync. "
+            "The status contract checks classification only; it does not run device JIT.\n\n"
             "The fixture did not run Andarium, Android, an iOS guest or any firmware. It did not use "
             "Apple restore authorization, grant or test memory entitlements, create an IPA, or test a "
             "physical device. This is host-adapter evidence only.\n",

@@ -27,8 +27,16 @@ app, runs it using `simctl`, and uses an independently compiled macOS pixel
 oracle on real Simulator screenshots. It waits for the first frame, verifies
 that one normalized adapter touch advances a red Metal display to green, then
 requests Stop and checks the synchronization result, stop return, callback,
-view teardown, storage path isolation and new-run refusal ordering. These
-screenshots and process receipts establish native host-adapter behavior in the
-Simulator only. They do not establish guest Android startup, iOS/XR firmware
+view teardown, storage path isolation and new-run refusal ordering. Before
+showing the frame, the fixture submits a host Metal compute command and checks
+all 64 result words. It also exercises the host settings' battery conversion
+with known and unknown input values and records whether UIKit returned a
+battery reading in the Simulator. Synthetic error inputs check that the host
+distinguishes exhausted JIT address space from a guest reset or engine fault,
+and distinguishes a connected panel from one that previously received a frame.
+These status checks do not execute or authorize device JIT.
+
+The screenshots and receipts establish host behavior in the Simulator only.
+They do not establish guest vGPU, guest battery sync, guest Android or iOS/XR
 startup, Apple restore authorization, physical-device operation or memory
 entitlement access. No IPA is created.

@@ -7,6 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = (ROOT / "firmware/ios/IDroidmonyRuntime.mm").read_text(encoding="utf-8")
+HOST_STATUS = (ROOT / "firmware/ios/HostRuntimeStatus.h").read_text(encoding="utf-8")
 
 
 def section(source: str, start: str, end: str) -> str:
@@ -124,6 +125,26 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
             worker.index("_workerRequiresReopen = YES;"),
             worker.index("_engine->create(&configuration)"),
         )
+
+    def test_reports_jit_address_space_and_guest_reset_as_distinct_failures(self) -> None:
+        worker = section(ADAPTER, "- (NSError *)runOnWorker {", "- (BOOL)displayInfoWidth:")
+        jit_check = worker.index("return IDroidmonyError(7, ONFIDroidmonyJITFailureDetail(")
+        engine_create = worker.index("const char *createError = _engine->create(&configuration);")
+        engine_run = worker.index("const int status = _engine->run();")
+        reset_check = worker.index("return IDroidmonyError(9, ONFIDroidmonyRunExitDetail(status));")
+        self.assertLess(jit_check, engine_create)
+        self.assertLess(engine_create, engine_run)
+        self.assertLess(engine_run, reset_check)
+        self.assertEqual(worker.count("_engine->jit(jitBytes, &_jitRX, &_jitRW)"), 1)
+        self.assertIn('mach_error_string(KERN_NO_SPACE)', HOST_STATUS)
+        self.assertIn('case 1: return @"客体请求重启（status=1）', HOST_STATUS)
+        self.assertIn('case 2: return @"iDroidmony 引擎异常退出（status=2）', HOST_STATUS)
+
+    def test_panel_can_disconnect_after_a_valid_frame(self) -> None:
+        runtime_status = section(ADAPTER, "- (BOOL)isReady {", "- (void)publish:")
+        self.assertIn("_panelConnected.load() && _panelFrameReceived.load()", runtime_status)
+        self.assertIn("- (BOOL)hasReceivedDisplayFrame { return _panelFrameReceived.load(); }", runtime_status)
+        self.assertIn("当前面板未就绪", HOST_STATUS)
 
     def test_kernel_command_line_enables_drmy_jit(self) -> None:
         worker = section(ADAPTER, "- (NSError *)runOnWorker {", "- (BOOL)displayInfoWidth:")

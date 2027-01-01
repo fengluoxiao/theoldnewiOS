@@ -31,6 +31,7 @@ on:
       - scripts/firmware/ikernel-container-expected.patch
       - scripts/firmware/ikernel_static_build.py
       - tests/firmware-andarium-*.mm
+      - tests/firmware-andarium-*-fixture.h
       - tests/firmware-ipsw-range-fixtures.py
       - tests/firmware-ipsw-range.m
       - tests/firmware-frame-screenshot.c

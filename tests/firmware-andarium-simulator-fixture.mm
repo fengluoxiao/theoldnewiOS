@@ -9,6 +9,9 @@
 #import <UIKit/UIKit.h>
 #import "AndariumRuntime.h"
 #import "KernariumRuntimeLoader.h"
+#import "firmware-andarium-battery-fixture.h"
+#import "firmware-andarium-metal-fixture.h"
+#import "firmware-andarium-status-fixture.h"
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
@@ -34,6 +37,8 @@ bool fixtureStop = false;
 bool fixtureSynced = false;
 uint64_t fixtureFrames = 0;
 NSString *fixtureError;
+NSDictionary *fixtureMetalReadback;
+id<MTLDevice> fixtureMetalDevice;
 NSString *expectedReleasePath;
 NSString *expectedDiskPath;
 NSMutableArray<NSString *> *fixtureEvents;
@@ -138,7 +143,13 @@ int kernarium_runtime_loader_run(MTKView *view, const kernarium_runtime_boot *bo
     if (![release isEqualToString:expectedReleasePath] || ![disk isEqualToString:expectedDiskPath] ||
         ![[NSString stringWithContentsOfURL:marker encoding:NSUTF8StringEncoding error:nil] isEqualToString:releaseText] ||
         ![diskText writeToFile:disk atomically:YES encoding:NSUTF8StringEncoding error:nil]) return -EIO;
+    NSDictionary *readback = ONFAndariumMetalReadback(fixtureMetalDevice);
     std::unique_lock<std::mutex> guard(fixtureLock);
+    fixtureMetalReadback = readback;
+    if (readback[@"error"] || ![readback[@"words_matched"] isEqual:readback[@"words_expected"]]) {
+        fixtureError = readback[@"error"] ?: @"Metal compute readback differed from the expected values";
+        return -EIO;
+    }
     fixtureRunning = true;
     [fixtureEvents addObject:@"run"];
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -243,6 +254,7 @@ void kernarium_runtime_loader_resume(void) {
     NSMutableArray<NSNumber *> *_states;
     NSUInteger _phase;
     NSUInteger _callbacks;
+    NSDictionary *_batterySnapshot;
     BOOL _productionRejected;
     BOOL _pendingCancelVerified;
     BOOL _concurrentStartRejected;
@@ -300,6 +312,12 @@ void kernarium_runtime_loader_resume(void) {
     if (!_productionRejected || !_device || ![[NSUUID alloc] initWithUUIDString:_token] ||
         NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 27) {
         [self fail:@"Wrong platform, missing Metal, or production factory unexpectedly admitted Simulator"];
+        return;
+    }
+    _batterySnapshot = ONFAndariumBatterySimulatorSnapshot(UIDevice.currentDevice);
+    fixtureMetalDevice = _device;
+    if (!ONFHostRuntimeStatusFixture()) {
+        [self fail:@"JIT error, engine-exit and live-panel status contracts failed"];
         return;
     }
     _release = [NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"AuthoredRelease" isDirectory:YES];
@@ -418,13 +436,20 @@ void kernarium_runtime_loader_resume(void) {
     if (_terminal) return;
     if (!NSThread.isMainThread || _phase != 4 || ++_callbacks != 1 || error.code != stoppedStatus ||
         ![error.domain isEqualToString:@"OldNewFirmware.Andarium"] || _renderer.window != self.view.window) {
-        [self fail:error.localizedDescription ?: @"Unexpected stop callback or early view teardown"];
+        NSString *rendererError;
+        {
+            std::lock_guard<std::mutex> guard(fixtureLock);
+            rendererError = fixtureError;
+        }
+        [self fail:rendererError ?: error.localizedDescription ?: @"Unexpected stop callback or early view teardown"];
         return;
     }
     NSArray<NSString *> *events;
+    NSDictionary *metalReadback;
     {
         std::lock_guard<std::mutex> guard(fixtureLock);
         events = [fixtureEvents copy];
+        metalReadback = fixtureMetalReadback;
     }
     fixtureView.delegate = nil;
     fixtureRenderer = nil;
@@ -450,6 +475,8 @@ void kernarium_runtime_loader_resume(void) {
         @"forced_stop_status": @(error.code), @"stop_callbacks": @(_callbacks),
         @"view_detached_after_stop": @(_renderer.superview == nil), @"restart_rejected_after_failure": @(refusal == 1),
         @"isolated_data_written": @([data isEqualToString:diskText]), @"bundle_sentinel_preserved": @([marker isEqualToString:releaseText]),
+        @"battery": _batterySnapshot ?: @{}, @"metal_readback": metalReadback ?: @{},
+        @"host_status_contract_passed": @YES,
     }];
 }
 @end

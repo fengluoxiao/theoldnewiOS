@@ -61,6 +61,7 @@ typedef NS_ENUM(NSInteger, ONFGuestTabletAction) {
 - (BOOL)shutdown;
 
 @optional
+- (BOOL)hasReceivedDisplayFrame;
 // Implement both getters to present directly. The view must be unparented
 // before mounting and stable for the run, including before isRunning. A nil
 // view or absent getters keep frame-copy presentation. The size is the guest

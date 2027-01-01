@@ -17,6 +17,7 @@
 #import <stdatomic.h>
 #import <objc/runtime.h>
 #import "FramePool.h"
+#import "HostRuntimeStatus.h"
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
 #import "KernariumLinuxRuntime.h"
 #import "IDroidmonyRuntime.h"
@@ -693,11 +694,15 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 @end
 
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
+#import "HostBatteryStatus.h"
+
 @interface ONFKernariumSettingsController : UITableViewController
 @property(nonatomic) uint32_t guestMemoryMiB;
 @property(nonatomic, copy) NSString *jitStatus;
+@property(nonatomic, copy) NSDictionary<NSString *, NSString *> *(^liveStatusProvider)(void);
 @property(nonatomic, copy) dispatch_block_t importAction;
 @property(nonatomic) BOOL importEnabled;
+@property(nonatomic) BOOL restoreBatteryMonitoring;
 @property(nonatomic, strong) NSTimer *refreshTimer;
 @property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *rows;
 - (instancetype)initWithGuestMemoryMiB:(uint32_t)guestMemoryMiB
@@ -728,6 +733,13 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    UIDevice *device = UIDevice.currentDevice;
+    if (!device.batteryMonitoringEnabled) {
+        device.batteryMonitoringEnabled = YES;
+        self.restoreBatteryMonitoring = YES;
+    }
+    [self refreshStatus];
+    [self.refreshTimer invalidate];
     self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self
         selector:@selector(refreshStatus:) userInfo:nil repeats:YES];
 }
@@ -735,6 +747,10 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     [super viewWillDisappear:animated];
     [self.refreshTimer invalidate];
     self.refreshTimer = nil;
+    if (self.restoreBatteryMonitoring) {
+        UIDevice.currentDevice.batteryMonitoringEnabled = NO;
+        self.restoreBatteryMonitoring = NO;
+    }
 }
 - (NSString *)memoryStringForBytes:(uint64_t)bytes {
     return [NSString stringWithFormat:@"%.0f MiB", (double)bytes / (1024.0 * 1024.0)];
@@ -742,6 +758,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 - (void)refreshStatus {
     ONFKernariumLinuxMemorySnapshot snapshot = {};
     const BOOL hasSnapshot = ONFKernariumLinuxReadMemorySnapshot(&snapshot);
+    NSDictionary<NSString *, NSString *> *liveStatus =
+        self.liveStatusProvider ? self.liveStatusProvider() : nil;
     const uint32_t requested = hasSnapshot && snapshot.runtime_running
         ? snapshot.requested_guest_mib : self.guestMemoryMiB;
     NSMutableArray<NSDictionary *> *statusRows = [NSMutableArray array];
@@ -754,17 +772,18 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     }
     [statusRows addObject:@{
         @"title": @"Linux / iDroid 客体 RAM 请求",
-        @"detail": [NSString stringWithFormat:
+        @"detail": liveStatus[@"guestMemory"] ?: [NSString stringWithFormat:
             @"%u MiB；%@ 这是客体请求值，不代表宿主已为其保留同等物理内存。",
             requested, admission],
     }];
-    NSString *guestHeld = @"客体未运行；实际占用在启动后读取。";
-    if (hasSnapshot && snapshot.live_statistics_available) {
+    NSString *guestHeld = liveStatus[@"guestHeld"];
+    if (!guestHeld && hasSnapshot && snapshot.live_statistics_available) {
         guestHeld = [NSString stringWithFormat:@"客体 RAM %@，当前由宿主持有 %@。",
             [self memoryStringForBytes:snapshot.guest_memory_bytes],
             [self memoryStringForBytes:snapshot.guest_memory_held_bytes]];
     }
-    [statusRows addObject:@{@"title": @"客体 RAM 实际持有", @"detail": guestHeld}];
+    [statusRows addObject:@{@"title": @"客体 RAM 实际持有",
+        @"detail": guestHeld ?: @"客体未运行；实际占用在启动后读取。"}];
 
     NSString *authorization = @"启动时读取实际 entitlement；工程只声明请求，不代表签名已获授权。";
     if (hasSnapshot) {
@@ -774,6 +793,9 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             snapshot.extended_virtual_addressing ? @"已授予" : @"未授予",
             [self memoryStringForBytes:snapshot.physical_memory_bytes],
             snapshot.guest_memory_ceiling_mib];
+    }
+    if (liveStatus[@"memoryAuthorization"]) {
+        authorization = liveStatus[@"memoryAuthorization"];
     }
     [statusRows addObject:@{@"title": @"内存 entitlement / EVA", @"detail": authorization}];
 
@@ -802,20 +824,42 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             [self memoryStringForBytes:snapshot.gpu_plan_headroom_bytes],
             gpuShortfall];
     }
+    if (liveStatus[@"gpu"]) gpu = liveStatus[@"gpu"];
     [statusRows addObject:@{@"title": @"GPU 共享内存", @"detail": gpu}];
-    [statusRows addObject:@{@"title": @"JIT", @"detail": self.jitStatus ?: @"当前未运行。"}];
+    [statusRows addObject:@{
+        @"title": @"JIT",
+        @"detail": liveStatus[@"jit"] ?: self.jitStatus ?: @"当前未运行。",
+    }];
+    UIDevice *device = UIDevice.currentDevice;
+    NSInteger batteryPercent = ONFHostBatteryPercent(device.batteryLevel);
+    NSString *batteryLevel = batteryPercent == NSNotFound ? @"电量未知"
+        : [NSString stringWithFormat:@"%ld%%", (long)batteryPercent];
+    NSString *chargeState;
+    switch (ONFHostBatteryState(device.batteryState)) {
+        case UIDeviceBatteryStateUnplugged: chargeState = @"未连接电源"; break;
+        case UIDeviceBatteryStateCharging: chargeState = @"充电中"; break;
+        case UIDeviceBatteryStateFull: chargeState = @"已充满"; break;
+        default: chargeState = @"充电状态未知"; break;
+    }
+    [statusRows addObject:@{
+        @"title": @"宿主电池",
+        @"detail": [NSString stringWithFormat:
+            @"%@ · %@（不代表客体电量）", batteryLevel, chargeState],
+    }];
 
-    self.rows = @[
+    NSArray<NSArray<NSDictionary *> *> *rows = @[
         statusRows,
         @[@{
             @"title": @"导入底层 Linux（可选）",
             @"detail": !self.importEnabled
-                ? @"客体运行时暂不可导入。"
+                ? @"本次会话不可导入；停止后请重开宿主。"
                 : @"选择已准备好的 Linux package 文件夹。",
             @"action": @"import",
             @"enabled": @(self.importEnabled),
         }],
     ];
+    if ([self.rows isEqualToArray:rows]) return;
+    self.rows = rows;
     [self.tableView reloadData];
 }
 - (void)refreshStatus:(NSTimer *)timer {
@@ -1036,34 +1080,63 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     [self.navigationController pushViewController:controller animated:YES];
 }
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
-- (void)showSettings:(UIBarButtonItem *)sender {
-    (void)sender;
-    NSString *jitStatus = @"Linux / iDroid 在设备上使用 Kernarium JIT；启动前需要 StikDebug prepare/detach。";
-    if (self.started && [self.guestBackendName isEqual:@"iDroidmony JIT Linux + iDroid ikernel"]) {
-        jitStatus = self.modernJITReady
-            ? @"iDroidmony JIT Linux：自研 ARM64 JIT 已准备，当前会话已进入执行。"
-            : @"iDroidmony JIT Linux：自研 ARM64 JIT 尚未准备或会话尚未执行。";
-    } else if (self.started && [self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
+- (NSString *)currentJITStatus {
+    if (self.started && !self.engineEnded && !self.poweredOff &&
+        self.guestBackend &&
+        [self.guestBackendName isEqual:@"iDroidmony JIT Linux + iDroid ikernel"]) {
+        const BOOL receivedFrame = [self.guestBackend respondsToSelector:
+            @selector(hasReceivedDisplayFrame)] &&
+            [self.guestBackend hasReceivedDisplayFrame];
+        return ONFIDroidmonyExecutionDetail(
+            [self.guestBackend isExecutionPrepared], self.paused, receivedFrame,
+            [self.guestBackend isReady] && [self.guestBackend isRunning]);
+    }
+    if (self.started && !self.engineEnded && !self.poweredOff &&
+        self.guestBackend &&
+        [self.guestBackendName isEqual:@"Kernarium Linux + ikernel"]) {
         const BOOL prepared = ONFKernariumLinuxJITMatchesPrepared(
             self.linuxGuestMemoryMiB, self.linuxGuestProcessorCount);
-        jitStatus = prepared
-            ? @"Kernarium Linux + iDroid：JIT 已准备并匹配当前内存/vCPU 配置。"
-            : @"Kernarium Linux + iDroid：JIT 尚未准备或配置不匹配；客体未使用 Gadgets 回退。";
-    } else if (self.started && self.guestBackend) {
+        return prepared
+            ? @"Kernarium Linux：JIT 已准备并匹配当前内存/vCPU 配置。"
+            : @"Kernarium Linux：JIT 尚未准备或配置不匹配；客体未使用 Gadgets 回退。";
+    }
+    if (self.started && !self.engineEnded && !self.poweredOff && self.guestBackend) {
 #if TARGET_OS_SIMULATOR
-        jitStatus = self.modernJITReady
+        return self.modernJITReady
             ? @"模拟器宿主已准备 QEMU TCG JIT；此路径不使用 StikDebug。"
-            : @"现代 QEMU 正在准备模拟器宿主 TCG JIT。";
+            : @"模拟器宿主正在准备 QEMU TCG JIT。";
 #else
-        jitStatus = self.modernJITReady
+        return self.modernJITReady
             ? @"现代 QEMU 原生 TCG JIT 已通过 StikDebug prepare/detach 就绪门。"
             : @"现代 QEMU 正在等待原生 TCG JIT prepare/detach 就绪门；仅附加 debugger 不算 JIT 就绪。";
 #endif
-    } else if (self.modernJITRequestPending) {
-        jitStatus = @"现代 QEMU 正在 StikDebug handoff 后等待原生 TCG JIT prepare/detach；JIT 尚未就绪，客体还没有执行。";
-    } else if (self.started) {
-        jitStatus = @"当前 ARM32 客体使用解释执行；没有请求宿主 JIT。";
     }
+    if (!self.engineEnded && self.modernJITRequestPending) {
+        return @"正在等待调试器附加或 JIT 准备完成；客体尚未开始执行。";
+    }
+    return self.started && !self.engineEnded && !self.poweredOff
+        ? @"当前 ARM32 客体使用解释执行；没有请求宿主 JIT。"
+        : @"当前未运行。";
+}
+- (NSDictionary<NSString *, NSString *> *)currentRuntimeSettingsStatus {
+    NSMutableDictionary<NSString *, NSString *> *status =
+        [@{@"jit": [self currentJITStatus]} mutableCopy];
+    const BOOL isRunningIDroidmonySession = self.started && !self.engineEnded &&
+        !self.poweredOff && self.guestBackend &&
+        [self.guestBackendName isEqual:@"iDroidmony JIT Linux + iDroid ikernel"];
+    if (isRunningIDroidmonySession) {
+        status[@"guestMemory"] = [NSString stringWithFormat:
+            @"%u MiB 请求的 guest RAM；这是运行参数，不是宿主已承诺或已驻留的物理内存。",
+            self.linuxGuestMemoryMiB];
+        status[@"guestHeld"] = @"当前 iDroidmony 后端未提供 guest/宿主 RAM 驻留量采样；不能从启动请求推算实际占用。";
+        status[@"memoryAuthorization"] = @"当前 iDroidmony 会话没有 Kernarium entitlement/EVA 采样；不显示其他后端的内存快照。";
+        status[@"gpu"] = @"当前 iDroidmony 路径没有客体 GPU/Venus 渲染证据；宿主 Metal 计算测试不代表客体 GPU 已接通。";
+    }
+    return status.copy;
+}
+- (void)showSettings:(UIBarButtonItem *)sender {
+    (void)sender;
+    NSString *jitStatus = [self currentJITStatus];
     __weak typeof(self) weakSelf = self;
     ONFKernariumSettingsController *settings = [[ONFKernariumSettingsController alloc]
         initWithGuestMemoryMiB:self.linuxGuestMemoryMiB
@@ -1073,6 +1146,9 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             [weakSelf.navigationController popViewControllerAnimated:YES];
             dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf importLinuxFolder]; });
         }];
+    settings.liveStatusProvider = ^NSDictionary<NSString *, NSString *> *{
+        return [weakSelf currentRuntimeSettingsStatus] ?: @{};
+    };
     [self.navigationController pushViewController:settings animated:YES];
 }
 #endif
@@ -1361,7 +1437,7 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
                                     done:(uint64_t)done
                                    total:(uint64_t)total {
     (void)done; (void)total;
-    if (!self.started) return;
+    if (!self.started || self.engineEnded) return;
     self.status.text = message;
     if (phase == ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs) {
         return;
@@ -1398,13 +1474,22 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         error:Failure(@"Linux 客体已停止，缓存恢复输入请求已结束")];
 #endif
     self.engineEnded = YES; self.installer.canceled = YES;
+    self.modernJITRequestPending = NO; self.modernJITReady = NO;
     [self.displayLink invalidate]; self.displayLink = nil;
     [self.skin releaseButtons]; [self.guest releaseTouches];
     self.guest.guestBackend = nil;
     self.skin.hidden = YES; self.homeScroll.hidden = NO; self.navigationItem.titleView = nil; self.title = @"OldNew 固件";
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
-    self.status.text = [NSString stringWithFormat:@"引擎已停止（状态 %@）。日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。", notification.object];
+    id result = notification.object;
+    NSString *reason = ONFHostRuntimeStopDetail(result);
+    self.status.text = [NSString stringWithFormat:
+        @"引擎已停止：%@\n日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。",
+        reason.length ? reason : @"未报告退出原因"];
+#if defined(ONF_ENABLE_KERNARIUM_LINUX)
+    self.navigationItem.rightBarButtonItems = @[self.logButton, self.settingsButton];
+#else
     self.navigationItem.rightBarButtonItems = @[self.logButton];
+#endif
     self.navigationItem.leftBarButtonItem = nil;
     UIApplication.sharedApplication.idleTimerDisabled = NO;
     fprintf(stderr, "[HOST-VM-STOPPED] status=%s\n", [notification.object description].UTF8String);

@@ -680,6 +680,7 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             "initWithGuestMemoryMiB:self.linuxGuestMemoryMiB",
             "importEnabled:!self.started",
             "dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf importLinuxFolder]; });",
+            "settings.liveStatusProvider = ^NSDictionary<NSString *, NSString *> *{",
             "pushViewController:settings animated:YES",
         ):
             self.assertIn(token, settings)
@@ -697,9 +698,28 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             "snapshot.extended_virtual_addressing",
             "EVA 扩大可映射地址空间，不增加物理 RAM。",
             "不是单独的固定 VRAM",
-            "self.modernJITRequestPending",
+            "self.liveStatusProvider ? self.liveStatusProvider() : nil",
+            'liveStatus[@"jit"]',
+            "self.started && !self.engineEnded && !self.poweredOff",
+            "[self.guestBackend isExecutionPrepared]",
+            "[self.guestBackend isRunning]",
+            "[self.guestBackend hasReceivedDisplayFrame]",
+            "ONFIDroidmonyExecutionDetail(",
+            "guestMemory", "guestHeld", "memoryAuthorization",
+            "没有客体 GPU/Venus 渲染证据",
+            "当前 iDroidmony 会话没有 Kernarium entitlement/EVA 采样",
+            "ONFHostBatteryPercent(device.batteryLevel)",
+            "（不代表客体电量）",
         ):
             self.assertIn(token, MAIN)
+
+        status_provider = MAIN.split(
+            "- (NSDictionary<NSString *, NSString *> *)currentRuntimeSettingsStatus {", 1
+        )[1].split("- (void)showSettings:", 1)[0]
+        self.assertIn('status[@"guestHeld"] =', status_provider)
+        self.assertIn('status[@"memoryAuthorization"] =', status_provider)
+        self.assertIn('status[@"gpu"] =', status_provider)
+        self.assertIn('return status.copy;', status_provider)
         self.assertIn('initWithImage:[UIImage systemImageNamed:@"gearshape"]', MAIN)
         self.assertIn("target:self action:@selector(showSettings:)]", MAIN)
         self.assertIn('self.settingsButton.accessibilityLabel = @"设置";', MAIN)

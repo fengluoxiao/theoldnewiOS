@@ -45,6 +45,16 @@ def good_state() -> tuple[dict, list[dict]]:
         "view_detached_after_stop": True, "restart_rejected_after_failure": True,
         "isolated_data_written": True, "bundle_sentinel_preserved": True,
         "states": [1, 3, 5], "events": events,
+        "host_status_contract_passed": True,
+        "battery": {
+            "physical_device": False, "host_to_guest_sync_verified": False,
+            "monitoring_enabled_restored": True, "level_percent": None, "charge_state": "unknown",
+            "normalization_contract": {"passed": True, "level_cases": 6, "state_cases": 5},
+        },
+        "metal_readback": {
+            "command_completed": True, "guest_vgpu_verified": False,
+            "device": "Simulator fixture device", "words_expected": 64, "words_matched": 64,
+        },
     }
     return state, screens
 
@@ -115,6 +125,31 @@ class AndariumSimulatorFixtureContract(unittest.TestCase):
         state["states"] = [1, 3, 4]
         with self.assertRaisesRegex(RuntimeError, "Unexpected main-adapter state sequence"):
             runner.validate(state, "fixture-nonce", screens)
+
+    def test_battery_receipt_requires_valid_host_reading_and_refuses_guest_claims(self):
+        for changes in ({"level_percent": 101}, {"level_percent": False},
+                        {"monitoring_enabled_restored": False}, {"physical_device": True},
+                        {"host_to_guest_sync_verified": True}, {"normalization_contract": {"passed": False}}):
+            with self.subTest(changes=changes):
+                state, screens = good_state()
+                state["battery"].update(changes)
+                with self.assertRaisesRegex(RuntimeError, "Invalid host battery evidence"):
+                    runner.validate(state, "fixture-nonce", screens)
+
+    def test_receipt_requires_host_status_classification(self):
+        state, screens = good_state()
+        state["host_status_contract_passed"] = False
+        with self.assertRaisesRegex(RuntimeError, "Missing host status classification evidence"):
+            runner.validate(state, "fixture-nonce", screens)
+
+    def test_metal_receipt_requires_completed_exact_readback_not_guest_vgpu(self):
+        for changes in ({"words_matched": 63}, {"command_completed": False},
+                        {"device": ""}, {"guest_vgpu_verified": True}):
+            with self.subTest(changes=changes):
+                state, screens = good_state()
+                state["metal_readback"].update(changes)
+                with self.assertRaisesRegex(RuntimeError, "invalid Simulator Metal readback"):
+                    runner.validate(state, "fixture-nonce", screens)
 
     def test_launcher_passes_nonce_in_child_environment_and_preserves_toolchain(self):
         with tempfile.TemporaryDirectory() as temporary:
