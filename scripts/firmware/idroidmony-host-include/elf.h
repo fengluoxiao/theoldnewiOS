@@ -54,3 +54,18 @@
 #ifndef R_ARM_THM_JUMP19
 #define R_ARM_THM_JUMP19 51
 #endif
+#ifndef R_AARCH64_NONE
+#define R_AARCH64_NONE 0
+#endif
+#ifndef R_AARCH64_ABS64
+#define R_AARCH64_ABS64 257
+#endif
+#ifndef R_AARCH64_PREL64
+#define R_AARCH64_PREL64 260
+#endif
+#ifndef R_AARCH64_JUMP26
+#define R_AARCH64_JUMP26 282
+#endif
+#ifndef R_AARCH64_CALL26
+#define R_AARCH64_CALL26 283
+#endif
