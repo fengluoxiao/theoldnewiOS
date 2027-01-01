@@ -4707,7 +4707,7 @@ def build_package(ios_root: Path, ikernel_path: Path, output: Path, *,
             "overlayIncluded": include_overlay,
             "ikernelArtifact": "ikernel",
             "memoryMiB": 4096,
-            "vcpuCount": 2,
+            "vcpuCount": 4,
             "display": {"width": 828, "height": 1792, "dotsPerInch": 326},
             "hostlink": {"transport": "vsock", "guestPort": 27042, "tcpPort": 0},
             "artifacts": {
@@ -5349,7 +5349,7 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
             "overlayIncluded": False,
             "ikernelArtifact": "ikernel",
             "memoryMiB": 4096,
-            "vcpuCount": 2,
+            "vcpuCount": 4,
             "display": {"width": 828, "height": 1792, "dotsPerInch": 326},
             "hostlink": hostlink,
             "artifacts": {

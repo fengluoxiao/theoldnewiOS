@@ -197,7 +197,7 @@ def build_fixture():
         "initrdArtifact": "linux-initrd.gz",
         "hostlink": copy.deepcopy(verifier.IDROIDMONTY_HOSTLINK),
         "memoryMiB": 4096,
-        "vcpuCount": 2,
+        "vcpuCount": 4,
         "artifacts": {
             "linuxRootfsSha256": rootfs_sha,
             "rootfsBytes": len(rootfs),
@@ -598,6 +598,14 @@ class IDroidmonyVerifierTests(unittest.TestCase):
         fixture = self.fresh()
         fixture["manifest"]["hostlink"]["panelPort"] = "vsock"
         with self.assertRaisesRegex(ValueError, "hostlink"):
+            fixture["verifier"].validate_idroidmony_package(
+                fixture["manifest"], fixture["receipt"], fixture["package_files"],
+                fixture["package_data"], fixture["backend"]["idroidmony"],
+                fixture["package_bytes"], fixture["manifest_sha"])
+
+        fixture = self.fresh()
+        fixture["manifest"]["vcpuCount"] = 2
+        with self.assertRaisesRegex(ValueError, "resource or data-disk contract"):
             fixture["verifier"].validate_idroidmony_package(
                 fixture["manifest"], fixture["receipt"], fixture["package_files"],
                 fixture["package_data"], fixture["backend"]["idroidmony"],

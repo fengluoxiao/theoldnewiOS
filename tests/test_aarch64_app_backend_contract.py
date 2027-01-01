@@ -24,6 +24,7 @@ QEMU_ENTRY = (ROOT / "firmware/engine/aarch64_qemu_entry.c").read_text(encoding=
 HOST_BRIDGE_HEADER = (ROOT / "firmware/engine/aarch64_host_bridge.h").read_text(encoding="utf-8")
 HOST_BRIDGE_SOURCE = (ROOT / "firmware/engine/aarch64_host_bridge.c").read_text(encoding="utf-8")
 JIT_HANDSHAKE = (ROOT / "firmware/ios/StikDebugHandshake.inc").read_text(encoding="utf-8")
+JIT_SCRIPT = (ROOT / "firmware/ios/idroidmony-jit.js").read_text(encoding="utf-8")
 JIT_PATCHER = (ROOT / "scripts/firmware/patch_qemu_stikjit_universal.py").read_text(encoding="utf-8")
 ENTITLEMENTS = (ROOT / "ios/Config/OldNewiOS.entitlements").read_text(encoding="utf-8")
 INFO = (ROOT / "ios/Config/Info.plist").read_text(encoding="utf-8")
@@ -553,9 +554,14 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('csops(getpid(), ONFCSOpsStatus', JIT_HANDSHAKE)
         self.assertIn('ONFCSFlagDebugged', JIT_HANDSHAKE)
         self.assertIn('KERN_PROC_PID', JIT_HANDSHAKE)
-        for item in ('bundle-id', 'pid', 'script-name'):
+        for item in ('bundle-id', 'pid', 'script-data', 'script-name'):
             self.assertIn(f'queryItemWithName:@"{item}"', JIT_HANDSHAKE)
-        self.assertIn('ONFStikDebugScriptName = @"universal.js"', JIT_HANDSHAKE)
+        self.assertIn('ONFStikDebugScriptResource = @"idroidmony-jit"', JIT_HANDSHAKE)
+        self.assertIn('ONFStikDebugFallbackScriptName = @"universal.js"', JIT_HANDSHAKE)
+        self.assertIn('pathForResource:ONFStikDebugScriptResource ofType:@"js"', JIT_HANDSHAKE)
+        self.assertIn('stringByReplacingOccurrencesOfString:@"+" withString:@"-"', JIT_HANDSHAKE)
+        self.assertIn('stringByReplacingOccurrencesOfString:@"/" withString:@"_"', JIT_HANDSHAKE)
+        self.assertIn('stringByReplacingOccurrencesOfString:@"=" withString:@""', JIT_HANDSHAKE)
         self.assertIn('openURL:url options:@{}', JIT_HANDSHAKE)
         self.assertIn('if (opened) return;', JIT_HANDSHAKE)
         self.assertIn('ONFStikDebugDebuggerAttached()', JIT_HANDSHAKE)
@@ -568,6 +574,18 @@ class AArch64AppBackendContractTests(unittest.TestCase):
         self.assertIn('UIApplicationDidBecomeActiveNotification', JIT_HANDSHAKE)
         self.assertIn('<key>get-task-allow</key>\n\t<true/>', ENTITLEMENTS)
         self.assertIn('<string>stikdebug</string>', INFO)
+        self.assertIn('<string>stikjit</string>', INFO)
+        self.assertIn("shutil.copy2(ROOT/'firmware/ios/idroidmony-jit.js', app/'idroidmony-jit.js')", BUILDER)
+        self.assertIn("'LSApplicationQueriesSchemes': ['stikdebug', 'stikjit']", BUILDER)
+
+    def test_bundled_jit_script_preserves_full_high_addresses(self):
+        self.assertIn('BULK_ADDRESS_LIMIT = 0x1000000000n', JIT_SCRIPT)
+        self.assertIn('prepare_memory_region(Number(at), Number(size))', JIT_SCRIPT)
+        self.assertIn("send_command('M' + page.toString(16) + ',1:69')", JIT_SCRIPT)
+        self.assertIn('immediate === 0x69n', JIT_SCRIPT)
+        self.assertIn('immediate === 0xf00dn', JIT_SCRIPT)
+        self.assertIn("send_command('_M' + size.toString(16) + ',rx')", JIT_SCRIPT)
+        self.assertIn('prepare(at, size)', JIT_SCRIPT)
 
     def test_qemu_readiness_follows_real_tcg_region_protocol(self):
         self.assertIn('brk #0xf00d', JIT_PATCHER)

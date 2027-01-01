@@ -154,12 +154,16 @@ static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet
 - (void)drainTouches;
 - (void)queueFrame:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height
           sequence:(uint32_t)sequence;
+- (nullable NSMutableData *)frameBufferWithLength:(NSUInteger)length;
+- (void)recycleFrameBuffer:(NSData *)pixels;
 - (void)closeOwnedSocket:(int)fd error:(NSError *)error;
 @end
 
 @implementation IKernelPanelDisplayView {
     NSMutableDictionary<NSValue *, NSNumber *> *_touchSlots;
     uint16_t _occupiedSlots;
+    CGColorSpaceRef _colorSpace;
+    NSData *_presentedFrame;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -170,29 +174,46 @@ static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet
         self.backgroundColor = UIColor.blackColor;
         self.contentMode = UIViewContentModeScaleAspectFit;
         self.layer.contentsGravity = kCAGravityResizeAspect;
+        self.layer.contentsScale = UIScreen.mainScreen.scale;
+        self.layer.actions = @{@"contents": NSNull.null};
+        _colorSpace = CGColorSpaceCreateDeviceRGB();
         _touchSlots = [NSMutableDictionary dictionary];
     }
     return self;
 }
 
+- (void)dealloc {
+    self.layer.contents = nil;
+    if (_presentedFrame) [self.bridge recycleFrameBuffer:_presentedFrame];
+    if (_colorSpace) CGColorSpaceRelease(_colorSpace);
+}
+
 - (BOOL)presentRGBA:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height {
     NSAssert(NSThread.isMainThread, @"Panel image must be installed on the main thread");
-    if (width == 0 || height == 0 || pixels.length != (size_t)width * height * 4) return NO;
+    if (!_colorSpace || width == 0 || height == 0 ||
+        pixels.length != (size_t)width * height * 4) return NO;
     CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)pixels);
     if (!provider) return NO;
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    if (!colorSpace) { CGDataProviderRelease(provider); return NO; }
     CGImageRef image = CGImageCreate(width, height, 8, 32, (size_t)width * 4,
-                                     colorSpace,
+                                     _colorSpace,
                                      kCGBitmapByteOrder32Big | kCGImageAlphaLast,
                                      provider, NULL, false, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(colorSpace);
     CGDataProviderRelease(provider);
     if (!image) return NO;
-    self.layer.contentsScale = UIScreen.mainScreen.scale;
+    __weak typeof(self) weakSelf = self;
+    NSData *previousFrame = _presentedFrame;
+    _presentedFrame = pixels;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (previousFrame) {
+        [CATransaction setCompletionBlock:^{
+            [weakSelf.bridge recycleFrameBuffer:previousFrame];
+        }];
+    }
     self.layer.contents = (__bridge id)image;
+    [CATransaction commit];
     CGImageRelease(image);
-    return self.layer.contents != nil;
+    return YES;
 }
 
 - (NSValue *)keyForTouch:(UITouch *)touch {
@@ -262,6 +283,8 @@ static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet
     IKernelPanelTouchQueue _pendingTouches;
     BOOL _touchDeliveryScheduled;
     BOOL _frameDeliveryScheduled;
+    NSMutableData *_frameBuffers[4];
+    BOOL _frameBufferInUse[4];
     NSData *_pendingFrame;
     uint32_t _pendingWidth;
     uint32_t _pendingHeight;
@@ -391,8 +414,10 @@ static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet
                 break;
             }
             size_t byteCount = (size_t)a * (size_t)b * 4;
-            NSMutableData *pixels = [NSMutableData dataWithLength:byteCount];
-            if (pixels.length != byteCount || !IKernelPanelReadExact(fd, pixels.mutableBytes, byteCount)) {
+            NSMutableData *pixels = [self frameBufferWithLength:byteCount];
+            if (!pixels || pixels.length != byteCount ||
+                !IKernelPanelReadExact(fd, pixels.mutableBytes, byteCount)) {
+                [self recycleFrameBuffer:pixels];
                 terminalError = IKernelPanelError(errno ?: ENOMEM, @"读取 iDroid IDFB 像素失败。");
                 break;
             }
@@ -431,9 +456,48 @@ static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet
     [self closeOwnedSocket:fd error:terminalError];
 }
 
+- (nullable NSMutableData *)frameBufferWithLength:(NSUInteger)length {
+    [_frameLock lock];
+    for (NSUInteger index = 0; index < 4; ++index) {
+        NSMutableData *buffer = _frameBuffers[index];
+        if (buffer && !_frameBufferInUse[index]) {
+            if (buffer.length != length) buffer.length = length;
+            _frameBufferInUse[index] = YES;
+            [_frameLock unlock];
+            return buffer;
+        }
+    }
+    for (NSUInteger index = 0; index < 4; ++index) {
+        if (_frameBuffers[index]) continue;
+        NSMutableData *buffer = [NSMutableData dataWithLength:length];
+        if (buffer) {
+            _frameBuffers[index] = buffer;
+            _frameBufferInUse[index] = YES;
+            [_frameLock unlock];
+            return buffer;
+        }
+        break;
+    }
+    [_frameLock unlock];
+    return [NSMutableData dataWithLength:length];
+}
+
+- (void)recycleFrameBuffer:(NSData *)pixels {
+    if (!pixels) return;
+    [_frameLock lock];
+    for (NSUInteger index = 0; index < 4; ++index) {
+        if (_frameBuffers[index] == pixels) {
+            _frameBufferInUse[index] = NO;
+            break;
+        }
+    }
+    [_frameLock unlock];
+}
+
 - (void)queueFrame:(NSData *)pixels width:(uint32_t)width height:(uint32_t)height
           sequence:(uint32_t)sequence {
     [_frameLock lock];
+    NSData *replaced = _pendingFrame;
     _pendingFrame = pixels;
     _pendingWidth = width;
     _pendingHeight = height;
@@ -441,6 +505,7 @@ static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet
     BOOL schedule = !_frameDeliveryScheduled;
     if (schedule) _frameDeliveryScheduled = YES;
     [_frameLock unlock];
+    if (replaced) [self recycleFrameBuffer:replaced];
     if (!schedule) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         [self->_frameLock lock];
@@ -455,9 +520,15 @@ static BOOL IKernelPanelWriteTouch(int fd, const IKernelPanelTouchPacket &packet
         [self->_stateLock lock];
         BOOL live = self->_connected && !self->_stopRequested;
         [self->_stateLock unlock];
-        if (!live) return;
-        if ([self->_displayView presentRGBA:frame width:frameWidth height:frameHeight] &&
-            self.frameReceived) {
+        if (!live) {
+            [self recycleFrameBuffer:frame];
+            return;
+        }
+        if (![self->_displayView presentRGBA:frame width:frameWidth height:frameHeight]) {
+            [self recycleFrameBuffer:frame];
+            return;
+        }
+        if (self.frameReceived) {
             self.frameReceived(frameWidth, frameHeight, frameSequence);
         }
     });

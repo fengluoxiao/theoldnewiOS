@@ -55,10 +55,13 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("StikDebug prepare/detach", MAIN)
         self.assertIn("linuxUserspace", MAIN)
 
-    def test_linux_idroid_defaults_to_four_gib_guest_ram(self) -> None:
-        self.assertIn("long long memory = 4096, processors = 2", PACKAGE)
+    def test_linux_idroid_defaults_to_four_gib_guest_ram_and_four_vcpus(self) -> None:
+        self.assertIn("long long memory = 4096, processors = 4", PACKAGE)
         self.assertIn('manifest[@"memoryMiB"] ?: @4096', PACKAGE)
+        self.assertIn('manifest[@"vcpuCount"] ?: @4', PACKAGE)
         self.assertEqual(ROOTFS_BUILDER.count('"memoryMiB": 4096'), 2)
+        self.assertEqual(ROOTFS_BUILDER.count('"vcpuCount": 4'), 2)
+        self.assertNotIn('"vcpuCount": 2', ROOTFS_BUILDER)
         self.assertIn("self.linuxGuestMemoryMiB = 4096;", MAIN)
 
     def test_format_four_uses_kernarium_instead_of_qemu(self) -> None:
@@ -206,9 +209,20 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
     def test_panel_frame_ready_requires_an_installed_image(self) -> None:
         panel = (ROOT / "firmware/ios/IKernelPanelBridge.mm").read_text(encoding="utf-8")
         self.assertIn("- (BOOL)presentRGBA:", panel)
+        self.assertIn("NSMutableData *_frameBuffers[4]", panel)
+        self.assertIn("frameBufferWithLength:(NSUInteger)length", panel)
+        self.assertIn("recycleFrameBuffer:(NSData *)pixels", panel)
+        self.assertIn("NSData *previousFrame = _presentedFrame;", panel)
+        self.assertIn("[CATransaction setCompletionBlock:^{", panel)
+        self.assertIn("[weakSelf.bridge recycleFrameBuffer:previousFrame];", panel)
+        self.assertIn("self.layer.actions = @{@\"contents\": NSNull.null}", panel)
         frame = panel.split("- (void)queueFrame:", 1)[1].split("- (BOOL)sendTouchSlot:", 1)[0]
         self.assertIn("BOOL live = self->_connected && !self->_stopRequested;", frame)
-        self.assertIn("presentRGBA:frame width:frameWidth height:frameHeight] &&", frame)
+        self.assertIn(
+            "if (![self->_displayView presentRGBA:frame width:frameWidth height:frameHeight])",
+            frame,
+        )
+        self.assertIn("if (self.frameReceived)", frame)
         self.assertNotIn(
             "presentRGBA:frame width:frameWidth height:frameHeight];\n        if (self.frameReceived)",
             frame,

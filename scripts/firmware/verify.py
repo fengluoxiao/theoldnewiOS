@@ -619,7 +619,7 @@ def validate_idroidmony_package(manifest, package_receipt, files, package_data,
             manifest.get('dataDiskGiB') != IDROIDMONTY_DATA_GIB or \
             manifest.get('dataLayout') != IDROIDMONTY_DATA_LAYOUT or \
             manifest.get('overlayGiB') != IDROIDMONTY_DATA_GIB or \
-            manifest.get('memoryMiB') != 4096 or manifest.get('vcpuCount') != 2:
+            manifest.get('memoryMiB') != 4096 or manifest.get('vcpuCount') != 4:
         raise ValueError('iDroidmony manifest resource or data-disk contract is invalid')
     if any(key in manifest for key in ('overlay', 'overlaySHA256')):
         raise ValueError('iDroidmony manifest embeds a forbidden overlay declaration')

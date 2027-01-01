@@ -12,7 +12,8 @@
 
 static NSString * const ONFStikDebugErrorDomain =
     @"com.fengluoxiao.oldnewios.firmware.stikdebug";
-static NSString * const ONFStikDebugScriptName = @"universal.js";
+static NSString * const ONFStikDebugScriptResource = @"idroidmony-jit";
+static NSString * const ONFStikDebugFallbackScriptName = @"universal.js";
 static const unsigned int ONFCSOpsStatus = 0;
 static const unsigned int ONFCSFlagDebugged = 0x10000000;
 
@@ -76,6 +77,21 @@ static NSError *ONFStikDebugFailure(NSInteger code, NSString *message, NSString 
     NSMutableDictionary *details = [@{NSLocalizedDescriptionKey: message} mutableCopy];
     if (reason.length) details[NSLocalizedFailureReasonErrorKey] = reason;
     return [NSError errorWithDomain:ONFStikDebugErrorDomain code:code userInfo:details];
+}
+
+static NSString *ONFStikDebugBase64URLString(NSData *data)
+{
+    NSString *encoded = [data base64EncodedStringWithOptions:0];
+    encoded = [encoded stringByReplacingOccurrencesOfString:@"+" withString:@"-"];
+    encoded = [encoded stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    return [encoded stringByReplacingOccurrencesOfString:@"=" withString:@""];
+}
+
+static NSData *ONFStikDebugBundledScript(void)
+{
+    NSString *path = [NSBundle.mainBundle
+        pathForResource:ONFStikDebugScriptResource ofType:@"js"];
+    return path.length ? [NSData dataWithContentsOfFile:path] : nil;
 }
 
 @interface ONFStikDebugHandshake : NSObject
@@ -161,11 +177,20 @@ static NSError *ONFStikDebugFailure(NSInteger code, NSString *message, NSString 
     NSURLComponents *components = [NSURLComponents new];
     components.scheme = @"stikdebug";
     components.host = @"enable-jit";
-    components.queryItems = @[
+    NSMutableArray<NSURLQueryItem *> *queryItems = [@[
         [NSURLQueryItem queryItemWithName:@"bundle-id" value:bundleID],
         [NSURLQueryItem queryItemWithName:@"pid" value:[NSString stringWithFormat:@"%d", getpid()]],
-        [NSURLQueryItem queryItemWithName:@"script-name" value:ONFStikDebugScriptName],
-    ];
+    ] mutableCopy];
+    NSData *scriptData = ONFStikDebugBundledScript();
+    if (scriptData.length) {
+        [queryItems addObject:[NSURLQueryItem queryItemWithName:@"script-data"
+            value:ONFStikDebugBase64URLString(scriptData)]];
+    }
+    // Keep the named universal script as a compatibility fallback for older
+    // StikDebug builds that do not understand inline script-data.
+    [queryItems addObject:[NSURLQueryItem queryItemWithName:@"script-name"
+        value:ONFStikDebugFallbackScriptName]];
+    components.queryItems = queryItems;
     NSURL *url = components.URL;
     if (!url) {
         completion(NO, ONFStikDebugFailure(4, @"无法生成 StikDebug 请求 URL", nil));
@@ -198,7 +223,7 @@ static NSError *ONFStikDebugFailure(NSInteger code, NSString *message, NSString 
         [self finish:NO error:ONFStikDebugFailure(6,
             supportsStikDebug ? @"等待 StikDebug 附加超时" : @"等待外部调试器附加超时",
             supportsStikDebug
-                ? @"QEMU 未启动，客体指令尚未执行；请确认 universal.js 配对后重试"
+                ? @"客体未启动，指令尚未执行；请确认 StikDebug 配对及内置 JIT 脚本后重试"
                 : @"iOS 16–17.3 不支持 StikDebug URL；请用 AltJIT 或其他外部调试器附加后重试")
             generation:generation];
         return;
@@ -206,9 +231,9 @@ static NSError *ONFStikDebugFailure(NSInteger code, NSString *message, NSString 
     if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
         !ONFStikDebugDebuggerAttached()) return;
 
-    // This is the debugger gate only. QEMU will allocate/prepare its actual
-    // TCG code buffer and report readiness after universal.js handled the
-    // prepare+detach breakpoints. No placeholder JIT memory is allocated here.
+    // This is the debugger gate only. Each backend allocates/prepares its
+    // actual code buffer and reports readiness after the bundled script handled
+    // the prepare+detach breakpoints. No placeholder JIT memory is allocated here.
     [self finish:YES error:nil generation:generation];
 }
 @end

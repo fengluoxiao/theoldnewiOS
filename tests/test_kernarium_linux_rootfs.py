@@ -1623,6 +1623,8 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertEqual(manifest["format"], 4)
             self.assertEqual(manifest["packageMode"], "compact-image-boot")
             self.assertEqual(manifest["backend"], "kernarium-linux-ikernel")
+            self.assertEqual(manifest["memoryMiB"], 4096)
+            self.assertEqual(manifest["vcpuCount"], 4)
             self.assertEqual(manifest["name"], "iPhone XR · iOS 18.7.13 (22H401)")
             self.assertEqual((manifest["device"], manifest["board"]), ("iPhone11,8", "n841ap"))
             self.assertEqual((manifest["osVersion"], manifest["build"]), ("18.7.13", "22H401"))
@@ -1828,6 +1830,8 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertEqual(manifest["initrdArtifact"], "linux-initrd.gz")
             self.assertEqual(manifest["hostlink"], builder.COMPACT_IDROIDMONY_HOSTLINK)
             self.assertEqual(manifest["imageInit"], "/sbin/init")
+            self.assertEqual(manifest["memoryMiB"], 4096)
+            self.assertEqual(manifest["vcpuCount"], 4)
             artifacts = manifest["artifacts"]
             self.assertEqual(artifacts["kernelBytes"], len(kernel.read_bytes()))
             self.assertEqual(

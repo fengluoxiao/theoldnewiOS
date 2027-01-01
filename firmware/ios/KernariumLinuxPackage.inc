@@ -630,12 +630,12 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
         }
     }
 
-    long long memory = 4096, processors = 2, width = 828, height = 1792, dpi = 326;
+    long long memory = 4096, processors = 4, width = 828, height = 1792, dpi = 326;
     NSDictionary *display = [manifest[@"display"] isKindOfClass:NSDictionary.class]
         ? manifest[@"display"] : @{};
     const BOOL validConfiguration =
         ONFModernReadInteger(manifest[@"memoryMiB"] ?: @4096, 2048, 8192, &memory) &&
-        ONFModernReadInteger(manifest[@"vcpuCount"] ?: @2, 1, 8, &processors) &&
+        ONFModernReadInteger(manifest[@"vcpuCount"] ?: @4, 1, 8, &processors) &&
         ONFModernReadInteger(display[@"width"] ?: @828, 320, 4096, &width) &&
         ONFModernReadInteger(display[@"height"] ?: @1792, 320, 4096, &height) &&
         ONFModernReadInteger(display[@"dotsPerInch"] ?: @326, 72, 640, &dpi);

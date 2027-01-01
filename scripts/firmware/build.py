@@ -1161,6 +1161,7 @@ def main():
         package_destination = app / 'KernariumLinux'
         shutil.copytree(kernarium_linux_input['package'], package_destination)
     shutil.copy2(preparer_resource/'PreparationCatalog.json', app/'PreparationCatalog.json')
+    shutil.copy2(ROOT/'firmware/ios/idroidmony-jit.js', app/'idroidmony-jit.js')
     (app/'GuestTools').mkdir(exist_ok=True)
     for path in preparer_resource.iterdir():
         if path.name != 'PreparationCatalog.json': shutil.copy2(path, app/'GuestTools'/path.name)
@@ -1179,6 +1180,7 @@ def main():
             'CFBundleShortVersionString': '0.2.1', 'CFBundleVersion': os.environ.get('GITHUB_RUN_NUMBER', '1'),
             'MinimumOSVersion': '27.0', 'LSRequiresIPhoneOS': True, 'UIDeviceFamily': [1, 2],
             'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
+            'LSApplicationQueriesSchemes': ['stikdebug', 'stikjit'],
             'UIBackgroundModes': ['processing'],
             'BGTaskSchedulerPermittedIdentifiers': ['com.fengluoxiao.oldnewios.firmware.ipsw-processing',
                                                     'com.fengluoxiao.oldnewios.firmware.ipsw-continued'],
@@ -1377,6 +1379,7 @@ def main():
                      ROOT/'firmware/ios/KernariumLinuxPackage.inc',
                      ROOT/'firmware/ios/KernariumLinuxRuntime.h', ROOT/'firmware/ios/KernariumLinuxRuntime.mm',
                      ROOT/'firmware/ios/IDroidmonyRuntime.h', ROOT/'firmware/ios/IDroidmonyRuntime.mm',
+                     ROOT/'firmware/ios/idroidmony-jit.js',
                      ROOT/'scripts/firmware/idroidmony_engine_build.py',
                      ROOT/'scripts/firmware/idroidmony_guest_kernel_build.py',
                      ROOT/'firmware/ios/FirmwareCatalog.json', ROOT/'firmware/ios/FirmwareKeysN42.json',
