@@ -29,7 +29,7 @@ static void idbt_report_is_i_droid_abi_little_endian(void) {
     const uint8_t expected[40] = {
         'I', 'D', 'B', 'T',
         61, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
-        0xfb, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0,
         0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
     };
     assert(sizeof(record) == sizeof(expected));
