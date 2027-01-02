@@ -54,6 +54,8 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("Kernarium Linux JIT", MAIN)
         self.assertIn("StikDebug prepare/detach", MAIN)
         self.assertIn("linuxUserspace", MAIN)
+        self.assertIn("configuration.idroidmonyGuestGPUPayloadVerified = idroidmonyLinux &&", MAIN)
+        self.assertIn("self.guestGPUPayloadVerified = idroidmonyLinux &&", MAIN)
 
     def test_linux_idroid_defaults_to_four_gib_guest_ram_and_four_vcpus(self) -> None:
         self.assertIn("long long memory = 4096, processors = 4", PACKAGE)

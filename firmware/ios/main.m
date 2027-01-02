@@ -991,6 +991,7 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 @property(nonatomic, copy) NSURL *linuxCacheRepairDownloadFolder;
 @property(nonatomic, strong) ONFCacheRepairCancellation *linuxCacheRepairCancellation;
 @property(nonatomic) NSUInteger linuxCacheRepairInputsGeneration;
+@property(nonatomic) BOOL guestGPUPayloadVerified;
 #endif
 @property(nonatomic) BOOL modernJITReady;
 @property(nonatomic) BOOL modernJITRequestPending;
