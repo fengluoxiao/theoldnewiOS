@@ -151,6 +151,8 @@ jobs:
         if: ${{ inputs.include_ios_userspace }}
         run: |
           set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/build/ios-userspace"
+          exec > >(tee -a "$GITHUB_WORKSPACE/build/ios-userspace/static-guest-inputs.log") 2>&1
           test "$(git -C .kernarium-linux-source rev-parse HEAD)" = '68f954512524ad797966eaffb8b9eb6517384f74'
           test "$(git -C .idroidmony-linux-source rev-parse HEAD)" = '62febf8785e284c35c9a34c37574fe19164ed7cd'
           test "$(git -C .idroid-linux-source rev-parse HEAD)" = 'b534aa4ff51ad004a20562465ad694f84eb6ae03'
