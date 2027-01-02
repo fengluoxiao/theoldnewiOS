@@ -421,7 +421,6 @@ static void *RunVM(void *opaque) {
         for (NSUInteger i = 0; i < arguments.count; i++) free(argv[i]);
         free(argv);
         dispatch_async(dispatch_get_main_queue(), ^{
-            [NSFileManager.defaultManager removeItemAtURL:LaunchMarker() error:nil];
             [NSNotificationCenter.defaultCenter postNotificationName:@"FirmwareEngineStopped" object:@(status)];
         });
     }
@@ -703,6 +702,7 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 @property(nonatomic, copy) dispatch_block_t importAction;
 @property(nonatomic) BOOL importEnabled;
 @property(nonatomic) BOOL restoreBatteryMonitoring;
+@property(nonatomic) BOOL hostVulkanEnabled;
 @property(nonatomic, strong) NSTimer *refreshTimer;
 @property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *rows;
 - (instancetype)initWithGuestMemoryMiB:(uint32_t)guestMemoryMiB
@@ -827,6 +827,12 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     if (liveStatus[@"gpu"]) gpu = liveStatus[@"gpu"];
     [statusRows addObject:@{@"title": @"GPU 共享内存", @"detail": gpu}];
     [statusRows addObject:@{
+        @"title": @"iDroidmony Vulkan / Venus",
+        @"detail": @"仅对下次 iDroidmony 启动生效。GPU 与宿主和客体共用物理内存；不保证 iOS 桌面使用 GPU。",
+        @"action": @"host-vulkan",
+        @"selected": @(self.hostVulkanEnabled),
+    }];
+    [statusRows addObject:@{
         @"title": @"JIT",
         @"detail": liveStatus[@"jit"] ?: self.jitStatus ?: @"当前未运行。",
     }];
@@ -859,8 +865,16 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         }],
     ];
     if ([self.rows isEqualToArray:rows]) return;
-    self.rows = rows;
-    [self.tableView reloadData];
+    if (![self.rows isEqualToArray:rows]) {
+        self.rows = rows;
+        [self.tableView reloadData];
+    }
+}
+- (void)hostVulkanSwitchChanged:(UISwitch *)sender {
+    self.hostVulkanEnabled = sender.isOn;
+    [[NSUserDefaults standardUserDefaults]
+        setBool:self.hostVulkanEnabled forKey:@"ONFIDroidmonyHostVulkanEnabled"];
+    [self refreshStatus];
 }
 - (void)refreshStatus:(NSTimer *)timer {
     (void)timer;
@@ -893,6 +907,13 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         cell.selectionStyle = enabled ? UITableViewCellSelectionStyleDefault
                                       : UITableViewCellSelectionStyleNone;
         cell.textLabel.textColor = enabled ? self.view.tintColor : UIColor.tertiaryLabelColor;
+    } else if ([row[@"action"] isEqual:@"host-vulkan"]) {
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = [row[@"selected"] boolValue];
+        [toggle addTarget:self action:@selector(hostVulkanSwitchChanged:)
+          forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     }
@@ -931,6 +952,10 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 @property(nonatomic) BOOL poweredOff;
 @property(nonatomic) BOOL restarting;
 @property(nonatomic, copy) NSString *guestBackendName;
+@property(nonatomic, copy) NSString *runtimeRunID;
+@property(nonatomic, copy) NSString *lastIDroidmonyJITFailure;
+@property(nonatomic) BOOL pausedForBackground;
+@property(nonatomic) CFTimeInterval backgroundAt;
 @property(nonatomic) NSUInteger modernJITWaitGeneration;
 @property(nonatomic) NSURL *activeFolder;
 @property(nonatomic) BOOL ipaPicker;
@@ -1087,9 +1112,14 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         const BOOL receivedFrame = [self.guestBackend respondsToSelector:
             @selector(hasReceivedDisplayFrame)] &&
             [self.guestBackend hasReceivedDisplayFrame];
-        return ONFIDroidmonyExecutionDetail(
-            [self.guestBackend isExecutionPrepared], self.paused, receivedFrame,
-            [self.guestBackend isReady] && [self.guestBackend isRunning]);
+        const BOOL prepared = [self.guestBackend isExecutionPrepared];
+        const uint64_t cacheBytes = prepared &&
+            [self.guestBackend respondsToSelector:@selector(jitCodeCacheBytes)]
+            ? [self.guestBackend jitCodeCacheBytes] : 0;
+        return prepared
+            ? ONFIDroidmonyJITReadyDetail(cacheBytes, self.paused, receivedFrame,
+                [self.guestBackend isReady] && [self.guestBackend isRunning])
+            : ONFIDroidmonyExecutionDetail(NO, self.paused, receivedFrame, NO);
     }
     if (self.started && !self.engineEnded && !self.poweredOff &&
         self.guestBackend &&
@@ -1114,6 +1144,10 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     if (!self.engineEnded && self.modernJITRequestPending) {
         return @"正在等待调试器附加或 JIT 准备完成；客体尚未开始执行。";
     }
+    if (self.engineEnded && self.lastIDroidmonyJITFailure.length &&
+        [self.guestBackendName isEqual:@"iDroidmony JIT Linux + iDroid ikernel"]) {
+        return self.lastIDroidmonyJITFailure;
+    }
     return self.started && !self.engineEnded && !self.poweredOff
         ? @"当前 ARM32 客体使用解释执行；没有请求宿主 JIT。"
         : @"当前未运行。";
@@ -1130,7 +1164,9 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
             self.linuxGuestMemoryMiB];
         status[@"guestHeld"] = @"当前 iDroidmony 后端未提供 guest/宿主 RAM 驻留量采样；不能从启动请求推算实际占用。";
         status[@"memoryAuthorization"] = @"当前 iDroidmony 会话没有 Kernarium entitlement/EVA 采样；不显示其他后端的内存快照。";
-        status[@"gpu"] = @"当前 iDroidmony 路径没有客体 GPU/Venus 渲染证据；宿主 Metal 计算测试不代表客体 GPU 已接通。";
+        id<ONFGuestRuntimeBackend> backend = self.guestBackend;
+        status[@"gpu"] = [backend respondsToSelector:@selector(hostVulkanStatus)]
+            ? [backend hostVulkanStatus] : @"当前后端未报告 Venus 状态。";
     }
     return status.copy;
 }
@@ -1149,6 +1185,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     settings.liveStatusProvider = ^NSDictionary<NSString *, NSString *> *{
         return [weakSelf currentRuntimeSettingsStatus] ?: @{};
     };
+    settings.hostVulkanEnabled = [[NSUserDefaults standardUserDefaults]
+        boolForKey:@"ONFIDroidmonyHostVulkanEnabled"];
     [self.navigationController pushViewController:settings animated:YES];
 }
 #endif
@@ -1475,6 +1513,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 #endif
     self.engineEnded = YES; self.installer.canceled = YES;
     self.modernJITRequestPending = NO; self.modernJITReady = NO;
+    self.pausedForBackground = NO;
+    self.backgroundAt = 0;
     [self.displayLink invalidate]; self.displayLink = nil;
     [self.skin releaseButtons]; [self.guest releaseTouches];
     self.guest.guestBackend = nil;
@@ -1482,17 +1522,73 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
     id result = notification.object;
     NSString *reason = ONFHostRuntimeStopDetail(result);
+    NSString *runtimeBackend = self.guestBackendName ?: @"arm32-legacy";
+    NSString *runtimeRunID = self.runtimeRunID ?: NSUUID.UUID.UUIDString;
+    const BOOL canRetry = [self.guestBackend respondsToSelector:@selector(canRetryLaunchInProcess)] &&
+        [self.guestBackend canRetryLaunchInProcess];
     self.status.text = [NSString stringWithFormat:
-        @"引擎已停止：%@\n日志保存在 Documents/Firmware-host.log。请完全重开宿主后再启动固件。",
-        reason.length ? reason : @"未报告退出原因"];
+        @"引擎已停止：%@\n本次运行编号：%@。日志与停止收据保存在运行日志导出中。",
+        reason.length ? reason : @"未报告退出原因", runtimeRunID];
+    fprintf(stderr, "[HOST-VM-STOPPED] backend=%s run-id=%s status=%s\n",
+        runtimeBackend.UTF8String, runtimeRunID.UTF8String,
+        [notification.object description].UTF8String ?: "(none)");
+    NSMutableDictionary *receipt = [@{
+        @"backend": runtimeBackend,
+        @"run_id": runtimeRunID,
+        @"result": [notification.object description] ?: @"(none)",
+        @"message": reason ?: @"未报告退出原因",
+        @"stopped_at": [[NSISO8601DateFormatter new] stringFromDate:NSDate.date],
+    } mutableCopy];
+    if ([result isKindOfClass:NSError.class]) {
+        NSError *stopError = result;
+        if ([stopError.domain isEqualToString:ONFIDroidmonyErrorDomain]) {
+            if (stopError.code == ONFIDroidmonyJITErrorCode)
+                self.lastIDroidmonyJITFailure = stopError.localizedDescription;
+            receipt[ONFIDroidmonyRawExitStatusKey] = stopError.userInfo[ONFIDroidmonyRawExitStatusKey];
+            receipt[ONFIDroidmonyHostStopRequestedKey] = stopError.userInfo[ONFIDroidmonyHostStopRequestedKey];
+        }
+    }
+    NSURL *receiptURL = [LaunchMarker().URLByDeletingLastPathComponent
+        URLByAppendingPathComponent:@"Firmware-last-runtime-stop.txt"];
+    NSError *receiptError = nil;
+    NSData *receiptData = [NSJSONSerialization dataWithJSONObject:receipt
+        options:NSJSONWritingPrettyPrinted error:&receiptError];
+    BOOL receiptSaved = receiptData && [receiptData writeToURL:receiptURL
+        options:NSDataWritingAtomic error:&receiptError];
+    fprintf(stderr, "[HOST-STOP-RECEIPT] backend=%s run-id=%s saved=%d error=%s\n",
+        runtimeBackend.UTF8String, runtimeRunID.UTF8String, receiptSaved,
+        receiptError.localizedDescription.UTF8String ?: "none");
+    NSError *markerError = nil;
+    BOOL markerExists = [NSFileManager.defaultManager fileExistsAtPath:LaunchMarker().path];
+    BOOL markerCleared = receiptSaved && (!markerExists || [NSFileManager.defaultManager
+        removeItemAtURL:LaunchMarker() error:&markerError]);
+    BOOL stopFinalized = receiptSaved && markerCleared;
+    fprintf(stderr, "[HOST-RUNTIME-STOP-FINALIZED] backend=%s run-id=%s receipt-saved=%d launch-marker-cleared=%d finalized=%d error=%s\n",
+        runtimeBackend.UTF8String, runtimeRunID.UTF8String, receiptSaved, markerCleared, stopFinalized,
+        markerError.localizedDescription.UTF8String ?: "none");
+    fflush(stderr);
+    if (!receiptSaved) {
+        self.status.text = [NSString stringWithFormat:
+            @"%@\n停止收据保存失败，主日志仍保留本次结果。",
+            reason.length ? reason : @"未报告退出原因"];
+    }
+    if (canRetry && stopFinalized) {
+        [self.skin removeFromSuperview];
+        self.skin = nil;
+        self.guest = nil;
+        self.guestBackend = nil;
+        self.started = NO;
+        self.status.text = [self.status.text stringByAppendingString:@"\n可从设备列表手动重试；不会自动重启。"];
+    }
 #if defined(ONF_ENABLE_KERNARIUM_LINUX)
-    self.navigationItem.rightBarButtonItems = @[self.logButton, self.settingsButton];
+    self.navigationItem.rightBarButtonItems = canRetry && stopFinalized
+        ? @[self.importButton, self.logButton, self.settingsButton]
+        : @[self.logButton, self.settingsButton];
 #else
     self.navigationItem.rightBarButtonItems = @[self.logButton];
 #endif
     self.navigationItem.leftBarButtonItem = nil;
     UIApplication.sharedApplication.idleTimerDisabled = NO;
-    fprintf(stderr, "[HOST-VM-STOPPED] status=%s\n", [notification.object description].UTF8String);
 }
 - (void)memoryWarning:(NSNotification *)notification {
     fprintf(stderr, "[HOST-MEMORY-WARNING] vm-ready=%d serial=%llu\n", [self guestReady], (unsigned long long)self.serial);
@@ -1975,11 +2071,18 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     }
     if (modern || linuxUserspace) self.modernDebuggerAttachedForLaunch = NO;
 
-    [[arguments componentsJoinedByString:@"\n"] writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    fprintf(stderr, "[FIRMWARE-ARGS backend=%s]\n%s\n", (modern || linuxUserspace) ? self.guestBackendName.UTF8String : "arm32-legacy",
+    self.runtimeRunID = NSUUID.UUID.UUIDString;
+    NSString *launchDetails = [NSString stringWithFormat:@"run-id=%@\n%@", self.runtimeRunID,
+        [arguments componentsJoinedByString:@"\n"]];
+    [launchDetails writeToURL:LaunchMarker() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    fprintf(stderr, "[FIRMWARE-ARGS backend=%s run-id=%s]\n%s\n",
+            (modern || linuxUserspace) ? self.guestBackendName.UTF8String : "arm32-legacy",
+            self.runtimeRunID.UTF8String ?: "none",
             [arguments componentsJoinedByString:@"\n"].UTF8String); fflush(stderr);
 
     self.started = YES; self.engineEnded = NO; self.shuttingDown = NO; self.poweredOff = NO; self.paused = NO;
+    self.pausedForBackground = NO;
+    self.lastIDroidmonyJITFailure = nil;
     self.modernJITReady = NO;
     self.activeFolder = folder; self.serial = 0;
     self.guestVersion = [manifest[@"osVersion"] isKindOfClass:NSString.class] ? manifest[@"osVersion"] : nil;
@@ -2103,6 +2206,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         configuration.displayWidth = [manifest[@"_onfLinuxDisplayWidth"] unsignedIntValue];
         configuration.displayHeight = [manifest[@"_onfLinuxDisplayHeight"] unsignedIntValue];
         configuration.dotsPerInch = [manifest[@"_onfLinuxDPI"] unsignedIntValue];
+        configuration.enableIDroidmonyHostVulkan = idroidmonyLinux &&
+            [[NSUserDefaults standardUserDefaults] boolForKey:@"ONFIDroidmonyHostVulkanEnabled"];
         id<ONFGuestRuntimeBackend> backend = nil;
         if (idroidmonyLinux) {
             backend = ONFMakeIDroidmonyRuntime(configuration, &error);
@@ -2168,6 +2273,18 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
                     ? @"数据盘已准备，跳过 Apple 输入复核；正在启动紧凑 EROFS 客体与 ikernel 面板…"
                     : @"正在启动紧凑 EROFS 客体内核；Apple 准备/面板启动状态尚未确认")
                 : @"正在启动 Linux 用户态；iOS 用户态尚未确认";
+        }
+        if (idroidmonyLinux) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC),
+                dispatch_get_main_queue(), ^{
+                    FirmwareController *controller = weakSelf;
+                    id<ONFGuestRuntimeBackend> active = weakBackend;
+                    if (!controller || !active || controller.engineEnded ||
+                        controller.guestBackend != active || [active isExecutionPrepared]) return;
+                    controller.status.text = @"仍在等待 iDroidmony JIT 准备；没有强制中止引擎。待回到前台后，可打开运行日志查看进度。";
+                    fprintf(stderr, "[IDROIDMONTY-JIT-WAIT] elapsed-ms=60000 prepared=0 outcome=unknown engine-not-cancelled=1\n");
+                    fflush(stderr);
+                });
         }
 #endif
     } else if (prepared) {
@@ -2309,6 +2426,7 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         if (!(nextPaused ? [self.guestBackend pause] : [self.guestBackend resume])) return;
     } else if (nextPaused) qemu_ios_ui_pause(); else qemu_ios_ui_resume();
     self.paused = nextPaused;
+    self.pausedForBackground = NO;
     self.pauseButton.title = self.paused ? @"继续" : @"暂停";
     self.pauseButton.image = [UIImage systemImageNamed:self.paused ? @"play.fill" : @"pause.fill"];
     self.pauseButton.accessibilityLabel = self.pauseButton.title;
@@ -2375,11 +2493,15 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 - (void)background {
     [self.guest releaseTouches]; [self.skin releaseButtons];
     if (self.guestBackend) {
+        self.backgroundAt = CACurrentMediaTime();
         if (!self.poweredOff && !self.paused && [self.guestBackend pause]) {
+            self.pausedForBackground = YES;
             self.paused = YES; self.pauseButton.title = @"继续";
             self.pauseButton.image = [UIImage systemImageNamed:@"play.fill"];
             self.pauseButton.accessibilityLabel = @"继续";
         }
+        fprintf(stderr, "[HOST-RUNTIME-BACKGROUND] run-id=%s paused=%d background-hold=%d\n",
+            self.runtimeRunID.UTF8String ?: "none", self.paused, self.pausedForBackground);
         return;
     }
     onios_set_host_foreground(false);
@@ -2392,10 +2514,18 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         [self scheduleLinuxCacheRepairRetryAfter:0.0];
 #endif
     if (self.guestBackend) {
-        if (self.paused && !self.poweredOff && [self.guestBackend resume]) {
+        const CFTimeInterval now = CACurrentMediaTime();
+        if (self.pausedForBackground && self.paused && !self.poweredOff && [self.guestBackend resume]) {
+            self.pausedForBackground = NO;
             self.paused = NO; self.pauseButton.title = @"暂停";
             self.pauseButton.image = [UIImage systemImageNamed:@"pause.fill"];
             self.pauseButton.accessibilityLabel = @"暂停";
+        }
+        if (self.backgroundAt > 0) {
+            fprintf(stderr, "[HOST-RUNTIME-FOREGROUND] run-id=%s gap-ms=%.0f paused=%d background-hold=%d\n",
+                self.runtimeRunID.UTF8String ?: "none", (now - self.backgroundAt) * 1000,
+                self.paused, self.pausedForBackground);
+            self.backgroundAt = 0;
         }
         return;
     }

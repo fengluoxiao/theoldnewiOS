@@ -5,14 +5,20 @@
 @property(nonatomic) UIBarButtonItem *exportButton;
 @property(nonatomic) unsigned long long lastHostSize;
 @property(nonatomic) unsigned long long lastLinuxSize;
+@property(nonatomic) unsigned long long lastPreviousHostSize;
+@property(nonatomic) unsigned long long lastPreviousLinuxSize;
 @property(nonatomic) BOOL hasRead;
+@property(nonatomic) BOOL reading;
+@property(nonatomic, strong) dispatch_queue_t readQueue;
 @end
 
-static NSString *RuntimeLogText(NSURL *url, unsigned long long *fileSize) {
+static unsigned long long RuntimeLogFileSize(NSURL *url) {
     NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil];
-    unsigned long long size = [attributes fileSize];
-    if (fileSize) *fileSize = size;
-    const NSUInteger limit = 192 * 1024;
+    return [attributes fileSize];
+}
+
+static NSString *RuntimeLogText(NSURL *url, unsigned long long size) {
+    const NSUInteger limit = 32 * 1024;
     unsigned long long offset = size > limit ? size - limit : 0;
     NSError *error = nil;
     NSFileHandle *file = [NSFileHandle fileHandleForReadingFromURL:url error:&error];
@@ -22,29 +28,41 @@ static NSString *RuntimeLogText(NSURL *url, unsigned long long *fileSize) {
     if (!data.length) return @"";
     const uint8_t *bytes = data.bytes;
     NSUInteger skip = 0;
-    if (offset) while (skip < data.length && (bytes[skip] & 0xc0) == 0x80) skip++;
-    NSData *tail = [data subdataWithRange:NSMakeRange(skip, data.length - skip)];
+    if (offset) {
+        while (skip < data.length && bytes[skip] != '\n') skip++;
+        if (skip < data.length) skip++;
+        else {
+            skip = 0;
+            while (skip < data.length && (bytes[skip] & 0xc0) == 0x80) skip++;
+        }
+    }
+    NSData *tail = skip ? [data subdataWithRange:NSMakeRange(skip, data.length - skip)] : data;
     NSString *text = [[NSString alloc] initWithData:tail encoding:NSUTF8StringEncoding] ?:
                      [[NSString alloc] initWithData:tail encoding:NSISOLatin1StringEncoding] ?: @"";
-    NSRegularExpression *escape = [NSRegularExpression regularExpressionWithPattern:
-        @"\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\)|[@-_])"
-        options:0 error:nil];
+    static NSRegularExpression *escape;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        escape = [NSRegularExpression regularExpressionWithPattern:
+            @"\\x1B(?:\\[[0-?]*[ -/]*[@-~]|\\][^\\x07]*(?:\\x07|\\x1B\\\\)|[@-_])"
+            options:0 error:nil];
+    });
     if (escape) text = [escape stringByReplacingMatchesInString:text options:0
                                                          range:NSMakeRange(0, text.length)
                                                   withTemplate:@""];
-    NSMutableString *visible = [NSMutableString stringWithCapacity:text.length];
-    for (NSUInteger index = 0; index < text.length; ++index) {
-        const unichar character = [text characterAtIndex:index];
-        if (character == '\n' || character == '\r' || character == '\t' ||
-            (character >= 0x20 && character != 0x7f))
-            [visible appendFormat:@"%C", character];
-    }
-    return visible;
+    static NSRegularExpression *controls;
+    static dispatch_once_t controlsOnce;
+    dispatch_once(&controlsOnce, ^{
+        controls = [NSRegularExpression regularExpressionWithPattern:
+            @"[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]" options:0 error:nil];
+    });
+    return controls ? [controls stringByReplacingMatchesInString:text options:0
+        range:NSMakeRange(0, text.length) withTemplate:@""] : text;
 }
 
 @implementation FirmwareLogController
 - (void)viewDidLoad {
     [super viewDidLoad];
+    self.readQueue = dispatch_queue_create("org.oldnewios.runtime-log-reader", DISPATCH_QUEUE_SERIAL);
     self.title = @"运行日志";
     self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"完成"
@@ -67,34 +85,74 @@ static NSString *RuntimeLogText(NSURL *url, unsigned long long *fileSize) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self readLog];
-    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:1 target:self
-        selector:@selector(readLog) userInfo:nil repeats:YES];
+    self.refreshTimer = [NSTimer scheduledTimerWithTimeInterval:2 target:self
+        selector:@selector(refreshLog:) userInfo:nil repeats:YES];
 }
 - (void)viewWillDisappear:(BOOL)animated {
     [self.refreshTimer invalidate]; self.refreshTimer = nil;
     [super viewWillDisappear:animated];
 }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)refreshLog:(NSTimer *)timer { (void)timer; [self readLog]; }
 - (void)readLog {
+    if (self.reading) return;
+    self.reading = YES;
+    const unsigned long long previousHostSize = self.lastPreviousHostSize;
+    const unsigned long long previousLinuxSize = self.lastPreviousLinuxSize;
+    const unsigned long long hostSize = self.lastHostSize;
+    const unsigned long long linuxSize = self.lastLinuxSize;
+    const BOOL hasRead = self.hasRead;
     NSURL *hostURL = [DiagnosticDocuments() URLByAppendingPathComponent:@"Firmware-host.log"];
     NSURL *linuxURL = [DiagnosticDocuments() URLByAppendingPathComponent:@"Firmware-linux-console.log"];
-    unsigned long long hostSize = 0, linuxSize = 0;
-    NSString *hostText = RuntimeLogText(hostURL, &hostSize);
-    NSString *linuxText = RuntimeLogText(linuxURL, &linuxSize);
-    if (self.hasRead && hostSize == self.lastHostSize && linuxSize == self.lastLinuxSize) return;
-    BOOL follow = !self.hasRead || self.textView.contentOffset.y + self.textView.bounds.size.height >=
-                                   self.textView.contentSize.height - 60;
-    NSMutableString *combined = [NSMutableString string];
-    if (hostText.length || linuxText.length)
-        [combined appendString:@"（仅显示日志末尾，导出包含完整文件）\n\n"];
-    [combined appendString:@"===== 宿主 / Kernarium 框架 =====\n"];
-    [combined appendString:hostText.length ? hostText : @"（尚无宿主日志）\n"];
-    if (![combined hasSuffix:@"\n"]) [combined appendString:@"\n"];
-    [combined appendString:@"\n===== Linux 客体控制台 =====\n"];
-    [combined appendString:linuxText.length ? linuxText : @"（尚未收到 Linux 客体输出）\n"];
-    self.textView.text = combined;
-    self.lastHostSize = hostSize; self.lastLinuxSize = linuxSize; self.hasRead = YES;
-    if (follow && self.textView.text.length) [self.textView scrollRangeToVisible:NSMakeRange(self.textView.text.length - 1, 1)];
+    NSURL *previousHostURL = [DiagnosticDocuments() URLByAppendingPathComponent:@"Firmware-host-previous.log"];
+    NSURL *previousLinuxURL = [DiagnosticDocuments() URLByAppendingPathComponent:@"Firmware-linux-console-previous.log"];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(self.readQueue, ^{
+        unsigned long long nextHostSize = RuntimeLogFileSize(hostURL);
+        unsigned long long nextLinuxSize = RuntimeLogFileSize(linuxURL);
+        unsigned long long nextPreviousHostSize = RuntimeLogFileSize(previousHostURL);
+        unsigned long long nextPreviousLinuxSize = RuntimeLogFileSize(previousLinuxURL);
+        const BOOL changed = !hasRead || nextHostSize != hostSize ||
+            nextLinuxSize != linuxSize || nextPreviousHostSize != previousHostSize ||
+            nextPreviousLinuxSize != previousLinuxSize;
+        NSString *hostText = changed ? RuntimeLogText(hostURL, nextHostSize) : nil;
+        NSString *linuxText = changed ? RuntimeLogText(linuxURL, nextLinuxSize) : nil;
+        NSString *previousHostText = changed ? RuntimeLogText(previousHostURL, nextPreviousHostSize) : nil;
+        NSString *previousLinuxText = changed ? RuntimeLogText(previousLinuxURL, nextPreviousLinuxSize) : nil;
+        NSMutableString *combined = [NSMutableString string];
+        if (changed) {
+            if (hostText.length || linuxText.length || previousHostText.length || previousLinuxText.length)
+                [combined appendString:@"（仅显示各文件末尾 32 KiB，导出包含完整文件）\n\n"];
+            if (previousHostText.length || previousLinuxText.length) {
+                [combined appendString:@"\n===== 上一轮宿主 / Kernarium 框架 =====\n"];
+                [combined appendString:previousHostText.length ? previousHostText : @"（无上一轮宿主日志）\n"];
+                if (![combined hasSuffix:@"\n"]) [combined appendString:@"\n"];
+                [combined appendString:@"\n===== 上一轮 Linux 客体控制台 =====\n"];
+                [combined appendString:previousLinuxText.length ? previousLinuxText : @"（无上一轮 Linux 客体日志）\n"];
+                if (![combined hasSuffix:@"\n"]) [combined appendString:@"\n"];
+            }
+            [combined appendString:@"\n===== 本轮宿主 / Kernarium 框架 =====\n"];
+            [combined appendString:hostText.length ? hostText : @"（尚无本轮宿主日志）\n"];
+            if (![combined hasSuffix:@"\n"]) [combined appendString:@"\n"];
+            [combined appendString:@"\n===== 本轮 Linux 客体控制台 =====\n"];
+            [combined appendString:linuxText.length ? linuxText : @"（尚未收到本轮 Linux 客体输出）\n"];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            FirmwareLogController *controller = weakSelf;
+            if (!controller) return;
+            controller.reading = NO;
+            if (!changed) return;
+            BOOL follow = !hasRead || controller.textView.contentOffset.y + controller.textView.bounds.size.height >= controller.textView.contentSize.height - 60;
+            controller.textView.text = combined;
+            controller.lastHostSize = nextHostSize;
+            controller.lastLinuxSize = nextLinuxSize;
+            controller.lastPreviousHostSize = nextPreviousHostSize;
+            controller.lastPreviousLinuxSize = nextPreviousLinuxSize;
+            controller.hasRead = YES;
+            if (follow && controller.textView.text.length)
+                [controller.textView scrollRangeToVisible:NSMakeRange(controller.textView.text.length - 1, 1)];
+        });
+    });
 }
 - (void)exportLogs {
     self.exportButton.enabled = NO;
@@ -106,7 +164,7 @@ static NSString *RuntimeLogText(NSURL *url, unsigned long long *fileSize) {
         NSMutableArray<NSURL *> *files = [NSMutableArray array];
         for (NSString *name in @[@"Firmware-host.log", @"Firmware-host-previous.log",
                                  @"Firmware-linux-console.log", @"Firmware-linux-console-previous.log",
-                                 @"Firmware-launch-in-progress.txt"]) {
+                                 @"Firmware-launch-in-progress.txt", @"Firmware-last-runtime-stop.txt"]) {
             NSURL *source = [DiagnosticDocuments() URLByAppendingPathComponent:name];
             if (error || ![NSFileManager.defaultManager fileExistsAtPath:source.path]) continue;
             NSURL *copy = [directory URLByAppendingPathComponent:name];

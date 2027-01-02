@@ -4,11 +4,13 @@
 #import "IKernelPanelBridge.h"
 
 #import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
 #include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -21,6 +23,7 @@
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <mutex>
@@ -39,7 +42,7 @@ static void IDroidmonyLog(const char *format, ...) {
 }
 
 static NSError *IDroidmonyError(NSInteger code, NSString *message) {
-    return [NSError errorWithDomain:@"OldNewFirmware.IDroidmony" code:code
+    return [NSError errorWithDomain:ONFIDroidmonyErrorDomain code:code
                            userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
@@ -101,11 +104,104 @@ struct IDroidmonyEngine {
     void *(*shared)(uint32_t, size_t *) = nullptr;
     const char *(*jit)(size_t, void **, void **) = nullptr;
     void *(*apart)(size_t) = nullptr;
+    bool keepLoaded = false;
 
     ~IDroidmonyEngine() {
-        if (handle) dlclose(handle);
+        if (handle && !keepLoaded) dlclose(handle);
     }
 };
+
+enum class IDroidmonyVulkanStatus {
+    Disabled, Waiting, DriverUnavailable, ApertureRejected, DriverPassedToEngine,
+};
+
+#if !TARGET_OS_SIMULATOR
+static BOOL IDroidmonyMetalApertureWorks(IDroidmonyEngine *engine,
+                                        BOOL useApart, NSString **failure) {
+    const size_t bytes = 1ULL << 20;
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    id<MTLCommandQueue> queue = [device newCommandQueue];
+    id<MTLBuffer> deviceBuffer = [device newBufferWithLength:bytes
+        options:MTLResourceStorageModeShared];
+    if (!queue || !deviceBuffer) {
+        if (failure) *failure = @"Metal 无法创建共享读回缓冲区。";
+        return NO;
+    }
+    vm_address_t address = 0;
+    if (useApart) {
+        address = reinterpret_cast<vm_address_t>(engine->apart(bytes));
+    } else if (vm_allocate(mach_task_self(), &address, bytes, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) {
+        address = 0;
+    }
+    if (!address) {
+        if (failure) *failure = @"无法分配 1 MiB GPU 共享测试内存。";
+        return NO;
+    }
+    id<MTLBuffer> source = [device newBufferWithBytesNoCopy:reinterpret_cast<void *>(address)
+        length:bytes options:MTLResourceStorageModeShared
+        deallocator:^(void *pointer, NSUInteger length) {
+            vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(pointer), length);
+        }];
+    if (!source) {
+        vm_deallocate(mach_task_self(), address, bytes);
+        if (failure) *failure = @"Metal 无法导入 1 MiB iDroidmony 共享内存。";
+        return NO;
+    }
+    const size_t words = bytes / sizeof(uint32_t);
+    const size_t halfBytes = bytes / 2;
+    const size_t halfWords = words / 2;
+    uint32_t *sharedWords = static_cast<uint32_t *>(source.contents);
+    uint32_t *deviceWords = static_cast<uint32_t *>(deviceBuffer.contents);
+    for (size_t index = 0; index < halfWords; ++index)
+        sharedWords[index] = (uint32_t)index * 16777619u;
+    for (size_t index = halfWords; index < words; ++index)
+        deviceWords[index] = 0xA55A0000u ^ static_cast<uint32_t>(index);
+    id<MTLCommandBuffer> command = [queue commandBuffer];
+    id<MTLBlitCommandEncoder> first = [command blitCommandEncoder];
+    if (!first) {
+        if (failure) *failure = @"Metal 无法创建共享内存正向读回命令。";
+        return NO;
+    }
+    [first copyFromBuffer:source sourceOffset:0 toBuffer:deviceBuffer destinationOffset:0
+                     size:halfBytes];
+    [first endEncoding];
+    id<MTLBlitCommandEncoder> second = [command blitCommandEncoder];
+    if (!second) {
+        if (failure) *failure = @"Metal 无法创建共享内存反向写入命令。";
+        return NO;
+    }
+    [second copyFromBuffer:deviceBuffer sourceOffset:halfBytes toBuffer:source
+        destinationOffset:0 size:halfBytes];
+    [second endEncoding];
+    dispatch_semaphore_t completion = dispatch_semaphore_create(0);
+    [command addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        (void)completed;
+        dispatch_semaphore_signal(completion);
+    }];
+    [command commit];
+    if (dispatch_semaphore_wait(completion,
+        dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) {
+        if (failure) *failure = @"Metal 共享内存测试在 3 秒内未完成。";
+        return NO;
+    }
+    if (command.status != MTLCommandBufferStatusCompleted) {
+        if (failure) *failure = command.error.localizedDescription ?:
+            @"Metal 共享内存双向读写命令未完成。";
+        return NO;
+    }
+    sharedWords = static_cast<uint32_t *>(source.contents);
+    deviceWords = static_cast<uint32_t *>(deviceBuffer.contents);
+    for (size_t index = 0; index < halfWords; ++index) {
+        const uint32_t expected = (uint32_t)index * 16777619u;
+        if (deviceWords[index] != expected || sharedWords[index] !=
+            (0xA55A0000u ^ static_cast<uint32_t>(halfWords + index))) {
+            if (failure) *failure = @"Metal 共享内存双向读回与写入校验失败。";
+            return NO;
+        }
+    }
+    return YES;
+}
+#endif
 
 static bool LoadSymbol(void *handle, const char *name, void **destination) {
     dlerror();
@@ -157,6 +253,23 @@ static BOOL RegularReadableFile(NSURL *url) {
            S_ISREG(attributes.st_mode) && attributes.st_size > 0 &&
            access(url.fileSystemRepresentation, R_OK) == 0;
 }
+
+#if !TARGET_OS_SIMULATOR
+static NSString *IDroidmonyHostVulkanDriverPath(NSString **failure) {
+    if (@available(iOS 26.0, *)) {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (device && [device supportsFamily:MTLGPUFamilyMetal4]) {
+            NSURL *driverURL = [NSBundle.mainBundle.bundleURL
+                URLByAppendingPathComponent:@"Frameworks/KosmicKrisp.framework/KosmicKrisp"];
+            if (RegularReadableFile(driverURL)) return driverURL.path;
+            if (failure) *failure = @"应用未打包可读的 KosmicKrisp.framework。";
+            return nil;
+        }
+    }
+    if (failure) *failure = @"没有可用的 Metal 4 设备。";
+    return nil;
+}
+#endif
 
 static NSString *IDroidmonyPreparedDataDiskGUID(NSURL *dataDiskURL) {
     if (!dataDiskURL.isFileURL || !dataDiskURL.path.isAbsolutePath) return nil;
@@ -506,7 +619,8 @@ static int ConnectUnixSocket(NSString *name, BOOL (^canceled)(void),
                            size:(CGSize)size
                             dpi:(uint32_t)dpi
                          memory:(uint32_t)memoryMiB
-                     processors:(uint32_t)processors;
+                     processors:(uint32_t)processors
+                hostVulkanEnabled:(BOOL)hostVulkanEnabled;
 @end
 
 static ONFIDroidmonyRuntime *ActiveIDroidmonyRuntime;
@@ -525,14 +639,16 @@ static BOOL IDroidmonyRequiresReopen;
     uint32_t _dpi;
     uint32_t _memoryMiB;
     uint32_t _processors;
+    BOOL _hostVulkanEnabled;
     dispatch_queue_t _controls;
     ONFGuestRuntimeState _state;
     NSUInteger _contacts;
     BOOL _started;
     BOOL _ready;
     BOOL _pauseRequested;
-    BOOL _stopRequested;
     BOOL _workerRequiresReopen;
+    std::atomic_bool _retryAfterMappingFailure;
+    std::atomic<IDroidmonyVulkanStatus> _hostVulkanStatus;
     std::atomic_bool _jitReady;
     std::atomic_bool _runReturned;
     std::atomic_bool _panelConnectorStop;
@@ -541,10 +657,12 @@ static BOOL IDroidmonyRequiresReopen;
     std::atomic_bool _provisioningStop;
     std::mutex _engineMutex;
     std::unique_ptr<IDroidmonyEngine> _engine;
+    std::atomic_bool _stopRequested;
+    std::atomic_bool _runEntered;
     void *_ram;
     void *_jitRX;
     void *_jitRW;
-    size_t _jitBytes;
+    std::atomic<size_t> _jitBytes;
     NSString *_runDirectory;
     NSURL *_serialURL;
     IKernelPanelBridge *_panelBridge;
@@ -563,7 +681,8 @@ static BOOL IDroidmonyRequiresReopen;
                            size:(CGSize)size
                             dpi:(uint32_t)dpi
                          memory:(uint32_t)memoryMiB
-                     processors:(uint32_t)processors {
+                     processors:(uint32_t)processors
+                hostVulkanEnabled:(BOOL)hostVulkanEnabled {
     if ((self = [super init])) {
         _display = [[UIView alloc] initWithFrame:CGRectZero];
         _display.backgroundColor = UIColor.blackColor;
@@ -579,7 +698,14 @@ static BOOL IDroidmonyRequiresReopen;
         _dpi = dpi;
         _memoryMiB = memoryMiB;
         _processors = processors;
+        _hostVulkanEnabled = hostVulkanEnabled;
+        _hostVulkanStatus.store(hostVulkanEnabled ? IDroidmonyVulkanStatus::Waiting
+                                                 : IDroidmonyVulkanStatus::Disabled);
         _state = ONFGuestRuntimeStateCreated;
+        _stopRequested.store(false);
+        _runEntered.store(false);
+        _retryAfterMappingFailure.store(false);
+        _jitBytes.store(0);
         _jitReady.store(false);
         _runReturned.store(false);
         _panelConnectorStop.store(false);
@@ -601,12 +727,31 @@ static BOOL IDroidmonyRequiresReopen;
 - (BOOL)isExecutionPrepared { return _jitReady.load() && [self live]; }
 - (BOOL)isReady {
     return _panelConnected.load() && _panelFrameReceived.load() &&
-           !_pauseRequested && !_stopRequested && [self live];
+           !_pauseRequested && !_stopRequested.load() && [self live];
 }
 - (BOOL)isRunning {
     return _state == ONFGuestRuntimeStateRunning && [self live];
 }
 - (BOOL)hasReceivedDisplayFrame { return _panelFrameReceived.load(); }
+- (uint64_t)jitCodeCacheBytes { return _jitBytes.load(); }
+- (BOOL)canRetryLaunchInProcess {
+    return _runReturned.load() && _retryAfterMappingFailure.load() && !IDroidmonyRequiresReopen;
+}
+- (NSString *)hostVulkanStatus {
+    switch (_hostVulkanStatus.load()) {
+        case IDroidmonyVulkanStatus::Waiting:
+            return @"等待宿主 Vulkan 驱动和 Metal 共享内存探测。";
+        case IDroidmonyVulkanStatus::DriverUnavailable:
+            return @"KosmicKrisp 或 Metal 4 不可用，继续走 CPU 路径。";
+        case IDroidmonyVulkanStatus::ApertureRejected:
+            return @"宿主 Metal 共享内存测试未通过，继续走 CPU 路径。";
+        case IDroidmonyVulkanStatus::DriverPassedToEngine:
+            return @"已向引擎传入 KosmicKrisp；尚未确认 Linux Venus 设备或 iOS 桌面 GPU 加速。";
+        case IDroidmonyVulkanStatus::Disabled:
+            return @"Venus 未开启，本轮使用 CPU 路径。";
+    }
+    return @"Venus 状态未知。";
+}
 
 - (void)publish:(ONFGuestRuntimeState)state {
     if (_state == state) return;
@@ -650,7 +795,9 @@ static BOOL IDroidmonyRequiresReopen;
         self->_panelView = nil;
     });
     if (ActiveIDroidmonyRuntime == self) ActiveIDroidmonyRuntime = nil;
-    [self publish:error ? ONFGuestRuntimeStateFailed : ONFGuestRuntimeStateExited];
+    NSNumber *rawExit = error.userInfo[ONFIDroidmonyRawExitStatusKey];
+    const BOOL engineStoppedNormally = !error || (rawExit && rawExit.intValue <= 1 && rawExit.intValue >= 0);
+    [self publish:engineStoppedNormally ? ONFGuestRuntimeStateExited : ONFGuestRuntimeStateFailed];
     if (self.stopped) self.stopped(error);
 }
 
@@ -701,6 +848,7 @@ static BOOL IDroidmonyRequiresReopen;
         __block BOOL accepted = NO;
         __block NSError *bridgeError = nil;
         dispatch_sync(dispatch_get_main_queue(), ^{
+            if (self->_panelConnectorStop.load() || self->_runReturned.load()) return;
             IKernelPanelBridge *bridge =
                 [[IKernelPanelBridge alloc] initWithConnectedSocket:descriptor
                                                               error:&bridgeError];
@@ -735,7 +883,7 @@ static BOOL IDroidmonyRequiresReopen;
                 ONFIDroidmonyRuntime *strongSelf = weakSelf;
                 if (!strongSelf) return;
                 strongSelf->_panelFrameReceived.store(true);
-                if (!strongSelf->_pauseRequested && !strongSelf->_stopRequested)
+                if (!strongSelf->_pauseRequested && !strongSelf->_stopRequested.load())
                     [strongSelf publish:ONFGuestRuntimeStateRunning];
             };
             [bridge start];
@@ -1070,18 +1218,28 @@ static BOOL IDroidmonyRequiresReopen;
 #if TARGET_OS_SIMULATOR
     return IDroidmonyError(6, @"iDroidmony 自研 JIT 引擎仅支持 iPhoneOS 设备。");
 #else
-    const size_t jitBytes = (NSProcessInfo.processInfo.physicalMemory > (11ULL << 30))
+    size_t jitBytes = (NSProcessInfo.processInfo.physicalMemory > (11ULL << 30))
         ? (512ULL << 20) : (256ULL << 20);
-    const char *jitError = _engine->jit(jitBytes, &_jitRX, &_jitRW);
-    if (jitError) {
+    for (;;) {
+        _jitRX = nullptr;
+        _jitRW = nullptr;
+        const char *jitError = _engine->jit(jitBytes, &_jitRX, &_jitRW);
+        if (!jitError) break;
         IDroidmonyLog("jit preparation failed bytes=%zu before dm_create: %s",
                       jitBytes, jitError);
-        return IDroidmonyError(7, ONFIDroidmonyJITFailureDetail(
-            [NSString stringWithUTF8String:jitError], jitBytes));
+        NSString *detail = [NSString stringWithUTF8String:jitError];
+        const size_t smaller = ONFIDroidmonyJITRetryCacheBytes(detail, jitBytes);
+        if (!smaller) {
+            _retryAfterMappingFailure.store(ONFIDroidmonyJITNoSpace(detail));
+            return IDroidmonyError(ONFIDroidmonyJITErrorCode, ONFIDroidmonyJITFailureDetail(detail, jitBytes));
+        }
+        IDroidmonyLog("retrying JIT preparation at %zu MiB after remap no-space; "
+                      "StikDebug authorization handshake is unchanged", smaller >> 20);
+        jitBytes = smaller;
     }
-    _jitBytes = jitBytes;
+    _jitBytes.store(jitBytes);
     _jitReady.store(true);
-    IDroidmonyLog("jit ready bytes=%zu rx=%p rw=%p", _jitBytes, _jitRX, _jitRW);
+    IDroidmonyLog("jit ready bytes=%zu rx=%p rw=%p", jitBytes, _jitRX, _jitRW);
     _ram = _engine->apart((size_t)_memoryMiB << 20);
     IDroidmonyLog("ram apart=%p requested=%u MiB", _ram, _memoryMiB);
     _runDirectory = [NSTemporaryDirectory() stringByAppendingPathComponent:
@@ -1109,20 +1267,44 @@ static BOOL IDroidmonyRequiresReopen;
     configuration.ram = _ram;
     configuration.jit_rx = _jitRX;
     configuration.jit_rw = _jitRW;
-    configuration.jit = _jitBytes;
+    configuration.jit = jitBytes;
     configuration.ports[0] = "ctl";
     configuration.ports[1] = "snd";
     configuration.ports[2] = "dev";
     configuration.serial = _serialURL.fileSystemRepresentation;
     configuration.apart = _ram != nullptr;
-    configuration.stats = 5;
+    __attribute__((objc_precise_lifetime)) NSString *hostVulkanDriverPath = nil;
+    if (_hostVulkanEnabled) {
+        NSString *gpuFailure = nil;
+        hostVulkanDriverPath = IDroidmonyHostVulkanDriverPath(&gpuFailure);
+        if (!hostVulkanDriverPath) {
+            _hostVulkanStatus.store(IDroidmonyVulkanStatus::DriverUnavailable);
+            IDroidmonyLog("keeping CPU path: %s", gpuFailure.UTF8String);
+        } else if (IDroidmonyMetalApertureWorks(_engine.get(), configuration.apart, &gpuFailure)) {
+            configuration.vulkan = hostVulkanDriverPath.fileSystemRepresentation;
+            IDroidmonyLog("Metal aperture roundtrip accepted; passing KosmicKrisp path into Venus");
+        } else {
+            _hostVulkanStatus.store(IDroidmonyVulkanStatus::ApertureRejected);
+            IDroidmonyLog("Metal aperture roundtrip rejected Vulkan path; keeping CPU path: %s",
+                          gpuFailure.UTF8String ?: "unknown Metal aperture failure");
+        }
+    }
+    const char *accounting = getenv("OLDNEW_FIRMWARE_PERF_ACCOUNTING");
+    configuration.stats = accounting && strcmp(accounting, "0") && strcmp(accounting, "off") ? 5 : 0;
+    IDroidmonyLog("detailed accounting=%s", configuration.stats ? "opt-in-on" : "off");
     _workerRequiresReopen = YES;
+    _engine->keepLoaded = true;
     const char *createError = _engine->create(&configuration);
     if (createError) {
         _jitReady.store(false);
         return IDroidmonyError(8, [NSString stringWithFormat:
             @"iDroidmony engine 创建失败：%s", createError]);
     }
+    if (configuration.vulkan) {
+        _hostVulkanStatus.store(IDroidmonyVulkanStatus::DriverPassedToEngine);
+    }
+    IDroidmonyLog("dm_create succeeded; host Vulkan path supplied=%d (driver activation not confirmed)",
+                  configuration.vulkan != nullptr);
     _panelConnectorStop.store(false);
     _panelConnected.store(false);
     _panelFrameReceived.store(false);
@@ -1130,11 +1312,19 @@ static BOOL IDroidmonyRequiresReopen;
     std::thread([self] { [self connectPanelLoop]; }).detach();
     std::thread([self] { [self provisioningLoop]; }).detach();
     IDroidmonyLog("dm_create succeeded; entering dm_run");
+    _runEntered.store(true);
     const int status = _engine->run();
-    IDroidmonyLog("dm_run returned status=%d", status);
+    _runEntered.store(false);
+    IDroidmonyLog("dm_run returned raw-status=%d", status);
     _jitReady.store(false);
-    if (_stopRequested) return nil;
-    return IDroidmonyError(9, ONFIDroidmonyRunExitDetail(status));
+    const BOOL stopRequested = _stopRequested.load();
+    IDroidmonyLog("dm_run exit outcome=%s status=%d",
+                  stopRequested ? "host-stop-requested" : "guest-or-engine-return", status);
+    return [NSError errorWithDomain:ONFIDroidmonyErrorDomain code:9 userInfo:@{
+        NSLocalizedDescriptionKey: ONFIDroidmonyRunExitDetailForStatus(status, stopRequested),
+        ONFIDroidmonyRawExitStatusKey: @(status),
+        ONFIDroidmonyHostStopRequestedKey: @(stopRequested),
+    }];
 #endif
 }
 
@@ -1193,7 +1383,7 @@ static BOOL IDroidmonyRequiresReopen;
 - (BOOL)home { return NO; }
 
 - (BOOL)pause {
-    if (![self isRunning] || _stopRequested || _pauseRequested) return NO;
+    if (![self isRunning] || _stopRequested.load() || _pauseRequested) return NO;
     [self cancelAllTouches];
     _pauseRequested = YES;
     std::lock_guard<std::mutex> hold(_engineMutex);
@@ -1202,7 +1392,7 @@ static BOOL IDroidmonyRequiresReopen;
 }
 
 - (BOOL)resume {
-    if (![self live] || _stopRequested || !_pauseRequested) return NO;
+    if (![self live] || _stopRequested.load() || !_pauseRequested) return NO;
     _pauseRequested = NO;
     std::lock_guard<std::mutex> hold(_engineMutex);
     if (_engine && _engine->hold) _engine->hold(0);
@@ -1214,18 +1404,23 @@ static BOOL IDroidmonyRequiresReopen;
         [self finish:nil];
         return YES;
     }
-    if (_state != ONFGuestRuntimeStateLoaded) return NO;
-    return [self shutdown];
+    return NO;
 }
 
 - (BOOL)shutdown {
-    if (![self live] || _stopRequested) return NO;
+    if (![self live] || !_runEntered.load() || _stopRequested.load()) return NO;
     [self cancelAllTouches];
-    _stopRequested = YES;
+    _stopRequested.store(true);
     _panelConnectorStop.store(true);
     _provisioningStop.store(true);
     std::lock_guard<std::mutex> hold(_engineMutex);
-    if (_engine && _engine->stop) _engine->stop();
+    if (_engine && _engine->stop) {
+        _engine->stop();
+        if (_pauseRequested) {
+            _engine->hold(0);
+            _pauseRequested = NO;
+        }
+    }
     return YES;
 }
 @end
@@ -1265,7 +1460,8 @@ extern "C" id<ONFGuestRuntimeBackend> ONFMakeIDroidmonyRuntime(
                                       configuration.displayHeight)
                        dpi:configuration.dotsPerInch
                     memory:configuration.guestMemoryMiB
-                processors:configuration.guestProcessorCount];
+                processors:configuration.guestProcessorCount
+      hostVulkanEnabled:configuration.enableIDroidmonyHostVulkan != 0];
     }
     if (error) *error = problem;
     return nil;

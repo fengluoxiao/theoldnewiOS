@@ -17,10 +17,11 @@ on:
       - scripts/firmware/kernarium-ios-image-boot-only.patch
       - scripts/firmware/kernarium_linux_rootfs.py
       - scripts/firmware/idroid_gpu_host_linux_build.py
-      - scripts/firmware/idroid_venus_probe.c
+      - scripts/firmware/idroid_venus_probe.*
       - scripts/firmware/idroid_vgpu_payload.py
       - scripts/firmware/idroidmony-host-include/**
       - scripts/firmware/idroidmony_*.py
+      - scripts/firmware/idroidmony_linux_battery_probe.c
       - scripts/firmware/kernarium_ios_framework_build.py
       - scripts/firmware/ikernel-linux-musl.patch
       - scripts/firmware/ikernel-panel-vsock.patch
@@ -36,6 +37,7 @@ on:
       - tests/firmware-ipsw-range.m
       - tests/firmware-frame-screenshot.c
       - tests/firmware-kernarium-cache-bounds.c
+      - tests/firmware-host-battery-wire.c
       - tests/test_andarium_*.py
       - tests/test_andarium_simulator_fixture_contract.py
       - tests/test_embedded_native_view_contract.py
@@ -53,6 +55,7 @@ on:
       - tests/test_ikernel_static_build.py
       - tests/test_idroid_vgpu_payload.py
       - tests/test_idroidmony_*.py
+      - tests/test_host_battery_wire.py
       - scripts/firmware/build.py
       - scripts/firmware/verify.py
       - tests/test_aarch64_app_backend_contract.py
@@ -97,6 +100,7 @@ jobs:
               tests.test_idroidmony_guest_kernel_build \
               tests.test_idroidmony_runtime_contract \
               tests.test_idroidmony_verify \
+              tests.test_host_battery_wire \
               tests.test_embedded_native_view_contract tests.test_andarium_embed_preflight \
               tests.test_andarium_simulator_fixture_contract tests.test_xr18_stock_staging_contract \
               tests.test_modern_guest_package_contract

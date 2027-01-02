@@ -27,6 +27,32 @@ The packager generates the sole ICD manifest, records the payload's hashes, and
 keeps the existing rootfs and package size limits. Omitting the input builds the
 baseline CPU package. Existing data disks and import metadata do not change.
 
+## Standalone Venus Probe
+
+In the iDroidmony host, the Settings switch is off by default. When enabled for
+the next launch, the host needs Metal 4 and the bundled KosmicKrisp framework.
+Missing prerequisites or a failed host Metal round trip keep CPU mode. A
+successful round trip tests Metal import of host memory, not Vulkan external
+memory import, the Venus capset, or a guest-completed draw.
+
+In a separate iPhoneOS device harness, boot an authored Linux test image with
+the matching Venus ICD and Vulkan loader. Run `idroid-venus-probe` with that
+ICD as the only `VK_DRIVER_FILES` entry; the probe does not need Reims or
+Apple firmware. It rejects CPU and non-Venus devices, dispatches a compute
+shader, and requires all 4,096 result bytes to match after a bounded Vulkan
+fence wait. Keep the existing CPU path if the probe fails. A pass proves outer
+Linux-to-host compute only; it does not exercise iOS guest Metal or desktop
+composition. Cross-compilation and shader validation do not run this test on
+a device.
+
+If `scripts/firmware/idroid_venus_probe.comp` changes, regenerate the words of
+`ProbeShader` in `scripts/firmware/idroid_venus_probe.c` with glslang 16.7.0:
+
+```sh
+glslang -V --target-env vulkan1.0 -Os -g0 --spirv-val --vn ProbeShader \
+  -o probe-shader.h scripts/firmware/idroid_venus_probe.comp
+```
+
 ## Device Acceptance
 
 On an iOS device, the GPU service must report a ready device before `ikernel`

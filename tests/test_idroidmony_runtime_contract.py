@@ -8,6 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = (ROOT / "firmware/ios/IDroidmonyRuntime.mm").read_text(encoding="utf-8")
 HOST_STATUS = (ROOT / "firmware/ios/HostRuntimeStatus.h").read_text(encoding="utf-8")
+MAIN = (ROOT / "firmware/ios/main.m").read_text(encoding="utf-8")
 
 
 def section(source: str, start: str, end: str) -> str:
@@ -125,20 +126,89 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
             worker.index("_workerRequiresReopen = YES;"),
             worker.index("_engine->create(&configuration)"),
         )
+        self.assertLess(worker.index("_engine->keepLoaded = true;"),
+                        worker.index("_engine->create(&configuration)"))
+        self.assertIn("if (handle && !keepLoaded) dlclose(handle);", ADAPTER)
 
     def test_reports_jit_address_space_and_guest_reset_as_distinct_failures(self) -> None:
         worker = section(ADAPTER, "- (NSError *)runOnWorker {", "- (BOOL)displayInfoWidth:")
-        jit_check = worker.index("return IDroidmonyError(7, ONFIDroidmonyJITFailureDetail(")
+        jit_check = worker.index("return IDroidmonyError(ONFIDroidmonyJITErrorCode, ONFIDroidmonyJITFailureDetail(")
         engine_create = worker.index("const char *createError = _engine->create(&configuration);")
         engine_run = worker.index("const int status = _engine->run();")
-        reset_check = worker.index("return IDroidmonyError(9, ONFIDroidmonyRunExitDetail(status));")
+        reset_check = worker.index("ONFIDroidmonyRawExitStatusKey: @(status)")
         self.assertLess(jit_check, engine_create)
         self.assertLess(engine_create, engine_run)
         self.assertLess(engine_run, reset_check)
-        self.assertEqual(worker.count("_engine->jit(jitBytes, &_jitRX, &_jitRW)"), 1)
+        jit_call = worker.index("_engine->jit(jitBytes, &_jitRX, &_jitRW)")
+        no_space_retry = worker.index("ONFIDroidmonyJITRetryCacheBytes(detail, jitBytes)")
+        self.assertLess(jit_call, engine_create)
+        self.assertLess(jit_call, no_space_retry)
+        self.assertLess(no_space_retry, worker.index("jitBytes = smaller;", no_space_retry))
         self.assertIn('mach_error_string(KERN_NO_SPACE)', HOST_STATUS)
+        self.assertIn("case 512ULL << 20: return 256ULL << 20;", HOST_STATUS)
+        self.assertIn("case 256ULL << 20: return 128ULL << 20;", HOST_STATUS)
         self.assertIn('case 1: return @"客体请求重启（status=1）', HOST_STATUS)
-        self.assertIn('case 2: return @"iDroidmony 引擎异常退出（status=2）', HOST_STATUS)
+        self.assertIn("宿主未闪退", HOST_STATUS)
+        self.assertIn("宿主停止或客体关机", HOST_STATUS)
+        self.assertIn("ONFIDroidmonyRunExitDetailForStatus(status, stopRequested)", worker)
+        self.assertIn("ONFIDroidmonyHostStopRequestedKey: @(stopRequested)", worker)
+        self.assertIn("_stopRequested.load()", worker)
+        self.assertIn("_stopRequested.store(true);", ADAPTER)
+        self.assertIn('host-stop-requested', worker)
+        self.assertIn("_runEntered.store(true);", worker)
+        self.assertIn("_runEntered.load()", section(ADAPTER, "- (BOOL)shutdown {", "@end\n\nextern \"C\" id<ONFGuestRuntimeBackend>"))
+        self.assertIn("return NO;", section(ADAPTER, "- (BOOL)cancelPendingStart {", "- (BOOL)shutdown {"))
+
+    def test_only_pre_create_mapping_exhaustion_allows_manual_retry(self) -> None:
+        retry = section(ADAPTER, "- (BOOL)canRetryLaunchInProcess {", "- (NSString *)hostVulkanStatus")
+        self.assertIn("_runReturned.load() && _retryAfterMappingFailure.load() && !IDroidmonyRequiresReopen", retry)
+        self.assertEqual(ADAPTER.count("_retryAfterMappingFailure.store(ONFIDroidmonyJITNoSpace(detail));"), 1)
+        stopped = section(MAIN, "- (void)engineStopped:", "- (void)memoryWarning:")
+        self.assertIn("if (canRetry && stopFinalized)", stopped)
+        self.assertIn("[self.skin removeFromSuperview];", stopped)
+        self.assertIn("self.started = NO;", stopped)
+        self.assertNotIn("[self start:", stopped)
+
+    def test_foreground_does_not_resume_a_manual_pause(self) -> None:
+        background = section(MAIN, "- (void)background {", "- (void)foreground {")
+        self.assertLess(background.index("[self.guestBackend pause]"),
+                        background.index("self.pausedForBackground = YES;"))
+        foreground = section(MAIN, "- (void)foreground {", "@interface FirmwareApp")
+        self.assertIn("self.pausedForBackground && self.paused && !self.poweredOff && [self.guestBackend resume]", foreground)
+        self.assertIn("HOST-RUNTIME-FOREGROUND", foreground)
+        toggle = section(MAIN, "- (void)togglePause {", "- (void)importIPA {")
+        self.assertIn("self.pausedForBackground = NO;", toggle)
+        stop = section(ADAPTER, "- (BOOL)shutdown {", "@end\n\nextern \"C\"")
+        self.assertLess(stop.index("_engine->stop();"), stop.index("_engine->hold(0);"))
+
+    def test_host_vulkan_is_opt_in_and_requires_a_compatible_packaged_driver(self) -> None:
+        driver = section(
+            ADAPTER,
+            "static NSString *IDroidmonyHostVulkanDriverPath(NSString **failure)",
+            "static NSString *IDroidmonyPreparedDataDiskGUID",
+        )
+        self.assertIn("@available(iOS 26.0, *)", driver)
+        self.assertIn("supportsFamily:MTLGPUFamilyMetal4", driver)
+        self.assertIn('KosmicKrisp.framework/KosmicKrisp', driver)
+        self.assertIn("if (RegularReadableFile(driverURL)) return driverURL.path;", driver)
+        worker = section(ADAPTER, "- (NSError *)runOnWorker {", "- (BOOL)displayInfoWidth:")
+        self.assertIn("if (_hostVulkanEnabled)", worker)
+        self.assertIn("configuration.apart = _ram != nullptr;", worker)
+        self.assertIn("IDroidmonyVulkanStatus::DriverUnavailable", worker)
+        self.assertIn("IDroidmonyVulkanStatus::ApertureRejected", worker)
+        self.assertIn("configuration.vulkan = hostVulkanDriverPath.fileSystemRepresentation;", worker)
+        accepted = worker.index("_hostVulkanStatus.store(IDroidmonyVulkanStatus::DriverPassedToEngine)")
+        self.assertLess(worker.index("if (createError)"), accepted)
+        self.assertLess(accepted, worker.index("const int status = _engine->run();"))
+        self.assertNotIn("IDroidmonyHostVulkanDriverPath(", ADAPTER.split("extern \"C\" id<ONFGuestRuntimeBackend>")[-1])
+        metal = section(ADAPTER, "static BOOL IDroidmonyMetalApertureWorks", "static bool LoadSymbol")
+        self.assertEqual(metal.count("copyFromBuffer:"), 2)
+        self.assertIn("3 * NSEC_PER_SEC", metal)
+        self.assertIn("vm_deallocate", metal)
+        settings = section(MAIN, "- (void)hostVulkanSwitchChanged:(UISwitch *)sender {", "- (void)refreshStatus:(NSTimer *)timer")
+        self.assertIn('setBool:self.hostVulkanEnabled forKey:@"ONFIDroidmonyHostVulkanEnabled"', settings)
+        self.assertIn("configuration.enableIDroidmonyHostVulkan = idroidmonyLinux &&", MAIN)
+        self.assertIn('boolForKey:@"ONFIDroidmonyHostVulkanEnabled"]', MAIN)
 
     def test_panel_can_disconnect_after_a_valid_frame(self) -> None:
         runtime_status = section(ADAPTER, "- (BOOL)isReady {", "- (void)publish:")
@@ -150,6 +220,12 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         worker = section(ADAPTER, "- (NSError *)runOnWorker {", "- (BOOL)displayInfoWidth:")
         self.assertIn("drmy.jit=1", worker)
         self.assertIn("rdinit=/init", worker)
+
+    def test_detailed_accounting_is_opt_in_without_disabling_console(self) -> None:
+        worker = section(ADAPTER, "- (NSError *)runOnWorker {", "- (BOOL)displayInfoWidth:")
+        self.assertIn('getenv("OLDNEW_FIRMWARE_PERF_ACCOUNTING")', worker)
+        self.assertIn('strcmp(accounting, "off") ? 5 : 0;', worker)
+        self.assertIn("configuration.serial = _serialURL.fileSystemRepresentation;", worker)
 
     def test_ios_unix_socket_sets_close_on_exec_portably(self) -> None:
         connect = section(ADAPTER, "static int ConnectUnixSocket", "}  // namespace")

@@ -62,6 +62,9 @@ typedef NS_ENUM(NSInteger, ONFGuestTabletAction) {
 
 @optional
 - (BOOL)hasReceivedDisplayFrame;
+- (uint64_t)jitCodeCacheBytes;
+- (NSString *)hostVulkanStatus;
+- (BOOL)canRetryLaunchInProcess;
 // Implement both getters to present directly. The view must be unparented
 // before mounting and stable for the run, including before isRunning. A nil
 // view or absent getters keep frame-copy presentation. The size is the guest

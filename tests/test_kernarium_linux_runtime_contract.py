@@ -184,11 +184,26 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("OpenLinuxConsoleLog();", ADAPTER)
         self.assertIn("AppendLinuxConsoleLog(bytes, length);", ADAPTER)
         self.assertIn("capture=attached; kernel and guest output follows", ADAPTER)
-        self.assertIn("===== Linux 客体控制台 =====", RUNTIME_LOG)
-        self.assertIn("尚未收到 Linux 客体输出", RUNTIME_LOG)
+        self.assertIn("===== 本轮 Linux 客体控制台 =====", RUNTIME_LOG)
+        self.assertIn("尚未收到本轮 Linux 客体输出", RUNTIME_LOG)
         self.assertIn("Firmware-linux-console-previous.log", DIAGNOSTICS)
         self.assertIn("Firmware-linux-console-previous.log", RUNTIME_LOG)
         self.assertIn("regularExpressionWithPattern", RUNTIME_LOG)
+        self.assertIn("self.reading = YES;", RUNTIME_LOG)
+        self.assertIn('dispatch_queue_create("org.oldnewios.runtime-log-reader", DISPATCH_QUEUE_SERIAL)', RUNTIME_LOG)
+        self.assertIn("dispatch_async(self.readQueue, ^{", RUNTIME_LOG)
+        self.assertIn("===== 上一轮 Linux 客体控制台 =====", RUNTIME_LOG)
+        self.assertNotIn("NSString *hostText = RuntimeLogText(hostURL, &hostSize);", RUNTIME_LOG)
+        self.assertIn("const BOOL changed = !hasRead ||", RUNTIME_LOG)
+        self.assertIn("changed ? RuntimeLogText(linuxURL, nextLinuxSize) : nil", RUNTIME_LOG)
+        self.assertIn("const NSUInteger limit = 32 * 1024;", RUNTIME_LOG)
+        self.assertLess(RUNTIME_LOG.index("NSMutableString *combined"),
+                        RUNTIME_LOG.index("dispatch_async(dispatch_get_main_queue()"))
+        self.assertGreater(
+            RUNTIME_LOG.index("===== 本轮 Linux 客体控制台 ====="),
+            RUNTIME_LOG.index("===== 上一轮 Linux 客体控制台 ====="),
+        )
+        self.assertIn('"Firmware-last-runtime-stop.txt"', RUNTIME_LOG)
 
     def test_mesa_shader_cache_uses_writable_ios_caches_before_guest_load(self) -> None:
         self.assertIn("ConfigureLinuxMesaShaderCache();", ADAPTER)
@@ -316,6 +331,12 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         stopped = MAIN.split("- (void)engineStopped:", 1)[1].split(
             "- (void)memoryWarning:", 1
         )[0]
+        self.assertIn("Firmware-last-runtime-stop.txt", stopped)
+        self.assertIn("HOST-RUNTIME-STOP-FINALIZED", stopped)
+        self.assertIn("BOOL markerCleared = receiptSaved &&", stopped)
+        self.assertIn("BOOL stopFinalized = receiptSaved && markerCleared;", stopped)
+        self.assertIn("receipt[ONFIDroidmonyRawExitStatusKey]", stopped)
+        self.assertIn("removeItemAtURL:LaunchMarker()", stopped)
         self.assertNotIn("linuxRepairFolder", stopped)
         self.assertNotIn("[self start:linuxRepairFolder];", stopped)
         self.assertNotIn("linuxCacheRepairRestartPending", MAIN)
@@ -706,7 +727,7 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
             "[self.guestBackend hasReceivedDisplayFrame]",
             "ONFIDroidmonyExecutionDetail(",
             "guestMemory", "guestHeld", "memoryAuthorization",
-            "没有客体 GPU/Venus 渲染证据",
+            "@selector(hostVulkanStatus)",
             "当前 iDroidmony 会话没有 Kernarium entitlement/EVA 采样",
             "ONFHostBatteryPercent(device.batteryLevel)",
             "（不代表客体电量）",

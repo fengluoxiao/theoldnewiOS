@@ -5,6 +5,7 @@ import importlib.util
 import json
 from pathlib import Path
 import plistlib
+import re
 import struct
 import tempfile
 import unittest
@@ -197,6 +198,47 @@ class IdroidVgpuPayloadTests(unittest.TestCase):
                 patch.object(payload, "_elf_dependencies") as inspect:
             self.assert_rejected("exceeds the file budget")
         inspect.assert_not_called()
+
+
+class IdroidVenusProbeTests(unittest.TestCase):
+    def test_embedded_shader_dispatch_dimensions_match_glsl_and_host(self) -> None:
+        probe = SCRIPT.with_name("idroid_venus_probe.c").read_text(encoding="utf-8")
+        shader = SCRIPT.with_name("idroid_venus_probe.comp").read_text(encoding="utf-8")
+        self.assertRegex(probe, r"WORKGROUP_WIDTH = 64\b")
+        self.assertRegex(shader, r"local_size_x\s*=\s*64\b")
+        embedded = re.search(r"ProbeShader\[\] = \{([^}]+)\}", probe)
+        self.assertIsNotNone(embedded)
+        words = [int(word, 16) for word in re.findall(r"0x[0-9a-f]+", embedded[1])]
+        self.assertEqual(words[:2], [0x07230203, 0x00010000])
+        cursor = 5
+        local_sizes = []
+        while cursor < len(words):
+            instruction = words[cursor]
+            count, operation = instruction >> 16, instruction & 0xFFFF
+            self.assertGreaterEqual(count, 1)
+            self.assertLessEqual(cursor + count, len(words))
+            if operation == 16 and count == 6 and words[cursor + 2] == 17:
+                local_sizes.append(words[cursor + 3:cursor + 6])
+            cursor += count
+        self.assertEqual(local_sizes, [[64, 1, 1]])
+
+    def test_success_requires_the_compute_result_not_just_transfer(self) -> None:
+        probe = SCRIPT.with_name("idroid_venus_probe.c").read_text(encoding="utf-8")
+        stages = (
+            "vkCmdFillBuffer(commands, buffer",
+            "VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT",
+            "vkCmdDispatch(commands, BUFFER_BYTES / (sizeof(uint32_t) * WORKGROUP_WIDTH)",
+            "VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT",
+            "CHECK(vkQueueSubmit(queue, 1, &submit, fence))",
+            "CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_C(3000000000)))",
+            "if (words[index] != expected) return failed(\"Vulkan compute readback mismatch\"",
+            "PASS, Vulkan compute dispatched",
+        )
+        indexes = [probe.index(stage) for stage in stages]
+        self.assertEqual(indexes, sorted(indexes))
+        self.assertIn("driver.driverID != VK_DRIVER_ID_MESA_VENUS", probe)
+        self.assertIn("deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU", probe)
+        self.assertIn("Pattern ^ ((index + 1u) * 257u)", probe)
 
 
 if __name__ == "__main__":

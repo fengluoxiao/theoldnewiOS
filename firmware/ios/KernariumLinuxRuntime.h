@@ -78,6 +78,7 @@ typedef struct ONFKernariumLinuxRuntimeConfiguration {
     uint32_t displayWidth;
     uint32_t displayHeight;
     uint32_t dotsPerInch;
+    uint32_t enableIDroidmonyHostVulkan;
 } ONFKernariumLinuxRuntimeConfiguration;
 
 typedef struct ONFKernariumLinuxMemorySnapshot {
