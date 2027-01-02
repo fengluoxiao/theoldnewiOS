@@ -718,6 +718,7 @@ static const char GpuLibraryPath[] = "LD_LIBRARY_PATH=/usr/local/libexec/idroid-
 static const char GpuDriver[] = "VK_DRIVER_FILES=/usr/local/libexec/idroid-vgpu/virtio_icd.json";
 static const char GpuCompilePath[] = "PATH=/usr/local/libexec/idroid-vgpu:/usr/local/bin:/usr/bin";
 static const char GpuCacheHome[] = "XDG_CACHE_HOME=/disks/tmp";
+static long BatteryBridgeChild = -1;
 
 static const char *const UploadPaths[3] = {
     UploadPath0, UploadPath1, UploadPath2
@@ -2596,7 +2597,20 @@ static int start_battery_bridge(void) {
     }
     /* The relay child owns the console; do not keep a duplicate open in PID 1. */
     (void)sys_call(SYS_close, console);
+    BatteryBridgeChild = child;
     return 1;
+}
+
+static void stop_battery_bridge(void) {
+    if (BatteryBridgeChild < 0) return;
+    (void)sys_call2(SYS_kill, BatteryBridgeChild, SIGTERM);
+    int wait_status = 0;
+    long waited;
+    do {
+        waited = sys_call4(SYS_wait4, BatteryBridgeChild,
+                           (long)&wait_status, 0, 0);
+    } while (waited == -EINTR);
+    BatteryBridgeChild = -1;
 }
 
 static int stop_panel_child(long child) {
@@ -2613,14 +2627,18 @@ static int relay_panel(int panel, long child) {
     int socket = -1;
     int wait_status = 0;
     for (unsigned attempt = 0; attempt < 600; ++attempt) {
-        if (child_waited_nonblocking(child, &wait_status))
+        if (child_waited_nonblocking(child, &wait_status)) {
+            (void)sys_call(SYS_close, panel);
+            stop_battery_bridge();
             return child_status_code(wait_status);
+        }
         socket = connect_panel_socket();
         if (socket >= 0) break;
         (void)sleep_milliseconds(100);
     }
     if (socket < 0) {
         (void)fail("ikernel panel socket did not become ready");
+        stop_battery_bridge();
         return stop_panel_child(child);
     }
     struct PollDescriptor descriptors[2] = {
@@ -2651,11 +2669,13 @@ static int relay_panel(int panel, long child) {
         if (child_waited_nonblocking(child, &wait_status)) {
             (void)sys_call(SYS_close, socket);
             (void)sys_call(SYS_close, panel);
+            stop_battery_bridge();
             return child_status_code(wait_status);
         }
     }
     (void)sys_call(SYS_close, socket);
     (void)sys_call(SYS_close, panel);
+    stop_battery_bridge();
     return stop_panel_child(child);
 }
 
@@ -2665,6 +2685,7 @@ static int exec_ikernel(void) {
     long child = syscall6(SYS_clone, SIGCHLD, 0, 0, 0, 0, 0);
     if (child < 0) {
         (void)fail("cannot start ikernel");
+        stop_battery_bridge();
         return 1;
     }
     if (child == 0) {
@@ -2701,6 +2722,7 @@ static int exec_ikernel(void) {
         "moe.n4tsu.droidmony.ctl", "/dev/vport0p1");
     if (panel < 0) {
         (void)fail("cannot open the ctl virtio-console");
+        stop_battery_bridge();
         return stop_panel_child(child);
     }
     return relay_panel(panel, child);
