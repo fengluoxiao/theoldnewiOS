@@ -130,9 +130,12 @@ FWPREP_DEVICE_KEY = "iPhone11,8"
 
 PROTOCOL_UPLOAD_MAGIC = b"KFPROV01"
 PROTOCOL_COMPLETION_MAGIC = b"KFPACK01"
+PROTOCOL_READY_MAGIC = b"KFREADY1"
+PROTOCOL_READY_ACK_MAGIC = b"KFACT001"
 PROTOCOL_VERSION = 1
 PROTOCOL_HEADER = struct.Struct("<8sIIIIIIQ48sQ")
 PROTOCOL_COMPLETION = struct.Struct("<8sII")
+PROTOCOL_READY = struct.Struct("<8sII")
 PROTOCOL_UPLOAD_VSOCK_PORT = 27043
 PROTOCOL_HEADER_SIZE = PROTOCOL_HEADER.size
 PROTOCOL_COMPLETION_SIZE = PROTOCOL_COMPLETION.size
@@ -2296,6 +2299,94 @@ static int listen_for_upload(void) {
         console_helpers,
     )
 
+    provisioning_helpers = r'''#define SYS_fcntl 25
+#define SYS_clock_gettime 113
+#define F_GETFL 3
+#define F_SETFL 4
+#define CLOCK_MONOTONIC 1
+
+static u64 provisioning_milliseconds(void) {
+    u64 clock[2] = {0, 0};
+    if (sys_call2(SYS_clock_gettime, CLOCK_MONOTONIC, (long)clock) != 0)
+        return 0;
+    return clock[0] * 1000 + clock[1] / 1000000;
+}
+
+static int await_provisioning_action(int connection, u32 state) {
+    long flags = sys_call3(SYS_fcntl, connection, F_GETFL, 0);
+    if (flags < 0 || sys_call3(SYS_fcntl, connection, F_SETFL,
+                               flags | O_NONBLOCK) != 0) return -1;
+    u8 ready[16] = {'K', 'F', 'R', 'E', 'A', 'D', 'Y', '1'};
+    put_u32(ready + 8, state);
+    put_u32(ready + 12, 0);
+    if (write_all(connection, ready, sizeof(ready)) != 0) return -1;
+    const u64 started = provisioning_milliseconds();
+    u8 acknowledgement[16];
+    u64 received = 0;
+    for (;;) {
+        long count = sys_call3(SYS_read, connection,
+                               (long)(acknowledgement + received),
+                               sizeof(acknowledgement) - received);
+        if (count == -EINTR) continue;
+        if (count > 0) {
+            received += (u64)count;
+            if (received == sizeof(acknowledgement)) break;
+            continue;
+        }
+        if (count != -EAGAIN || !started) {
+            (void)sys_call2(SYS_shutdown, connection, SHUT_RDWR);
+            return -1;
+        }
+        const u64 now = provisioning_milliseconds();
+        if (!now || now < started || now - started >= 30000) {
+            (void)sys_call2(SYS_shutdown, connection, SHUT_RDWR);
+            return -1;
+        }
+        (void)sleep_milliseconds(10);
+    }
+    if (!bytes_equal(acknowledgement, (const u8 *)"KFACT001", 8) ||
+        load_u32(acknowledgement + 8) != state ||
+        load_u32(acknowledgement + 12) != 0 ||
+        sys_call3(SYS_fcntl, connection, F_SETFL, flags) != 0) {
+        (void)sys_call2(SYS_shutdown, connection, SHUT_RDWR);
+        return -1;
+    }
+    return 0;
+}
+
+'''
+    source = source.replace(
+        "static int run_fwprep(int mode) {",
+        provisioning_helpers + "static int run_fwprep(int mode) {",
+        1,
+    )
+    source = source.replace(
+        "            return exec_ikernel();\n",
+        "            long console = open_named_console(\n"
+        '                "moe.n4tsu.droidmony.snd", "/dev/vport0p2");\n'
+        "            if (console < 0 || await_provisioning_action(\n"
+        "                    (int)console, 2) != 0) {\n"
+        '                if (console >= 0) (void)sys_call(SYS_close, console);\n'
+        '                (void)fail("host provisioning handshake failed for prepared guest");\n'
+        "                return 8;\n"
+        "            }\n"
+        "            (void)sys_call(SYS_close, console);\n"
+        "            return exec_ikernel();\n",
+        1,
+    )
+    source = source.replace(
+        "    ActiveConnection = (int)connection;\n",
+        "    if (await_provisioning_action((int)connection,\n"
+        "                                   resume_prepared ? 1 : 0) != 0) {\n"
+        '        (void)fail("host provisioning handshake failed before firmware upload");\n'
+        "        (void)sys_call2(SYS_shutdown, connection, SHUT_RDWR);\n"
+        "        (void)sys_call(SYS_close, connection);\n"
+        "        return 8;\n"
+        "    }\n"
+        "    ActiveConnection = (int)connection;\n",
+        1,
+    )
+
     invalid_report = r'''static int write_completion_record(int connection, u32 status) {
     u8 completion[16];
     for (unsigned index = 0; index < 8; ++index)
@@ -4330,6 +4421,37 @@ def encode_completion(status: int, *, magic: bytes = PROTOCOL_COMPLETION_MAGIC,
             not 0 <= status <= max(PROTOCOL_STATUSES.values()):
         raise ValueError("completion status is outside the protocol table")
     return PROTOCOL_COMPLETION.pack(magic, status, reserved)
+
+
+def encode_provisioning_ready(state: int) -> bytes:
+    if type(state) is not int or state not in (0, 1, 2):
+        raise ValueError("guest provisioning ready state must be 0, 1, or 2")
+    return PROTOCOL_READY.pack(PROTOCOL_READY_MAGIC, state, 0)
+
+
+def decode_provisioning_ready(data: bytes) -> int:
+    if len(data) != PROTOCOL_READY.size:
+        raise CompactProtocolError("guest provisioning ready frame is truncated", 8)
+    magic, state, reserved = PROTOCOL_READY.unpack(data)
+    if magic != PROTOCOL_READY_MAGIC or state not in (0, 1, 2) or reserved != 0:
+        raise CompactProtocolError("guest provisioning ready frame is invalid", 8)
+    return state
+
+
+def encode_provisioning_ack(state: int) -> bytes:
+    if type(state) is not int or state not in (0, 1, 2):
+        raise ValueError("provisioning acknowledgement state must be 0, 1, or 2")
+    return PROTOCOL_READY.pack(PROTOCOL_READY_ACK_MAGIC, state, 0)
+
+
+def decode_provisioning_ack(data: bytes, *, expected_state: int) -> None:
+    if type(expected_state) is not int or expected_state not in (0, 1, 2):
+        raise ValueError("expected provisioning state must be 0, 1, or 2")
+    if len(data) != PROTOCOL_READY.size:
+        raise CompactProtocolError("provisioning acknowledgement is truncated", 8)
+    magic, state, reserved = PROTOCOL_READY.unpack(data)
+    if magic != PROTOCOL_READY_ACK_MAGIC or state != expected_state or reserved != 0:
+        raise CompactProtocolError("provisioning acknowledgement is invalid", 8)
 
 
 def decode_completion(data: bytes) -> dict[str, Any]:

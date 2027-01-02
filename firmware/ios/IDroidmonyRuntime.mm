@@ -384,9 +384,28 @@ static NSString *ConsoleLogPath(void) {
         ? [documents stringByAppendingPathComponent:@"Firmware-linux-console.log"] : nil;
 }
 
+static NSString *ReadLinuxConsoleStopReason(int descriptor, const struct stat &start) {
+    struct stat end = {};
+    if (descriptor < 0 || !S_ISREG(start.st_mode) || fstat(descriptor, &end) != 0 ||
+        end.st_size <= start.st_size) return nil;
+    char tail[32 * 1024 + 1];
+    const off_t offset = MAX(start.st_size, end.st_size - (off_t)sizeof(tail) + 1);
+    const off_t readStart = offset > start.st_size ? offset - 1 : offset;
+    const size_t size = (size_t)(end.st_size - readStart);
+    if (pread(descriptor, tail, size, readStart) != (ssize_t)size) return nil;
+    size_t skip = 0;
+    if (readStart < start.st_size) {
+        while (skip < size && tail[skip++] != '\n') { }
+    }
+    NSString *console = [[NSString alloc] initWithBytes:tail + skip length:size - skip
+        encoding:NSISOLatin1StringEncoding];
+    return ONFLinuxConsoleStopReason(console);
+}
+
 constexpr uint32_t ProvisioningVersion = 1;
 constexpr size_t ProvisioningHeaderSize = 96;
 constexpr size_t ProvisioningCompletionSize = 16;
+constexpr size_t ProvisioningReadySize = 16;
 constexpr size_t ProvisioningDigestSize = 48;
 
 struct PinnedAppleInput {
@@ -541,6 +560,76 @@ static BOOL ReadExactWithCancellation(int descriptor, void *bytes, size_t length
         return NO;
     }
     return YES;
+}
+
+static BOOL ReadProvisioningReady(int descriptor, BOOL (^canceled)(void),
+                                  uint32_t *state, NSError **error) {
+    uint8_t ready[ProvisioningReadySize] = {};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    uint8_t *cursor = ready;
+    size_t remaining = sizeof(ready);
+    while (remaining) {
+        if (canceled()) {
+            errno = ECANCELED;
+            if (error) *error = IDroidmonyError(ECANCELED, @"等待客体上传就绪已停止。");
+            return NO;
+        }
+        const ssize_t count = recv(descriptor, cursor, remaining, 0);
+        if (count > 0) {
+            cursor += (size_t)count;
+            remaining -= (size_t)count;
+            continue;
+        }
+        if (count == 0) {
+            if (error) *error = IDroidmonyError(ECONNRESET,
+                @"客体未返回上传就绪帧；宿主与 Linux 客体版本不兼容，未发送固件。");
+            return NO;
+        }
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) {
+            if (error) *error = IDroidmonyError(errno,
+                [NSString stringWithFormat:@"读取客体上传就绪帧失败：%s。", strerror(errno)]);
+            return NO;
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) {
+            errno = ETIMEDOUT;
+            if (error) *error = IDroidmonyError(ETIMEDOUT,
+                @"等待客体上传就绪帧超时；宿主与 Linux 客体版本不兼容，未发送固件。");
+            return NO;
+        }
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now);
+        struct pollfd entry = {.fd = descriptor, .events = POLLIN, .revents = 0};
+        const int timeout = (int)MIN((int64_t)250, MAX((int64_t)1, left.count()));
+        const int polled = poll(&entry, 1, timeout);
+        if (polled < 0 && errno != EINTR) {
+            if (error) *error = IDroidmonyError(errno,
+                [NSString stringWithFormat:@"等待客体上传就绪帧失败：%s。", strerror(errno)]);
+            return NO;
+        }
+        if (polled > 0 && !(entry.revents & POLLIN)) {
+            if (error) *error = IDroidmonyError(ECONNRESET,
+                @"客体在上传就绪前关闭了 provisioning console。");
+            return NO;
+        }
+    }
+    if (memcmp(ready, "KFREADY1", 8) != 0 || GetLE32(ready + 8) > 2 ||
+        GetLE32(ready + 12) != 0) {
+        if (error) *error = IDroidmonyError(EPROTO,
+            @"客体上传就绪帧无效；未发送固件。");
+        return NO;
+    }
+    if (state) *state = GetLE32(ready + 8);
+    return YES;
+}
+
+static BOOL AcknowledgeProvisioningReady(int descriptor, uint32_t state,
+                                         BOOL (^canceled)(void), NSError **error) {
+    uint8_t acknowledgement[ProvisioningReadySize] = {};
+    memcpy(acknowledgement, "KFACT001", 8);
+    PutLE32(acknowledgement + 8, state);
+    return WriteAllWithCancellation(descriptor, acknowledgement, sizeof(acknowledgement),
+                                    canceled, error);
 }
 
 static NSString *ProvisioningStatusDescription(uint32_t status) {
@@ -796,7 +885,9 @@ static BOOL IDroidmonyRequiresReopen;
     });
     if (ActiveIDroidmonyRuntime == self) ActiveIDroidmonyRuntime = nil;
     NSNumber *rawExit = error.userInfo[ONFIDroidmonyRawExitStatusKey];
-    const BOOL engineStoppedNormally = !error || (rawExit && rawExit.intValue <= 1 && rawExit.intValue >= 0);
+    const BOOL engineStoppedNormally = !error ||
+        (rawExit && rawExit.intValue <= 1 && rawExit.intValue >= 0 &&
+         !error.userInfo[ONFIDroidmonyGuestStopReasonKey]);
     [self publish:engineStoppedNormally ? ONFGuestRuntimeStateExited : ONFGuestRuntimeStateFailed];
     if (self.stopped) self.stopped(error);
 }
@@ -906,6 +997,8 @@ static BOOL IDroidmonyRequiresReopen;
             return self->_panelConnectorStop.load() || self->_runReturned.load() ||
                    self->_provisioningStop.load();
         };
+        uint32_t guestState = UINT32_MAX;
+        BOOL guestReadyAcknowledged = NO;
         int descriptor = -1;
         if (appleInputs.count != 3) {
             [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseWaitingForGuest
@@ -914,10 +1007,51 @@ static BOOL IDroidmonyRequiresReopen;
             while (!consoleCanceled()) {
                 descriptor = ConnectUnixSocket(@"snd", consoleCanceled, 0.0);
                 if (descriptor >= 0) {
+                    NSError *readyError = nil;
+                    if (!ReadProvisioningReady(descriptor, consoleCanceled,
+                                               &guestState, &readyError)) {
+                        close(descriptor);
+                        [self reportProvisioningPhase:
+                            ONFKernariumLinuxProvisioningPhaseFailed
+                            message:readyError.localizedDescription ?: @"客体上传就绪帧无效。"
+                            done:0 total:total];
+                        return;
+                    }
+                    if (guestState == 2) {
+                        if (!AcknowledgeProvisioningReady(descriptor, guestState,
+                                                          consoleCanceled, &readyError)) {
+                            close(descriptor);
+                            [self reportProvisioningPhase:
+                                ONFKernariumLinuxProvisioningPhaseFailed
+                                message:readyError.localizedDescription ?:
+                                    @"无法确认客体已准备完成。"
+                                done:total total:total];
+                            return;
+                        }
+                        close(descriptor);
+                        if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
+                            IDroidmonyLog("prepared receipt persist failed after guest handshake");
+                        [self reportProvisioningPhase:
+                            ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
+                            message:@"Linux 客体已确认数据盘完成准备，未重新传输输入。"
+                            done:total total:total];
+                        return;
+                    }
+                    if (guestState > 1) {
+                        close(descriptor);
+                        [self reportProvisioningPhase:
+                            ONFKernariumLinuxProvisioningPhaseFailed
+                            message:@"Linux 客体报告了未知的准备状态；未发送固件。"
+                            done:0 total:total];
+                        return;
+                    }
                     IDroidmonyForgetPreparedDataDisk(_dataDisk);
-                    [self reportProvisioningPhase:
-                        ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs
-                        message:@"客体请求重新准备 Apple 输入；正在复用本地输入并继续启动…"
+                    [self reportProvisioningPhase:guestState == 1
+                            ? ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs
+                            : ONFKernariumLinuxProvisioningPhaseVerifying
+                        message:guestState == 1
+                            ? @"客体请求恢复已准备系统缓存；正在复用本地 Apple 输入…"
+                            : @"客体需要准备 Apple 输入；正在复用或获取本地组件…"
                         done:0 total:total];
                     __block NSArray<NSDictionary *> *repairInputs = nil;
                     __block NSError *repairError = nil;
@@ -967,9 +1101,20 @@ static BOOL IDroidmonyRequiresReopen;
                         return;
                     }
                     appleInputs = repairInputs;
+                    if (!AcknowledgeProvisioningReady(descriptor, guestState,
+                                                      consoleCanceled, &readyError)) {
+                        close(descriptor);
+                        [self reportProvisioningPhase:
+                            ONFKernariumLinuxProvisioningPhaseFailed
+                            message:readyError.localizedDescription ?:
+                                @"无法确认客体上传就绪。"
+                            done:0 total:total];
+                        return;
+                    }
+                    guestReadyAcknowledged = YES;
                     break;
                 }
-                if (_panelConnected.load()) {
+                if (_panelFrameReceived.load()) {
                     if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
                         IDroidmonyLog("prepared receipt persist failed");
                     [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
@@ -1042,7 +1187,7 @@ static BOOL IDroidmonyRequiresReopen;
             while (!consoleCanceled()) {
                 descriptor = ConnectUnixSocket(@"snd", consoleCanceled, 0.0);
                 if (descriptor >= 0) break;
-                if (_panelConnected.load()) {
+                if (_panelFrameReceived.load()) {
                     if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
                         IDroidmonyLog("prepared receipt persist failed");
                     [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
@@ -1054,7 +1199,79 @@ static BOOL IDroidmonyRequiresReopen;
             }
         }
         if (descriptor < 0) return;
-        IDroidmonyForgetPreparedDataDisk(_dataDisk);
+        NSError *readyError = nil;
+        if (!guestReadyAcknowledged &&
+            !ReadProvisioningReady(descriptor, consoleCanceled,
+                                   &guestState, &readyError)) {
+            close(descriptor);
+            if (!consoleCanceled()) {
+                [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
+                    message:readyError.localizedDescription ?: @"客体上传就绪帧无效。"
+                    done:0 total:total];
+            }
+            return;
+        }
+        if (!guestReadyAcknowledged && guestState == 2) {
+            if (!AcknowledgeProvisioningReady(descriptor, guestState,
+                                              consoleCanceled, &readyError)) {
+                close(descriptor);
+                if (!consoleCanceled()) {
+                    [self reportProvisioningPhase:
+                        ONFKernariumLinuxProvisioningPhaseFailed
+                        message:readyError.localizedDescription ?: @"无法确认客体已准备完成。"
+                        done:total total:total];
+                }
+                return;
+            }
+            close(descriptor);
+            if (!ONFKernariumLinuxDataDiskMarkPrepared(_dataDisk, _dataGiB))
+                IDroidmonyLog("prepared receipt persist failed after guest handshake");
+            [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseAlreadyPrepared
+                message:@"Linux 客体已确认数据盘完成准备，未重新传输输入。"
+                done:total total:total];
+            return;
+        }
+        if (!guestReadyAcknowledged && guestState == UINT32_MAX) {
+            close(descriptor);
+            [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
+                message:@"客体状态未读到；未发送固件。"
+                done:0 total:total];
+            return;
+        }
+        if (!guestReadyAcknowledged) {
+            if (guestState > 1) {
+                close(descriptor);
+                [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
+                    message:@"Linux 客体报告了未知的准备状态；未发送固件。"
+                    done:0 total:total];
+                return;
+            }
+            if (guestState == 1) {
+                close(descriptor);
+                [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
+                    message:@"客体请求恢复系统缓存，但没有可复用的固定三项 Apple 输入。"
+                    done:0 total:total];
+                return;
+            }
+            if (guestState != 0 || appleInputs.count != 3) {
+                close(descriptor);
+                [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
+                    message:@"客体需要准备数据盘，但缺少已校验的 Apple 输入；未发送数据。"
+                    done:0 total:total];
+                return;
+            }
+            if (!AcknowledgeProvisioningReady(descriptor, guestState,
+                                              consoleCanceled, &readyError)) {
+                close(descriptor);
+                if (!consoleCanceled()) {
+                    [self reportProvisioningPhase:ONFKernariumLinuxProvisioningPhaseFailed
+                        message:readyError.localizedDescription ?: @"无法确认客体上传就绪。"
+                        done:0 total:total];
+                }
+                return;
+            }
+            guestReadyAcknowledged = YES;
+        }
         if (!SetSocketNonBlocking(descriptor)) {
             const int code = errno;
             close(descriptor);
@@ -1292,14 +1509,22 @@ static BOOL IDroidmonyRequiresReopen;
     const char *accounting = getenv("OLDNEW_FIRMWARE_PERF_ACCOUNTING");
     configuration.stats = accounting && strcmp(accounting, "0") && strcmp(accounting, "off") ? 5 : 0;
     IDroidmonyLog("detailed accounting=%s", configuration.stats ? "opt-in-on" : "off");
+    const int consoleDescriptor = open(configuration.serial,
+        O_RDONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
+    struct stat consoleStart = {};
+    const BOOL consoleTracked = consoleDescriptor >= 0 &&
+        fstat(consoleDescriptor, &consoleStart) == 0 && S_ISREG(consoleStart.st_mode);
     _workerRequiresReopen = YES;
     _engine->keepLoaded = true;
     const char *createError = _engine->create(&configuration);
     if (createError) {
+        if (consoleDescriptor >= 0) close(consoleDescriptor);
         _jitReady.store(false);
         return IDroidmonyError(8, [NSString stringWithFormat:
             @"iDroidmony engine 创建失败：%s", createError]);
     }
+    if (!consoleTracked)
+        IDroidmonyLog("Linux console stop reason tracking unavailable");
     if (configuration.vulkan) {
         _hostVulkanStatus.store(IDroidmonyVulkanStatus::DriverPassedToEngine);
     }
@@ -1320,11 +1545,16 @@ static BOOL IDroidmonyRequiresReopen;
     const BOOL stopRequested = _stopRequested.load();
     IDroidmonyLog("dm_run exit outcome=%s status=%d",
                   stopRequested ? "host-stop-requested" : "guest-or-engine-return", status);
-    return [NSError errorWithDomain:ONFIDroidmonyErrorDomain code:9 userInfo:@{
-        NSLocalizedDescriptionKey: ONFIDroidmonyRunExitDetailForStatus(status, stopRequested),
+    NSString *reason = consoleTracked && !stopRequested
+        ? ReadLinuxConsoleStopReason(consoleDescriptor, consoleStart) : nil;
+    if (consoleDescriptor >= 0) close(consoleDescriptor);
+    NSMutableDictionary *details = [@{
+        NSLocalizedDescriptionKey: ONFIDroidmonyGuestStopDetail(status, stopRequested, reason),
         ONFIDroidmonyRawExitStatusKey: @(status),
         ONFIDroidmonyHostStopRequestedKey: @(stopRequested),
-    }];
+    } mutableCopy];
+    if (reason) details[ONFIDroidmonyGuestStopReasonKey] = reason;
+    return [NSError errorWithDomain:ONFIDroidmonyErrorDomain code:9 userInfo:details];
 #endif
 }
 

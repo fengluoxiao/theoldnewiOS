@@ -336,6 +336,7 @@ class KernariumLinuxRuntimeContractTests(unittest.TestCase):
         self.assertIn("BOOL markerCleared = receiptSaved &&", stopped)
         self.assertIn("BOOL stopFinalized = receiptSaved && markerCleared;", stopped)
         self.assertIn("receipt[ONFIDroidmonyRawExitStatusKey]", stopped)
+        self.assertIn("receipt[ONFIDroidmonyGuestStopReasonKey]", stopped)
         self.assertIn("removeItemAtURL:LaunchMarker()", stopped)
         self.assertNotIn("linuxRepairFolder", stopped)
         self.assertNotIn("[self start:linuxRepairFolder];", stopped)

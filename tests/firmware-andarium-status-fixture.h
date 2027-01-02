@@ -27,6 +27,16 @@ static inline BOOL ONFHostRuntimeStatusFixture(void) {
         [ONFIDroidmonyRunExitDetailForStatus(1, YES) containsString:@"宿主已请求停止"] ||
         ONFIDroidmonyRunExitDetailForStatus(9, NO).length == 0 ||
         ![ONFIDroidmonyRunExitDetailForStatus(0, YES) containsString:@"宿主已请求停止"] ||
+        ![ONFLinuxConsoleStopReason(@"[    0.058000] kernarium compact init: upload header fields are invalid\n[    0.059000] Kernel panic - not syncing: Attempted to kill init! exitcode=0x00000100\n")
+            isEqualToString:@"linux_panic_upload_header"] ||
+        ![ONFLinuxConsoleStopReason(@"[    0.059000] Kernel panic - not syncing: Attempted to kill init!")
+            isEqualToString:@"linux_panic"] ||
+        ONFLinuxConsoleStopReason(@"kernarium compact init: upload header fields are invalid\n") ||
+        ONFLinuxConsoleStopReason(@"[    0.059000] random text Kernel panic - not syncing: ignored\n") ||
+        ![ONFIDroidmonyGuestStopDetail(1, NO, @"linux_panic_upload_header")
+            containsString:@"上传协议头"] ||
+        ![ONFIDroidmonyGuestStopDetail(1, NO, @"linux_panic") containsString:@"Linux 内核崩溃"] ||
+        ![ONFIDroidmonyGuestStopDetail(1, NO, nil) containsString:@"客体请求重启"] ||
         ![ONFHostRuntimeStopDetail(@0) containsString:@"已结束"] ||
         ![ONFHostRuntimeStopDetail(@1) containsString:@"1"] ||
         ![ONFHostRuntimeStopDetail(nil) containsString:@"未报告"]) return NO;

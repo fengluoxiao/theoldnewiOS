@@ -30,6 +30,19 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
             worker,
         )
 
+    def test_guest_ready_handshake_precedes_upload_and_prepared_receipt(self) -> None:
+        provisioning = section(ADAPTER, "- (void)provisioningLoop {", "@end\n\nextern \"C\"")
+        ready = provisioning.index("ReadProvisioningReady(descriptor, consoleCanceled")
+        acknowledge = provisioning.index("AcknowledgeProvisioningReady(descriptor, guestState")
+        upload = provisioning.index("memcpy(header, \"KFPROV01\", 8);")
+        self.assertLess(ready, acknowledge)
+        self.assertLess(acknowledge, upload)
+        self.assertIn("static BOOL ReadProvisioningReady(int descriptor", ADAPTER)
+        self.assertIn('memcmp(ready, "KFREADY1", 8)', ADAPTER)
+        self.assertIn("std::chrono::steady_clock::now() + std::chrono::seconds(30)", ADAPTER)
+        self.assertIn("guestState > 1", provisioning)
+        self.assertNotIn("legacy", provisioning.lower())
+
     def test_missing_host_inputs_observe_ctl_and_service_guest_cache_repair(self) -> None:
         provisioning = section(
             ADAPTER,
@@ -39,7 +52,7 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn("if (appleInputs.count != 3)", provisioning)
         self.assertNotIn("if (appleInputs.count == 0)", provisioning)
         self.assertIn('ConnectUnixSocket(@"snd", consoleCanceled, 0.0)', provisioning)
-        self.assertIn("_panelConnected.load()", provisioning)
+        self.assertIn("_panelFrameReceived.load()", provisioning)
         self.assertIn("IDroidmonyForgetPreparedDataDisk(_dataDisk);", provisioning)
         self.assertIn(
             "ONFKernariumLinuxProvisioningPhaseNeedsCacheRepairInputs",
@@ -57,7 +70,7 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn("ONFKernariumLinuxProvisioningPhaseAlreadyPrepared", provisioning)
 
         connect = provisioning.index('ConnectUnixSocket(@"snd", consoleCanceled, 0.0)')
-        panel = provisioning.index("_panelConnected.load()", connect)
+        panel = provisioning.index("_panelFrameReceived.load()", connect)
         sleep = provisioning.index("std::this_thread::sleep_for", panel)
         self.assertLess(connect, panel)
         self.assertLess(panel, sleep)
@@ -80,10 +93,10 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         waiting = section(
             provisioning,
             "正在等待 Linux 客体连接 provisioning console",
-            "IDroidmonyForgetPreparedDataDisk(_dataDisk);",
+            "if (descriptor < 0) return;",
         )
         connect = waiting.index('ConnectUnixSocket(@"snd", consoleCanceled, 0.0)')
-        panel = waiting.index("_panelConnected.load()", connect)
+        panel = waiting.index("_panelFrameReceived.load()", connect)
         prepared = waiting.index(
             "ONFKernariumLinuxProvisioningPhaseAlreadyPrepared",
             panel,
@@ -150,8 +163,15 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn('case 1: return @"客体请求重启（status=1）', HOST_STATUS)
         self.assertIn("宿主未闪退", HOST_STATUS)
         self.assertIn("宿主停止或客体关机", HOST_STATUS)
-        self.assertIn("ONFIDroidmonyRunExitDetailForStatus(status, stopRequested)", worker)
+        self.assertIn("ONFIDroidmonyGuestStopDetail(status, stopRequested, reason)", worker)
         self.assertIn("ONFIDroidmonyHostStopRequestedKey: @(stopRequested)", worker)
+        self.assertIn("details[ONFIDroidmonyGuestStopReasonKey] = reason;", worker)
+        self.assertIn("ReadLinuxConsoleStopReason(consoleDescriptor, consoleStart)", worker)
+        self.assertLess(worker.index('const int consoleDescriptor = open(configuration.serial'),
+                        worker.index("const char *createError = _engine->create(&configuration);"))
+        self.assertLess(worker.index("const int status = _engine->run();"),
+                        worker.index("ReadLinuxConsoleStopReason(consoleDescriptor, consoleStart)"))
+        self.assertNotIn('O_TRUNC', worker[worker.index('const int consoleDescriptor = open(configuration.serial'):])
         self.assertIn("_stopRequested.load()", worker)
         self.assertIn("_stopRequested.store(true);", ADAPTER)
         self.assertIn('host-stop-requested', worker)

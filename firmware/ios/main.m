@@ -1546,6 +1546,9 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
                 self.lastIDroidmonyJITFailure = stopError.localizedDescription;
             receipt[ONFIDroidmonyRawExitStatusKey] = stopError.userInfo[ONFIDroidmonyRawExitStatusKey];
             receipt[ONFIDroidmonyHostStopRequestedKey] = stopError.userInfo[ONFIDroidmonyHostStopRequestedKey];
+            NSString *guestStopReason = stopError.userInfo[ONFIDroidmonyGuestStopReasonKey];
+            if ([guestStopReason isKindOfClass:NSString.class])
+                receipt[ONFIDroidmonyGuestStopReasonKey] = guestStopReason;
         }
     }
     NSURL *receiptURL = [LaunchMarker().URLByDeletingLastPathComponent

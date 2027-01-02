@@ -8,6 +8,7 @@
 static NSString *const ONFIDroidmonyErrorDomain = @"OldNewFirmware.IDroidmony";
 static NSString *const ONFIDroidmonyRawExitStatusKey = @"guest_exit_status";
 static NSString *const ONFIDroidmonyHostStopRequestedKey = @"host_stop_requested";
+static NSString *const ONFIDroidmonyGuestStopReasonKey = @"guest_stop_reason";
 enum { ONFIDroidmonyJITErrorCode = 7 };
 
 static inline BOOL ONFIDroidmonyJITNoSpace(NSString *detail) {
@@ -65,6 +66,42 @@ static inline NSString *ONFIDroidmonyRunExitDetailForStatus(int status, BOOL hos
     return hostStopRequested && status == 0
         ? @"引擎已结束运行（status=0）；宿主已请求停止，未单独确认客体已关机。"
         : detail;
+}
+
+static inline NSString *ONFLinuxConsoleStopReason(NSString *console) {
+    NSArray<NSString *> *lines = [console componentsSeparatedByString:@"\n"];
+    NSUInteger uploadHeaderLine = NSNotFound;
+    NSString *reason = nil;
+    for (NSUInteger index = 0; index < lines.count; ++index) {
+        NSString *line = lines[index];
+        if ([line hasSuffix:@"\r"]) line = [line substringToIndex:line.length - 1];
+        if ([line hasPrefix:@"["]) {
+            NSRange timestampEnd = [line rangeOfString:@"] "];
+            if (timestampEnd.location != NSNotFound && timestampEnd.location < 32 &&
+                [line containsString:@"]"])
+                line = [line substringFromIndex:NSMaxRange(timestampEnd)];
+        }
+        if ([line isEqualToString:@"kernarium compact init: upload header fields are invalid"])
+            uploadHeaderLine = index;
+        if (![line hasPrefix:@"Kernel panic - not syncing: "]) continue;
+        const BOOL followsHeaderError = uploadHeaderLine != NSNotFound &&
+            index - uploadHeaderLine <= 8;
+        reason = followsHeaderError && [line containsString:@"Attempted to kill init!"]
+            ? @"linux_panic_upload_header" : @"linux_panic";
+        uploadHeaderLine = NSNotFound;
+    }
+    return reason;
+}
+
+static inline NSString *ONFIDroidmonyGuestStopDetail(int status, BOOL hostStopRequested,
+                                                       NSString *reason) {
+    if ([reason isEqualToString:@"linux_panic_upload_header"])
+        return [NSString stringWithFormat:
+            @"Linux 拒绝了上传协议头，随后 /init 退出引发内核崩溃（status=%d）。宿主未闪退，数据盘未被删除。", status];
+    if ([reason isEqualToString:@"linux_panic"])
+        return [NSString stringWithFormat:
+            @"Linux 内核崩溃（status=%d）。宿主未闪退，详情见本轮 Linux 控制台。", status];
+    return ONFIDroidmonyRunExitDetailForStatus(status, hostStopRequested);
 }
 
 static inline NSString *ONFHostRuntimeStopDetail(id result) {
