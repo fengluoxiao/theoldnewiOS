@@ -238,7 +238,7 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn("未包含已验证的 iDroid vGPU / Metal payload", MAIN)
 
     def test_host_battery_uses_i_droid_idbt_abi_over_the_named_dev_console(self) -> None:
-        self.assertIn('ConnectUnixSocket(port, canceled, 120.0)', ADAPTER)
+        self.assertIn('ConnectUnixSocket(port, canceled, 0.0)', ADAPTER)
         battery = section(ADAPTER, "static void IDroidmonyBatteryLoop(", "}  // namespace")
         self.assertIn('NSString *batterySocket = @"dev";', ADAPTER)
         self.assertIn('IDBT report sent percent=%d status=%d plugged=%d', battery)

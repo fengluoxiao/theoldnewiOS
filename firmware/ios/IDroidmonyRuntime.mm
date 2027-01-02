@@ -742,7 +742,7 @@ static void IDroidmonyBatteryLoop(NSString *port, BOOL (^canceled)(void)) {
         const auto reconnectDelay = std::chrono::milliseconds(250);
         const auto sampleInterval = std::chrono::seconds(15);
         while (!canceled()) {
-            const int descriptor = ConnectUnixSocket(port, canceled, 120.0);
+            const int descriptor = ConnectUnixSocket(port, canceled, 0.0);
             if (descriptor < 0) {
                 if (canceled()) break;
                 IDroidmonyLog("host battery virtio-console connect failed errno=%d", errno);
