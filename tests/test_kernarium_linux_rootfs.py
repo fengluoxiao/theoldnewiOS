@@ -1937,6 +1937,8 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertIn('"/run/battery.sock"', source)
         self.assertIn("SYS_getsockopt", source)
         self.assertIn("SO_ERROR", source)
+        self.assertIn("socket_error_length[4] = {4, 0, 0, 0};", source)
+        self.assertIn("(long)socket_error_length", source)
         self.assertIn("battery_console = start_battery_bridge()", source)
         self.assertIn("relay_battery_console(console)", source)
         self.assertIn('open_named_console("moe.n4tsu.droidmony.snd"', source)

@@ -2514,8 +2514,10 @@ static int connect_battery_socket(void) {
         const long ready = sys_call5(SYS_ppoll, (long)&event, 1,
                                      (long)timeout, 0, 0);
         u8 socket_error[4] = {0};
+        u8 socket_error_length[4] = {4, 0, 0, 0};
         if (ready <= 0 || sys_call5(SYS_getsockopt, socket, SOL_SOCKET,
-                                    SO_ERROR, (long)socket_error, 0) != 0)
+                                    SO_ERROR, (long)socket_error,
+                                    (long)socket_error_length) != 0)
             connected = -ETIMEDOUT;
         else
             connected = (long)load_u32(socket_error) == 0 ? 0 : -ECONNREFUSED;
