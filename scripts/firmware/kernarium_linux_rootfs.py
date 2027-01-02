@@ -718,6 +718,8 @@ static const char GpuLibraryPath[] = "LD_LIBRARY_PATH=/usr/local/libexec/idroid-
 static const char GpuDriver[] = "VK_DRIVER_FILES=/usr/local/libexec/idroid-vgpu/virtio_icd.json";
 static const char GpuCompilePath[] = "PATH=/usr/local/libexec/idroid-vgpu:/usr/local/bin:/usr/bin";
 static const char GpuCacheHome[] = "XDG_CACHE_HOME=/disks/tmp";
+/* Linux signal ABI value; this freestanding init does not include signal.h. */
+static const int BatteryBridgeStopSignal = 15;
 static long BatteryBridgeChild = -1;
 
 static const char *const UploadPaths[3] = {
@@ -2605,7 +2607,7 @@ static int start_battery_bridge(void) {
 
 static void stop_battery_bridge(void) {
     if (BatteryBridgeChild < 0) return;
-    (void)sys_call2(SYS_kill, BatteryBridgeChild, SIGTERM);
+    (void)sys_call2(SYS_kill, BatteryBridgeChild, BatteryBridgeStopSignal);
     int wait_status = 0;
     long waited;
     do {
