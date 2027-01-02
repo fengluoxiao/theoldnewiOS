@@ -728,7 +728,8 @@ static ONFHostBatteryReport IDroidmonyHostBatteryReport(void) {
     report.plugged = state == UIDeviceBatteryStateCharging ||
                      state == UIDeviceBatteryStateFull ? 1 : 0;
     report.present = percent == NSNotFound ? ONFHostBatteryNotPresent : ONFHostBatteryPresent;
-    report.temperature = ONFHostBatteryUnknownValue;
+    /* UIKit exposes no temperature; 25.0°C is an explicit neutral estimate. */
+    report.temperature = 250;
     report.voltage = 0;
     report.current = 0;
     report.charge = ONFHostBatteryUnknownValue;
