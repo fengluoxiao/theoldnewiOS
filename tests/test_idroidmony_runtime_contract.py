@@ -233,7 +233,7 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
 
     def test_host_battery_uses_i_droid_idbt_abi_over_the_named_dev_console(self) -> None:
         self.assertIn('ConnectUnixSocket(port, canceled, 120.0)', ADAPTER)
-        battery = section(ADAPTER, "static void IDroidmonyBatteryLoop(", "static NSString *ReadLinuxConsoleStopReason")
+        battery = section(ADAPTER, "static void IDroidmonyBatteryLoop(", "}  // namespace")
         self.assertIn('NSString *batterySocket = @"dev";', ADAPTER)
         self.assertIn('IDBT report sent percent=%d status=%d plugged=%d', battery)
         self.assertIn("std::chrono::seconds(15)", battery)
@@ -244,6 +244,8 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn("configuration.ports[2] = \"dev\";", ADAPTER)
         self.assertNotIn('ConnectUnixSocket(@"ctl"', battery)
         self.assertNotIn('ConnectUnixSocket(@"snd"', battery)
+        self.assertLess(ADAPTER.index("static int ConnectUnixSocket"),
+                        ADAPTER.index("static void IDroidmonyBatteryLoop"))
         self.assertLess(ADAPTER.index('std::thread([self, batterySocket]'),
                         ADAPTER.index('IDroidmonyLog("dm_create succeeded; entering dm_run")'))
 
