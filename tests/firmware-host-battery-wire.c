@@ -18,6 +18,35 @@ static void roundtrip_samples(void) {
     }
 }
 
+static void idbt_report_is_i_droid_abi_little_endian(void) {
+    ONFHostBatteryReport report = {
+        61, ONFHostBatteryStatusCharging, 1, ONFHostBatteryPresent,
+        ONFHostBatteryUnknownValue, 0, 0, ONFHostBatteryUnknownValue,
+        ONFHostBatteryUnknownValue,
+    };
+    uint8_t record[ONFHostBatteryWireRecordSize] = {0};
+    ONFHostBatteryReportEncode(record, &report);
+    const uint8_t expected[40] = {
+        'I', 'D', 'B', 'T',
+        61, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+        0xfb, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    };
+    assert(sizeof(record) == sizeof(expected));
+    assert(memcmp(record, expected, sizeof(expected)) == 0);
+
+    report = (ONFHostBatteryReport){
+        0, ONFHostBatteryStatusDischarging, 0, ONFHostBatteryNotPresent,
+        ONFHostBatteryUnknownValue, 0, 0, ONFHostBatteryUnknownValue,
+        ONFHostBatteryUnknownValue,
+    };
+    ONFHostBatteryReportEncode(record, &report);
+    assert(record[0] == 'I' && record[1] == 'D' && record[2] == 'B' && record[3] == 'T');
+    assert(record[4] == 0 && record[5] == 0 && record[6] == 0 && record[7] == 0);
+    assert(record[8] == ONFHostBatteryStatusDischarging && record[12] == 0);
+    assert(record[16] == ONFHostBatteryNotPresent);
+}
+
 static void reject_bad_fields(void) {
     const char *const sets[] = {
         "ONFBAT1 SET 0 50 1\n", "ONFBAT1 SET 4294967296 50 1\n",
@@ -87,6 +116,7 @@ static void split_and_overlong_lines(void) {
 }
 
 int main(void) {
+    idbt_report_is_i_droid_abi_little_endian();
     roundtrip_samples();
     reject_bad_fields();
     split_and_overlong_lines();

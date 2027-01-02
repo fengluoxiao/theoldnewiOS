@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ADAPTER = (ROOT / "firmware/ios/IDroidmonyRuntime.mm").read_text(encoding="utf-8")
 HOST_STATUS = (ROOT / "firmware/ios/HostRuntimeStatus.h").read_text(encoding="utf-8")
 MAIN = (ROOT / "firmware/ios/main.m").read_text(encoding="utf-8")
+BATTERY_WIRE = (ROOT / "firmware/ios/HostBatteryWire.h").read_text(encoding="utf-8")
 
 
 def section(source: str, start: str, end: str) -> str:
@@ -229,6 +230,22 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn('setBool:self.hostVulkanEnabled forKey:@"ONFIDroidmonyHostVulkanEnabled"', settings)
         self.assertIn("configuration.enableIDroidmonyHostVulkan = idroidmonyLinux &&", MAIN)
         self.assertIn('boolForKey:@"ONFIDroidmonyHostVulkanEnabled"]', MAIN)
+
+    def test_host_battery_uses_i_droid_idbt_abi_over_the_named_dev_console(self) -> None:
+        self.assertIn('ConnectUnixSocket(port, canceled, 120.0)', ADAPTER)
+        battery = section(ADAPTER, "static void IDroidmonyBatteryLoop(", "static NSString *ReadLinuxConsoleStopReason")
+        self.assertIn('NSString *batterySocket = @"dev";', ADAPTER)
+        self.assertIn('IDBT report sent percent=%d status=%d plugged=%d', battery)
+        self.assertIn("std::chrono::seconds(15)", battery)
+        self.assertIn("IDroidmonyHostBatteryReport()", battery)
+        self.assertIn("ONFHostBatteryReportEncode(record, &report)", ADAPTER)
+        self.assertIn("ONFHostBatteryMagic = UINT32_C(0x54424449)", BATTERY_WIRE)
+        self.assertIn("ONFHostBatteryWireRecordSize = 4 + sizeof(ONFHostBatteryReport)", BATTERY_WIRE)
+        self.assertIn("configuration.ports[2] = \"dev\";", ADAPTER)
+        self.assertNotIn('ConnectUnixSocket(@"ctl"', battery)
+        self.assertNotIn('ConnectUnixSocket(@"snd"', battery)
+        self.assertLess(ADAPTER.index('std::thread([self, batterySocket]'),
+                        ADAPTER.index('IDroidmonyLog("dm_create succeeded; entering dm_run")'))
 
     def test_panel_can_disconnect_after_a_valid_frame(self) -> None:
         runtime_status = section(ADAPTER, "- (BOOL)isReady {", "- (void)publish:")

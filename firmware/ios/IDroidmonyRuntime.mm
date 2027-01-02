@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #import "IDroidmonyRuntime.h"
 #import "HostRuntimeStatus.h"
+#import "HostBatteryStatus.h"
+#import "HostBatteryWire.h"
 #import "IKernelPanelBridge.h"
 
 #import <Foundation/Foundation.h>
@@ -384,6 +386,79 @@ static NSString *ConsoleLogPath(void) {
         ? [documents stringByAppendingPathComponent:@"Firmware-linux-console.log"] : nil;
 }
 
+static BOOL IDroidmonyWriteBatteryReport(int descriptor,
+                                         const ONFHostBatteryReport &report) {
+    uint8_t record[ONFHostBatteryWireRecordSize];
+    ONFHostBatteryReportEncode(record, &report);
+    size_t sent = 0;
+    while (sent < sizeof(record)) {
+        const ssize_t count = send(descriptor, record + sent, sizeof(record) - sent, 0);
+        if (count < 0 && errno == EINTR) continue;
+        if (count <= 0) return NO;
+        sent += (size_t)count;
+    }
+    return YES;
+}
+
+static ONFHostBatteryReport IDroidmonyHostBatteryReport(void) {
+    UIDevice *device = UIDevice.currentDevice;
+    const BOOL wasEnabled = device.batteryMonitoringEnabled;
+    if (!wasEnabled) device.batteryMonitoringEnabled = YES;
+    const NSInteger percent = ONFHostBatteryPercent(device.batteryLevel);
+    const UIDeviceBatteryState state = ONFHostBatteryState(device.batteryState);
+    if (!wasEnabled) device.batteryMonitoringEnabled = NO;
+
+    ONFHostBatteryReport report = {};
+    report.percent = percent == NSNotFound ? 0 : (int32_t)percent;
+    report.status = state == UIDeviceBatteryStateCharging ? ONFHostBatteryStatusCharging
+        : state == UIDeviceBatteryStateFull ? ONFHostBatteryStatusFull
+        : state == UIDeviceBatteryStateUnplugged ? ONFHostBatteryStatusDischarging
+        : ONFHostBatteryStatusUnknown;
+    report.plugged = state == UIDeviceBatteryStateCharging ||
+                     state == UIDeviceBatteryStateFull ? 1 : 0;
+    report.present = percent == NSNotFound ? ONFHostBatteryNotPresent : ONFHostBatteryPresent;
+    report.temperature = ONFHostBatteryUnknownValue;
+    report.voltage = 0;
+    report.current = 0;
+    report.charge = ONFHostBatteryUnknownValue;
+    report.cycles = ONFHostBatteryUnknownValue;
+    return report;
+}
+
+static void IDroidmonyBatteryLoop(NSString *port, BOOL (^canceled)(void)) {
+    @autoreleasepool {
+        NSThread.currentThread.name = @"idroidmony-host-battery";
+        const auto reconnectDelay = std::chrono::milliseconds(250);
+        const auto sampleInterval = std::chrono::seconds(15);
+        while (!canceled()) {
+            const int descriptor = ConnectUnixSocket(port, canceled, 120.0);
+            if (descriptor < 0) {
+                if (canceled()) break;
+                IDroidmonyLog("host battery virtio-console connect failed errno=%d", errno);
+                std::this_thread::sleep_for(reconnectDelay);
+                continue;
+            }
+            IDroidmonyLog("host battery link connected; publishing initial IDBT report");
+            while (!canceled()) {
+                const ONFHostBatteryReport report = IDroidmonyHostBatteryReport();
+                if (!IDroidmonyWriteBatteryReport(descriptor, report)) break;
+                if (report.present) {
+                    IDroidmonyLog("host battery IDBT report sent percent=%d status=%d plugged=%d",
+                                  report.percent, report.status, report.plugged);
+                } else {
+                    IDroidmonyLog("host battery IDBT report sent with unavailable host battery");
+                }
+                for (auto elapsed = std::chrono::milliseconds(0);
+                     elapsed < sampleInterval && !canceled();
+                     elapsed += std::chrono::milliseconds(250))
+                    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+            }
+            close(descriptor);
+            if (!canceled()) IDroidmonyLog("host battery virtio-console disconnected; reconnecting");
+        }
+    }
+}
+
 static NSString *ReadLinuxConsoleStopReason(int descriptor, const struct stat &start) {
     struct stat end = {};
     if (descriptor < 0 || !S_ISREG(start.st_mode) || fstat(descriptor, &end) != 0 ||
@@ -744,6 +819,7 @@ static BOOL IDroidmonyRequiresReopen;
     std::atomic_bool _panelConnected;
     std::atomic_bool _panelFrameReceived;
     std::atomic_bool _provisioningStop;
+    std::atomic_bool _batteryStop;
     std::mutex _engineMutex;
     std::unique_ptr<IDroidmonyEngine> _engine;
     std::atomic_bool _stopRequested;
@@ -801,6 +877,7 @@ static BOOL IDroidmonyRequiresReopen;
         _panelConnected.store(false);
         _panelFrameReceived.store(false);
         _provisioningStop.store(false);
+        _batteryStop.store(false);
         _controls = dispatch_queue_create("org.oldnewios.idroidmony.control",
                                           DISPATCH_QUEUE_SERIAL);
     }
@@ -869,6 +946,7 @@ static BOOL IDroidmonyRequiresReopen;
     _jitReady.store(false);
     _panelConnectorStop.store(true);
     _provisioningStop.store(true);
+    _batteryStop.store(true);
     _panelConnected.store(false);
     _panelFrameReceived.store(false);
     _contacts = 0;
@@ -1536,6 +1614,12 @@ static BOOL IDroidmonyRequiresReopen;
     _provisioningStop.store(false);
     std::thread([self] { [self connectPanelLoop]; }).detach();
     std::thread([self] { [self provisioningLoop]; }).detach();
+    NSString *batterySocket = @"dev";
+    std::thread([self, batterySocket] {
+        IDroidmonyBatteryLoop(batterySocket, ^BOOL {
+            return self->_runReturned.load() || self->_batteryStop.load();
+        });
+    }).detach();
     IDroidmonyLog("dm_create succeeded; entering dm_run");
     _runEntered.store(true);
     const int status = _engine->run();

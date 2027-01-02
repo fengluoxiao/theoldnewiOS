@@ -102,6 +102,8 @@ COMPACT_IDROIDMONY_UPLOAD_CONSOLE = "moe.n4tsu.droidmony.snd"
 COMPACT_IDROIDMONY_UPLOAD_FALLBACK = "/dev/vport0p2"
 COMPACT_IDROIDMONY_PANEL_CONSOLE = "moe.n4tsu.droidmony.ctl"
 COMPACT_IDROIDMONY_PANEL_FALLBACK = "/dev/vport0p1"
+COMPACT_IDROIDMONY_DEV_CONSOLE = "moe.n4tsu.droidmony.dev"
+COMPACT_IDROIDMONY_DEV_FALLBACK = "/dev/vport0p3"
 COMPACT_IDROIDMONY_PANEL_SOCKET = "/run/panel.sock"
 COMPACT_MAX_GUEST_INPUT_BYTES = 512 * MIB
 COMPACT_MAX_INITRD_UNCOMPRESSED_BYTES = 512 * MIB
@@ -569,6 +571,7 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SYS_listen       201
 #define SYS_accept       202
 #define SYS_connect      203
+#define SYS_getsockopt   209
 #define SYS_shutdown     210
 #define SYS_clone        220
 #define SYS_execve       221
@@ -597,6 +600,8 @@ void *memcpy(void *destination, const void *source, unsigned long count) {
 #define SOCK_NONBLOCK    00004000
 #define SOCK_CLOEXEC     02000000
 #define AF_UNIX          1
+#define SOL_SOCKET       1
+#define SO_ERROR         4
 #define AF_VSOCK         40
 #define VMADDR_CID_ANY   0xffffffffU
 #define SHUT_RDWR        2
@@ -2178,8 +2183,13 @@ def _build_idroidmony_init_source() -> str:
         "#define WNOHANG          1\n",
         "#define WNOHANG          1\n"
         "#define POLLIN           0x001\n"
+        "#define POLLOUT          0x004\n"
         "#define POLLERR          0x008\n"
         "#define POLLHUP          0x010\n"
+        "#define EINPROGRESS      115\n"
+        "#define ETIMEDOUT        110\n"
+        "#define ECONNREFUSED     111\n"
+        "#define MSG_DONTWAIT     0x0040\n"
         "#define MSG_NOSIGNAL     0x4000\n",
         1,
     )
@@ -2200,7 +2210,9 @@ def _build_idroidmony_init_source() -> str:
         'static const char ArgVsockPort[] = "--panel-vsock-port";\n',
         'static const char ArgVsockPort[] = "--panel-vsock-port";\n'
         'static const char ArgPanelSocket[] = "--panel-socket";\n'
-        'static const char PanelSocket[] = "/run/panel.sock";\n',
+        'static const char PanelSocket[] = "/run/panel.sock";\n'
+        'static const char ArgBatterySocket[] = "--battery-socket";\n'
+        'static const char BatterySocket[] = "/run/battery.sock";\n',
         1,
     )
     source = source.replace(
@@ -2450,6 +2462,19 @@ static int write_socket_nosignal(int descriptor, const void *source, u64 count) 
     return 0;
 }
 
+static int write_socket_some_nosignal(int descriptor, const void *source,
+                                      u64 count, u64 *written_out) {
+    long written = syscall6(SYS_sendto, descriptor, (long)source, count,
+                            MSG_NOSIGNAL | MSG_DONTWAIT, 0, 0);
+    if (written == -EINTR || written == -EAGAIN) {
+        *written_out = 0;
+        return 0;
+    }
+    if (written <= 0) return -1;
+    *written_out = (u64)written;
+    return 0;
+}
+
 static int connect_panel_socket(void) {
     long socket = sys_call3(SYS_socket, AF_UNIX,
                             SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -2467,6 +2492,111 @@ static int connect_panel_socket(void) {
         return -1;
     }
     return (int)socket;
+}
+
+static int connect_battery_socket(void) {
+    long socket = sys_call3(SYS_socket, AF_UNIX,
+                            SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (socket < 0) return -1;
+    struct { u16 family; char path[108]; } address = {AF_UNIX, {0}};
+    const unsigned length = (unsigned)text_length(BatterySocket);
+    if (!length || length + 1 > sizeof(address.path)) {
+        (void)sys_call(SYS_close, socket);
+        return -1;
+    }
+    memcpy(address.path, BatterySocket, length + 1);
+    long connected = sys_call3(SYS_connect, socket, (long)&address,
+                               sizeof(address.family) + length + 1);
+    if (connected == -EINPROGRESS || connected == -EAGAIN) {
+        struct PollDescriptor event = {(int)socket, POLLOUT, 0};
+        s64 timeout[2] = {2, 0};
+        const long ready = sys_call5(SYS_ppoll, (long)&event, 1,
+                                     (long)timeout, 0, 0);
+        u8 socket_error[4] = {0};
+        if (ready <= 0 || sys_call5(SYS_getsockopt, socket, SOL_SOCKET,
+                                    SO_ERROR, (long)socket_error, 0) != 0)
+            connected = -ETIMEDOUT;
+        else
+            connected = (long)load_u32(socket_error) == 0 ? 0 : -ECONNREFUSED;
+    }
+    if (connected != 0) {
+        (void)sys_call(SYS_close, socket);
+        return -1;
+    }
+    return (int)socket;
+}
+
+static int relay_battery_console(int console) {
+    int socket = -1;
+    u8 pending[4096];
+    u64 pending_size = 0;
+    for (;;) {
+        if (socket < 0) {
+            socket = connect_battery_socket();
+            if (socket < 0) {
+                (void)sleep_milliseconds(250);
+                continue;
+            }
+        }
+        struct PollDescriptor descriptors[2] = {
+            {console, pending_size ? 0 : POLLIN, 0},
+            {socket, pending_size ? POLLOUT : 0, 0},
+        };
+        s64 timeout[2] = {0, 100000000};
+        const long ready = sys_call5(SYS_ppoll, (long)descriptors, 2,
+                                     (long)timeout, 0, 0);
+        if (ready == -EINTR || ready == 0) continue;
+        if (ready < 0 || (descriptors[0].revents & (POLLERR | POLLHUP)) ||
+            (descriptors[1].revents & (POLLERR | POLLHUP))) {
+            if (socket >= 0) (void)sys_call(SYS_close, socket);
+            socket = -1;
+            pending_size = 0;
+            if (descriptors[0].revents & (POLLERR | POLLHUP)) return -1;
+            continue;
+        }
+        if (!pending_size && (descriptors[0].revents & POLLIN)) {
+            const long count = sys_call3(SYS_read, console, (long)pending,
+                                         sizeof(pending));
+            if (count <= 0) return -1;
+            pending_size = (u64)count;
+        }
+        if (pending_size && (descriptors[1].revents & POLLOUT)) {
+            u64 written = 0;
+            if (write_socket_some_nosignal(socket, pending, pending_size,
+                                           &written) != 0) {
+                (void)sys_call(SYS_close, socket);
+                socket = -1;
+                pending_size = 0;
+                continue;
+            }
+            if (written == 0) continue;
+            if (written < pending_size) {
+                for (u64 index = written; index < pending_size; ++index)
+                    pending[index - written] = pending[index];
+            }
+            pending_size -= written;
+        }
+    }
+}
+
+static int start_battery_bridge(void) {
+    const int console = (int)open_named_console(
+        "moe.n4tsu.droidmony.dev", "/dev/vport0p3");
+    if (console < 0) return -1;
+    const long child = syscall6(SYS_clone, SIGCHLD, 0, 0, 0, 0, 0);
+    if (child < 0) {
+        (void)sys_call(SYS_close, console);
+        return -1;
+    }
+    if (child == 0) {
+        const int status = relay_battery_console(console);
+        (void)sys_call(SYS_close, console);
+        (void)sys_call(SYS_exit, status == 0 ? 0 : 1);
+        for (;;) { }
+    }
+    /* The relay child owns the console; do not keep a duplicate open in PID 1. */
+    (void)sys_call(SYS_close, console);
+    return 1;
 }
 
 static int stop_panel_child(long child) {
@@ -2531,18 +2661,23 @@ static int relay_panel(int panel, long child) {
 
 static int exec_ikernel(void) {
     int gpu_ready = start_gpu_host();
+    const int battery_console = start_battery_bridge();
     long child = syscall6(SYS_clone, SIGCHLD, 0, 0, 0, 0, 0);
     if (child < 0) {
         (void)fail("cannot start ikernel");
         return 1;
     }
     if (child == 0) {
-        char *arguments[20] = {
+        char *arguments[24] = {
             (char *)IkernelPath, (char *)ArgIkernelRoot, (char *)IosRoot,
             (char *)ArgPanelPort, (char *)ZeroPort,
             (char *)ArgPanelSocket, (char *)PanelSocket
         };
         unsigned argument_count = 7;
+        if (battery_console >= 0) {
+            arguments[argument_count++] = (char *)ArgBatterySocket;
+            arguments[argument_count++] = (char *)BatterySocket;
+        }
         if (gpu_ready) {
             arguments[argument_count++] = (char *)"--gpu";
             arguments[argument_count++] = (char *)GpuSocket;
@@ -5089,9 +5224,21 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
     if idroidmony_runtime:
         if manifest.get("kernelArtifact") != COMPACT_KERNEL_ARTIFACT or \
                 manifest.get("initrdArtifact") != COMPACT_INITRD_ARTIFACT or \
-                manifest.get("hostlink") != COMPACT_IDROIDMONY_HOSTLINK:
+                manifest.get("hostlink") != COMPACT_IDROIDMONY_HOSTLINK or \
+                manifest.get("hostBattery") != {
+                    "transport": "named-virtio-console",
+                    "console": COMPACT_IDROIDMONY_DEV_CONSOLE,
+                    "consoleFallback": COMPACT_IDROIDMONY_DEV_FALLBACK,
+                    "ikernelSocket": "/run/battery.sock",
+                    "wireMagic": "IDBT",
+                    "wireBytes": 40,
+                    "reportBytes": 36,
+                    "firstReportBeforeLaunchd": True,
+                    "refreshSeconds": 15,
+                    "temperatureVoltageCurrentAndCharge": "unavailable",
+                }:
             raise PackageError(
-                "iDroidmony compact manifest kernel, initrd, or hostlink declaration is invalid"
+                "iDroidmony compact manifest kernel/initrd/hostlink/battery declaration is invalid"
             )
     elif manifest.get("hostlink") != {
             "transport": "vsock", "guestPort": 27042, "tcpPort": 0}:
@@ -5145,6 +5292,28 @@ def _verify_compact_package(output: Path, receipt: dict[str, Any],
                 receipt.get("initrd", {}).get("mount_init", {}).get("size_bytes") != \
                     initrd_report["init_size_bytes"]:
             raise PackageError("iDroidmony kernel/initrd receipt metadata is inconsistent")
+        battery = receipt.get("linux_init", {}).get("host_battery")
+        if battery != {
+                "transport": "host-dev-virtio-console-to-ikernel-unix-socket",
+                "console": COMPACT_IDROIDMONY_DEV_CONSOLE,
+                "console_fallback": COMPACT_IDROIDMONY_DEV_FALLBACK,
+                "socket_path": "/run/battery.sock",
+                "magic": "IDBT",
+                "wire_record_bytes": 40,
+                "report_bytes": 36,
+                "first_report_before_launchd": True,
+                "refresh_seconds": 15,
+                "readings": ["percent", "status", "plugged", "present"],
+                "unavailable_fields": ["temperature", "voltage", "current", "charge", "cycles"],
+        }:
+            raise PackageError("iDroidmony host battery ABI receipt is inconsistent")
+        launchd_arguments = receipt.get("linux_init", {}).get("launchd_arguments")
+        if not isinstance(launchd_arguments, list) or \
+                "--battery-socket" not in launchd_arguments or \
+                "/run/battery.sock" not in launchd_arguments or \
+                launchd_arguments.index("--battery-socket") + 1 >= len(launchd_arguments) or \
+                launchd_arguments[launchd_arguments.index("--battery-socket") + 1] != "/run/battery.sock":
+            raise PackageError("iDroidmony ikernel battery socket argument is missing or invalid")
     for absent in (COMPACT_DATA_FILENAME, "linux-overlay.ext4"):
         if os.path.lexists(output / absent):
             raise PackageError(f"compact package must not embed data disk artifact {absent}")
@@ -5515,6 +5684,18 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                 "initrdSha256": initrd_report["sha256"],
                 "initrdBytes": initrd_report["size_bytes"],
             })
+            manifest["hostBattery"] = {
+                "transport": "named-virtio-console",
+                "console": COMPACT_IDROIDMONY_DEV_CONSOLE,
+                "consoleFallback": COMPACT_IDROIDMONY_DEV_FALLBACK,
+                "ikernelSocket": "/run/battery.sock",
+                "wireMagic": "IDBT",
+                "wireBytes": 40,
+                "reportBytes": 36,
+                "firstReportBeforeLaunchd": True,
+                "refreshSeconds": 15,
+                "temperatureVoltageCurrentAndCharge": "unavailable",
+            }
         manifest_bytes = (
             json.dumps(manifest, indent=2, sort_keys=True) + "\n"
         ).encode("utf-8")
@@ -5568,8 +5749,22 @@ def build_compact_package(ikernel_path: Path, fwprep_path: Path, output: Path, *
                     "--root", COMPACT_IOS_ROOT_PATH,
                     "--panel-port", "0",
                     "--panel-socket", COMPACT_IDROIDMONY_PANEL_SOCKET,
+                    "--battery-socket", "/run/battery.sock",
                     "/sbin/launchd",
                 ],
+                "host_battery": {
+                    "transport": "host-dev-virtio-console-to-ikernel-unix-socket",
+                    "console": COMPACT_IDROIDMONY_DEV_CONSOLE,
+                    "console_fallback": COMPACT_IDROIDMONY_DEV_FALLBACK,
+                    "socket_path": "/run/battery.sock",
+                    "magic": "IDBT",
+                    "wire_record_bytes": 40,
+                    "report_bytes": 36,
+                    "first_report_before_launchd": True,
+                    "refresh_seconds": 15,
+                    "readings": ["percent", "status", "plugged", "present"],
+                    "unavailable_fields": ["temperature", "voltage", "current", "charge", "cycles"],
+                },
             })
         scope = (
             "compact external format-4 package with readonly EROFS rootfs, "

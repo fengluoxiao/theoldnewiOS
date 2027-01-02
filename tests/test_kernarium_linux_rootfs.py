@@ -1829,6 +1829,10 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertEqual(manifest["kernelArtifact"], "linux-Image")
             self.assertEqual(manifest["initrdArtifact"], "linux-initrd.gz")
             self.assertEqual(manifest["hostlink"], builder.COMPACT_IDROIDMONY_HOSTLINK)
+            self.assertEqual(manifest["hostBattery"]["wireMagic"], "IDBT")
+            self.assertEqual(manifest["hostBattery"]["wireBytes"], 40)
+            self.assertTrue(manifest["hostBattery"]["firstReportBeforeLaunchd"])
+            self.assertEqual(manifest["hostBattery"]["refreshSeconds"], 15)
             self.assertEqual(manifest["imageInit"], "/sbin/init")
             self.assertEqual(manifest["memoryMiB"], 4096)
             self.assertEqual(manifest["vcpuCount"], 4)
@@ -1866,6 +1870,14 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
             self.assertEqual(receipt["linux_init"]["panel_arguments"], [
                 "--panel-port", "0", "--panel-socket", "/run/panel.sock",
             ])
+            self.assertEqual(receipt["linux_init"]["launchd_arguments"], [
+                "--root", "/disks/ios-root", "--panel-port", "0",
+                "--panel-socket", "/run/panel.sock",
+                "--battery-socket", "/run/battery.sock", "/sbin/launchd",
+            ])
+            self.assertEqual(receipt["linux_init"]["host_battery"]["console"],
+                             "moe.n4tsu.droidmony.dev")
+            self.assertEqual(receipt["linux_init"]["host_battery"]["wire_record_bytes"], 40)
             self.assertEqual(receipt["data_partition"]["device_candidates"], [
                 "/dev/vdb1", "/dev/vdb",
             ])
@@ -1912,6 +1924,21 @@ class KernariumLinuxRootfsTests(unittest.TestCase):
         self.assertIn("candidates[index] == RawDataDevice", source)
         self.assertIn("ActiveDataDevice == RawDataDevice", source)
         self.assertIn("restore_data_seed()", source)
+        self.assertIn('static const char ArgBatterySocket[] = "--battery-socket";', source)
+        self.assertIn('static const char BatterySocket[] = "/run/battery.sock";', source)
+        self.assertIn('"moe.n4tsu.droidmony.dev", "/dev/vport0p3"', source)
+        self.assertIn("relay_battery_console(console)", source)
+        self.assertIn("start_battery_bridge()", source)
+        self.assertIn('arguments[argument_count++] = (char *)ArgBatterySocket;', source)
+        self.assertIn('arguments[argument_count++] = (char *)BatterySocket;', source)
+        self.assertIn("write_socket_some_nosignal", source)
+        self.assertIn("MSG_DONTWAIT", source)
+        self.assertIn('"moe.n4tsu.droidmony.dev"', source)
+        self.assertIn('"/run/battery.sock"', source)
+        self.assertIn("SYS_getsockopt", source)
+        self.assertIn("SO_ERROR", source)
+        self.assertIn("battery_console = start_battery_bridge()", source)
+        self.assertIn("relay_battery_console(console)", source)
         self.assertIn('open_named_console("moe.n4tsu.droidmony.snd"', source)
         self.assertIn('open_named_console(\n        "moe.n4tsu.droidmony.ctl"', source)
         self.assertIn('/dev/vport0p2', source)
