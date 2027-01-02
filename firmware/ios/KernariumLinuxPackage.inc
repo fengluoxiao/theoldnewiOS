@@ -610,6 +610,7 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
 
     NSDictionary *hostlink = manifest[@"hostlink"];
     long long guestPort = 0, tcpPort = 0;
+    BOOL guestGPUPayloadVerified = NO;
     if (idroidmonyBackend) {
         if (![hostlink isKindOfClass:NSDictionary.class] ||
             ![hostlink[@"transport"] isEqual:@"virtio-console"] ||
@@ -619,6 +620,19 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
             !ONFModernReadInteger(hostlink[@"tcpPort"], 0, 0, &tcpPort)) {
             *error = Failure(@"iDroidmony hostlink 必须固定为 ctl/snd/dev virtio-console 且关闭 TCP panel");
             return nil;
+        }
+        id gpuPayload = manifest[@"gpuPayload"];
+        if (gpuPayload) {
+            if (![gpuPayload isKindOfClass:NSDictionary.class] ||
+                !ONFKernariumLinuxReadBoolean(gpuPayload[@"verified"],
+                                              &guestGPUPayloadVerified) ||
+                (guestGPUPayloadVerified &&
+                 (![gpuPayload[@"rendererService"] isEqual:@"SBRendererService"] ||
+                  ![gpuPayload[@"wireVersion"] isEqual:@3] ||
+                  ![gpuPayload[@"deviceComputeProbe"] isEqual:@"passed"]))) {
+                *error = Failure(@"iDroidmony guest GPU payload 缺少已验证的 SBRendererService/wire/device probe 清单");
+                return nil;
+            }
         }
     } else {
         if (![hostlink isKindOfClass:NSDictionary.class] ||
@@ -675,11 +689,13 @@ static NSDictionary *ONFKernariumLinuxValidatePackage(NSURL *folder, NSDictionar
         resolved[@"_onfLinuxOverlayIncluded"] = @(overlayIncluded);
     }
     resolved[@"_onfLinuxPayloadVerified"] = @NO;
+    resolved[@"_onfLinuxGuestGPUPayloadVerified"] = @(guestGPUPayloadVerified);
     resolved[@"_onfLinuxMemoryMiB"] = @(memory);
     resolved[@"_onfLinuxProcessorCount"] = @(processors);
     resolved[@"_onfLinuxDisplayWidth"] = @(width);
     resolved[@"_onfLinuxDisplayHeight"] = @(height);
     resolved[@"_onfLinuxDPI"] = @(dpi);
+    resolved[@"_onfLinuxGuestGPUPayloadVerified"] = @(guestGPUPayloadVerified);
     resolved[@"_onfLinuxGuestSignatureVerification"] = @NO;
     resolved[@"_onfLinuxAppleBootAuthorizationRequired"] = @NO;
     resolved[@"_onfLinuxSignaturePolicy"] = ONFKernariumLinuxSignaturePolicy;

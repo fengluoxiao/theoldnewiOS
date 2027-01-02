@@ -784,7 +784,8 @@ static void IDroidmonyBatteryLoop(NSString *port, BOOL (^canceled)(void)) {
                             dpi:(uint32_t)dpi
                          memory:(uint32_t)memoryMiB
                      processors:(uint32_t)processors
-                hostVulkanEnabled:(BOOL)hostVulkanEnabled;
+                 hostVulkanEnabled:(BOOL)hostVulkanEnabled
+      guestGPUPayloadVerified:(BOOL)guestGPUPayloadVerified;
 @end
 
 static ONFIDroidmonyRuntime *ActiveIDroidmonyRuntime;
@@ -804,6 +805,7 @@ static BOOL IDroidmonyRequiresReopen;
     uint32_t _memoryMiB;
     uint32_t _processors;
     BOOL _hostVulkanEnabled;
+    BOOL _guestGPUPayloadVerified;
     dispatch_queue_t _controls;
     ONFGuestRuntimeState _state;
     NSUInteger _contacts;
@@ -847,7 +849,8 @@ static BOOL IDroidmonyRequiresReopen;
                             dpi:(uint32_t)dpi
                          memory:(uint32_t)memoryMiB
                      processors:(uint32_t)processors
-                hostVulkanEnabled:(BOOL)hostVulkanEnabled {
+                 hostVulkanEnabled:(BOOL)hostVulkanEnabled
+      guestGPUPayloadVerified:(BOOL)guestGPUPayloadVerified {
     if ((self = [super init])) {
         _display = [[UIView alloc] initWithFrame:CGRectZero];
         _display.backgroundColor = UIColor.blackColor;
@@ -863,9 +866,10 @@ static BOOL IDroidmonyRequiresReopen;
         _dpi = dpi;
         _memoryMiB = memoryMiB;
         _processors = processors;
-        _hostVulkanEnabled = hostVulkanEnabled;
-        _hostVulkanStatus.store(hostVulkanEnabled ? IDroidmonyVulkanStatus::Waiting
-                                                 : IDroidmonyVulkanStatus::Disabled);
+        _guestGPUPayloadVerified = guestGPUPayloadVerified;
+        _hostVulkanEnabled = hostVulkanEnabled && guestGPUPayloadVerified;
+        _hostVulkanStatus.store(_hostVulkanEnabled ? IDroidmonyVulkanStatus::Waiting
+                                                   : IDroidmonyVulkanStatus::Disabled);
         _state = ONFGuestRuntimeStateCreated;
         _stopRequested.store(false);
         _runEntered.store(false);
@@ -904,6 +908,8 @@ static BOOL IDroidmonyRequiresReopen;
     return _runReturned.load() && _retryAfterMappingFailure.load() && !IDroidmonyRequiresReopen;
 }
 - (NSString *)hostVulkanStatus {
+    if (!_guestGPUPayloadVerified)
+        return @"未随 guest package 提供已验证 GPU payload；本次不会把 KosmicKrisp 传给 Venus，继续 CPU 路径。";
     switch (_hostVulkanStatus.load()) {
         case IDroidmonyVulkanStatus::Waiting:
             return @"等待宿主 Vulkan 驱动和 Metal 共享内存探测。";
@@ -1775,7 +1781,8 @@ extern "C" id<ONFGuestRuntimeBackend> ONFMakeIDroidmonyRuntime(
                        dpi:configuration.dotsPerInch
                     memory:configuration.guestMemoryMiB
                 processors:configuration.guestProcessorCount
-      hostVulkanEnabled:configuration.enableIDroidmonyHostVulkan != 0];
+      hostVulkanEnabled:configuration.enableIDroidmonyHostVulkan != 0
+      guestGPUPayloadVerified:configuration.idroidmonyGuestGPUPayloadVerified != 0];
     }
     if (error) *error = problem;
     return nil;

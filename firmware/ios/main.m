@@ -703,6 +703,7 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
 @property(nonatomic) BOOL importEnabled;
 @property(nonatomic) BOOL restoreBatteryMonitoring;
 @property(nonatomic) BOOL hostVulkanEnabled;
+@property(nonatomic) BOOL guestGPUPayloadVerified;
 @property(nonatomic, strong) NSTimer *refreshTimer;
 @property(nonatomic, copy) NSArray<NSArray<NSDictionary *> *> *rows;
 - (instancetype)initWithGuestMemoryMiB:(uint32_t)guestMemoryMiB
@@ -828,9 +829,12 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     [statusRows addObject:@{@"title": @"GPU 共享内存", @"detail": gpu}];
     [statusRows addObject:@{
         @"title": @"iDroidmony Vulkan / Venus",
-        @"detail": @"仅对下次 iDroidmony 启动生效。GPU 与宿主和客体共用物理内存；不保证 iOS 桌面使用 GPU。",
+        @"detail": self.guestGPUPayloadVerified
+            ? @"仅对下次启动生效。客体 vGPU payload 已通过包清单准入；仍须在客体日志看到 Venus/SBRendererService 绘制成功，才能确认 GPU 已实际渲染。桌面合成仍走 CPU。"
+            : @"当前 guest package 未包含已验证的 iDroid vGPU / Metal payload；即使宿主 GPU 可用，开启此开关也不会启用客体 GPU。",
         @"action": @"host-vulkan",
         @"selected": @(self.hostVulkanEnabled),
+        @"enabled": @(self.guestGPUPayloadVerified),
     }];
     [statusRows addObject:@{
         @"title": @"JIT",
@@ -910,9 +914,11 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     } else if ([row[@"action"] isEqual:@"host-vulkan"]) {
         UISwitch *toggle = [[UISwitch alloc] init];
         toggle.on = [row[@"selected"] boolValue];
+        toggle.enabled = [row[@"enabled"] boolValue];
         [toggle addTarget:self action:@selector(hostVulkanSwitchChanged:)
           forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
     } else {
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
@@ -1187,6 +1193,8 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
     };
     settings.hostVulkanEnabled = [[NSUserDefaults standardUserDefaults]
         boolForKey:@"ONFIDroidmonyHostVulkanEnabled"];
+    settings.guestGPUPayloadVerified =
+        [self.verifiedLinuxManifest[@"_onfLinuxGuestGPUPayloadVerified"] boolValue];
     [self.navigationController pushViewController:settings animated:YES];
 }
 #endif
@@ -2211,6 +2219,10 @@ static void NormalizeNativeDisplayScale(UIView *view, CGFloat scale) {
         configuration.dotsPerInch = [manifest[@"_onfLinuxDPI"] unsignedIntValue];
         configuration.enableIDroidmonyHostVulkan = idroidmonyLinux &&
             [[NSUserDefaults standardUserDefaults] boolForKey:@"ONFIDroidmonyHostVulkanEnabled"];
+        configuration.idroidmonyGuestGPUPayloadVerified = idroidmonyLinux &&
+            [manifest[@"_onfLinuxGuestGPUPayloadVerified"] boolValue];
+        self.guestGPUPayloadVerified = idroidmonyLinux &&
+            configuration.idroidmonyGuestGPUPayloadVerified != 0;
         id<ONFGuestRuntimeBackend> backend = nil;
         if (idroidmonyLinux) {
             backend = ONFMakeIDroidmonyRuntime(configuration, &error);

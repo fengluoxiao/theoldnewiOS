@@ -79,6 +79,10 @@ typedef struct ONFKernariumLinuxRuntimeConfiguration {
     uint32_t displayHeight;
     uint32_t dotsPerInch;
     uint32_t enableIDroidmonyHostVulkan;
+    // Set only when the package manifest carries a strict guest-side vGPU
+    // inventory and a successful device compute probe receipt. Host Metal
+    // availability alone is not sufficient to turn on the iDroid renderer.
+    uint32_t idroidmonyGuestGPUPayloadVerified;
 } ONFKernariumLinuxRuntimeConfiguration;
 
 typedef struct ONFKernariumLinuxMemorySnapshot {

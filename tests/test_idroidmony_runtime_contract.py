@@ -228,8 +228,14 @@ class IDroidmonyRuntimeContractTests(unittest.TestCase):
         self.assertIn("vm_deallocate", metal)
         settings = section(MAIN, "- (void)hostVulkanSwitchChanged:(UISwitch *)sender {", "- (void)refreshStatus:(NSTimer *)timer")
         self.assertIn('setBool:self.hostVulkanEnabled forKey:@"ONFIDroidmonyHostVulkanEnabled"', settings)
-        self.assertIn("configuration.enableIDroidmonyHostVulkan = idroidmonyLinux &&", MAIN)
         self.assertIn('boolForKey:@"ONFIDroidmonyHostVulkanEnabled"]', MAIN)
+        self.assertIn("_hostVulkanEnabled = hostVulkanEnabled && guestGPUPayloadVerified", ADAPTER)
+        self.assertIn("if (!_guestGPUPayloadVerified)", ADAPTER)
+        self.assertIn("guestGPUPayloadVerified:configuration.idroidmonyGuestGPUPayloadVerified != 0", ADAPTER)
+        self.assertIn("configuration.idroidmonyGuestGPUPayloadVerified = idroidmonyLinux &&", MAIN)
+        self.assertIn("settings.guestGPUPayloadVerified =", MAIN)
+        self.assertIn('toggle.enabled = [row[@"enabled"] boolValue];', MAIN)
+        self.assertIn("未包含已验证的 iDroid vGPU / Metal payload", MAIN)
 
     def test_host_battery_uses_i_droid_idbt_abi_over_the_named_dev_console(self) -> None:
         self.assertIn('ConnectUnixSocket(port, canceled, 120.0)', ADAPTER)
